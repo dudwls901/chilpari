@@ -1,0 +1,54 @@
+# ===== 비밀·인증 (절대 커밋 금지) =====
+# clasp 로그인 토큰 (구글 계정 전체 권한)
+.clasprc.json
+# 학교별 scriptId. 예시는 .clasp.json.example 로만 커밋
+.clasp.json
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.jks
+*.keystore
+keystore.properties
+local.properties
+google-services.json
+secrets/
+*.secret
+
+# ===== 개인정보 방지: 명단·문서 파일은 samples/ 밖에서 커밋 금지 =====
+# (samples/ 안에는 가명 데이터만 둔다)
+*.xlsx
+*.xls
+*.xlsm
+*.ods
+*.csv
+*.tsv
+*.hwp
+*.hwpx
+!samples/**
+
+# 참고용으로 받은 외부 코드/자료 (복사·재배포 금지)
+reference/
+외부자료/
+# 공개하지 않는 기획·분석 자료 (로컬에만 둔다)
+private/
+
+# ===== 빌드·도구 =====
+node_modules/
+dist/
+build/
+.gradle/
+**/build/
+*.apk
+*.aab
+*.log
+.DS_Store
+*.swp
+*.swo
+.idea/
+*.iml
+.vscode/
+.claude/settings.local.json
+coverage/
+tmp/

@@ -1,0 +1,22 @@
+# gitleaks 설정: 기본 규칙 + 이 프로젝트 전용 규칙
+title = "chilpari gitleaks"
+
+[extend]
+useDefault = true
+
+# 학교 구글 시트/스크립트 주소에 들어 있는 ID는 학교 데이터로 가는 열쇠가 될 수 있다.
+[[rules]]
+id = "chilpari-google-sheet-url"
+description = "구글 시트 주소 (학교 데이터 위치)"
+regex = '''docs\.google\.com/spreadsheets/d/[A-Za-z0-9_-]{20,}'''
+tags = ["chilpari", "privacy"]
+
+[[rules]]
+id = "chilpari-apps-script-exec-url"
+description = "Apps Script 배포 주소 (학교 서버 주소)"
+regex = '''script\.google\.com/macros/s/[A-Za-z0-9_-]{20,}/exec'''
+tags = ["chilpari", "privacy"]
+
+[allowlist]
+description = "예시 값은 허용"
+regexes = ['''EXAMPLE_[A-Z_]+''', '''<여기에[^>]*>''']

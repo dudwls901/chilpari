@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: 테스트와 저장소 위생 검사
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 단위 테스트 (node --test)
+        run: node --test
+      - name: 저장소 위생 검사 (명단/비밀 파일 차단)
+        run: node tools/check-repo-hygiene.mjs
+
+  secrets-scan:
+    name: 비밀 정보 스캔 (gitleaks)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # 개인 계정 저장소는 라이선스 키 없이 사용 가능. 조직(Organization) 저장소로 옮기면
+      # GITLEAKS_LICENSE 시크릿이 필요할 수 있다.
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
