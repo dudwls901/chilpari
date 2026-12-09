@@ -35,7 +35,7 @@
 
 - 브랜치: `main`(안정) / `develop`(통합) / `feature/<이슈번호>-이름` / `fix/*` / `spike/*`(버릴 실험, 병합 안 함).
 - 커밋: Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`). 설명은 한국어, 한 커밋에 한 가지.
-- PR: `develop`으로만(릴리스는 `develop` → `main`). PR 템플릿의 "직접 확인할 것"을 채운다. 병합은 feature → develop은 squash, develop → main은 merge commit(제안 상태, 사용자가 바꿀 수 있음).
+- PR: `develop`으로만(릴리스는 `develop` → `main`). PR 템플릿의 "직접 확인할 것"을 채운다. 병합은 feature → develop, develop → main 모두 **merge commit**(squash·rebase는 쓰지 않는다).
 - 테스트: `npm test`(Node 22, 외부 패키지 없이 `node:test`), `npm run hygiene`. 로직은 `core/`처럼 환경에 의존하지 않는 순수 함수로 만들어 Node에서 테스트한다.
 - 코드와 테스트를 같이 쓴다. 상태 전이처럼 규칙이 있는 곳은 표 기반 테스트를 만든다.
 - 사람이 확인해야 하는 것(보드 소리, 부팅 자동 실행, HDMI, 학교망, 구글 승인 화면)은 `needs-device-test` 라벨을 붙이고 PR에 확인 절차를 적는다. 해 보지 않은 것을 "됐다"고 쓰지 않는다.
