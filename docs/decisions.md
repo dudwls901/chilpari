@@ -56,7 +56,7 @@
 |---|---|---|
 | 저장소 | [결정] | `chilpari`, 공개. 공개 전에 커밋 이력의 비밀 검사를 했다. 라이선스는 아직 정하지 않음(홍보 전에 결정, 그 전까지 모든 권리 보유) |
 | 브랜치 | [제안] | main / develop / feature·fix·spike. 상세는 `workflow.md` |
-| 병합 방식 | [제안] | feature → develop은 squash, develop → main은 merge commit |
+| 병합 방식 | [결정] | feature·fix → develop, develop → main 모두 merge commit. squash로 합치면 "한 커밋에 한 가지"로 쌓은 작업 단위가 사라져 나중에 무슨 작업을 했는지 추적하기 어렵기 때문 (2026-12-09 변경, 이전 제안: feature → develop은 squash) |
 | 비밀 관리 | [결정] | 저장소에는 비밀 없음. `.gitignore` + 위생 검사 + gitleaks. GitHub Secrets는 PoC-2의 APK 서명 때만. clasp 배포용 구글 토큰은 Secrets에 넣지 않는다 |
 | 테스트 | [결정] | `node --test`, 외부 패키지 없음. 실제 보드·구글 계정 확인은 사람이 한다 |
 
