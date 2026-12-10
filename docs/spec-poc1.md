@@ -15,7 +15,7 @@
 
 - `core/`는 Apps Script, 브라우저, Node 어디에도 의존하지 않는 순수 함수만 둔다. 시트·캐시·시계는 인자로 받는다. 그래서 `npm test`(Node)로 전부 시험한다.
 - `server/`는 `core/`를 불러 쓰는 얇은 껍데기다. 시트 읽기·쓰기, 잠금, 캐시, Script Properties만 맡는다.
-- Apps Script에는 모듈 시스템이 없으므로 `core/`를 `server/`로 가져가는 방법(빌드 때 복사 등)은 첫 수직 조각을 만들 때 정한다 [미정].
+- Apps Script에는 모듈 시스템이 없으므로, `core/`를 `server/`로 옮기는 **복사 스크립트를 `tools/`에 둔다** [결정]. 원본은 `core/` 하나뿐이고 `server/` 쪽은 스크립트가 만든 복사본이다. 스크립트의 세부(복사본을 커밋할지 등)는 첫 수직 조각에서 정한다.
 
 ## 2. 시트 스키마 [제안]
 
@@ -75,8 +75,9 @@
 | `NO_RESPONSE_SEC` | 20 | 접수 후 보드 수신이 없으면 응답 없음으로 본다 |
 | `ALERT_REPEAT` | 2 | 알림음 뒤 음성 반복 횟수 |
 | `TTS_INCLUDE_MESSAGE` | false | 음성에 메시지 본문을 넣을지 |
-| `RATE_LIMIT_PER_MIN` | [미정] | 학교 전체 분당 호출 한도. 값은 부하 측정 뒤 정한다 |
-| `MESSAGE_MAX_LEN` | 40 | 메시지·장소 최대 글자 수 |
+| `RATE_LIMIT_PER_MIN` | [미정] | 학교 전체 분당 호출 한도. 부하 측정 뒤로 미룬다 [결정]. 그 전까지 한도 검사는 켜지 않는다 |
+| `MESSAGE_MAX_LEN` | 40 | 메시지 최대 글자 수 [결정] |
+| `PLACE_MAX_LEN` | 20 | 장소 최대 글자 수. 장소는 교사 화면이 브라우저에 기억해 둔 값이라 짧다 [제안] |
 | `SCHOOL_NAME` | (학교가 정함) | 저장소에는 가명 값만 둔다 |
 
 ## 4. 호출 상태 [제안]
@@ -110,7 +111,7 @@
 3. **`EXPIRED`가 된 호출은 보고로 되살리지 않는다.** 보드가 늦게 돌아와도 만료 호출은 울리지 않는다.
 4. **자동 닫힘과 화면 터치는 상태를 바꾸지 않는다.** 서버에 보고하지 않는다(절대 규칙 8).
 5. 만료 처리는 시간이 지났을 때 읽는 쪽이 계산해도 된다. 즉 저장된 상태가 `ACCEPTED`/`BOARD_RECEIVED`이고 `만료시각 < 지금`이면 `EXPIRED`로 취급하고, 정리 작업이 시트에도 반영한다.
-6. `DISPLAY_ATTEMPTED`는 만료 뒤에도 그대로 둔다. 띄운 사실은 사라지지 않는다. [미정: 이 결정이 맞는지 확인 필요. 대안은 만료되면 `EXPIRED`로 덮어쓰기]
+6. `DISPLAY_ATTEMPTED`는 만료 뒤에도 그대로 둔다. 띄운 사실은 사라지지 않는다 [결정].
 
 ### 4-3. 교사 화면의 표시 상태 (계산)
 
@@ -137,7 +138,7 @@
 | `listStudents(grade, class)` | 교사 | 학년, 반 | `students: [{ number, name }]` (표시여부 `N` 제외) |
 | `sendCall(req)` | 교사 | 아래 참고 | `call: { id, seq, status, createdAt, expiresAt }` |
 | `getCallStatuses(ids)` | 교사 | 호출ID 배열 (최대 50) | `statuses: [{ id, status, receivedAt, displayedAt, displayState }]`, `boards: { '{학년}-{반}': lastSeenAt }` |
-| `boardPoll(token, grade, class, cursor, clientState)` | 보드 | 아래 참고 | `calls: [...]`, `cursor`, `serverTime` |
+| `boardPoll(token, grade, class, cursor)` | 보드 | 아래 참고 | `calls: [...]`, `cursor`, `serverTime` |
 | `boardReport(token, callId, stage, displayState)` | 보드 | 아래 참고 | `status` |
 
 ### 5-1. `sendCall(req)`
@@ -152,13 +153,13 @@
 | `bad_class` | 학년·반이 정수가 아니거나 학생 탭에 없는 학급 |
 | `bad_type` | `type`이 `STUDENT`/`CLASS`가 아님 |
 | `bad_student` | `STUDENT`인데 번호가 없거나 학생 탭에 없음 (이름은 서버가 학생 탭에서 채운다. 클라이언트가 보낸 이름은 믿지 않는다) |
-| `too_long` | 메시지·장소가 `MESSAGE_MAX_LEN` 초과 |
-| `rate_limited` | 학교 전체 분당 한도 초과 (한도 값 [미정]) |
+| `too_long` | 메시지가 `MESSAGE_MAX_LEN`, 장소가 `PLACE_MAX_LEN` 초과 |
+| `rate_limited` | 학교 전체 분당 한도 초과 (한도 값이 정해지기 전에는 이 검사를 하지 않는다) |
 
 - 순번은 `LockService`로 잠근 안에서 1 증가시키고 캐시 `LAST_SEQ`를 갱신한다.
 - `clientId`는 기기별 무작위 값(가입 아님)이고, 중복 전송 방지와 한도 계산에 쓴다.
 
-### 5-2. `boardPoll(token, grade, class, cursor, clientState)`
+### 5-2. `boardPoll(token, grade, class, cursor)`
 
 1. 토큰 해시가 `BOARD_TOKEN_HASH`와 같지 않으면 `{ ok: false, error: 'bad_token' }`. 토큰은 요청 본문으로만 받는다(주소에 넣지 않는다).
 2. 보드 마지막 신호(`BOARD_SEEN:{학년}-{반}`)를 지금 시각으로 갱신한다.
@@ -166,7 +167,7 @@
 4. 아니면 해당 반(학년·반이 같거나, `CLASS` 유형으로 그 반 대상)의 호출 중 `순번 > cursor`이고 만료 전인 것만 돌려준다. 반 필터는 서버에서 한다.
 5. 응답에는 보드가 화면에 띄우는 데 필요한 필드만 담는다: `id, seq, type, number, name, message, place, expiresAt`. 보낸사람과 다른 반 정보는 담지 않는다.
 
-`clientState`는 보드 진단용이며(`online`, 마지막 응답 시간 등) 서버는 저장하지 않고 캐시에 마지막 값만 둔다. [미정: PoC-1에서 쓰는지]
+보드의 연결 상태와 응답 시간은 서버로 보내지 않고 보드 화면(B4)에만 기록한다 [결정].
 
 ### 5-3. `boardReport(token, callId, stage, displayState)`
 
@@ -227,13 +228,3 @@
 - 교사용 웹 콘솔에서 관리 함수·명단 전체가 안 불리는지
 - 웹 보드의 소리와 한국어 음성, 네트워크를 끊어도 읽히는지
 - 보드 기기의 브라우저에서 폴링 3초와 [시작하기] 동작
-
-## 9. 이 명세로 정해야 할 것
-
-리뷰하면서 답해 주세요. 정해지면 `decisions.md`에 옮기고 이 목록에서 지운다.
-
-1. **4-2 규칙 6**: `DISPLAY_ATTEMPTED`는 만료 뒤에도 그대로 둔다. 맞는지.
-2. **`MESSAGE_MAX_LEN` 40**: 메시지·장소 길이 상한이 적당한지.
-3. **`RATE_LIMIT_PER_MIN`**: 값을 지금 정할지, 부하 측정 뒤로 미룰지.
-4. **`core/`를 Apps Script로 가져가는 방법**: 빌드 때 복사 스크립트(`tools/`)를 둘지, `server/`에 복사본을 두고 테스트로 일치를 검사할지.
-5. **`clientState`**: PoC-1에서 서버가 보드 진단값을 받을 필요가 있는지(없으면 인자에서 뺀다).

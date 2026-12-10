@@ -26,7 +26,7 @@
 ## 확정된 설계 요약 (자세한 내용은 docs/decisions.md)
 
 - 시트 탭은 2개(학생, 호출). 설정값은 코드 상수, 보드 토큰 해시는 Script Properties.
-- 화면에서 부를 수 있는 서버 함수는 6개: `listClasses`, `listStudents(학년,반)`, `sendCall`, `getCallStatuses(ids)`, `boardPoll(토큰,학년,반,커서,상태)`, `boardReport(토큰,호출ID,단계,표시상태)`. 밑줄로 끝나는 함수는 비공개.
+- 화면에서 부를 수 있는 서버 함수는 6개: `listClasses`, `listStudents(학년,반)`, `sendCall`, `getCallStatuses(ids)`, `boardPoll(토큰,학년,반,커서)`, `boardReport(토큰,호출ID,단계,표시상태)`. 밑줄로 끝나는 함수는 비공개.
 - 호출은 단방향, 상태 4단계(접수 / 보드 수신 / 표시 시도 / 응답 없음·만료). 보드 폴링은 3초.
 - 단계: PoC-1(웹만: U1 학교 서버, U2 교사용 웹, U3 웹 보드) → PoC-2(안드로이드 껍데기, U4 측정 도구).
 - 라벨 U1~U4 / T1~T2 / B1~B4는 이름과 함께 쓴다.
