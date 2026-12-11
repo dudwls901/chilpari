@@ -7,4 +7,19 @@
 - 배포: `clasp push` (사용자 Mac에서, 테스트 계정으로). `.clasp.json`은 커밋하지 않고 `.clasp.json.example`만 둔다
 - 실제 학교의 값(NEIS 키, 보드 토큰)은 Script Properties에만 둔다
 
-기술 명세 작성 전이라 아직 코드가 없다.
+## 파일
+
+| 파일 | 내용 |
+|---|---|
+| `appsscript.json` | Apps Script 설정 (시간대 Asia/Seoul, V8) |
+| `Code.js` | 진입점. 지금은 골격(`doGet`이 `core`가 읽히는지 확인) |
+| `core_generated.js` | **자동 생성. 직접 고치지 않는다.** `core/`의 순수 로직을 한 파일로 묶은 것 |
+
+## core 복사본
+
+Apps Script에는 `import`/`export`가 없어서 `core/`를 그대로 쓸 수 없다. `npm run sync:core`가 `core/*.js`(테스트 제외)를 `server/core_generated.js` 한 파일로 만든다.
+
+- `core/`를 고치면 `npm run sync:core`를 실행하고 **복사본도 같은 커밋에 올린다.** 다르면 `npm test`(CI)가 실패한다. 직접 확인은 `npm run check:core`.
+- 복사본을 저장소에 두는 이유: 학교 관리자가 `server/`만 보고 Apps Script에 붙여 넣어 설치할 수 있어야 하고(템플릿 복사 설치), 리뷰에서 실제로 올라가는 코드를 볼 수 있어야 한다.
+- 파일마다 `이름_` 상수 하나만 전역에 둔다. 예: `core/state.js` → `state_.applyReport(...)`. Apps Script는 전역 **함수**를 화면에서 부를 수 있게 하므로, 함수로 두면 내부 함수까지 공개된다. 상수는 부를 수 없다. 전역에 함수가 새지 않는지는 테스트가 확인한다.
+- `core/` 파일이 서로 불러오는 형식은 `import { a, b } from './이름.js';`만 지원하고, `export`는 `export const/function/class`만 지원한다. 그 밖의 문법은 스크립트가 오류로 막는다.
