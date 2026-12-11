@@ -60,8 +60,8 @@
 
 ## 현재 단계와 다음 할 일
 
-- 현재: PoC-1 구현 중. 기술 명세(`docs/spec-poc1.md`)와 이슈 분해(PoC-1 이슈 #5~#25)는 끝났다. 끝난 것: #5(Apps Script 골격, core 복사 스크립트), #6(core 순수 로직). 진행 중: #7(시트 초기화 메뉴).
-- 다음: 가장 얇은 수직 조각 #7 시트 초기화 → #8 가명 명단 → #10 `sendCall` → #12 `boardPoll` → #22 웹 보드 표시. 이슈 목록과 선행 관계는 GitHub 이슈(마일스톤 PoC-1)에 있다.
+- 현재: PoC-1 구현 중. 기술 명세(`docs/spec-poc1.md`)와 이슈 분해(PoC-1 이슈 #5~#25)는 끝났다. 끝난 것: #5(Apps Script 골격, core 복사 스크립트), #6(core 순수 로직), #7(시트 초기화 메뉴), #8(가명 명단 메뉴). 진행 중: #10(`sendCall`).
+- 다음: 가장 얇은 수직 조각 #10 `sendCall` → #12 `boardPoll` → #22 웹 보드 표시(앞의 #5~#8은 끝남). 이슈 목록과 선행 관계는 GitHub 이슈(마일스톤 PoC-1)에 있다.
 - 개발 환경: Node 22(nvm)와 clasp 3.x가 이 Mac에 설치돼 있고 테스트용 구글 계정으로 `clasp login` 했다. `.clasp.json`(테스트 시트에 연결된 스크립트)은 gitignore라 저장소에 없다. `clasp create`는 `server/appsscript.json`의 시간대를 덮어쓰므로 push 전에 `Asia/Seoul`로 되돌린다.
 - 보드(1·3학년): 아하 Hybrid_8600, Android 13, APK 직접 설치 가능. 플레이스토어는 쓰지 않는다(보드에 로그인 필요). 2학년 보드: 탐투스, Android 11, RAM 8GB. 최소 Android 11(API 30)로 한 APK를 만든다. 보드의 MAC 주소·Wi-Fi 이름·비밀번호는 저장소에 쓰지 않는다.
 - 사용자에게 아직 확인받지 못한 것: 자동 닫힘 기본값 20초가 수업에서 적절한지, 보드 토큰(학교 공통 1개 + 연결 코드), PoC에 TTS 포함, 녹음 기능의 녹음·재생 위치, 보드 모델명·Android 버전·TTS 설정 유무.

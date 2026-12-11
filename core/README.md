@@ -10,6 +10,8 @@
 | `schema.js` | 시트 스키마(학생 5열, 호출 16열)와 초기화 계획(`planInit`) | 2장, 5-4 |
 | `cell.js` | 시트에 쓸 사용자 글 준비(`toCellText`: 맨 앞 작은따옴표 접두) | 2장 쓰기 규칙 |
 | `pseudonym.js` | 가명 명단 만들기(`planRoster`, `generateRoster`) | 5-4 |
+| `roster-index.js` | 학생 시트의 행으로 학급·학생 찾기(`buildRosterIndex`) | 5-1 |
+| `call-record.js` | 호출 기록 만들기·시트 한 줄로 바꾸기·읽기, 호출ID, 분당 호출 수 | 2-2, 5-1 |
 | `permission.js` | 관리 함수 실행자가 시트 편집자인지(`isSheetEditor`) | 5-4 |
 
 - 시각은 ISO 8601 문자열로 주고받고, 현재 시각(`now`)은 항상 인자로 받는다.
