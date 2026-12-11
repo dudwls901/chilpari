@@ -72,6 +72,87 @@ function validateCallRequest(req, ctx, config) {
 return { CALL_TYPE, validateCallRequest };
 })();
 
+const schema_ = (() => {
+// 시트 스키마와 초기화 계획 (docs/spec-poc1.md 2장, 5-4).
+// 시트는 읽지 않는다. 시트의 머리글 행을 인자로 받아 "무엇을 해야 하는지"만 돌려준다.
+// 열 이름과 순서는 여기 한 곳에서만 정의한다.
+
+const SHEET_NAMES = Object.freeze({ STUDENTS: '학생', CALLS: '호출' });
+
+const STUDENT_COLUMNS = Object.freeze(['학년', '반', '번호', '이름', '표시여부']);
+
+const CALL_COLUMNS = Object.freeze([
+  '순번', '호출ID', '생성시각', '만료시각', '보낸사람', '학년', '반', '유형',
+  '번호', '이름', '메시지', '장소', '상태', '수신시각', '표시시각', '표시상태',
+]);
+
+const COLUMNS_BY_SHEET = Object.freeze({
+  [SHEET_NAMES.STUDENTS]: STUDENT_COLUMNS,
+  [SHEET_NAMES.CALLS]: CALL_COLUMNS,
+});
+
+// 시트 이름과 열 이름으로 열 번호(0부터)를 찾는다. 없으면 오류를 던진다(코드 실수를 빨리 잡기 위해).
+function columnIndex(sheetName, columnName) {
+  const columns = COLUMNS_BY_SHEET[sheetName];
+  if (!columns) throw new Error(`알 수 없는 시트: ${sheetName}`);
+  const i = columns.indexOf(columnName);
+  if (i < 0) throw new Error(`${sheetName} 시트에 '${columnName}' 열이 없습니다`);
+  return i;
+}
+
+// 머리글 행 뒤쪽의 빈 칸을 지운다 (시트에서 읽으면 빈 칸이 붙어 오는 경우가 있다).
+function trimTrailingEmpty(row) {
+  const cells = (row || []).map((c) => (c === null || c === undefined ? '' : String(c).trim()));
+  while (cells.length > 0 && cells[cells.length - 1] === '') cells.pop();
+  return cells;
+}
+
+// existing: { '학생': 머리글 행(배열) 또는 null(시트 없음), '호출': ... }
+// 돌려주는 값: 시트마다 { sheet, action, columns, textColumns, problems }
+//   action
+//     'create'   시트가 없다 → 만들고 머리글을 쓴다
+//     'header'   시트는 있는데 머리글이 비어 있다 → 머리글을 쓴다
+//     'ok'       머리글이 스키마와 같다 → 아무것도 바꾸지 않는다
+//     'mismatch' 머리글이 다르다 → 건드리지 않고 무엇이 다른지 알린다 (데이터를 지우지 않는다)
+//   textColumns: 텍스트 서식으로 맞출 열 수 (모든 열을 텍스트로 둬서 '1-2'가 날짜로, '01'이 숫자로 바뀌는 것을 막는다. 수식 방지는 이것만으로 되지 않는다. 아래 참고)
+//   참고: 사람이 시트에 직접 입력하면 텍스트 서식이어도 '=1+1'이 계산된다(2026-12-11 확인). 스크립트가 쓸 때의 동작은 이슈 #10에서 실험으로 확인한다
+function planInit(existing) {
+  return Object.values(SHEET_NAMES).map((sheet) => {
+    const columns = COLUMNS_BY_SHEET[sheet];
+    const base = { sheet, columns, textColumns: columns.length, problems: [] };
+    const header = existing ? existing[sheet] : undefined;
+    if (header === null || header === undefined) return { ...base, action: 'create' };
+
+    const cells = trimTrailingEmpty(header);
+    if (cells.length === 0) return { ...base, action: 'header' };
+
+    const problems = [];
+    const len = Math.max(cells.length, columns.length);
+    for (let i = 0; i < len; i++) {
+      if (cells[i] !== columns[i]) {
+        problems.push({ column: i + 1, expected: columns[i] ?? '(없음)', actual: cells[i] ?? '(없음)' });
+      }
+    }
+    return problems.length === 0 ? { ...base, action: 'ok' } : { ...base, action: 'mismatch', problems };
+  });
+}
+
+// 계획을 사람이 읽을 한국어 문장으로 (메뉴 실행 뒤 안내창에 쓴다)
+function describePlan(plan) {
+  return plan
+    .map((p) => {
+      if (p.action === 'create') return `'${p.sheet}' 시트를 만들었습니다.`;
+      if (p.action === 'header') return `'${p.sheet}' 시트의 머리글을 채웠습니다.`;
+      if (p.action === 'ok') return `'${p.sheet}' 시트는 이미 맞습니다.`;
+      const first = p.problems[0];
+      return `'${p.sheet}' 시트의 머리글이 다릅니다 (${first.column}번째 열: '${first.expected}'이어야 하는데 '${first.actual}'). 건드리지 않았습니다.`;
+    })
+    .join('\n');
+}
+
+return { SHEET_NAMES, STUDENT_COLUMNS, CALL_COLUMNS, columnIndex, planInit, describePlan };
+})();
+
 const cell_ = (() => {
 // 시트에 쓰는 글을 준비한다 (docs/spec-poc1.md 2장 "쓰기 규칙", 근거: docs/spike-sheet-text-write.md).
 // 사용자가 넣은 글(보낸사람, 메시지, 장소, 이름)은 맨 앞에 작은따옴표를 붙여 setValues로 쓴다.
@@ -84,6 +165,187 @@ function toCellText(text) {
 }
 
 return { toCellText };
+})();
+
+const state_ = (() => {
+// 호출 상태 전이 규칙 (docs/spec-poc1.md 4장).
+// 순수 함수만 둔다. 시계는 `now`(ISO 8601 문자열)로 받는다.
+//
+// 전이표 (행: 현재 상태, 열: 입력)
+//                      수신 보고         표시 시도 보고        만료 시각 경과
+//  ACCEPTED            → BOARD_RECEIVED  → DISPLAY_ATTEMPTED   → EXPIRED
+//  BOARD_RECEIVED      변화 없음         → DISPLAY_ATTEMPTED   → EXPIRED
+//  DISPLAY_ATTEMPTED   변화 없음         변화 없음             변화 없음 (만료로 바꾸지 않는다)
+//  EXPIRED             거부(expired)     거부(expired)         변화 없음
+
+const STATUS = Object.freeze({
+  ACCEPTED: 'ACCEPTED', // 접수
+  BOARD_RECEIVED: 'BOARD_RECEIVED', // 보드 수신
+  DISPLAY_ATTEMPTED: 'DISPLAY_ATTEMPTED', // 표시 시도 (학생이 봤다는 뜻이 아니다)
+  EXPIRED: 'EXPIRED', // 표시 시도 전에 만료
+});
+
+const STAGE = Object.freeze({
+  RECEIVED: 'RECEIVED',
+  DISPLAYED: 'DISPLAYED',
+});
+
+const DISPLAY_STATES = Object.freeze(['ANDROID', 'EXTERNAL', 'UNKNOWN']);
+
+const toMs = (iso) => Date.parse(iso);
+
+// 만료 시각이 지났는지. 정각은 아직 만료가 아니다(지나야 만료).
+function isPastExpiry(call, now) {
+  return toMs(now) > toMs(call.expiresAt);
+}
+
+// 저장된 상태에 시간을 반영한 "지금의 상태". 읽는 쪽이 계산해도 된다(규칙 5).
+// 표시 시도는 만료 뒤에도 그대로 둔다(규칙 6).
+function resolveStatus(call, now) {
+  if (call.status === STATUS.DISPLAY_ATTEMPTED || call.status === STATUS.EXPIRED) return call.status;
+  return isPastExpiry(call, now) ? STATUS.EXPIRED : call.status;
+}
+
+// 보드의 보고를 호출에 반영한다. 호출을 바꾸지 않고 새 객체를 돌려준다.
+// 성공: { ok: true, changed: boolean, call }
+// 실패: { ok: false, error: 'expired' | 'bad_stage' | 'bad_display_state' }
+function applyReport(call, stage, now, displayState) {
+  if (stage !== STAGE.RECEIVED && stage !== STAGE.DISPLAYED) return { ok: false, error: 'bad_stage' };
+  if (stage === STAGE.DISPLAYED && !DISPLAY_STATES.includes(displayState)) return { ok: false, error: 'bad_display_state' };
+
+  const current = resolveStatus(call, now);
+  if (current === STATUS.EXPIRED) return { ok: false, error: 'expired' };
+
+  if (stage === STAGE.RECEIVED) {
+    if (current !== STATUS.ACCEPTED) return { ok: true, changed: false, call };
+    return { ok: true, changed: true, call: { ...call, status: STATUS.BOARD_RECEIVED, receivedAt: now } };
+  }
+
+  // DISPLAYED
+  if (current === STATUS.DISPLAY_ATTEMPTED) return { ok: true, changed: false, call };
+  return {
+    ok: true,
+    changed: true,
+    call: {
+      ...call,
+      status: STATUS.DISPLAY_ATTEMPTED,
+      receivedAt: call.receivedAt ? call.receivedAt : now, // 수신 보고가 유실돼도 상태가 맞도록 채운다
+      displayedAt: now,
+      displayState,
+    },
+  };
+}
+
+return { STATUS, STAGE, DISPLAY_STATES, isPastExpiry, resolveStatus, applyReport };
+})();
+
+const callRecord_ = (() => {
+// 호출 한 건의 기록을 만들고 시트 한 줄로 바꾼다 (docs/spec-poc1.md 2-2, 5-1). 시트는 읽지 않는다.
+const { CALL_COLUMNS } = schema_;
+const { toCellText } = cell_;
+const { STATUS } = state_;
+
+// 시각 문자열(ISO 8601)에 초를 더한다
+function addSeconds(iso, seconds) {
+  return new Date(Date.parse(iso) + seconds * 1000).toISOString();
+}
+
+// 무작위 UUID(Utilities.getUuid())를 호출ID로: 소문자 16진수 32자. 추측할 수 없는 값이어야 한다.
+function makeCallId(uuid) {
+  const hex = typeof uuid === 'string' ? uuid.replace(/-/g, '').toLowerCase() : '';
+  if (!/^[0-9a-f]{32}$/.test(hex)) throw new Error('호출ID를 만들 수 없습니다 (UUID 형식이 아님)');
+  return hex;
+}
+
+// validateCallRequest가 통과시킨 값(value)으로 접수 상태의 호출 기록을 만든다
+function buildCallRecord({ value, id, seq, now, config }) {
+  return {
+    seq,
+    id,
+    createdAt: now,
+    expiresAt: addSeconds(now, config.CALL_TTL_SEC),
+    sender: value.sender,
+    grade: value.grade,
+    class: value.class,
+    type: value.type,
+    number: value.number, // 반 전체 호출이면 null
+    name: value.name,
+    message: value.message,
+    place: value.place,
+    status: STATUS.ACCEPTED,
+    receivedAt: '',
+    displayedAt: '',
+    displayState: '',
+  };
+}
+
+// 기록 → 시트 한 줄 (호출 시트 열 순서). 사용자가 넣은 글은 쓰기 규칙대로 맨 앞에 작은따옴표를 붙인다.
+function recordToRow(r) {
+  const byColumn = {
+    순번: r.seq,
+    호출ID: r.id,
+    생성시각: r.createdAt,
+    만료시각: r.expiresAt,
+    보낸사람: toCellText(r.sender),
+    학년: r.grade,
+    반: r.class,
+    유형: r.type,
+    번호: r.number === null ? '' : r.number,
+    이름: toCellText(r.name),
+    메시지: toCellText(r.message),
+    장소: toCellText(r.place),
+    상태: r.status,
+    수신시각: r.receivedAt,
+    표시시각: r.displayedAt,
+    표시상태: r.displayState,
+  };
+  return CALL_COLUMNS.map((column) => {
+    if (!(column in byColumn)) throw new Error(`호출 시트의 '${column}' 열 값을 만들지 못했습니다`);
+    return byColumn[column];
+  });
+}
+
+const toInt = (v) => {
+  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
+  if (typeof v === 'string' && /^\d+$/.test(v.trim())) return Number(v.trim());
+  return null;
+};
+const text = (v) => (v === null || v === undefined ? '' : String(v));
+
+// 시트 한 줄 → 기록. 숫자가 글자로 와도 받는다. 시각은 시트가 날짜로 바꿨어도(Date) ISO 글자로 돌려준다.
+function rowToRecord(row) {
+  const get = (column) => row[CALL_COLUMNS.indexOf(column)];
+  const time = (v) => (v instanceof Date ? v.toISOString() : text(v));
+  return {
+    seq: toInt(get('순번')),
+    id: text(get('호출ID')),
+    createdAt: time(get('생성시각')),
+    expiresAt: time(get('만료시각')),
+    sender: text(get('보낸사람')),
+    grade: toInt(get('학년')),
+    class: toInt(get('반')),
+    type: text(get('유형')),
+    number: toInt(get('번호')),
+    name: text(get('이름')),
+    message: text(get('메시지')),
+    place: text(get('장소')),
+    status: text(get('상태')),
+    receivedAt: time(get('수신시각')),
+    displayedAt: time(get('표시시각')),
+    displayState: text(get('표시상태')),
+  };
+}
+
+// 최근 windowSeconds 안에 만든 호출 수 (분당 한도 검사용). createdAts: ISO 글자 목록
+function countRecentCalls(createdAts, now, windowSeconds) {
+  const from = Date.parse(now) - windowSeconds * 1000;
+  return createdAts.filter((t) => {
+    const ms = Date.parse(t);
+    return Number.isFinite(ms) && ms > from && ms <= Date.parse(now);
+  }).length;
+}
+
+return { addSeconds, makeCallId, buildCallRecord, recordToRow, rowToRecord, countRecentCalls };
 })();
 
 const config_ = (() => {
@@ -238,155 +500,37 @@ function generateRoster({ classCount, perClass, seed }) {
 return { LIMITS, parseCount, planRoster, generateRoster };
 })();
 
-const schema_ = (() => {
-// 시트 스키마와 초기화 계획 (docs/spec-poc1.md 2장, 5-4).
-// 시트는 읽지 않는다. 시트의 머리글 행을 인자로 받아 "무엇을 해야 하는지"만 돌려준다.
-// 열 이름과 순서는 여기 한 곳에서만 정의한다.
+const rosterIndex_ = (() => {
+// 학생 시트에서 읽은 행으로 학급·학생을 찾는다. 시트는 읽지 않는다(행을 인자로 받는다).
+// 행: [학년, 반, 번호, 이름, 표시여부]. 시트가 숫자를 글자로 돌려주기도 하므로 둘 다 받는다.
 
-const SHEET_NAMES = Object.freeze({ STUDENTS: '학생', CALLS: '호출' });
+const toInt = (v) => {
+  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
+  if (typeof v === 'string' && /^\d+$/.test(v.trim())) return Number(v.trim());
+  return null;
+};
 
-const STUDENT_COLUMNS = Object.freeze(['학년', '반', '번호', '이름', '표시여부']);
+// 표시여부: 비우면 Y. N이면 숨김
+const isVisible = (v) => String(v ?? '').trim().toUpperCase() !== 'N';
 
-const CALL_COLUMNS = Object.freeze([
-  '순번', '호출ID', '생성시각', '만료시각', '보낸사람', '학년', '반', '유형',
-  '번호', '이름', '메시지', '장소', '상태', '수신시각', '표시시각', '표시상태',
-]);
-
-const COLUMNS_BY_SHEET = Object.freeze({
-  [SHEET_NAMES.STUDENTS]: STUDENT_COLUMNS,
-  [SHEET_NAMES.CALLS]: CALL_COLUMNS,
-});
-
-// 시트 이름과 열 이름으로 열 번호(0부터)를 찾는다. 없으면 오류를 던진다(코드 실수를 빨리 잡기 위해).
-function columnIndex(sheetName, columnName) {
-  const columns = COLUMNS_BY_SHEET[sheetName];
-  if (!columns) throw new Error(`알 수 없는 시트: ${sheetName}`);
-  const i = columns.indexOf(columnName);
-  if (i < 0) throw new Error(`${sheetName} 시트에 '${columnName}' 열이 없습니다`);
-  return i;
-}
-
-// 머리글 행 뒤쪽의 빈 칸을 지운다 (시트에서 읽으면 빈 칸이 붙어 오는 경우가 있다).
-function trimTrailingEmpty(row) {
-  const cells = (row || []).map((c) => (c === null || c === undefined ? '' : String(c).trim()));
-  while (cells.length > 0 && cells[cells.length - 1] === '') cells.pop();
-  return cells;
-}
-
-// existing: { '학생': 머리글 행(배열) 또는 null(시트 없음), '호출': ... }
-// 돌려주는 값: 시트마다 { sheet, action, columns, textColumns, problems }
-//   action
-//     'create'   시트가 없다 → 만들고 머리글을 쓴다
-//     'header'   시트는 있는데 머리글이 비어 있다 → 머리글을 쓴다
-//     'ok'       머리글이 스키마와 같다 → 아무것도 바꾸지 않는다
-//     'mismatch' 머리글이 다르다 → 건드리지 않고 무엇이 다른지 알린다 (데이터를 지우지 않는다)
-//   textColumns: 텍스트 서식으로 맞출 열 수 (모든 열을 텍스트로 둬서 '1-2'가 날짜로, '01'이 숫자로 바뀌는 것을 막는다. 수식 방지는 이것만으로 되지 않는다. 아래 참고)
-//   참고: 사람이 시트에 직접 입력하면 텍스트 서식이어도 '=1+1'이 계산된다(2026-12-11 확인). 스크립트가 쓸 때의 동작은 이슈 #10에서 실험으로 확인한다
-function planInit(existing) {
-  return Object.values(SHEET_NAMES).map((sheet) => {
-    const columns = COLUMNS_BY_SHEET[sheet];
-    const base = { sheet, columns, textColumns: columns.length, problems: [] };
-    const header = existing ? existing[sheet] : undefined;
-    if (header === null || header === undefined) return { ...base, action: 'create' };
-
-    const cells = trimTrailingEmpty(header);
-    if (cells.length === 0) return { ...base, action: 'header' };
-
-    const problems = [];
-    const len = Math.max(cells.length, columns.length);
-    for (let i = 0; i < len; i++) {
-      if (cells[i] !== columns[i]) {
-        problems.push({ column: i + 1, expected: columns[i] ?? '(없음)', actual: cells[i] ?? '(없음)' });
-      }
-    }
-    return problems.length === 0 ? { ...base, action: 'ok' } : { ...base, action: 'mismatch', problems };
-  });
-}
-
-// 계획을 사람이 읽을 한국어 문장으로 (메뉴 실행 뒤 안내창에 쓴다)
-function describePlan(plan) {
-  return plan
-    .map((p) => {
-      if (p.action === 'create') return `'${p.sheet}' 시트를 만들었습니다.`;
-      if (p.action === 'header') return `'${p.sheet}' 시트의 머리글을 채웠습니다.`;
-      if (p.action === 'ok') return `'${p.sheet}' 시트는 이미 맞습니다.`;
-      const first = p.problems[0];
-      return `'${p.sheet}' 시트의 머리글이 다릅니다 (${first.column}번째 열: '${first.expected}'이어야 하는데 '${first.actual}'). 건드리지 않았습니다.`;
-    })
-    .join('\n');
-}
-
-return { SHEET_NAMES, STUDENT_COLUMNS, CALL_COLUMNS, columnIndex, planInit, describePlan };
-})();
-
-const state_ = (() => {
-// 호출 상태 전이 규칙 (docs/spec-poc1.md 4장).
-// 순수 함수만 둔다. 시계는 `now`(ISO 8601 문자열)로 받는다.
-//
-// 전이표 (행: 현재 상태, 열: 입력)
-//                      수신 보고         표시 시도 보고        만료 시각 경과
-//  ACCEPTED            → BOARD_RECEIVED  → DISPLAY_ATTEMPTED   → EXPIRED
-//  BOARD_RECEIVED      변화 없음         → DISPLAY_ATTEMPTED   → EXPIRED
-//  DISPLAY_ATTEMPTED   변화 없음         변화 없음             변화 없음 (만료로 바꾸지 않는다)
-//  EXPIRED             거부(expired)     거부(expired)         변화 없음
-
-const STATUS = Object.freeze({
-  ACCEPTED: 'ACCEPTED', // 접수
-  BOARD_RECEIVED: 'BOARD_RECEIVED', // 보드 수신
-  DISPLAY_ATTEMPTED: 'DISPLAY_ATTEMPTED', // 표시 시도 (학생이 봤다는 뜻이 아니다)
-  EXPIRED: 'EXPIRED', // 표시 시도 전에 만료
-});
-
-const STAGE = Object.freeze({
-  RECEIVED: 'RECEIVED',
-  DISPLAYED: 'DISPLAYED',
-});
-
-const DISPLAY_STATES = Object.freeze(['ANDROID', 'EXTERNAL', 'UNKNOWN']);
-
-const toMs = (iso) => Date.parse(iso);
-
-// 만료 시각이 지났는지. 정각은 아직 만료가 아니다(지나야 만료).
-function isPastExpiry(call, now) {
-  return toMs(now) > toMs(call.expiresAt);
-}
-
-// 저장된 상태에 시간을 반영한 "지금의 상태". 읽는 쪽이 계산해도 된다(규칙 5).
-// 표시 시도는 만료 뒤에도 그대로 둔다(규칙 6).
-function resolveStatus(call, now) {
-  if (call.status === STATUS.DISPLAY_ATTEMPTED || call.status === STATUS.EXPIRED) return call.status;
-  return isPastExpiry(call, now) ? STATUS.EXPIRED : call.status;
-}
-
-// 보드의 보고를 호출에 반영한다. 호출을 바꾸지 않고 새 객체를 돌려준다.
-// 성공: { ok: true, changed: boolean, call }
-// 실패: { ok: false, error: 'expired' | 'bad_stage' | 'bad_display_state' }
-function applyReport(call, stage, now, displayState) {
-  if (stage !== STAGE.RECEIVED && stage !== STAGE.DISPLAYED) return { ok: false, error: 'bad_stage' };
-  if (stage === STAGE.DISPLAYED && !DISPLAY_STATES.includes(displayState)) return { ok: false, error: 'bad_display_state' };
-
-  const current = resolveStatus(call, now);
-  if (current === STATUS.EXPIRED) return { ok: false, error: 'expired' };
-
-  if (stage === STAGE.RECEIVED) {
-    if (current !== STATUS.ACCEPTED) return { ok: true, changed: false, call };
-    return { ok: true, changed: true, call: { ...call, status: STATUS.BOARD_RECEIVED, receivedAt: now } };
+function buildRosterIndex(rows) {
+  const classes = new Set(); // '학년-반'
+  const students = new Map(); // '학년-반-번호' → { name }
+  for (const row of rows) {
+    const grade = toInt(row[0]);
+    const klass = toInt(row[1]);
+    const number = toInt(row[2]);
+    const name = typeof row[3] === 'string' ? row[3].trim() : '';
+    if (grade === null || klass === null || number === null || name === '') continue; // 비었거나 깨진 행은 건너뛴다
+    classes.add(`${grade}-${klass}`);
+    const key = `${grade}-${klass}-${number}`;
+    if (isVisible(row[4]) && !students.has(key)) students.set(key, { name }); // 번호가 겹치면 먼저 나온 행
   }
-
-  // DISPLAYED
-  if (current === STATUS.DISPLAY_ATTEMPTED) return { ok: true, changed: false, call };
   return {
-    ok: true,
-    changed: true,
-    call: {
-      ...call,
-      status: STATUS.DISPLAY_ATTEMPTED,
-      receivedAt: call.receivedAt ? call.receivedAt : now, // 수신 보고가 유실돼도 상태가 맞도록 채운다
-      displayedAt: now,
-      displayState,
-    },
+    hasClass: (grade, klass) => classes.has(`${grade}-${klass}`),
+    findStudent: (grade, klass, number) => students.get(`${grade}-${klass}-${number}`) ?? null,
   };
 }
 
-return { STATUS, STAGE, DISPLAY_STATES, isPastExpiry, resolveStatus, applyReport };
+return { buildRosterIndex };
 })();
