@@ -181,7 +181,8 @@ function trimTrailingEmpty(row) {
 //     'header'   시트는 있는데 머리글이 비어 있다 → 머리글을 쓴다
 //     'ok'       머리글이 스키마와 같다 → 아무것도 바꾸지 않는다
 //     'mismatch' 머리글이 다르다 → 건드리지 않고 무엇이 다른지 알린다 (데이터를 지우지 않는다)
-//   textColumns: 텍스트 서식으로 맞출 열 수 (모든 입력 열은 텍스트다. 수식으로 해석되지 않게)
+//   textColumns: 텍스트 서식으로 맞출 열 수 (모든 열을 텍스트로 둬서 '1-2'가 날짜로, '01'이 숫자로 바뀌는 것을 막는다. 수식 방지는 이것만으로 되지 않는다. 아래 참고)
+//   참고: 사람이 시트에 직접 입력하면 텍스트 서식이어도 '=1+1'이 계산된다(2026-12-11 확인). 스크립트가 쓸 때의 동작은 이슈 #10에서 실험으로 확인한다
 function planInit(existing) {
   return Object.values(SHEET_NAMES).map((sheet) => {
     const columns = COLUMNS_BY_SHEET[sheet];

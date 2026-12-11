@@ -47,7 +47,8 @@ function applyPlan_(ss, plan) {
   plan.forEach((p) => {
     if (p.action === 'ok' || p.action === 'mismatch') return; // 있는 데이터는 건드리지 않는다
     const sheet = p.action === 'create' ? ss.insertSheet(p.sheet) : ss.getSheetByName(p.sheet);
-    // 모든 열을 텍스트 서식으로: 입력이 수식이나 숫자·날짜로 해석되지 않게 한다
+    // 모든 열을 텍스트 서식으로: '1-2'가 날짜로, '01'이 숫자로 바뀌는 것을 막는다.
+    // 수식 방지는 이 서식만으로 되지 않는다(사람이 직접 입력하면 계산된다). 스크립트로 쓰는 값은 이슈 #10에서 따로 다룬다.
     sheet.getRange(1, 1, sheet.getMaxRows(), p.textColumns).setNumberFormat('@');
     sheet.getRange(1, 1, 1, p.columns.length).setValues([p.columns]).setFontWeight('bold');
     sheet.setFrozenRows(1);

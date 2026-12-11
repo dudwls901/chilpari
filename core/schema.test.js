@@ -64,7 +64,7 @@ test('planInit: 모자란 열과 더 있는 열을 구분해 알린다', () => {
   assert.deepEqual(extra.problems, [{ column: 6, expected: '(없음)', actual: '메모' }]);
 });
 
-test('planInit: 모든 열을 텍스트 서식으로 맞춘다 (수식으로 해석되지 않게)', () => {
+test('planInit: 모든 열을 텍스트 서식으로 맞춘다 (숫자·날짜 자동 변환 방지)', () => {
   const [students, calls] = planInit(undefined);
   assert.equal(students.textColumns, STUDENT_COLUMNS.length);
   assert.equal(calls.textColumns, CALL_COLUMNS.length);
