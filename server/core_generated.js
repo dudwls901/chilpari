@@ -1,0 +1,196 @@
+// 자동 생성 파일입니다. 직접 고치지 마세요.
+// 원본은 core/ 이고, `npm run sync:core`로 다시 만듭니다. (tools/sync-core.mjs)
+// 파일마다 `이름_` 상수 하나만 전역에 둡니다. 함수가 아니라서 화면에서 부를 수 없습니다.
+
+const call_ = (() => {
+// 호출 요청 검증 (docs/spec-poc1.md 5-1).
+// 시트는 읽지 않는다. 학급·학생 조회와 최근 호출 수는 `ctx`로 받는다.
+//
+// ctx = {
+//   hasClass(grade, klass) → boolean,            // 학생 탭에 있는 학급인지
+//   findStudent(grade, klass, number) → { name } | null, // 표시여부 N이 아닌 학생만
+//   recentCallCount?: number,                    // 최근 1분간 학교 전체 호출 수 (한도 검사용)
+// }
+//
+// 성공: { ok: true, value }  (value.name은 학생 탭의 이름. 클라이언트가 보낸 이름은 쓰지 않는다)
+// 실패: { ok: false, error }  error는 아래 순서에서 먼저 걸린 것 하나.
+
+const CALL_TYPE = Object.freeze({ STUDENT: 'STUDENT', CLASS: 'CLASS' });
+
+const CLIENT_ID_MAX_LEN = 64;
+
+// 정수 또는 숫자만 있는 문자열이면 정수로, 아니면 null.
+function toInt(v) {
+  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
+  if (typeof v === 'string' && /^\d+$/.test(v.trim())) return Number(v.trim());
+  return null;
+}
+
+// 앞뒤 공백을 지우고 안의 연속 공백을 하나로. 문자열이 아니면 빈 문자열.
+function clean(v) {
+  return typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
+}
+
+// 글자 수 (이모지 같은 짝 문자도 한 글자로 센다)
+function length(s) {
+  return [...s].length;
+}
+
+function validateCallRequest(req, ctx, config) {
+  const r = req && typeof req === 'object' ? req : {};
+
+  const sender = clean(r.sender);
+  if (sender === '' || length(sender) > config.SENDER_MAX_LEN) return { ok: false, error: 'bad_sender' };
+
+  const grade = toInt(r.grade);
+  const klass = toInt(r.class);
+  if (grade === null || klass === null || !ctx.hasClass(grade, klass)) return { ok: false, error: 'bad_class' };
+
+  if (r.type !== CALL_TYPE.STUDENT && r.type !== CALL_TYPE.CLASS) return { ok: false, error: 'bad_type' };
+
+  let number = null;
+  let name = '';
+  if (r.type === CALL_TYPE.STUDENT) {
+    number = toInt(r.number);
+    const student = number === null ? null : ctx.findStudent(grade, klass, number);
+    if (!student) return { ok: false, error: 'bad_student' };
+    name = student.name;
+  }
+
+  const message = clean(r.message);
+  const place = clean(r.place);
+  if (length(message) > config.MESSAGE_MAX_LEN || length(place) > config.PLACE_MAX_LEN) return { ok: false, error: 'too_long' };
+
+  if (config.RATE_LIMIT_PER_MIN !== null && (ctx.recentCallCount ?? 0) >= config.RATE_LIMIT_PER_MIN) {
+    return { ok: false, error: 'rate_limited' };
+  }
+
+  const clientId = typeof r.clientId === 'string' ? r.clientId.slice(0, CLIENT_ID_MAX_LEN) : '';
+  return { ok: true, value: { sender, grade, class: klass, type: r.type, number, name, message, place, clientId } };
+}
+
+return { CALL_TYPE, validateCallRequest };
+})();
+
+const config_ = (() => {
+// 설정 상수. 설정 탭은 두지 않고 코드 상수로 둔다(docs/spec-poc1.md 3장).
+// 값은 이 한 곳에서만 정한다. 학교별로 다르게 쓰려면 이 파일을 복사본에서 고치지 말고 여기서 바꾼다.
+
+const CONFIG = Object.freeze({
+  SCHOOL_NAME: '샘플학교', // 저장소에는 가명 값만 둔다
+  AUTO_CLOSE_SEC: 20, // 보드의 호출 화면이 자동으로 닫히는 시간 (최소 MIN_AUTO_CLOSE_SEC)
+  MIN_AUTO_CLOSE_SEC: 5,
+  CALL_TTL_SEC: 600, // 호출 만료까지 10분
+  POLL_INTERVAL_SEC: 3,
+  NO_RESPONSE_SEC: 20, // 접수 후 보드 수신이 없으면 "응답 없음"으로 보는 시간
+  ALERT_REPEAT: 2, // 알림음 뒤 음성 반복 횟수
+  TTS_INCLUDE_MESSAGE: false, // 음성에 메시지 본문을 넣을지
+  RATE_LIMIT_PER_MIN: null, // 학교 전체 분당 호출 한도. 값은 부하 측정 뒤에 정한다(null이면 검사하지 않음)
+  SENDER_MAX_LEN: 20,
+  MESSAGE_MAX_LEN: 40,
+  PLACE_MAX_LEN: 20,
+});
+
+// 설정이 규칙에 맞는지 검사한다. 문제가 없으면 빈 배열, 있으면 사람이 읽을 수 있는 메시지 목록.
+function validateConfig(config) {
+  const errors = [];
+  const positiveInt = (key) => {
+    if (!Number.isInteger(config[key]) || config[key] <= 0) errors.push(`${key}는 1 이상의 정수여야 합니다`);
+  };
+  for (const key of [
+    'MIN_AUTO_CLOSE_SEC',
+    'CALL_TTL_SEC',
+    'POLL_INTERVAL_SEC',
+    'NO_RESPONSE_SEC',
+    'ALERT_REPEAT',
+    'SENDER_MAX_LEN',
+    'MESSAGE_MAX_LEN',
+    'PLACE_MAX_LEN',
+  ]) {
+    positiveInt(key);
+  }
+  if (!Number.isInteger(config.AUTO_CLOSE_SEC) || config.AUTO_CLOSE_SEC < config.MIN_AUTO_CLOSE_SEC) {
+    errors.push(`AUTO_CLOSE_SEC는 ${config.MIN_AUTO_CLOSE_SEC}초 이상의 정수여야 합니다`);
+  }
+  if (config.RATE_LIMIT_PER_MIN !== null && (!Number.isInteger(config.RATE_LIMIT_PER_MIN) || config.RATE_LIMIT_PER_MIN <= 0)) {
+    errors.push('RATE_LIMIT_PER_MIN은 null(검사 안 함) 또는 1 이상의 정수여야 합니다');
+  }
+  if (typeof config.TTS_INCLUDE_MESSAGE !== 'boolean') errors.push('TTS_INCLUDE_MESSAGE는 true/false여야 합니다');
+  if (typeof config.SCHOOL_NAME !== 'string' || config.SCHOOL_NAME.trim() === '') errors.push('SCHOOL_NAME이 비어 있습니다');
+  return errors;
+}
+
+return { CONFIG, validateConfig };
+})();
+
+const state_ = (() => {
+// 호출 상태 전이 규칙 (docs/spec-poc1.md 4장).
+// 순수 함수만 둔다. 시계는 `now`(ISO 8601 문자열)로 받는다.
+//
+// 전이표 (행: 현재 상태, 열: 입력)
+//                      수신 보고         표시 시도 보고        만료 시각 경과
+//  ACCEPTED            → BOARD_RECEIVED  → DISPLAY_ATTEMPTED   → EXPIRED
+//  BOARD_RECEIVED      변화 없음         → DISPLAY_ATTEMPTED   → EXPIRED
+//  DISPLAY_ATTEMPTED   변화 없음         변화 없음             변화 없음 (만료로 바꾸지 않는다)
+//  EXPIRED             거부(expired)     거부(expired)         변화 없음
+
+const STATUS = Object.freeze({
+  ACCEPTED: 'ACCEPTED', // 접수
+  BOARD_RECEIVED: 'BOARD_RECEIVED', // 보드 수신
+  DISPLAY_ATTEMPTED: 'DISPLAY_ATTEMPTED', // 표시 시도 (학생이 봤다는 뜻이 아니다)
+  EXPIRED: 'EXPIRED', // 표시 시도 전에 만료
+});
+
+const STAGE = Object.freeze({
+  RECEIVED: 'RECEIVED',
+  DISPLAYED: 'DISPLAYED',
+});
+
+const DISPLAY_STATES = Object.freeze(['ANDROID', 'EXTERNAL', 'UNKNOWN']);
+
+const toMs = (iso) => Date.parse(iso);
+
+// 만료 시각이 지났는지. 정각은 아직 만료가 아니다(지나야 만료).
+function isPastExpiry(call, now) {
+  return toMs(now) > toMs(call.expiresAt);
+}
+
+// 저장된 상태에 시간을 반영한 "지금의 상태". 읽는 쪽이 계산해도 된다(규칙 5).
+// 표시 시도는 만료 뒤에도 그대로 둔다(규칙 6).
+function resolveStatus(call, now) {
+  if (call.status === STATUS.DISPLAY_ATTEMPTED || call.status === STATUS.EXPIRED) return call.status;
+  return isPastExpiry(call, now) ? STATUS.EXPIRED : call.status;
+}
+
+// 보드의 보고를 호출에 반영한다. 호출을 바꾸지 않고 새 객체를 돌려준다.
+// 성공: { ok: true, changed: boolean, call }
+// 실패: { ok: false, error: 'expired' | 'bad_stage' | 'bad_display_state' }
+function applyReport(call, stage, now, displayState) {
+  if (stage !== STAGE.RECEIVED && stage !== STAGE.DISPLAYED) return { ok: false, error: 'bad_stage' };
+  if (stage === STAGE.DISPLAYED && !DISPLAY_STATES.includes(displayState)) return { ok: false, error: 'bad_display_state' };
+
+  const current = resolveStatus(call, now);
+  if (current === STATUS.EXPIRED) return { ok: false, error: 'expired' };
+
+  if (stage === STAGE.RECEIVED) {
+    if (current !== STATUS.ACCEPTED) return { ok: true, changed: false, call };
+    return { ok: true, changed: true, call: { ...call, status: STATUS.BOARD_RECEIVED, receivedAt: now } };
+  }
+
+  // DISPLAYED
+  if (current === STATUS.DISPLAY_ATTEMPTED) return { ok: true, changed: false, call };
+  return {
+    ok: true,
+    changed: true,
+    call: {
+      ...call,
+      status: STATUS.DISPLAY_ATTEMPTED,
+      receivedAt: call.receivedAt ? call.receivedAt : now, // 수신 보고가 유실돼도 상태가 맞도록 채운다
+      displayedAt: now,
+      displayState,
+    },
+  };
+}
+
+return { STATUS, STAGE, DISPLAY_STATES, isPastExpiry, resolveStatus, applyReport };
+})();

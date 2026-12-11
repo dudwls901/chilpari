@@ -4,9 +4,13 @@
   "private": true,
   "description": "칠팔이: 가입 없는 전자칠판 학생 호출 서비스 (학교 서버형)",
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "test": "node --test",
-    "hygiene": "node tools/check-repo-hygiene.mjs"
+    "hygiene": "node tools/check-repo-hygiene.mjs",
+    "sync:core": "node tools/sync-core.mjs",
+    "check:core": "node tools/sync-core.mjs --check"
   }
 }

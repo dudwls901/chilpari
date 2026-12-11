@@ -1,0 +1,116 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
+import { buildBundle, convertModule, moduleVar, readCoreFiles, OUT_FILE } from './sync-core.mjs';
+
+// ---- 변환 규칙 ----
+
+test('moduleVar: 파일 이름을 밑줄로 끝나는 상수 이름으로', () => {
+  assert.equal(moduleVar('state'), 'state_');
+  assert.equal(moduleVar('roster-parse'), 'rosterParse_');
+});
+
+test('moduleVar: 허용하지 않는 파일 이름', () => {
+  for (const bad of ['State', 'roster_parse', '1abc', 'a b', '']) {
+    assert.throws(() => moduleVar(bad), /파일 이름/, bad);
+  }
+});
+
+test('convertModule: export를 떼고 즉시 실행 함수로 감싼다', () => {
+  const { code } = convertModule('demo', "export const A = 1;\nexport function f() { return A; }\nfunction hidden() {}\n");
+  assert.match(code, /^const demo_ = \(\(\) => \{/);
+  assert.match(code, /return \{ A, f \};/);
+  assert.doesNotMatch(code, /^export /m);
+  assert.match(code, /^function hidden\(\)/m, '내보내지 않은 함수는 안쪽에 그대로 남는다');
+});
+
+test('convertModule: 다른 core 파일의 import를 구조 분해로 바꾼다', () => {
+  const { code, deps } = convertModule('b', "import { x, y } from './a.js';\nexport const z = x + y;\n");
+  assert.deepEqual(deps, ['a']);
+  assert.match(code, /const \{ x, y \} = a_;/);
+});
+
+// [이름, 입력, 오류 메시지에 들어 있어야 할 말]
+const BAD_SOURCES = [
+  ['export default', 'export default 1;\n', 'export'],
+  ['export { }', 'const a = 1;\nexport { a };\n', 'export'],
+  ['export let', 'export let a = 1;\n', 'export let'],
+  ['import 기본 형식이 아님', "import a from './a.js';\n", 'import'],
+  ['외부 모듈 import', "import { x } from 'node:fs';\n", 'import'],
+];
+for (const [name, source, expected] of BAD_SOURCES) {
+  test(`convertModule: 지원하지 않는 문법을 막는다 (${name})`, () => {
+    assert.throws(() => convertModule('demo', source), (e) => e.message.includes(expected));
+  });
+}
+
+test('buildBundle: 의존하는 파일이 앞에 온다', () => {
+  const out = buildBundle([
+    { base: 'a', source: "import { b1 } from './z.js';\nexport const a1 = b1;\n" },
+    { base: 'z', source: 'export const b1 = 1;\n' },
+  ]);
+  assert.ok(out.indexOf('const z_ =') < out.indexOf('const a_ ='));
+  const sandbox = {};
+  vm.createContext(sandbox);
+  vm.runInContext(out + '\nthis.result = a_.a1;', sandbox);
+  assert.equal(sandbox.result, 1);
+});
+
+test('buildBundle: 순환 import를 막는다', () => {
+  assert.throws(
+    () => buildBundle([
+      { base: 'a', source: "import { y } from './b.js';\nexport const x = y;\n" },
+      { base: 'b', source: "import { x } from './a.js';\nexport const y = x;\n" },
+    ]),
+    /서로를 불러옵니다/,
+  );
+});
+
+test('buildBundle: 없는 파일 import를 막는다', () => {
+  assert.throws(() => buildBundle([{ base: 'a', source: "import { x } from './nope.js';\nexport const y = x;\n" }]), /없는 파일/);
+});
+
+// ---- 실제 core/와 생성 파일 ----
+
+const bundle = buildBundle(readCoreFiles());
+
+test('server/core_generated.js가 core/와 같다 (다르면 npm run sync:core)', () => {
+  assert.equal(readFileSync(OUT_FILE, 'utf8'), bundle);
+});
+
+test('번들은 Apps Script 전역에 함수를 남기지 않는다 (화면에서 부를 수 있는 함수는 6개뿐)', () => {
+  // 전역 함수 선언은 전역 객체의 속성이 되고, const는 되지 않는다. 그 차이로 확인한다.
+  const sandbox = {};
+  vm.createContext(sandbox);
+  vm.runInContext(bundle, sandbox);
+  assert.deepEqual(Object.keys(sandbox), [], '전역에 생긴 이름이 없어야 한다');
+});
+
+test('번들은 파일마다 밑줄로 끝나는 객체 상수 하나만 전역에 둔다', () => {
+  const sandbox = {};
+  vm.createContext(sandbox);
+  vm.runInContext(bundle, sandbox);
+  for (const { base } of readCoreFiles()) {
+    const name = moduleVar(base);
+    assert.equal(vm.runInContext(`typeof ${name}`, sandbox), 'object', name);
+  }
+  // 이전 파일들의 내부 이름이 전역에 새지 않는다
+  for (const leaked of ['toMs', 'clean', 'toInt', 'length', 'CONFIG', 'STATUS']) {
+    assert.equal(vm.runInContext(`typeof ${leaked}`, sandbox), 'undefined', leaked);
+  }
+});
+
+test('번들이 실제로 동작한다 (Apps Script에서 쓸 형태 그대로)', () => {
+  const sandbox = {};
+  vm.createContext(sandbox);
+  vm.runInContext(bundle, sandbox);
+  const run = (code) => vm.runInContext(code, sandbox);
+  assert.deepEqual(JSON.parse(run('JSON.stringify(config_.validateConfig(config_.CONFIG))')), []);
+  const status = run(`state_.applyReport(
+    { status: 'ACCEPTED', expiresAt: '2026-12-10T09:10:00.000Z', receivedAt: '', displayedAt: '', displayState: '' },
+    'RECEIVED', '2026-12-10T09:05:00.000Z').call.status`);
+  assert.equal(status, 'BOARD_RECEIVED');
+  const err = run(`call_.validateCallRequest({}, { hasClass: () => true, findStudent: () => null }, config_.CONFIG).error`);
+  assert.equal(err, 'bad_sender');
+});

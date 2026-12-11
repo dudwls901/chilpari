@@ -15,7 +15,7 @@
 
 - `core/`는 Apps Script, 브라우저, Node 어디에도 의존하지 않는 순수 함수만 둔다. 시트·캐시·시계는 인자로 받는다. 그래서 `npm test`(Node)로 전부 시험한다.
 - `server/`는 `core/`를 불러 쓰는 얇은 껍데기다. 시트 읽기·쓰기, 잠금, 캐시, Script Properties만 맡는다.
-- Apps Script에는 모듈 시스템이 없으므로, `core/`를 `server/`로 옮기는 **복사 스크립트를 `tools/`에 둔다** [결정]. 원본은 `core/` 하나뿐이고 `server/` 쪽은 스크립트가 만든 복사본이다. 스크립트의 세부(복사본을 커밋할지 등)는 첫 수직 조각에서 정한다.
+- Apps Script에는 모듈 시스템이 없으므로, `core/`를 `server/`로 옮기는 **복사 스크립트를 `tools/`에 둔다** [결정]. 원본은 `core/` 하나뿐이고 `server/` 쪽은 스크립트가 만든 복사본이다. 복사본(`server/core_generated.js`)은 저장소에 커밋하고, `core/`와 다르면 테스트가 실패한다 [제안]. 자세한 방식은 `server/README.md`.
 
 ## 2. 시트 스키마 [제안]
 

@@ -9,5 +9,5 @@
 | `call.js` | 호출 요청 검증(`validateCallRequest`) | 5-1 |
 
 - 시각은 ISO 8601 문자열로 주고받고, 현재 시각(`now`)은 항상 인자로 받는다.
-- 파일은 ES 모듈(`export`)이다. Apps Script로 옮기는 복사 스크립트는 `tools/`에 둔다(이슈 #5).
+- 파일은 ES 모듈(`export`)이다. Apps Script용으로는 `npm run sync:core`가 `server/core_generated.js`로 묶는다. `core/`를 고치면 복사본도 같은 커밋에 올린다. 쓸 수 있는 문법은 `server/README.md`에 있다.
 - 테스트의 이름·명단은 가명만 쓴다.
