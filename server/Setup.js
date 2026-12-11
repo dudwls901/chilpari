@@ -7,7 +7,7 @@
 // - 스키마와 점검 규칙은 core(schema_, permission_)에 있고, 여기서는 시트를 읽고 쓰기만 한다.
 
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu('칠팔이').addItem('초기화', 'menuInit').addToUi();
+  SpreadsheetApp.getUi().createMenu('칠팔이').addItem('초기화', 'menuInit').addItem('가명 명단 만들기', 'menuPseudonymRoster').addToUi();
 }
 
 function menuInit() {

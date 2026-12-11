@@ -1,64 +1,15 @@
-// server/Setup.js를 가짜 SpreadsheetApp으로 시험한다 (Apps Script에서 돌리기 전에 논리를 확인).
+// server/Setup.js를 가짜 SpreadsheetApp으로 시험한다 (가짜 환경은 fake-apps-script.mjs) (Apps Script에서 돌리기 전에 논리를 확인).
 // 진짜 Apps Script에서 도는지는 사람이 확인한다 (needs-device-test).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import vm from 'node:vm';
-import { readFileSync } from 'node:fs';
+import { fakeSheet, plain, setup } from './fake-apps-script.mjs';
 
-const read = (p) => readFileSync(new URL(`../server/${p}`, import.meta.url), 'utf8');
 const HEADERS_S = ['학년', '반', '번호', '이름', '표시여부'];
-// vm 안에서 만든 배열은 이 파일의 배열과 종류가 달라서, 값만 비교한다
-const plain = (v) => JSON.parse(JSON.stringify(v));
 
-function fakeSheet(name, { header = null, rows = 1000, hasContent = false } = {}) {
-  const log = { formats: [], values: [], bold: [], frozen: null };
-  return {
-    log,
-    getName: () => name,
-    getMaxRows: () => rows,
-    getLastRow: () => (hasContent || header ? 1 : 0),
-    getLastColumn: () => (header ? header.length : hasContent ? 1 : 0),
-    getRange: (r, c, nr, nc) => ({
-      getValues: () => [header ? [...header] : []],
-      setNumberFormat(f) { log.formats.push({ r, c, nr, nc, f }); return this; },
-      setValues(v) { log.values.push({ r, c, v }); return this; },
-      setFontWeight(w) { log.bold.push(w); return this; },
-    }),
-    setFrozenRows: (n) => { log.frozen = n; },
-  };
-}
-
-function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, sheets = [] } = {}) {
-  const alerts = [];
-  const menus = [];
-  const list = [...sheets];
-  const ss = {
-    getSheetByName: (n) => list.find((s) => s.getName() === n) ?? null,
-    getSheets: () => [...list],
-    insertSheet: (n) => { const s = fakeSheet(n); list.push(s); return s; },
-    deleteSheet: (s) => { list.splice(list.indexOf(s), 1); },
-    getEditors: () => editors.map((e) => ({ getEmail: () => e })),
-    getOwner: () => (owner ? { getEmail: () => owner } : null),
-  };
-  const ui = {
-    ButtonSet: { OK: 'OK' },
-    createMenu(title) { const m = { title, items: [] }; menus.push(m); return { addItem(l, f) { m.items.push([l, f]); return this; }, addToUi() {} }; },
-    alert(title, msg) { alerts.push({ title, msg }); },
-  };
-  const sandbox = {
-    SpreadsheetApp: { getUi: () => ui, getActiveSpreadsheet: () => ss },
-    Session: { getActiveUser: () => ({ getEmail: () => email }) },
-  };
-  vm.createContext(sandbox);
-  vm.runInContext(read('core_generated.js'), sandbox);
-  vm.runInContext(read('Setup.js'), sandbox);
-  return { sandbox, ss, list, alerts, menus, run: (code) => vm.runInContext(code, sandbox) };
-}
-
-test('onOpen: 메뉴 "칠팔이"에 "초기화"를 단다', () => {
+test('onOpen: 메뉴 "칠팔이"에 "초기화"와 "가명 명단 만들기"를 단다', () => {
   const t = setup();
   t.run('onOpen()');
-  assert.deepEqual(t.menus, [{ title: '칠팔이', items: [['초기화', 'menuInit']] }]);
+  assert.deepEqual(t.menus, [{ title: '칠팔이', items: [['초기화', 'menuInit'], ['가명 명단 만들기', 'menuPseudonymRoster']] }]);
 });
 
 test('새 스프레드시트: 학생·호출 시트를 만들고 기본 빈 시트를 지운다', () => {
@@ -139,11 +90,13 @@ test('소유자는 편집자 목록에 없어도 실행할 수 있다', () => {
   assert.deepEqual(t.list.map((s) => s.getName()).sort(), ['학생', '호출']);
 });
 
-test('전역에 새로 생긴 함수는 onOpen, menuInit 둘뿐이다 (나머지는 밑줄로 끝난다)', () => {
+test('화면에서 부를 수 있는 전역 함수는 진입점과 메뉴용 함수뿐이다 (나머지는 밑줄로 끝난다)', () => {
   const t = setup();
   const globals = Object.keys(t.sandbox).filter((k) => typeof t.sandbox[k] === 'function');
-  assert.deepEqual(globals.sort(), ['assertEditor_', 'applyPlan_', 'menuInit', 'onOpen', 'readHeaders_', 'removeEmptyDefaultSheet_'].sort());
+  const menuFunctions = ['onOpen', 'menuInit', 'menuPseudonymRoster'];
+  const entryPoints = ['doGet']; // 웹앱 진입점. 화면에서 부르는 서버 함수 6개는 이후 이슈에서 추가한다
   for (const g of globals) {
-    assert.ok(g === 'onOpen' || g === 'menuInit' || g.endsWith('_'), `${g}는 화면에서 부를 수 있는 이름이다`);
+    assert.ok(menuFunctions.includes(g) || entryPoints.includes(g) || g.endsWith('_'), `${g}는 화면에서 부를 수 있는 이름이다`);
   }
+  for (const m of menuFunctions) assert.ok(globals.includes(m), m);
 });
