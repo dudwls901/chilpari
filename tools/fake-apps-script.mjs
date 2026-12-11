@@ -9,7 +9,7 @@ const SERVER_DIR = new URL('../server/', import.meta.url);
 // vm 안에서 만든 배열은 이 파일의 배열과 종류가 달라서, 값만 비교할 때 쓴다
 export const plain = (v) => JSON.parse(JSON.stringify(v));
 
-export function fakeSheet(name, { header = null, rows = 1000, hasContent = false, data = null } = {}) {
+export function fakeSheet(name, { header = null, rows = 1000, hasContent = false, data = null, failWrite = false } = {}) {
   const cells = [];
   if (header) cells[0] = [...header];
   if (data) data.forEach((r, i) => { cells[i + 1] = [...r]; });
@@ -30,7 +30,9 @@ export function fakeSheet(name, { header = null, rows = 1000, hasContent = false
     setFrozenRows: (n) => { log.frozen = n; },
     getRange: (r, c, nr, nc) => ({
       getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => cells[r - 1 + i]?.[c - 1 + j] ?? '')),
+      getValue: () => cells[r - 1]?.[c - 1] ?? '',
       setValues(v) {
+        if (failWrite) throw new Error('시트에 쓸 수 없습니다 (시험용 오류)');
         log.values.push({ r, c, v: plain(v) });
         v.forEach((row, i) => row.forEach((val, j) => { (cells[r - 1 + i] ??= [])[c - 1 + j] = val; }));
         return this;
@@ -47,7 +49,7 @@ export function fakeSheet(name, { header = null, rows = 1000, hasContent = false
 }
 
 // answers: { prompts: [{ button: 'OK'|'CANCEL', text }], alerts: ['YES'|'NO'] } 를 앞에서부터 하나씩 쓴다
-export function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, sheets = [], answers = {} } = {}) {
+export function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, sheets = [], answers = {}, uuids = [], lockTimeout = false, cacheFails = false } = {}) {
   const alerts = [];
   const prompts = [];
   const menus = [];
@@ -80,13 +82,31 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
       return { getSelectedButton: () => a.button, getResponseText: () => a.text };
     },
   };
+  // 잠금과 캐시, UUID: 일어난 일은 events에 순서대로 남는다
+  const events = [];
+  const cache = {};
+  const uuidQueue = [...uuids];
+  let uuidCount = 0;
   const sandbox = {
     SpreadsheetApp: { getUi: () => ui, getActiveSpreadsheet: () => ss },
     Session: { getActiveUser: () => ({ getEmail: () => email }) },
+    Utilities: { getUuid: () => uuidQueue.shift() ?? `00000000-0000-4000-8000-${String(++uuidCount).padStart(12, '0')}` },
+    LockService: {
+      getScriptLock: () => ({
+        waitLock() { if (lockTimeout) throw new Error('잠금을 얻지 못했습니다 (시험용)'); events.push('lock'); },
+        releaseLock() { events.push('unlock'); },
+      }),
+    },
+    CacheService: {
+      getScriptCache: () => ({
+        put(k, v) { if (cacheFails) throw new Error('캐시 오류 (시험용)'); cache[k] = v; },
+      }),
+    },
+    console: { error: (m) => events.push('error: ' + m) },
   };
   vm.createContext(sandbox);
   // Apps Script처럼 server/ 안의 .js를 모두 불러온다 (core_generated.js가 먼저 오도록 정렬)
   const files = readdirSync(SERVER_DIR).filter((f) => f.endsWith('.js')).sort((a, b) => (a === 'core_generated.js' ? -1 : b === 'core_generated.js' ? 1 : a.localeCompare(b)));
   for (const f of files) vm.runInContext(readFileSync(new URL(f, SERVER_DIR), 'utf8'), sandbox, { filename: f });
-  return { sandbox, ss, list, alerts, prompts, menus, run: (code) => vm.runInContext(code, sandbox) };
+  return { sandbox, ss, list, alerts, prompts, menus, events, cache, run: (code) => vm.runInContext(code, sandbox) };
 }

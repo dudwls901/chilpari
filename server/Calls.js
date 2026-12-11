@@ -1,0 +1,92 @@
+// U1 서버 함수: 호출 보내기 (이슈 #10). 교사 화면(google.script.run)에서 부르는 공개 함수 sendCall.
+//
+// 규칙
+// - 공개 함수는 응답을 { ok: true, ... } 또는 { ok: false, error: '<코드>' }로 돌려준다. 예외 문구는 화면에 내보내지 않는다.
+// - 순번은 잠금 안에서 정하고 쓴다. 호출 한 줄은 쓰기 규칙(docs/spec-poc1.md 2장)대로 쓴다:
+//   appendRow를 쓰지 않고, 행 위치를 정해 setValues로 쓴다. 사용자 글에 작은따옴표를 붙이는 일은 callRecord_.recordToRow가 한다.
+// - 그 밖의 도우미는 이름을 밑줄(_)로 끝낸다.
+
+const LOCK_WAIT_MS = 10000;
+
+function nowIso_() {
+  return new Date().toISOString();
+}
+
+function sendCall(req) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheets = callSheets_(ss);
+    if (sheets === null) return { ok: false, error: 'not_ready' };
+
+    const index = rosterIndex_.buildRosterIndex(readRows_(sheets.students, schema_.STUDENT_COLUMNS.length));
+    const ctx = {
+      hasClass: index.hasClass,
+      findStudent: index.findStudent,
+      recentCallCount: config_.CONFIG.RATE_LIMIT_PER_MIN === null ? 0 : recentCallCount_(sheets.calls),
+    };
+    const checked = call_.validateCallRequest(req, ctx, config_.CONFIG);
+    if (!checked.ok) return { ok: false, error: checked.error };
+
+    const lock = LockService.getScriptLock();
+    try {
+      lock.waitLock(LOCK_WAIT_MS);
+    } catch (e) {
+      return { ok: false, error: 'busy' };
+    }
+    try {
+      const record = appendCall_(sheets.calls, checked.value);
+      try {
+        CacheService.getScriptCache().put('LAST_SEQ', String(record.seq), 21600);
+      } catch (e) {
+        // 캐시는 보드가 시트를 덜 읽기 위한 값이다. 실패해도 호출은 저장됐다.
+      }
+      return { ok: true, call: { id: record.id, seq: record.seq, status: record.status, createdAt: record.createdAt, expiresAt: record.expiresAt } };
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (e) {
+    console.error('sendCall 실패: ' + (e && e.message ? e.message : e));
+    return { ok: false, error: 'server_error' };
+  }
+}
+
+// 학생·호출 시트가 모두 있고 머리글이 맞을 때만 { students, calls }. 아니면 null (초기화가 안 된 시트)
+function callSheets_(ss) {
+  const plan = schema_.planInit(readHeaders_(ss));
+  if (!plan.every((p) => p.action === 'ok')) return null;
+  return { students: ss.getSheetByName(schema_.SHEET_NAMES.STUDENTS), calls: ss.getSheetByName(schema_.SHEET_NAMES.CALLS) };
+}
+
+// 머리글 아래의 모든 행 (없으면 빈 배열)
+function readRows_(sheet, columns) {
+  const last = sheet.getLastRow();
+  return last < 2 ? [] : sheet.getRange(2, 1, last - 1, columns).getValues();
+}
+
+// 잠금 안에서 불러야 한다: 순번을 정하고 한 줄을 쓴다
+function appendCall_(sheet, value) {
+  const last = sheet.getLastRow(); // 머리글이 있으니 1 이상
+  const lastSeq = last > 1 ? Number(sheet.getRange(last, 1).getValue()) : 0;
+  if (!Number.isInteger(lastSeq)) throw new Error('마지막 순번을 읽을 수 없습니다');
+  const row = last + 1;
+  const record = callRecord_.buildCallRecord({
+    value: value,
+    id: callRecord_.makeCallId(Utilities.getUuid()),
+    seq: lastSeq + 1,
+    now: nowIso_(),
+    config: config_.CONFIG,
+  });
+  if (sheet.getMaxRows() < row) sheet.insertRowsAfter(sheet.getMaxRows(), row - sheet.getMaxRows());
+  sheet.getRange(row, 1, 1, schema_.CALL_COLUMNS.length).setValues([callRecord_.recordToRow(record)]);
+  return record;
+}
+
+// 최근 1분 안의 호출 수 (분당 한도를 켰을 때만 부른다). 끝에서부터 최대 500행만 본다.
+function recentCallCount_(sheet) {
+  const last = sheet.getLastRow();
+  if (last < 2) return 0;
+  const first = Math.max(2, last - 499);
+  const column = schema_.CALL_COLUMNS.indexOf('생성시각') + 1;
+  const times = sheet.getRange(first, column, last - first + 1, 1).getValues().map((r) => (r[0] instanceof Date ? r[0].toISOString() : String(r[0])));
+  return callRecord_.countRecentCalls(times, nowIso_(), 60);
+}
