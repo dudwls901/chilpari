@@ -7,6 +7,8 @@
 | `config.js` | 설정 상수와 검증 | spec-poc1.md 3장 |
 | `state.js` | 호출 상태 전이(`applyReport`), 시간을 반영한 상태(`resolveStatus`) | 4장 |
 | `call.js` | 호출 요청 검증(`validateCallRequest`) | 5-1 |
+| `schema.js` | 시트 스키마(학생 5열, 호출 16열)와 초기화 계획(`planInit`) | 2장, 5-4 |
+| `permission.js` | 관리 함수 실행자가 시트 편집자인지(`isSheetEditor`) | 5-4 |
 
 - 시각은 ISO 8601 문자열로 주고받고, 현재 시각(`now`)은 항상 인자로 받는다.
 - 파일은 ES 모듈(`export`)이다. Apps Script용으로는 `npm run sync:core`가 `server/core_generated.js`로 묶는다. `core/`를 고치면 복사본도 같은 커밋에 올린다. 쓸 수 있는 문법은 `server/README.md`에 있다.

@@ -1,0 +1,67 @@
+// U1 관리 메뉴: 시트 초기화 (이슈 #7). 학교 관리자가 시트에서 메뉴로 실행한다.
+//
+// 규칙
+// - 메뉴에서 부르는 함수는 이름으로 불려서 전역 함수가 된다. 전역 함수는 교사용 웹 화면의 콘솔에서도
+//   부를 수 있으므로, 시트 편집자가 아니면 거부한다(assertEditor_). 확인용 배포 시험은 이슈 #11에서 한다.
+// - 그 밖의 도우미는 이름을 밑줄(_)로 끝내 화면에서 부를 수 없게 한다.
+// - 스키마와 점검 규칙은 core(schema_, permission_)에 있고, 여기서는 시트를 읽고 쓰기만 한다.
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('칠팔이').addItem('초기화', 'menuInit').addToUi();
+}
+
+function menuInit() {
+  const ui = SpreadsheetApp.getUi();
+  try {
+    assertEditor_();
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const plan = schema_.planInit(readHeaders_(ss));
+    applyPlan_(ss, plan);
+    ui.alert('초기화', schema_.describePlan(plan), ui.ButtonSet.OK);
+  } catch (e) {
+    ui.alert('초기화하지 못했습니다', String(e && e.message ? e.message : e), ui.ButtonSet.OK);
+  }
+}
+
+function assertEditor_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const emails = ss.getEditors().map((u) => u.getEmail());
+  const owner = ss.getOwner();
+  if (owner) emails.push(owner.getEmail());
+  if (!permission_.isSheetEditor(Session.getActiveUser().getEmail(), emails)) {
+    throw new Error('이 시트의 편집자만 실행할 수 있습니다.');
+  }
+}
+
+// { '학생': 머리글 행 또는 null(시트 없음), '호출': ... }
+function readHeaders_(ss) {
+  const headers = {};
+  Object.values(schema_.SHEET_NAMES).forEach((name) => {
+    const sheet = ss.getSheetByName(name);
+    headers[name] = sheet === null ? null : sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), 1)).getValues()[0];
+  });
+  return headers;
+}
+
+function applyPlan_(ss, plan) {
+  plan.forEach((p) => {
+    if (p.action === 'ok' || p.action === 'mismatch') return; // 있는 데이터는 건드리지 않는다
+    const sheet = p.action === 'create' ? ss.insertSheet(p.sheet) : ss.getSheetByName(p.sheet);
+    // 모든 열을 텍스트 서식으로: '1-2'가 날짜로, '01'이 숫자로 바뀌는 것을 막는다.
+    // 수식 방지는 이 서식만으로 되지 않는다(사람이 직접 입력하면 계산된다). 스크립트로 쓰는 값은 이슈 #10에서 따로 다룬다.
+    sheet.getRange(1, 1, sheet.getMaxRows(), p.textColumns).setNumberFormat('@');
+    sheet.getRange(1, 1, 1, p.columns.length).setValues([p.columns]).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  });
+  if (plan.some((p) => p.action === 'create')) removeEmptyDefaultSheet_(ss);
+}
+
+// 새 스프레드시트에 기본으로 있는 빈 시트를 지운다 (시트 탭은 학생, 호출 두 개뿐). 내용이 있으면 지우지 않는다.
+function removeEmptyDefaultSheet_(ss) {
+  const names = Object.values(schema_.SHEET_NAMES);
+  ss.getSheets().forEach((sheet) => {
+    const isDefaultName = /^(Sheet|시트)\d+$/.test(sheet.getName());
+    const isEmpty = sheet.getLastRow() === 0 && sheet.getLastColumn() === 0;
+    if (isDefaultName && isEmpty && !names.includes(sheet.getName()) && ss.getSheets().length > 1) ss.deleteSheet(sheet);
+  });
+}

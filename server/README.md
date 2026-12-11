@@ -13,7 +13,15 @@
 |---|---|
 | `appsscript.json` | Apps Script 설정 (시간대 Asia/Seoul, V8) |
 | `Code.js` | 진입점. 지금은 골격(`doGet`이 `core`가 읽히는지 확인) |
+| `Setup.js` | 관리 메뉴 `칠팔이 > 초기화`: 학생·호출 시트와 머리글을 만든다. 편집자만 실행 |
 | `core_generated.js` | **자동 생성. 직접 고치지 않는다.** `core/`의 순수 로직을 한 파일로 묶은 것 |
+
+## 시트에 연결된 프로젝트
+
+메뉴(`onOpen`)는 구글 시트에 연결된 스크립트에서만 만들 수 있다. 개발·시험은 테스트 계정에서 `clasp create --type sheets --rootDir server`로 만든 시트 + 연결 스크립트를 쓴다(가명 데이터만). 학교 설치는 이 시트를 템플릿으로 복사하는 방식이다.
+
+- 메뉴에서 부르는 함수(`menuInit` 등)는 이름으로 불려서 전역 함수가 된다. 전역 함수는 교사용 웹 화면에서도 부를 수 있으므로 **편집자가 아니면 거부**한다(`assertEditor_`). 그 밖의 도우미는 이름을 밑줄(`_`)로 끝낸다.
+- 시트 스키마(열 이름·순서)와 점검 규칙은 `core/schema.js`, 편집자 판정은 `core/permission.js`에 있고 Node에서 시험한다. `Setup.js` 자체는 `tools/setup-menu.test.mjs`가 가짜 `SpreadsheetApp`으로 시험한다. 진짜 Apps Script에서 도는지는 사람이 확인한다.
 
 ## core 복사본
 
