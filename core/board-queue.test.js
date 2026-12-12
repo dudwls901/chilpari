@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from './config.js';
-import { createQueue, receive, advance, dismiss, remainingFraction, waitingCount, clockOffsetMs, reportPolicy, callTitle } from './board-queue.js';
+import { createQueue, receive, advance, dismiss, remainingFraction, waitingCount, clockOffsetMs, reportPolicy, callTitle, seqWentBack } from './board-queue.js';
 
 const T0 = Date.parse('2026-12-10T09:00:00.000Z');
 const iso = (ms) => new Date(ms).toISOString();
@@ -165,3 +165,17 @@ test('callTitle', () => {
   assert.equal(callTitle(call(1, { number: null, name: '', type: 'CLASS' }), 1, 2), '1학년 2반');
   assert.equal(callTitle(call(1, { number: null }), 1, 2), '별하율');
 });
+
+const WENT_BACK = [
+  ['서버가 더 작으면 되돌아간 것', 9, 17, true],
+  ['같으면 아니다', 17, 17, false],
+  ['서버가 더 크면 아니다', 20, 17, false],
+  ['시트가 비면(0) 기억이 있으면 되돌아간 것', 0, 3, true],
+  ['둘 다 0이면 아니다', 0, 0, false],
+  ['서버가 순번을 모르면(null) 판단하지 않는다', null, 17, false],
+  ['서버가 순번을 안 보내면(undefined) 판단하지 않는다', undefined, 17, false],
+  ['글자로 온 값은 판단하지 않는다', '9', 17, false],
+];
+for (const [name, server, remembered, expected] of WENT_BACK) {
+  test(`순번이 뒤로 갔나: ${name}`, () => assert.equal(seqWentBack(server, remembered), expected));
+}
