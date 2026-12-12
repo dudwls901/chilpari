@@ -7,7 +7,7 @@
 // - 스키마와 점검 규칙은 core(schema_, permission_)에 있고, 여기서는 시트를 읽고 쓰기만 한다.
 
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu('칠팔이').addItem('초기화', 'menuInit').addItem('가명 명단 만들기', 'menuPseudonymRoster').addToUi();
+  SpreadsheetApp.getUi().createMenu('칠팔이').addItem('초기화', 'menuInit').addItem('가명 명단 만들기', 'menuPseudonymRoster').addItem('연결 코드 만들기', 'menuConnectionCode').addToUi();
 }
 
 function menuInit() {
@@ -29,7 +29,9 @@ function assertEditor_() {
   const owner = ss.getOwner();
   if (owner) emails.push(owner.getEmail());
   if (!permission_.isSheetEditor(Session.getActiveUser().getEmail(), emails)) {
-    throw new Error('이 시트의 편집자만 실행할 수 있습니다.');
+    const err = new Error('이 시트의 편집자만 실행할 수 있습니다.');
+    err.code = 'forbidden'; // 명세 5-4: 편집자가 아니면 forbidden
+    throw err;
   }
 }
 

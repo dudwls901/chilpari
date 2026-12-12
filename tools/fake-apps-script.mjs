@@ -2,6 +2,7 @@
 // 진짜 Apps Script에서 도는지는 사람이 확인한다 (needs-device-test).
 // 시트에 쓴 값은 cells에 쌓이고, 호출 기록은 log에 남는다.
 import vm from 'node:vm';
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 
 const SERVER_DIR = new URL('../server/', import.meta.url);
@@ -49,7 +50,7 @@ export function fakeSheet(name, { header = null, rows = 1000, hasContent = false
 }
 
 // answers: { prompts: [{ button: 'OK'|'CANCEL', text }], alerts: ['YES'|'NO'] } 를 앞에서부터 하나씩 쓴다
-export function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, sheets = [], answers = {}, uuids = [], lockTimeout = false, cacheFails = false } = {}) {
+export function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, sheets = [], answers = {}, uuids = [], lockTimeout = false, cacheFails = false, props = {}, serverUrl = 'https://script.google.com/macros/s/EXAMPLE/exec' } = {}) {
   const alerts = [];
   const prompts = [];
   const menus = [];
@@ -90,7 +91,13 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   const sandbox = {
     SpreadsheetApp: { getUi: () => ui, getActiveSpreadsheet: () => ss },
     Session: { getActiveUser: () => ({ getEmail: () => email }) },
-    Utilities: { getUuid: () => uuidQueue.shift() ?? `00000000-0000-4000-8000-${String(++uuidCount).padStart(12, '0')}` },
+    Utilities: {
+      DigestAlgorithm: { SHA_256: 'SHA_256' },
+      Charset: { UTF_8: 'UTF_8' },
+      computeDigest: (alg, text) => [...createHash('sha256').update(text).digest()].map((b) => (b > 127 ? b - 256 : b)), // 구글처럼 부호 있는 바이트
+      getUuid: () => uuidQueue.shift() ?? `00000000-0000-4000-8000-${String(++uuidCount).padStart(12, '0')}` },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; } }) },
+    ScriptApp: { getService: () => ({ getUrl: () => serverUrl }) },
     LockService: {
       getScriptLock: () => ({
         waitLock() { if (lockTimeout) throw new Error('잠금을 얻지 못했습니다 (시험용)'); events.push('lock'); },
@@ -108,5 +115,5 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   // Apps Script처럼 server/ 안의 .js를 모두 불러온다 (core_generated.js가 먼저 오도록 정렬)
   const files = readdirSync(SERVER_DIR).filter((f) => f.endsWith('.js')).sort((a, b) => (a === 'core_generated.js' ? -1 : b === 'core_generated.js' ? 1 : a.localeCompare(b)));
   for (const f of files) vm.runInContext(readFileSync(new URL(f, SERVER_DIR), 'utf8'), sandbox, { filename: f });
-  return { sandbox, ss, list, alerts, prompts, menus, events, cache, run: (code) => vm.runInContext(code, sandbox) };
+  return { sandbox, ss, list, alerts, prompts, menus, events, cache, props, run: (code) => vm.runInContext(code, sandbox) };
 }
