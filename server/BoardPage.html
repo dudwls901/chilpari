@@ -249,7 +249,14 @@
       var finishedAt = Date.now();
       if (ok && result && result.ok) {
         failures = 0; lastOkAt = finishedAt;
-        if (typeof result.cursor === 'number') cursor = result.cursor;
+        if (boardQueue_.seqWentBack(result.lastSeq, queue.lastShownSeq)) {
+          // 호출 시트가 비워져 순번이 처음부터 다시 시작했다: 기억한 순번을 버리고 다음 폴링부터 처음부터 받는다
+          queue = boardQueue_.createQueue(0);
+          cursor = 0;
+          saveShownSeq(0);
+        } else if (typeof result.cursor === 'number') {
+          cursor = result.cursor;
+        }
         offsetMs = boardQueue_.clockOffsetMs(result.serverTime, finishedAt);
         var got = boardQueue_.receive(queue, result.calls || [], nowMs());
         queue = got.state;

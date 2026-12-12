@@ -490,3 +490,29 @@ test('표시 시도 보고는 호출을 화면에 그린 뒤에만 보낸다', (
   const displayed = p.reports.find((r) => r.args[2] === 'DISPLAYED');
   assert.deepEqual(displayed.screen, { callHidden: false, title: '3번 별하율' });
 });
+
+// ---- 순번이 뒤로 간 경우: 호출 시트가 비워졌다 (실제 시험에서 보드가 조용해진 일) ----
+test('서버의 마지막 순번이 기억한 순번보다 작으면 기억을 버리고 처음부터 받아 새 호출을 띄운다', () => {
+  const p = openPage({ stored: saved(1, 1), shown: JSON.stringify({ v: 1, grade: 1, class: 1, seq: 17 }) });
+  assert.equal(p.pending[0].args[3], 17, '처음에는 기억한 순번부터 요청한다');
+  answer(p, [], { cursor: 17, lastSeq: 9 }); // 시트는 9번까지만 있다
+  assert.equal(JSON.parse(p.storage['chilpari.board.shown']).seq, 0, '기억한 순번을 지운다');
+  nextPoll(p);
+  assert.equal(p.pending.at(-1).args[3], 0, '다음 요청은 처음부터');
+  answer(p, [callOf(8)], { lastSeq: 9 });
+  assert.equal(p.els.call.hidden, false, '순번 8 호출이 뜬다');
+});
+
+test('서버 순번이 기억한 순번 이상이면 기억을 지우지 않는다', () => {
+  const p = openPage({ stored: saved(1, 1), shown: JSON.stringify({ v: 1, grade: 1, class: 1, seq: 5 }) });
+  answer(p, [], { cursor: 5, lastSeq: 5 });
+  assert.equal(JSON.parse(p.storage['chilpari.board.shown']).seq, 5);
+  nextPoll(p);
+  assert.equal(p.pending.at(-1).args[3], 5);
+});
+
+test('서버가 lastSeq를 주지 않으면(null) 기억을 지우지 않는다', () => {
+  const p = openPage({ stored: saved(1, 1), shown: JSON.stringify({ v: 1, grade: 1, class: 1, seq: 5 }) });
+  answer(p, [], { cursor: 5, lastSeq: null });
+  assert.equal(JSON.parse(p.storage['chilpari.board.shown']).seq, 5);
+});
