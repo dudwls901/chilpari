@@ -4,9 +4,9 @@
 <base target="_top">
 <meta charset="utf-8">
 <!--
-  U3 웹 보드: B1 연결 설정, B2 대기 화면 (이슈 #21).
+  U3 웹 보드: B1 연결 설정, B2 대기 화면, B3 호출 화면 (이슈 #21, #22).
   규칙
-  - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run(boardPoll)뿐이다.
+  - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run(boardPoll, boardReport)뿐이다.
   - 연결 코드는 주소 표시줄·콘솔·화면에 남기지 않는다. 입력은 가려서 받고, 저장한 뒤에는 입력칸을 비운다.
   - 논리는 core/board-ui.js(아래 core_client)에 있고, 여기는 화면을 그리고 이어 주기만 한다.
 -->
@@ -33,6 +33,13 @@
   #class-name { font-size: 7vw; margin-top: 4vh; }
   #status { font-size: 3vw; margin-top: 4vh; }
   #note { font-size: 2.2vw; margin-top: 1vh; color: #ff8a8a; min-height: 1.4em; }
+  #call { background: #0b1220; cursor: pointer; justify-content: space-between; padding: 4vh 4vw; }
+  #call-title { font-size: min(18vw, 30vh); font-weight: 800; line-height: 1.05; word-break: keep-all; }
+  #call-place { font-size: 7vw; color: #ffd166; margin-top: 2vh; }
+  #call-message { font-size: 5vw; margin-top: 2vh; color: #e8eefc; word-break: keep-all; }
+  #call-bar { width: 100%; height: 3vh; background: #17213a; border-radius: 2vh; overflow: hidden; margin-top: 4vh; }
+  #call-bar-fill { height: 100%; width: 100%; background: #6ee7a0; }
+  #call-waiting { font-size: 3vw; color: #9fb0d6; margin-top: 1vh; min-height: 1.4em; }
   #gear { position: fixed; right: 16px; bottom: 16px; font-size: 28px; padding: 8px 14px; background: transparent; border-color: #3b4a6b; }
 </style>
 </head>
@@ -72,6 +79,19 @@
   <button id="gear" type="button" title="설정" aria-label="설정">⚙️</button>
 </main>
 
+<main id="call" hidden>
+  <div></div>
+  <div>
+    <div id="call-title"></div>
+    <div id="call-place"></div>
+    <div id="call-message"></div>
+  </div>
+  <div>
+    <div id="call-bar"><div id="call-bar-fill"></div></div>
+    <div id="call-waiting"></div>
+  </div>
+</main>
+
 <?!= include_('core_client') ?>
 
 <script>
@@ -86,12 +106,16 @@
   var lastNote = '';
   var pollTimer = null;
   var pollRun = 0;           // 값이 바뀌면 이전 폴링 고리는 멈춘다
+  var queue = boardQueue_.createQueue(0); // 호출 큐 (받은 호출, 띄운 호출)
+  var offsetMs = 0;          // 서버 시계 - 기기 시계. 만료 판단은 서버 시계에 맞춘다
+  var SHOWN_KEY = 'chilpari.board.shown';
 
   function $(id) { return document.getElementById(id); }
 
   function showScreen(name) {
     $('settings').hidden = name !== 'settings';
     $('standby').hidden = name !== 'standby';
+    $('call').hidden = name !== 'call';
   }
 
   // ---- 저장소 ----
@@ -112,6 +136,7 @@
   function openSettings() {
     pollRun++;
     clearTimeout(pollTimer);
+    queue = boardQueue_.createQueue(0);
     testedOk = false;
     $('save-btn').disabled = true;
     $('code').value = '';
@@ -133,7 +158,7 @@
   }
 
   var FORM_ERRORS = {
-    bad_code: '연결 코드를 확인하세요.',
+    bad_code: '연결 코드 모양이 맞지 않습니다. 관리자가 만든 코드를 그대로 붙여넣으세요.',
     bad_grade: '학년을 확인하세요.',
     bad_class: '반을 확인하세요.'
   };
@@ -195,10 +220,20 @@
     }
   }
 
+  function loadShownSeq() {
+    try { return boardUi_.parseShown(localStorage.getItem(SHOWN_KEY), settings.grade, settings.class); } catch (e) { return 0; }
+  }
+  function saveShownSeq(seq) {
+    try { localStorage.setItem(SHOWN_KEY, boardUi_.serializeShown(settings.grade, settings.class, seq)); } catch (e) { /* 저장하지 못해도 호출 표시는 계속한다 */ }
+  }
+
   function startStandby() {
     showScreen('standby');
     $('class-name').textContent = boardUi_.className(settings.grade, settings.class);
-    cursor = 0; lastOkAt = null; failures = 0;
+    // 지난번에 띄운 순번부터 이어 받는다 (껐다 켜도 같은 호출을 또 띄우지 않는다. 아직 못 띄운 호출은 다시 받는다)
+    queue = boardQueue_.createQueue(loadShownSeq());
+    cursor = queue.lastShownSeq;
+    lastOkAt = null; failures = 0;
     setNote('');
     tickClock();
     pollRun++;
@@ -206,7 +241,6 @@
   }
 
   // 이전 응답이 온 뒤에 다음 폴링을 예약한다 (응답이 느려도 요청이 겹치지 않는다).
-  // 이 이슈(#21)에서는 연결 상태만 확인한다. 받은 호출을 띄우는 일은 #22에서 한다.
   function poll(run) {
     if (run !== pollRun || !settings) return;
     var startedAt = Date.now();
@@ -216,6 +250,11 @@
       if (ok && result && result.ok) {
         failures = 0; lastOkAt = finishedAt;
         if (typeof result.cursor === 'number') cursor = result.cursor;
+        offsetMs = boardQueue_.clockOffsetMs(result.serverTime, finishedAt);
+        var got = boardQueue_.receive(queue, result.calls || [], nowMs());
+        queue = got.state;
+        got.received.forEach(function (id) { reportCall(id, 'RECEIVED', '', 0); });
+        step();
         setNote('');
       } else {
         failures++;
@@ -230,7 +269,68 @@
       .boardPoll(settings.token, settings.grade, settings.class, cursor);
   }
 
+  // ---- B3 호출 화면 ----
+  function nowMs() { return Date.now() + offsetMs; }
+
+  // 음성이 나오는 동안은 자동으로 닫지 않는다 (음성 안내는 #23에서 붙인다)
+  function isSpeaking() { return false; }
+
+  // 서버에 알린다. "수신"은 받았을 때, "표시 시도"는 화면에 띄운 직후에만 보낸다.
+  // 자동 닫힘과 터치는 보고하지 않는다(절대 규칙 8). 통신 실패는 몇 번 다시 시도한다.
+  function reportCall(id, stage, displayState, tries) {
+    var s = settings;
+    if (!s) return;
+    var attempt = tries + 1;
+    var handle = function (result) {
+      if (boardQueue_.reportPolicy(result, attempt) === 'retry') {
+        setTimeout(function () { reportCall(id, stage, displayState, attempt); }, 2000 * attempt);
+      }
+    };
+    google.script.run
+      .withSuccessHandler(handle)
+      .withFailureHandler(function () { handle(null); })
+      .boardReport(s.token, id, stage, displayState);
+  }
+
+  function renderCall(call) {
+    $('call-title').textContent = boardQueue_.callTitle(call, settings.grade, settings.class);
+    $('call-place').textContent = call.place ? '장소: ' + call.place : '';
+    $('call-message').textContent = call.message || '';
+    renderBar();
+  }
+
+  function renderBar() {
+    var fraction = boardQueue_.remainingFraction(queue, nowMs(), config_.CONFIG);
+    $('call-bar-fill').style.width = fraction === null ? '0%' : Math.round(fraction * 100) + '%';
+    var waiting = boardQueue_.waitingCount(queue);
+    $('call-waiting').textContent = waiting > 0 ? '다음 호출 ' + waiting + '건 대기 중' : '';
+  }
+
+  // 시간이 흐른 것을 반영한다: 자동 닫힘, 다음 호출 띄우기
+  function step() {
+    if (!settings || !$('settings').hidden) return;
+    var r = boardQueue_.advance(queue, nowMs(), { speaking: isSpeaking(), config: config_.CONFIG });
+    queue = r.state;
+    if (r.shown) {
+      saveShownSeq(queue.lastShownSeq);
+      renderCall(r.shown);
+      showScreen('call');
+      reportCall(r.shown.id, 'DISPLAYED', 'UNKNOWN', 0); // 화면에 그린 뒤에만 보고한다
+    } else if (queue.showing) {
+      renderBar();
+    } else if (!$('call').hidden) {
+      showScreen('standby');
+    }
+  }
+
+  // 화면을 터치하면 호출 화면만 닫는다. 서버에는 아무것도 보내지 않는다.
+  $('call').addEventListener('click', function () {
+    queue = boardQueue_.dismiss(queue).state;
+    step();
+  });
+
   setInterval(tickClock, 1000);
+  setInterval(step, 250);
 
   // ---- 시작 ----
   settings = loadSettings();

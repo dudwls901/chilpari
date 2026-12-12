@@ -44,9 +44,9 @@ test('외부 주소·외부 자원·네트워크 API를 쓰지 않는다 (절대
   }
 });
 
-test('서버와의 통신은 boardPoll 하나뿐이다', () => {
+test('서버와의 통신은 boardPoll과 boardReport뿐이다', () => {
   const names = new Set([...PAGE_SCRIPT.matchAll(/google\.script\.run[\s\S]*?\.(boardPoll|boardReport|sendCall|listClasses|listStudents|getCallStatuses)\(/g)].map((m) => m[1]));
-  assert.deepEqual([...names], ['boardPoll']);
+  assert.deepEqual([...names].sort(), ['boardPoll', 'boardReport']);
 });
 
 test('연결 코드·토큰을 콘솔·주소·화면 글자에 남기지 않는다', () => {
@@ -74,6 +74,7 @@ function makeDom() {
       value: (attrs.match(/value="([^"]*)"/) || [])[1] ?? '',
       textContent: '',
       className: '',
+      style: {},
       listeners: {},
       addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
       fire(type) { (this.listeners[type] ?? []).forEach((fn) => fn({})); },
@@ -83,11 +84,20 @@ function makeDom() {
   return els;
 }
 
-function openPage({ stored = null, storageFails = false } = {}) {
+const CLOCK0 = Date.parse('2026-12-10T09:00:00.000Z');
+
+function openPage({ stored = null, storageFails = false, shown = null, clock = { now: CLOCK0 } } = {}) {
   const els = makeDom();
   const storage = {};
   if (stored) storage['chilpari.board'] = stored;
-  const pending = []; // { args, ok(result), fail() }
+  if (shown) storage['chilpari.board.shown'] = shown;
+  const pending = []; // boardPoll: { args, ok(result), fail() }
+  const reports = []; // boardReport: { args, ok(result), fail() }
+  // 시험이 시계를 직접 움직일 수 있게 Date를 바꿔 끼운다
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(clock.now); }
+    static now() { return clock.now; }
+  }
   const timers = [];
   const sandbox = {
     document: { getElementById: (id) => els[id] },
@@ -99,7 +109,15 @@ function openPage({ stored = null, storageFails = false } = {}) {
       script: {
         run: {
           withSuccessHandler(okFn) {
-            return { withFailureHandler(failFn) { return { boardPoll: (...args) => pending.push({ args, ok: okFn, fail: failFn }) }; } };
+            return {
+              withFailureHandler(failFn) {
+                return {
+                  boardPoll: (...args) => pending.push({ args, ok: okFn, fail: failFn }),
+                  // 보고를 보내는 순간 화면이 어떤 모습이었는지도 남긴다 (그린 뒤에 보고하는지 확인용)
+                  boardReport: (...args) => reports.push({ args, ok: okFn, fail: failFn, screen: { callHidden: els.call.hidden, title: els['call-title'].textContent } }),
+                };
+              },
+            };
           },
         },
       },
@@ -107,12 +125,12 @@ function openPage({ stored = null, storageFails = false } = {}) {
     setTimeout: (fn, ms) => { timers.push({ fn, ms, kind: 'timeout' }); return timers.length; },
     clearTimeout: () => {},
     setInterval: (fn, ms) => { timers.push({ fn, ms, kind: 'interval' }); return timers.length; },
-    Date,
+    Date: FakeDate,
   };
   vm.createContext(sandbox);
   vm.runInContext(scripts[0], sandbox);
   vm.runInContext(PAGE_SCRIPT, sandbox);
-  return { els, storage, pending, timers, sandbox };
+  return { els, storage, pending, reports, timers, sandbox, clock };
 }
 const saved = (grade = 2, klass = 5) => JSON.stringify({ v: 1, token: TOKEN, grade, class: klass });
 
@@ -180,8 +198,8 @@ test('연결 테스트: 서버에 닿지 않으면 안내한다', () => {
 });
 
 for (const [name, code, grade, klass, expected] of [
-  ['엉터리 코드', '엉터리', '1', '1', /연결 코드를 확인하세요/],
-  ['코드 없음', '', '1', '1', /연결 코드를 확인하세요/],
+  ['엉터리 코드', '엉터리', '1', '1', /연결 코드 모양이 맞지 않습니다/],
+  ['코드 없음', '', '1', '1', /연결 코드 모양이 맞지 않습니다/],
   ['반이 0', CODE, '1', '0', /반을 확인하세요/],
   ['반이 비어 있음', CODE, '1', '', /반을 확인하세요/],
 ]) {
@@ -296,4 +314,179 @@ test('화면 글자 어디에도 토큰이 나오지 않는다', () => {
   for (const [id, el] of Object.entries(p.els)) {
     assert.ok(!String(el.textContent).includes(TOKEN) && !String(el.value).includes(TOKEN), id);
   }
+});
+
+// ---------- B3 호출 화면 ----------
+const iso = (ms) => new Date(ms).toISOString();
+const callOf = (seq, patch = {}) => ({ id: String(seq).padStart(32, 'a'), seq, type: 'STUDENT', number: 3, name: '별하율', message: '준비물', place: '과학실', expiresAt: iso(CLOCK0 + 600000), ...patch });
+// 가장 최근의 폴링에 응답한다
+const answer = (p, calls, extra = {}) => p.pending.at(-1).ok({ ok: true, calls, cursor: Math.max(0, ...calls.map((c) => c.seq)), serverTime: iso(p.clock.now), ...extra });
+const nextPoll = (p) => p.timers.filter((t) => t.kind === 'timeout').at(-1).fn();
+const stepTimer = (p) => p.timers.filter((t) => t.kind === 'interval').at(-1).fn(); // 마지막으로 등록된 반복 = step
+const wait = (p, ms) => { p.clock.now += ms; stepTimer(p); };
+
+test('호출을 받으면 수신을 보고하고, 화면에 띄운 뒤 표시 시도를 보고한다 (순서대로)', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  answer(p, [callOf(1)]);
+  assert.equal(p.els.call.hidden, false);
+  assert.equal(p.els.standby.hidden, true);
+  assert.equal(p.els['call-title'].textContent, '3번 별하율');
+  assert.equal(p.els['call-place'].textContent, '장소: 과학실');
+  assert.equal(p.els['call-message'].textContent, '준비물');
+  assert.deepEqual(p.reports.map((r) => r.args.slice(1)), [[callOf(1).id, 'RECEIVED', ''], [callOf(1).id, 'DISPLAYED', 'UNKNOWN']]);
+  assert.ok(p.reports.every((r) => r.args[0] === TOKEN));
+});
+
+test('반 전체 호출은 반 이름을 크게 보여 준다', () => {
+  const p = openPage({ stored: saved(2, 4) });
+  answer(p, [callOf(1, { type: 'CLASS', number: null, name: '', message: '', place: '' })]);
+  assert.equal(p.els['call-title'].textContent, '2학년 4반');
+  assert.equal(p.els['call-place'].textContent, '');
+  assert.equal(p.els['call-message'].textContent, '');
+});
+
+test('만료된 호출은 띄우지도 보고하지도 않는다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  answer(p, [callOf(1, { expiresAt: iso(CLOCK0 - 1000) })]);
+  assert.equal(p.els.call.hidden, true);
+  assert.equal(p.reports.length, 0);
+});
+
+test('서버 시계 기준으로 만료를 판단한다 (기기 시계가 틀려도)', () => {
+  // 기기 시계는 09:00, 서버는 10:00. 호출은 09:30에 만료 → 서버 기준으로 이미 만료
+  const p = openPage({ stored: saved(1, 1) });
+  answer(p, [callOf(1, { expiresAt: iso(CLOCK0 + 30 * 60000) })], { serverTime: iso(CLOCK0 + 3600000) });
+  assert.equal(p.els.call.hidden, true);
+  assert.equal(p.reports.length, 0);
+  // 기기 시계가 서버보다 1시간 빠른 경우: 기기 기준으로는 만료됐지만 서버 기준으로는 유효
+  const q = openPage({ stored: saved(1, 1), clock: { now: CLOCK0 + 3600000 } });
+  answer(q, [callOf(1, { expiresAt: iso(CLOCK0 + 600000) })], { serverTime: iso(CLOCK0) });
+  assert.equal(q.els.call.hidden, false);
+});
+
+test('화면을 터치하면 호출 화면만 닫히고 서버에는 아무것도 보내지 않는다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  answer(p, [callOf(1)]);
+  const before = p.reports.length;
+  p.els.call.fire('click');
+  assert.equal(p.els.call.hidden, true);
+  assert.equal(p.els.standby.hidden, false);
+  assert.equal(p.reports.length, before);
+});
+
+test('자동 닫힘: 20초 뒤 화면만 닫히고 서버에는 보고하지 않는다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  answer(p, [callOf(1)]);
+  const before = p.reports.length;
+  wait(p, 19000);
+  assert.equal(p.els.call.hidden, false);
+  wait(p, 1000);
+  assert.equal(p.els.call.hidden, true);
+  assert.equal(p.reports.length, before);
+});
+
+test('남은 시간 막대가 줄어든다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  answer(p, [callOf(1)]);
+  assert.equal(p.els['call-bar-fill'].style.width, '100%');
+  wait(p, 10000);
+  assert.equal(p.els['call-bar-fill'].style.width, '50%');
+});
+
+test('호출 여러 건: 하나씩 순서대로, 대기 건수가 보인다. 표시 시도는 띄울 때마다 보고한다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  answer(p, [callOf(2, { name: '숲서윤', number: 2 }), callOf(1)]);
+  assert.equal(p.els['call-title'].textContent, '3번 별하율');
+  assert.equal(p.els['call-waiting'].textContent, '다음 호출 1건 대기 중');
+  assert.equal(p.reports.filter((r) => r.args[2] === 'DISPLAYED').length, 1, '아직 첫 호출만 띄웠다');
+  wait(p, 20000);
+  assert.equal(p.els['call-title'].textContent, '2번 숲서윤');
+  assert.equal(p.els['call-waiting'].textContent, '');
+  assert.deepEqual(p.reports.filter((r) => r.args[2] === 'DISPLAYED').map((r) => r.args[1]), [callOf(1).id, callOf(2).id]);
+  wait(p, 20000);
+  assert.equal(p.els.call.hidden, true);
+});
+
+test('같은 호출을 다시 받아도 한 번만 띄우고 한 번만 보고한다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  answer(p, [callOf(1)]);
+  nextPoll(p);
+  answer(p, [callOf(1)]);
+  assert.equal(p.reports.filter((r) => r.args[2] === 'RECEIVED').length, 1);
+  assert.equal(p.reports.filter((r) => r.args[2] === 'DISPLAYED').length, 1);
+});
+
+test('띄운 순번을 저장하고, 다시 열면 그 순번부터 이어 받는다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  answer(p, [callOf(1), callOf(2)]);
+  assert.deepEqual(JSON.parse(p.storage['chilpari.board.shown']), { v: 1, grade: 1, class: 1, seq: 1 }, '띄운 것까지만');
+  const q = openPage({ stored: saved(1, 1), shown: p.storage['chilpari.board.shown'] });
+  assert.deepEqual(q.pending[0].args, [TOKEN, 1, 1, 1], '기억한 순번이 커서');
+  answer(q, [callOf(1), callOf(2)]);
+  assert.equal(q.els['call-title'].textContent, '3번 별하율');
+  assert.deepEqual(q.reports.map((r) => r.args[1]).filter((v, i, a) => a.indexOf(v) === i), [callOf(2).id], '이미 띄운 1번은 다시 보고하지 않는다');
+});
+
+test('다른 반으로 바꾸면 이전 반의 순번은 쓰지 않는다', () => {
+  const shown = JSON.stringify({ v: 1, grade: 1, class: 1, seq: 9 });
+  const p = openPage({ stored: saved(2, 2), shown });
+  assert.deepEqual(p.pending[0].args, [TOKEN, 2, 2, 0]);
+});
+
+test('보고 통신이 실패하면 다시 시도하고, 서버가 거부하면 포기한다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  answer(p, [callOf(1)]);
+  assert.equal(p.reports.length, 2);
+  p.reports[0].fail();
+  const retry = p.timers.filter((t) => t.kind === 'timeout').at(-1);
+  assert.equal(retry.ms, 2000);
+  retry.fn();
+  assert.equal(p.reports.length, 3);
+  assert.deepEqual(p.reports[2].args.slice(1), p.reports[0].args.slice(1), '같은 보고를 다시 보낸다');
+  const timersBefore = p.timers.length;
+  p.reports[1].ok({ ok: false, error: 'expired' });
+  assert.equal(p.timers.length, timersBefore, '만료 거부는 다시 보내지 않는다');
+});
+
+test('보고 재시도는 3번까지', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  answer(p, [callOf(1)]);
+  for (let i = 0; i < 5; i++) {
+    const last = p.reports.filter((r) => r.args[2] === 'RECEIVED').at(-1);
+    last.fail();
+    const t = p.timers.filter((x) => x.kind === 'timeout').at(-1);
+    if (t.ms >= 2000 && t.ms <= 4000 && p.reports.filter((r) => r.args[2] === 'RECEIVED').length < 3) t.fn();
+  }
+  assert.equal(p.reports.filter((r) => r.args[2] === 'RECEIVED').length, 3);
+});
+
+test('⚙️로 설정에 들어가면 호출 화면이 사라지고 큐가 비워진다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  answer(p, [callOf(1), callOf(2)]);
+  p.els.gear.fire('click');
+  assert.equal(p.els.call.hidden, true);
+  assert.equal(p.els.settings.hidden, false);
+  wait(p, 25000);
+  assert.equal(p.els.call.hidden, true, '설정 화면에서는 다음 호출을 띄우지 않는다');
+});
+
+test('안내: 연결 코드 모양이 틀리면 모양이 맞지 않는다고 말한다', () => {
+  const p = openPage();
+  p.els.code.value = '엉터리';
+  p.els['test-btn'].fire('click');
+  assert.match(p.els.message.textContent, /모양이 맞지 않습니다/);
+  assert.equal(p.pending.length, 0);
+});
+
+test('호출 화면 글자에 토큰이 나오지 않는다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  answer(p, [callOf(1)]);
+  for (const [id, el] of Object.entries(p.els)) assert.ok(!String(el.textContent).includes(TOKEN), id);
+});
+
+test('표시 시도 보고는 호출을 화면에 그린 뒤에만 보낸다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  answer(p, [callOf(1)]);
+  const displayed = p.reports.find((r) => r.args[2] === 'DISPLAYED');
+  assert.deepEqual(displayed.screen, { callHidden: false, title: '3번 별하율' });
 });
