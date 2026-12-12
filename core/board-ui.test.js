@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatClock, formatClockSeconds, formatDate, className, validateSettings, serializeSettings, parseStoredSettings, connectionState, nextPollDelayMs, describePollResult, MASKED_CODE } from './board-ui.js';
+import { formatClock, formatClockSeconds, formatDate, className, validateSettings, serializeSettings, parseStoredSettings, connectionState, nextPollDelayMs, describePollResult, serializeShown, parseShown, MASKED_CODE } from './board-ui.js';
 
 const U1 = '3f2b8c1e-9a4d-4e6f-8b7a-0c1d2e3f4a5b';
 const U2 = '11111111-2222-4333-8444-555555555555';
@@ -91,4 +91,14 @@ test('describePollResult', () => {
   assert.match(describePollResult({ ok: false, error: '???' }).text, /연결하지 못했습니다/);
   assert.equal(describePollResult(null).ok, false);
   assert.equal(describePollResult({ ok: false, error: 'bad_token' }).ok, false);
+});
+
+test('띄운 순번 저장: 같은 학년·반이면 읽고, 다르거나 깨졌으면 0', () => {
+  const text = serializeShown(1, 3, 42);
+  assert.equal(parseShown(text, 1, 3), 42);
+  assert.equal(parseShown(text, 1, 4), 0, '다른 반');
+  assert.equal(parseShown(text, 2, 3), 0, '다른 학년');
+  for (const bad of ['', null, undefined, '{깨짐', '[]', JSON.stringify({ v: 2, grade: 1, class: 3, seq: 5 }), JSON.stringify({ v: 1, grade: 1, class: 3, seq: -1 }), JSON.stringify({ v: 1, grade: 1, class: 3, seq: '5' })]) {
+    assert.equal(parseShown(bad, 1, 3), 0, String(bad));
+  }
 });

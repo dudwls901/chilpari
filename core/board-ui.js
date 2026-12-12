@@ -96,3 +96,21 @@ export function describePollResult(result) {
   };
   return { ok: false, text: texts[result.error] ?? '연결하지 못했습니다.' };
 }
+
+// 마지막으로 띄운 호출 순번을 브라우저에 기억한다 (보드를 껐다 켜도 같은 호출을 또 띄우지 않기 위해).
+// 학년·반이 다르면 다른 기록이므로 함께 저장한다.
+export function serializeShown(grade, klass, seq) {
+  return JSON.stringify({ v: 1, grade, class: klass, seq });
+}
+
+export function parseShown(text, grade, klass) {
+  if (typeof text !== 'string' || text === '') return 0;
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    return 0;
+  }
+  if (!data || data.v !== 1 || data.grade !== grade || data.class !== klass) return 0;
+  return Number.isInteger(data.seq) && data.seq >= 0 ? data.seq : 0;
+}
