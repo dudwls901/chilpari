@@ -147,7 +147,7 @@ test('화면용 묶음은 브라우저에서 읽히고 board-ui의 함수를 `bo
   vm.createContext(sandbox);
   vm.runInContext(js + '\n;globalThis.out = boardUi_.className(1, 2);', sandbox);
   assert.equal(sandbox.out, '1학년 2반');
-  assert.deepEqual(CLIENT_MODULES, ['board-ui']);
+  assert.deepEqual(CLIENT_MODULES, ['board-ui', 'board-queue', 'config']);
 });
 
 test('화면용 묶음에는 서버 전용 파일(호출 기록, 시트 쓰기 도우미 등)이 없다', () => {
