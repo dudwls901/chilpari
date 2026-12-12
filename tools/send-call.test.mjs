@@ -127,7 +127,7 @@ for (const [name, patch, error] of ERRORS) {
   });
 }
 
-test('잠금: 얻고 → 쓰고 → 푼다 (쓰기는 잠금 안에서)', () => {
+test('잠금: 얻고 → 쓰고 → 반영하고 → 푼다 (쓰기는 잠금 안에서)', () => {
   const t = env();
   const getRange = t.calls.getRange;
   t.calls.getRange = (...a) => {
@@ -137,7 +137,7 @@ test('잠금: 얻고 → 쓰고 → 푼다 (쓰기는 잠금 안에서)', () => 
     return r;
   };
   t.send(REQ);
-  assert.deepEqual(t.events, ['lock', 'write', 'unlock']);
+  assert.deepEqual(t.events, ['lock', 'write', 'flush', 'unlock'], '쓴 뒤 반영(flush)하고 나서 잠금을 푼다');
 });
 
 test('잠금을 얻지 못하면 busy이고 아무것도 쓰지 않는다', () => {
@@ -184,7 +184,7 @@ test('캐시가 실패해도 호출은 저장되고 성공으로 돌려준다', 
   const res = t.send(REQ);
   assert.equal(res.ok, true);
   assert.equal(t.calls.getLastRow(), 2);
-  assert.deepEqual(t.events, ['lock', 'unlock']);
+  assert.deepEqual(t.events, ['lock', 'flush', 'unlock']);
 });
 
 test('행이 모자라는 호출 시트는 늘린 뒤 쓴다', () => {

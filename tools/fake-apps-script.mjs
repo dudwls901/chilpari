@@ -100,7 +100,7 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   const uuidQueue = [...uuids];
   let uuidCount = 0;
   const sandbox = {
-    SpreadsheetApp: { getUi: () => ui, getActiveSpreadsheet: () => ss },
+    SpreadsheetApp: { getUi: () => ui, getActiveSpreadsheet: () => ss, flush: () => events.push('flush') },
     Session: { getActiveUser: () => ({ getEmail: () => email }) },
     Utilities: {
       DigestAlgorithm: { SHA_256: 'SHA_256' },

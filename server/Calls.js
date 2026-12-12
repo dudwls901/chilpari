@@ -78,6 +78,9 @@ function appendCall_(sheet, value) {
   });
   if (sheet.getMaxRows() < row) sheet.insertRowsAfter(sheet.getMaxRows(), row - sheet.getMaxRows());
   sheet.getRange(row, 1, 1, schema_.CALL_COLUMNS.length).setValues([callRecord_.recordToRow(record)]);
+  // 쓴 값을 시트에 반영한다. 반영하기 전에 잠금이 풀리면 동시에 온 다음 호출이 이전 줄·순번을 읽어 순번이 겹치고 줄을 덮어쓴다
+  // (실제 배포에서 3건을 동시에 보냈을 때 확인된 결함). 잠금을 풀기 전에 반드시 불러야 한다.
+  SpreadsheetApp.flush();
   return record;
 }
 

@@ -80,6 +80,7 @@ function boardReport(token, callId, stage, displayState) {
       if (result.changed) {
         const first = schema_.CALL_COLUMNS.indexOf(report_.REPORT_COLUMNS[0]) + 1;
         sheet.getRange(row, first, 1, report_.REPORT_COLUMNS.length).setValues([report_.reportCells(result.call)]);
+        SpreadsheetApp.flush(); // 잠금을 풀기 전에 반영한다 (동시에 온 보고가 이전 상태를 읽지 않도록)
       }
       return { ok: true, status: result.call.status };
     } finally {

@@ -161,7 +161,7 @@ for (const [name, args, error] of [
   });
 }
 
-test('잠금: 얻고 → 쓰고 → 푼다', () => {
+test('잠금: 얻고 → 쓰고 → 반영하고 → 푼다', () => {
   const t = env();
   const id = sent(t, {});
   t.events.length = 0;
@@ -173,7 +173,7 @@ test('잠금: 얻고 → 쓰고 → 푼다', () => {
     return r;
   };
   t.report(TOKEN, id, 'RECEIVED');
-  assert.deepEqual(t.events, ['lock', 'write', 'unlock']);
+  assert.deepEqual(t.events, ['lock', 'write', 'flush', 'unlock'], '쓴 뒤 반영(flush)하고 나서 잠금을 푼다');
 });
 
 test('잠금을 얻지 못하면 busy이고 쓰지 않는다', () => {
