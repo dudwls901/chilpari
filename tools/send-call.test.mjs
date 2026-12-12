@@ -127,7 +127,7 @@ for (const [name, patch, error] of ERRORS) {
   });
 }
 
-test('잠금: 얻고 → 쓰고 → 푼다 (쓰기는 잠금 안에서)', () => {
+test('잠금: 얻고 → 쓰고 → 반영하고 → 푼다 (쓰기는 잠금 안에서)', () => {
   const t = env();
   const getRange = t.calls.getRange;
   t.calls.getRange = (...a) => {
@@ -137,7 +137,7 @@ test('잠금: 얻고 → 쓰고 → 푼다 (쓰기는 잠금 안에서)', () => 
     return r;
   };
   t.send(REQ);
-  assert.deepEqual(t.events, ['lock', 'write', 'unlock']);
+  assert.deepEqual(t.events, ['lock', 'write', 'flush', 'unlock'], '쓴 뒤 반영(flush)하고 나서 잠금을 푼다');
 });
 
 test('잠금을 얻지 못하면 busy이고 아무것도 쓰지 않는다', () => {
@@ -184,7 +184,7 @@ test('캐시가 실패해도 호출은 저장되고 성공으로 돌려준다', 
   const res = t.send(REQ);
   assert.equal(res.ok, true);
   assert.equal(t.calls.getLastRow(), 2);
-  assert.deepEqual(t.events, ['lock', 'unlock']);
+  assert.deepEqual(t.events, ['lock', 'flush', 'unlock']);
 });
 
 test('행이 모자라는 호출 시트는 늘린 뒤 쓴다', () => {
@@ -207,4 +207,27 @@ test('시각은 지금(nowIso_) 기준이다', () => {
   const res = t.send(REQ);
   assert.equal(res.call.createdAt, '2027-01-01T00:00:00.000Z');
   assert.equal(res.call.expiresAt, '2027-01-01T00:10:00.000Z');
+});
+
+test('방금 쓴 줄의 순번 칸이 잠시 빈 값으로 읽혀도 다시 읽어 순번을 잇는다 (동시 호출 결함)', () => {
+  const t = env({ callRows: [[5, 'a'.repeat(32), NOW, NOW, "'x", 1, 1, 'CLASS', '', '', '', '', 'EXPIRED', '', '', '']] });
+  const range = t.calls.getRange;
+  let blanks = 2;
+  t.calls.getRange = (r, c, nr, nc) => {
+    const base = range(r, c, nr, nc);
+    if (r === 2 && c === 1 && nr === 1 && nc === 1 && blanks > 0) return { ...base, getValue: () => (blanks-- > 0 ? '' : base.getValue()) };
+    return base;
+  };
+  assert.equal(t.send(REQ).call.seq, 6);
+});
+
+test('순번 칸이 끝내 비어 있으면 순번을 1로 되돌리지 않고 server_error', () => {
+  const t = env({ callRows: [['', 'a'.repeat(32), NOW, NOW, "'x", 1, 1, 'CLASS', '', '', '', '', 'EXPIRED', '', '', '']] });
+  assert.deepEqual(t.send(REQ), { ok: false, error: 'server_error' });
+  assert.deepEqual(t.calls.log.values, []);
+});
+
+test('시트 값이 캐시보다 작게 읽혀도 캐시의 마지막 순번 다음부터 이어 간다', () => {
+  const t = env({ callRows: [[3, 'a'.repeat(32), NOW, NOW, "'x", 1, 1, 'CLASS', '', '', '', '', 'EXPIRED', '', '', '']], cacheInit: { LAST_SEQ: '7' } });
+  assert.equal(t.send(REQ).call.seq, 8);
 });
