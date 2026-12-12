@@ -10,7 +10,7 @@ const SERVER_DIR = new URL('../server/', import.meta.url);
 // vm 안에서 만든 배열은 이 파일의 배열과 종류가 달라서, 값만 비교할 때 쓴다
 export const plain = (v) => JSON.parse(JSON.stringify(v));
 
-export function fakeSheet(name, { header = null, rows = 1000, hasContent = false, data = null, failWrite = false } = {}) {
+export function fakeSheet(name, { header = null, rows = 1000, hasContent = false, data = null, failWrite = false, stripQuote = false } = {}) {
   const cells = [];
   if (header) cells[0] = [...header];
   if (data) data.forEach((r, i) => { cells[i + 1] = [...r]; });
@@ -30,7 +30,11 @@ export function fakeSheet(name, { header = null, rows = 1000, hasContent = false
     insertRowsAfter: (pos, n) => { log.inserted.push({ pos, n }); maxRows += n; },
     setFrozenRows: (n) => { log.frozen = n; },
     getRange: (r, c, nr, nc) => ({
-      getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => cells[r - 1 + i]?.[c - 1 + j] ?? '')),
+      // stripQuote: 진짜 시트처럼 맨 앞 작은따옴표를 저장값에서 뺀 값을 읽는다 (#10 실제 시트 확인)
+      getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => {
+        const v = cells[r - 1 + i]?.[c - 1 + j] ?? '';
+        return stripQuote && typeof v === 'string' && v.startsWith("'") ? v.slice(1) : v;
+      })),
       getValue: () => cells[r - 1]?.[c - 1] ?? '',
       setValues(v) {
         if (failWrite) throw new Error('시트에 쓸 수 없습니다 (시험용 오류)');
@@ -50,7 +54,7 @@ export function fakeSheet(name, { header = null, rows = 1000, hasContent = false
 }
 
 // answers: { prompts: [{ button: 'OK'|'CANCEL', text }], alerts: ['YES'|'NO'] } 를 앞에서부터 하나씩 쓴다
-export function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, sheets = [], answers = {}, uuids = [], lockTimeout = false, cacheFails = false, props = {}, serverUrl = 'https://script.google.com/macros/s/EXAMPLE/exec' } = {}) {
+export function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, sheets = [], answers = {}, uuids = [], lockTimeout = false, cacheFails = false, cacheInit = {}, props = {}, serverUrl = 'https://script.google.com/macros/s/EXAMPLE/exec' } = {}) {
   const alerts = [];
   const prompts = [];
   const menus = [];
@@ -85,7 +89,7 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   };
   // 잠금과 캐시, UUID: 일어난 일은 events에 순서대로 남는다
   const events = [];
-  const cache = {};
+  const cache = { ...cacheInit };
   const uuidQueue = [...uuids];
   let uuidCount = 0;
   const sandbox = {
@@ -107,6 +111,7 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
     CacheService: {
       getScriptCache: () => ({
         put(k, v) { if (cacheFails) throw new Error('캐시 오류 (시험용)'); cache[k] = v; },
+        get(k) { if (cacheFails) throw new Error('캐시 오류 (시험용)'); return cache[k] ?? null; },
       }),
     },
     console: { error: (m) => events.push('error: ' + m) },

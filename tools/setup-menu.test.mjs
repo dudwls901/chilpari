@@ -94,7 +94,7 @@ test('화면에서 부를 수 있는 전역 함수는 진입점과 메뉴용 함
   const t = setup();
   const globals = Object.keys(t.sandbox).filter((k) => typeof t.sandbox[k] === 'function');
   const menuFunctions = ['onOpen', 'menuInit', 'menuPseudonymRoster', 'menuConnectionCode'];
-  const entryPoints = ['doGet', 'sendCall']; // 웹앱 진입점과 화면에서 부르는 서버 함수(6개 중 지금까지 만든 것)
+  const entryPoints = ['doGet', 'sendCall', 'boardPoll']; // 웹앱 진입점과 화면에서 부르는 서버 함수(6개 중 지금까지 만든 것)
   for (const g of globals) {
     assert.ok(menuFunctions.includes(g) || entryPoints.includes(g) || g.endsWith('_'), `${g}는 화면에서 부를 수 있는 이름이다`);
   }
