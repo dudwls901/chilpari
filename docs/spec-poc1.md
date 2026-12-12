@@ -199,7 +199,9 @@
 
 - `stage`: `RECEIVED` 또는 `DISPLAYED`. `displayState`는 `DISPLAYED`일 때만 받으며 `UNKNOWN`/`ANDROID`/`EXTERNAL` 중 하나.
 - 토큰 검사 → 호출ID 조회(없으면 `not_found`) → 4-2 전이표 적용. 응답의 `status`는 적용 뒤 상태다.
-- 같은 보고는 몇 번 와도 `ok: true`로 돌려주되 시각을 덮어쓰지 않는다.
+- 같은 보고는 몇 번 와도 `ok: true`로 돌려주되 시각을 덮어쓰지 않는다. 변화가 없으면 시트에 쓰지 않는다.
+- 오류 [제안]: `bad_token`, `bad_request`(호출ID가 소문자 16진수 32자가 아님), `bad_stage`(`RECEIVED`/`DISPLAYED` 말고는 받지 않는다. 자동 닫힘·터치는 보고하지 않는다), `bad_display_state`, `not_found`, `expired`(만료된 호출), `busy`(잠금 10초 초과), `not_ready`, `server_error`. 인자 오류와 토큰 오류는 잠금을 잡기 전에 돌려준다.
+- 호출 한 줄을 찾아 읽고 바꾸는 일은 같은 잠금 안에서 한다. 쓰는 열은 `상태`, `수신시각`, `표시시각`, `표시상태` 네 개뿐이다. 표시 보고에서 `표시상태`는 처음 보고한 값이 남는다.
 
 ### 5-4. 관리 메뉴 (시트 편집자 전용)
 
