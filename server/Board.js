@@ -51,3 +51,54 @@ function readCallsAfter_(sheet, cursor) {
   const rows = sheet.getRange(2 + first, 1, last - 1 - first, schema_.CALL_COLUMNS.length).getValues();
   return rows.map((row) => callRecord_.rowToRecord(row));
 }
+
+// 보드가 호출을 받았다(RECEIVED), 화면에 띄웠다(DISPLAYED)고 알린다 (이슈 #13).
+// 자동 닫힘·화면 터치는 보고하지 않는다(절대 규칙 8): stage는 두 가지뿐이다.
+// 응답: { ok: true, status } 또는 { ok: false, error: bad_token | bad_request | bad_stage | bad_display_state | not_found | expired | busy | not_ready | server_error }
+function boardReport(token, callId, stage, displayState) {
+  try {
+    const auth = checkBoardToken_(token);
+    if (!auth.ok) return { ok: false, error: auth.error };
+    const args = report_.validateReportArgs(callId, stage, displayState);
+    if (!args.ok) return { ok: false, error: args.error };
+
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(schema_.SHEET_NAMES.CALLS);
+    if (sheet === null) return { ok: false, error: 'not_ready' };
+
+    const lock = LockService.getScriptLock();
+    try {
+      lock.waitLock(LOCK_WAIT_MS);
+    } catch (e) {
+      return { ok: false, error: 'busy' };
+    }
+    try {
+      const row = findCallRow_(sheet, args.callId);
+      if (row === -1) return { ok: false, error: 'not_found' };
+      const record = callRecord_.rowToRecord(sheet.getRange(row, 1, 1, schema_.CALL_COLUMNS.length).getValues()[0]);
+      const result = state_.applyReport(record, args.stage, nowIso_(), args.displayState);
+      if (!result.ok) return { ok: false, error: result.error };
+      if (result.changed) {
+        const first = schema_.CALL_COLUMNS.indexOf(report_.REPORT_COLUMNS[0]) + 1;
+        sheet.getRange(row, first, 1, report_.REPORT_COLUMNS.length).setValues([report_.reportCells(result.call)]);
+      }
+      return { ok: true, status: result.call.status };
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (e) {
+    console.error('boardReport 실패: ' + (e && e.message ? e.message : e));
+    return { ok: false, error: 'server_error' };
+  }
+}
+
+// 호출ID가 있는 시트 행 번호 (없으면 -1). 최근 호출이 아래에 있으니 아래에서부터 찾는다.
+function findCallRow_(sheet, callId) {
+  const last = sheet.getLastRow();
+  if (last < 2) return -1;
+  const column = schema_.CALL_COLUMNS.indexOf('호출ID') + 1;
+  const ids = sheet.getRange(2, column, last - 1, 1).getValues();
+  for (let i = ids.length - 1; i >= 0; i--) {
+    if (String(ids[i][0]) === callId) return i + 2;
+  }
+  return -1;
+}
