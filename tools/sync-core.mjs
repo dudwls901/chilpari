@@ -16,6 +16,9 @@ import { dirname, join } from 'node:path';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const CORE_DIR = join(ROOT, 'core');
 export const OUT_FILE = join(ROOT, 'server', 'core_generated.js');
+export const CLIENT_OUT_FILE = join(ROOT, 'server', 'core_client.html');
+// 브라우저(웹 보드·교사용 웹 화면)에서도 쓰는 core 파일. 이 파일들(과 이들이 불러오는 파일)만 화면용 묶음에 들어간다.
+export const CLIENT_MODULES = ['board-ui'];
 
 const HEADER = `// 자동 생성 파일입니다. 직접 고치지 마세요.
 // 원본은 core/ 이고, \`npm run sync:core\`로 다시 만듭니다. (tools/sync-core.mjs)
@@ -78,6 +81,24 @@ export function buildBundle(files) {
   return HEADER + '\n' + ordered.map((m) => m.code).join('\n');
 }
 
+// 화면용 묶음: 서버 묶음과 같은 방식으로 만들되 CLIENT_MODULES와 그 의존 파일만, <script> 안에 넣는다.
+// HTML 안에 들어가므로 '</script'나 '<?'가 있으면 안 된다.
+export function buildClientBundle(files, modules = CLIENT_MODULES) {
+  const byBase = new Map(files.map((f) => [f.base, f]));
+  const need = new Set();
+  const add = (base) => {
+    if (need.has(base)) return;
+    const f = byBase.get(base);
+    if (!f) throw new Error(`화면용 묶음에 넣을 core/${base}.js가 없습니다`);
+    need.add(base);
+    for (const m of f.source.matchAll(/^import \{[^}]*\} from '\.\/([a-z0-9-]+)\.js';?\s*$/gm)) add(m[1]);
+  };
+  modules.forEach(add);
+  const js = buildBundle(files.filter((f) => need.has(f.base)));
+  if (/<\/script|<\?/i.test(js)) throw new Error("화면용 묶음에 '</script' 또는 '<?'가 들어 있습니다 (HTML을 깨뜨립니다)");
+  return `<script>\n${js}</script>\n`;
+}
+
 export function readCoreFiles(dir = CORE_DIR) {
   return readdirSync(dir)
     .filter((n) => n.endsWith('.js') && !n.endsWith('.test.js'))
@@ -86,18 +107,24 @@ export function readCoreFiles(dir = CORE_DIR) {
 }
 
 function main() {
-  const bundle = buildBundle(readCoreFiles());
+  const files = readCoreFiles();
+  const outputs = [
+    [OUT_FILE, buildBundle(files), 'server/core_generated.js'],
+    [CLIENT_OUT_FILE, buildClientBundle(files), 'server/core_client.html'],
+  ];
   if (process.argv.includes('--check')) {
-    const current = existsSync(OUT_FILE) ? readFileSync(OUT_FILE, 'utf8') : null;
-    if (current === bundle) {
+    const stale = outputs.filter(([file, text]) => (existsSync(file) ? readFileSync(file, 'utf8') : null) !== text);
+    if (stale.length === 0) {
       console.log('core 복사본 일치');
       return;
     }
-    console.error('server/core_generated.js가 core/와 다릅니다. `npm run sync:core`로 다시 만들어 커밋하세요.');
+    console.error(`${stale.map((s) => s[2]).join(', ')}가 core/와 다릅니다. \`npm run sync:core\`로 다시 만들어 커밋하세요.`);
     process.exit(1);
   }
-  writeFileSync(OUT_FILE, bundle);
-  console.log(`생성: server/core_generated.js (${bundle.split('\n').length}줄)`);
+  for (const [file, text, label] of outputs) {
+    writeFileSync(file, text);
+    console.log(`생성: ${label} (${text.split('\n').length}줄)`);
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main();

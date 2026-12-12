@@ -2,6 +2,177 @@
 // 원본은 core/ 이고, `npm run sync:core`로 다시 만듭니다. (tools/sync-core.mjs)
 // 파일마다 `이름_` 상수 하나만 전역에 둡니다. 함수가 아니라서 화면에서 부를 수 없습니다.
 
+const token_ = (() => {
+// 보드 토큰과 연결 코드 (docs/spec-poc1.md 5-2, 5-4). 해시 함수는 인자로 받는다(환경에 의존하지 않기 위해).
+// 토큰 평문은 저장하지 않는다. 저장하는 것은 해시뿐이다.
+
+const ERROR_BAD_TOKEN = 'bad_token';
+
+const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+const TOKEN_RE = /^[0-9a-f]{64}$/;
+const HASH_RE = /^[0-9a-f]{64}$/;
+
+// 무작위 UUID 2개(Utilities.getUuid())로 토큰을 만든다: 소문자 16진수 64자
+function makeToken(uuidA, uuidB) {
+  for (const u of [uuidA, uuidB]) {
+    if (typeof u !== 'string' || !UUID_RE.test(u)) throw new Error('토큰을 만들 수 없습니다 (UUID 형식이 아님)');
+  }
+  if (uuidA === uuidB) throw new Error('토큰을 만들 수 없습니다 (같은 UUID)');
+  return (uuidA + uuidB).replace(/-/g, '').toLowerCase();
+}
+
+// sha256Hex: 글자 → 소문자 16진수 64자
+function hashToken(token, sha256Hex) {
+  if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw new Error('토큰 형식이 맞지 않습니다');
+  const h = sha256Hex(token);
+  if (typeof h !== 'string' || !HASH_RE.test(h)) throw new Error('해시를 만들 수 없습니다');
+  return h;
+}
+
+// 길이가 같을 때 모든 글자를 비교한다(맞는 앞부분을 시간차로 알아내지 못하게)
+function constantTimeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+// 요청으로 받은 토큰이 저장된 해시와 맞는지. 토큰이 없거나 틀리거나, 저장된 해시가 없으면(연결 코드 전) bad_token
+function verifyToken(token, storedHash, sha256Hex) {
+  if (typeof token !== 'string' || !TOKEN_RE.test(token)) return { ok: false, error: ERROR_BAD_TOKEN };
+  if (typeof storedHash !== 'string' || !HASH_RE.test(storedHash)) return { ok: false, error: ERROR_BAD_TOKEN };
+  return constantTimeEqual(hashToken(token, sha256Hex), storedHash) ? { ok: true } : { ok: false, error: ERROR_BAD_TOKEN };
+}
+
+// 연결 코드 = 서버 주소 + '#' + 토큰. '#' 뒤는 주소창에서 서버로 보내지지 않는다.
+function makeConnectionCode(serverUrl, token) {
+  if (typeof serverUrl !== 'string' || !/^https:\/\/[^\s#]+$/.test(serverUrl)) throw new Error('서버 주소가 올바르지 않습니다 (웹앱을 먼저 배포해야 합니다)');
+  if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw new Error('토큰 형식이 맞지 않습니다');
+  return `${serverUrl}#${token}`;
+}
+
+function parseConnectionCode(code) {
+  const text = typeof code === 'string' ? code.trim() : '';
+  const at = text.lastIndexOf('#');
+  if (at < 0) return { ok: false, error: 'bad_code' };
+  const serverUrl = text.slice(0, at);
+  const token = text.slice(at + 1);
+  if (!/^https:\/\/[^\s#]+$/.test(serverUrl) || !TOKEN_RE.test(token)) return { ok: false, error: 'bad_code' };
+  return { ok: true, serverUrl, token };
+}
+
+// 화면에 보여 줄 가린 표시: 토큰 앞 4자만
+function maskConnectionCode(code) {
+  const parsed = parseConnectionCode(code);
+  return parsed.ok ? `${parsed.serverUrl.slice(0, 24)}…#${parsed.token.slice(0, 4)}${'•'.repeat(8)}` : '(올바르지 않은 코드)';
+}
+
+return { ERROR_BAD_TOKEN, makeToken, hashToken, constantTimeEqual, verifyToken, makeConnectionCode, parseConnectionCode, maskConnectionCode };
+})();
+
+const boardUi_ = (() => {
+// 웹 보드 화면(B1 연결 설정, B2 대기)의 순수 로직 (docs/spec-poc1.md 7장). 시계는 인자로 받는다.
+const { parseConnectionCode } = token_;
+
+const pad = (n) => String(n).padStart(2, '0');
+const DAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+// 기기의 지금 시각을 시:분으로 (24시간). date는 Date.
+function formatClock(date) {
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function formatClockSeconds(date) {
+  return `${formatClock(date)}:${pad(date.getSeconds())}`;
+}
+
+function formatDate(date) {
+  return `${date.getMonth() + 1}월 ${date.getDate()}일 ${DAYS[date.getDay()]}요일`;
+}
+
+function className(grade, klass) {
+  return `${grade}학년 ${klass}반`;
+}
+
+const toInt = (v) => {
+  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
+  if (typeof v === 'string' && /^\d+$/.test(v.trim())) return Number(v.trim());
+  return null;
+};
+
+const BOARD_LIMITS = Object.freeze({ MAX_GRADE: 9, MAX_CLASS: 99 });
+
+// 연결 설정 검사. code는 새로 붙여넣은 연결 코드(비어 있으면 저장된 토큰을 쓴다), savedToken은 이미 저장된 토큰.
+// 성공: { ok: true, settings: { token, grade, class } }  실패: { ok: false, error: 'bad_code' | 'bad_grade' | 'bad_class' }
+function validateSettings({ code, grade, klass, savedToken }) {
+  let token = '';
+  const pasted = typeof code === 'string' ? code.trim() : '';
+  if (pasted !== '') {
+    const parsed = parseConnectionCode(pasted);
+    if (!parsed.ok) return { ok: false, error: 'bad_code' };
+    token = parsed.token;
+  } else if (typeof savedToken === 'string' && /^[0-9a-f]{64}$/.test(savedToken)) {
+    token = savedToken;
+  } else {
+    return { ok: false, error: 'bad_code' };
+  }
+  const g = toInt(grade);
+  if (g === null || g < 1 || g > BOARD_LIMITS.MAX_GRADE) return { ok: false, error: 'bad_grade' };
+  const c = toInt(klass);
+  if (c === null || c < 1 || c > BOARD_LIMITS.MAX_CLASS) return { ok: false, error: 'bad_class' };
+  return { ok: true, settings: { token, grade: g, class: c } };
+}
+
+// 브라우저 저장소에 넣을 글자. 서버 주소는 저장하지 않는다(보드 화면이 그 서버에서 내려온다).
+function serializeSettings(settings) {
+  return JSON.stringify({ v: 1, token: settings.token, grade: settings.grade, class: settings.class });
+}
+
+// 저장된 글자를 읽는다. 깨졌거나 모양이 다르면 null (다시 설정하게 한다).
+function parseStoredSettings(text) {
+  if (typeof text !== 'string' || text === '') return null;
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    return null;
+  }
+  if (!data || typeof data !== 'object' || data.v !== 1) return null;
+  const checked = validateSettings({ code: '', grade: data.grade, klass: data.class, savedToken: data.token });
+  return checked.ok ? checked.settings : null;
+}
+
+const MASKED_CODE = '●●●●●●●●';
+
+// 연결 상태: 마지막 성공이 15초 안이고 연속 실패가 2번 미만이면 연결됨
+const CONNECTED_WITHIN_MS = 15000;
+function connectionState({ lastOkAt, failures, now }) {
+  const connected = lastOkAt !== null && lastOkAt !== undefined && failures < 2 && now - lastOkAt <= CONNECTED_WITHIN_MS;
+  return { connected, label: connected ? '● 연결됨' : '○ 끊김' };
+}
+
+// 다음 폴링까지 기다릴 시간(ms). 응답이 느렸다면 그만큼 줄이고(0 미만은 0), 실패하면 점점 늘린다(최대 30초).
+function nextPollDelayMs({ startedAt, finishedAt, intervalSec, failures }) {
+  if (failures > 0) return Math.min(intervalSec * 1000 * 2 ** (Math.min(failures, 4) - 1), 30000);
+  return Math.max(0, intervalSec * 1000 - (finishedAt - startedAt));
+}
+
+// 연결 테스트·폴링 결과를 사람이 읽을 안내로
+function describePollResult(result) {
+  if (!result || typeof result !== 'object') return { ok: false, text: '서버에서 알 수 없는 응답이 왔습니다.' };
+  if (result.ok) return { ok: true, text: '연결되었습니다.' };
+  const texts = {
+    bad_token: '연결 코드가 맞지 않습니다. 관리자에게 새 코드를 받으세요.',
+    bad_request: '학년·반을 확인하세요.',
+    not_ready: '학교 서버가 아직 준비되지 않았습니다. 관리자에게 알려 주세요.',
+    server_error: '서버에 문제가 있습니다. 잠시 뒤 다시 시도하세요.',
+  };
+  return { ok: false, text: texts[result.error] ?? '연결하지 못했습니다.' };
+}
+
+return { formatClock, formatClockSeconds, formatDate, className, BOARD_LIMITS, validateSettings, serializeSettings, parseStoredSettings, MASKED_CODE, CONNECTED_WITHIN_MS, connectionState, nextPollDelayMs, describePollResult };
+})();
+
 const call_ = (() => {
 // 호출 요청 검증 (docs/spec-poc1.md 5-1).
 // 시트는 읽지 않는다. 학급·학생 조회와 최근 호출 수는 `ctx`로 받는다.
@@ -602,72 +773,4 @@ function buildRosterIndex(rows) {
 }
 
 return { buildRosterIndex };
-})();
-
-const token_ = (() => {
-// 보드 토큰과 연결 코드 (docs/spec-poc1.md 5-2, 5-4). 해시 함수는 인자로 받는다(환경에 의존하지 않기 위해).
-// 토큰 평문은 저장하지 않는다. 저장하는 것은 해시뿐이다.
-
-const ERROR_BAD_TOKEN = 'bad_token';
-
-const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
-const TOKEN_RE = /^[0-9a-f]{64}$/;
-const HASH_RE = /^[0-9a-f]{64}$/;
-
-// 무작위 UUID 2개(Utilities.getUuid())로 토큰을 만든다: 소문자 16진수 64자
-function makeToken(uuidA, uuidB) {
-  for (const u of [uuidA, uuidB]) {
-    if (typeof u !== 'string' || !UUID_RE.test(u)) throw new Error('토큰을 만들 수 없습니다 (UUID 형식이 아님)');
-  }
-  if (uuidA === uuidB) throw new Error('토큰을 만들 수 없습니다 (같은 UUID)');
-  return (uuidA + uuidB).replace(/-/g, '').toLowerCase();
-}
-
-// sha256Hex: 글자 → 소문자 16진수 64자
-function hashToken(token, sha256Hex) {
-  if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw new Error('토큰 형식이 맞지 않습니다');
-  const h = sha256Hex(token);
-  if (typeof h !== 'string' || !HASH_RE.test(h)) throw new Error('해시를 만들 수 없습니다');
-  return h;
-}
-
-// 길이가 같을 때 모든 글자를 비교한다(맞는 앞부분을 시간차로 알아내지 못하게)
-function constantTimeEqual(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
-// 요청으로 받은 토큰이 저장된 해시와 맞는지. 토큰이 없거나 틀리거나, 저장된 해시가 없으면(연결 코드 전) bad_token
-function verifyToken(token, storedHash, sha256Hex) {
-  if (typeof token !== 'string' || !TOKEN_RE.test(token)) return { ok: false, error: ERROR_BAD_TOKEN };
-  if (typeof storedHash !== 'string' || !HASH_RE.test(storedHash)) return { ok: false, error: ERROR_BAD_TOKEN };
-  return constantTimeEqual(hashToken(token, sha256Hex), storedHash) ? { ok: true } : { ok: false, error: ERROR_BAD_TOKEN };
-}
-
-// 연결 코드 = 서버 주소 + '#' + 토큰. '#' 뒤는 주소창에서 서버로 보내지지 않는다.
-function makeConnectionCode(serverUrl, token) {
-  if (typeof serverUrl !== 'string' || !/^https:\/\/[^\s#]+$/.test(serverUrl)) throw new Error('서버 주소가 올바르지 않습니다 (웹앱을 먼저 배포해야 합니다)');
-  if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw new Error('토큰 형식이 맞지 않습니다');
-  return `${serverUrl}#${token}`;
-}
-
-function parseConnectionCode(code) {
-  const text = typeof code === 'string' ? code.trim() : '';
-  const at = text.lastIndexOf('#');
-  if (at < 0) return { ok: false, error: 'bad_code' };
-  const serverUrl = text.slice(0, at);
-  const token = text.slice(at + 1);
-  if (!/^https:\/\/[^\s#]+$/.test(serverUrl) || !TOKEN_RE.test(token)) return { ok: false, error: 'bad_code' };
-  return { ok: true, serverUrl, token };
-}
-
-// 화면에 보여 줄 가린 표시: 토큰 앞 4자만
-function maskConnectionCode(code) {
-  const parsed = parseConnectionCode(code);
-  return parsed.ok ? `${parsed.serverUrl.slice(0, 24)}…#${parsed.token.slice(0, 4)}${'•'.repeat(8)}` : '(올바르지 않은 코드)';
-}
-
-return { ERROR_BAD_TOKEN, makeToken, hashToken, constantTimeEqual, verifyToken, makeConnectionCode, parseConnectionCode, maskConnectionCode };
 })();
