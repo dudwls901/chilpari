@@ -12,6 +12,7 @@
 | `pseudonym.js` | 가명 명단 만들기(`planRoster`, `generateRoster`) | 5-4 |
 | `roster-index.js` | 학생 시트의 행으로 학급·학생 찾기(`buildRosterIndex`) | 5-1 |
 | `call-record.js` | 호출 기록 만들기·시트 한 줄로 바꾸기·읽기, 호출ID, 분당 호출 수 | 2-2, 5-1 |
+| `token.js` | 보드 토큰 만들기·해시·검사, 연결 코드 만들기·읽기(해시 함수는 인자로 받는다) | 5-2, 5-4 |
 | `permission.js` | 관리 함수 실행자가 시트 편집자인지(`isSheetEditor`) | 5-4 |
 
 - 시각은 ISO 8601 문자열로 주고받고, 현재 시각(`now`)은 항상 인자로 받는다.
