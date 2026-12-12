@@ -86,7 +86,11 @@ function makeDom() {
 
 const CLOCK0 = Date.parse('2026-12-10T09:00:00.000Z');
 
-function openPage({ stored = null, storageFails = false, shown = null, clock = { now: CLOCK0 } } = {}) {
+const KO_LOCAL = { name: 'ko-local', lang: 'ko-KR', localService: true };
+const KO_NET = { name: 'ko-net', lang: 'ko-KR', localService: false };
+const EN_LOCAL = { name: 'en-local', lang: 'en-US', localService: true };
+
+function openPage({ stored = null, storageFails = false, shown = null, clock = { now: CLOCK0 }, voices = [EN_LOCAL, KO_NET, KO_LOCAL] } = {}) {
   const els = makeDom();
   const storage = {};
   if (stored) storage['chilpari.board'] = stored;
@@ -99,7 +103,30 @@ function openPage({ stored = null, storageFails = false, shown = null, clock = {
     static now() { return clock.now; }
   }
   const timers = [];
+  // 소리·음성 가짜: 알림음은 만든 소리를 기록하고 끝나는 것은 시험이 직접 알린다. 음성은 읽은 글을 기록한다.
+  const audio = { oscillators: [], resumed: 0 };
+  class FakeAudioContext {
+    constructor() { this.currentTime = 0; this.destination = {}; }
+    resume() { audio.resumed++; }
+    createGain() { return { gain: { setValueAtTime() {} }, connect() {} }; }
+    createOscillator() {
+      const o = { frequency: { setValueAtTime() {} }, connect() {}, started: false, start() { o.started = true; }, stop() {}, onended: null };
+      audio.oscillators.push(o);
+      return o;
+    }
+  }
+  const speech = { spoken: [], cancelled: 0, voices, synth: null };
+  class FakeUtterance { constructor(text) { this.text = text; this.lang = ''; this.voice = null; this.onend = null; this.onerror = null; } }
+  speech.synth = {
+    getVoices: () => speech.voices,
+    speak: (u) => speech.spoken.push(u),
+    cancel: () => { speech.cancelled++; },
+    onvoiceschanged: null,
+  };
   const sandbox = {
+    AudioContext: FakeAudioContext,
+    speechSynthesis: speech.synth,
+    SpeechSynthesisUtterance: FakeUtterance,
     document: { getElementById: (id) => els[id] },
     localStorage: {
       getItem: (k) => (k in storage ? storage[k] : null),
@@ -130,7 +157,7 @@ function openPage({ stored = null, storageFails = false, shown = null, clock = {
   vm.createContext(sandbox);
   vm.runInContext(scripts[0], sandbox);
   vm.runInContext(PAGE_SCRIPT, sandbox);
-  return { els, storage, pending, reports, timers, sandbox, clock };
+  return { els, storage, pending, reports, timers, sandbox, clock, audio, speech };
 }
 const saved = (grade = 2, klass = 5) => JSON.stringify({ v: 1, token: TOKEN, grade, class: klass });
 
@@ -489,4 +516,168 @@ test('표시 시도 보고는 호출을 화면에 그린 뒤에만 보낸다', (
   answer(p, [callOf(1)]);
   const displayed = p.reports.find((r) => r.args[2] === 'DISPLAYED');
   assert.deepEqual(displayed.screen, { callHidden: false, title: '3번 별하율' });
+});
+
+
+// ---- 소리와 음성 (#23) ----
+const startSound = (p) => p.els['sound-btn'].fire('click');
+const finishBeep = (p) => p.audio.oscillators.filter((o) => o.started && o.onended).at(-1).onended();
+const speakingNow = (p) => p.speech.spoken.filter((u) => u.onend);
+
+test('[시작하기]를 누르기 전에는 호출이 떠도 소리가 나지 않는다', () => {
+  const p = openPage({ stored: saved(1, 2) });
+  assert.equal(p.els['sound-btn'].hidden, false);
+  answer(p, [callOf(1)]);
+  assert.equal(p.els.call.hidden, false);
+  assert.equal(p.audio.oscillators.length, 0);
+  assert.equal(p.speech.spoken.length, 0);
+});
+
+test('[시작하기]를 누르면 버튼이 사라지고 확인용 알림음이 난다', () => {
+  const p = openPage({ stored: saved(1, 2) });
+  startSound(p);
+  assert.equal(p.els['sound-btn'].hidden, true);
+  assert.equal(p.audio.resumed, 1);
+  assert.equal(p.audio.oscillators.length, 1);
+  assert.equal(p.els['sound-note'].textContent, '');
+});
+
+test('호출이 뜨면 알림음 뒤에 기기의 한국어 음성으로 문장을 ALERT_REPEAT(2)번 읽는다', () => {
+  const p = openPage({ stored: saved(1, 2) });
+  startSound(p);
+  const before = p.audio.oscillators.length;
+  const spokenBefore = p.speech.spoken.length; // 시작할 때 넣는 빈 문장(소리 잠금 해제)
+  answer(p, [callOf(1, { place: '과학실' })]);
+  assert.equal(p.audio.oscillators.length, before + 1, '알림음');
+  assert.equal(p.speech.spoken.length, spokenBefore, '알림음이 끝나기 전에는 읽지 않는다');
+  finishBeep(p);
+  const first = p.speech.spoken.at(-1);
+  assert.equal(first.text, '별하율 학생, 과학실로 오세요.');
+  assert.equal(first.lang, 'ko-KR');
+  assert.equal(first.voice.name, 'ko-local', '네트워크 음성이 아니라 기기 음성');
+  first.onend();
+  const second = p.speech.spoken.at(-1);
+  assert.notEqual(second, first);
+  assert.equal(second.text, first.text);
+  second.onend();
+  assert.equal(p.speech.spoken.length, spokenBefore + 2, '두 번만 읽는다');
+});
+
+test('메시지는 기본 설정에서 읽지 않는다', () => {
+  const p = openPage({ stored: saved(1, 2) });
+  startSound(p);
+  answer(p, [callOf(1, { message: '비밀스러운 준비물', place: '' })]);
+  finishBeep(p);
+  assert.equal(p.speech.spoken.at(-1).text, '별하율 학생.');
+});
+
+test('음성이 나오는 동안에는 자동 닫힘 시간이 지나도 닫지 않고, 끝나면 닫는다', () => {
+  const p = openPage({ stored: saved(1, 2) });
+  startSound(p);
+  answer(p, [callOf(1)]);
+  finishBeep(p);
+  wait(p, 21000);
+  assert.equal(p.els.call.hidden, false, '읽는 중에는 닫지 않는다');
+  p.speech.spoken.at(-1).onend();
+  p.speech.spoken.at(-1).onend();
+  wait(p, 500);
+  assert.equal(p.els.call.hidden, true);
+});
+
+test('음성이 끝났다는 알림이 오지 않아도 30초 뒤에는 닫는다', () => {
+  const p = openPage({ stored: saved(1, 2) });
+  startSound(p);
+  answer(p, [callOf(1)]);
+  finishBeep(p);
+  wait(p, 29000);
+  assert.equal(p.els.call.hidden, false);
+  wait(p, 2000);
+  assert.equal(p.els.call.hidden, true);
+});
+
+test('음성 오류가 나면 읽기를 멈추고 자동 닫힘이 다시 동작한다', () => {
+  const p = openPage({ stored: saved(1, 2) });
+  startSound(p);
+  answer(p, [callOf(1)]);
+  finishBeep(p);
+  p.speech.spoken.at(-1).onerror();
+  wait(p, 21000);
+  assert.equal(p.els.call.hidden, true);
+});
+
+test('터치하면 읽던 음성을 멈추고 닫는다 (서버 보고는 늘지 않는다)', () => {
+  const p = openPage({ stored: saved(1, 2) });
+  startSound(p);
+  answer(p, [callOf(1)]);
+  finishBeep(p);
+  const cancelled = p.speech.cancelled;
+  const reports = p.reports.length;
+  p.els.call.fire('click');
+  assert.equal(p.speech.cancelled, cancelled + 1);
+  assert.equal(p.els.call.hidden, true);
+  assert.equal(p.reports.length, reports);
+  const spoken = p.speech.spoken.length;
+  p.speech.spoken.at(-1).onend(); // 멈춘 뒤 늦게 온 끝 알림은 무시한다
+  assert.equal(p.speech.spoken.length, spoken);
+});
+
+test('설정 화면으로 가면 음성을 멈춘다', () => {
+  const p = openPage({ stored: saved(1, 2) });
+  startSound(p);
+  answer(p, [callOf(1)]);
+  finishBeep(p);
+  const cancelled = p.speech.cancelled;
+  p.els.gear.fire('click');
+  assert.ok(p.speech.cancelled > cancelled);
+});
+
+test('한국어 기기 음성이 없으면 알림음만 내고 안내한다 (네트워크 한국어 음성은 쓰지 않는다)', () => {
+  const p = openPage({ stored: saved(1, 2), voices: [EN_LOCAL, KO_NET] });
+  startSound(p);
+  assert.match(p.els['sound-note'].textContent, /한국어 음성이 없어 알림음만/);
+  const spoken = p.speech.spoken.length;
+  answer(p, [callOf(1)]);
+  finishBeep(p);
+  assert.equal(p.speech.spoken.length, spoken, '아무것도 읽지 않는다');
+  wait(p, 21000);
+  assert.equal(p.els.call.hidden, true, '음성이 없으니 자동 닫힘이 막히지 않는다');
+});
+
+test('음성 목록이 늦게 채워지면 그때 한국어 음성을 잡고 안내를 지운다', () => {
+  const p = openPage({ stored: saved(1, 2), voices: [] });
+  startSound(p);
+  assert.match(p.els['sound-note'].textContent, /한국어 음성이 없어/);
+  p.speech.voices = [KO_LOCAL];
+  p.speech.synth.onvoiceschanged();
+  assert.equal(p.els['sound-note'].textContent, '');
+  answer(p, [callOf(1)]);
+  finishBeep(p);
+  assert.equal(p.speech.spoken.at(-1).voice.name, 'ko-local');
+});
+
+test('소리 기능이 없는 브라우저에서도 호출 화면은 정상으로 동작한다', () => {
+  const p = openPage({ stored: saved(1, 2) });
+  p.sandbox.AudioContext = undefined;
+  p.sandbox.speechSynthesis = undefined;
+  startSound(p);
+  answer(p, [callOf(1)]);
+  assert.equal(p.els.call.hidden, false);
+  wait(p, 21000);
+  assert.equal(p.els.call.hidden, true);
+});
+
+test('다음 호출이 뜨면 앞 호출의 음성은 멈추고 새 호출을 읽는다', () => {
+  const p = openPage({ stored: saved(1, 2) });
+  startSound(p);
+  answer(p, [callOf(1, { name: '가가' })]);
+  finishBeep(p);
+  p.els.call.fire('click');
+  answer(p, [callOf(2, { name: '나나' })]);
+  finishBeep(p);
+  assert.match(p.speech.spoken.at(-1).text, /^나나 학생/);
+});
+
+test('소리 코드는 외부로 문장을 보내지 않는다 (기기 안 음성만)', () => {
+  assert.ok(PAGE.includes('speechSynthesis'));
+  assert.ok(!/SpeechRecognition|MediaRecorder|getUserMedia|new Audio\(|\.mp3|\.wav/.test(PAGE), '녹음·외부 음원 없음');
 });
