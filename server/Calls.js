@@ -66,8 +66,7 @@ function readRows_(sheet, columns) {
 // 잠금 안에서 불러야 한다: 순번을 정하고 한 줄을 쓴다
 function appendCall_(sheet, value) {
   const last = sheet.getLastRow(); // 머리글이 있으니 1 이상
-  const lastSeq = last > 1 ? Number(sheet.getRange(last, 1).getValue()) : 0;
-  if (!Number.isInteger(lastSeq)) throw new Error('마지막 순번을 읽을 수 없습니다');
+  const lastSeq = Math.max(sheetLastSeq_(sheet, last), cachedLastSeq_());
   const row = last + 1;
   const record = callRecord_.buildCallRecord({
     value: value,
@@ -82,6 +81,33 @@ function appendCall_(sheet, value) {
   // (실제 배포에서 3건을 동시에 보냈을 때 확인된 결함). 잠금을 풀기 전에 반드시 불러야 한다.
   SpreadsheetApp.flush();
   return record;
+}
+
+// 마지막 줄의 순번. 실제 배포에서 동시 호출 때 방금 쓴 줄의 순번 칸이 빈 값으로 읽혀 순번이 1로 돌아간 일이 있었다.
+// 줄이 있는데 순번 칸이 비어 있으면 잠시 기다려 다시 읽고, 끝내 못 읽으면 순번을 지어내지 않고 실패시킨다.
+function sheetLastSeq_(sheet, last) {
+  if (last <= 1) return 0;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const value = sheet.getRange(last, 1).getValue();
+    if (value !== '' && value !== null) {
+      const n = Number(value);
+      if (!Number.isInteger(n)) throw new Error('마지막 순번을 읽을 수 없습니다');
+      return n;
+    }
+    SpreadsheetApp.flush();
+    Utilities.sleep(300);
+  }
+  throw new Error('마지막 순번 칸이 비어 있습니다');
+}
+
+// 캐시에 남은 마지막 순번 (없거나 읽지 못하면 0). 순번이 줄지 않게 시트 값과 큰 쪽을 쓴다.
+function cachedLastSeq_() {
+  try {
+    const n = Number(CacheService.getScriptCache().get('LAST_SEQ'));
+    return Number.isInteger(n) && n > 0 ? n : 0;
+  } catch (e) {
+    return 0;
+  }
 }
 
 // 최근 1분 안의 호출 수 (분당 한도를 켰을 때만 부른다). 끝에서부터 최대 500행만 본다.

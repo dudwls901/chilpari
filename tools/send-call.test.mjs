@@ -208,3 +208,26 @@ test('시각은 지금(nowIso_) 기준이다', () => {
   assert.equal(res.call.createdAt, '2027-01-01T00:00:00.000Z');
   assert.equal(res.call.expiresAt, '2027-01-01T00:10:00.000Z');
 });
+
+test('방금 쓴 줄의 순번 칸이 잠시 빈 값으로 읽혀도 다시 읽어 순번을 잇는다 (동시 호출 결함)', () => {
+  const t = env({ callRows: [[5, 'a'.repeat(32), NOW, NOW, "'x", 1, 1, 'CLASS', '', '', '', '', 'EXPIRED', '', '', '']] });
+  const range = t.calls.getRange;
+  let blanks = 2;
+  t.calls.getRange = (r, c, nr, nc) => {
+    const base = range(r, c, nr, nc);
+    if (r === 2 && c === 1 && nr === 1 && nc === 1 && blanks > 0) return { ...base, getValue: () => (blanks-- > 0 ? '' : base.getValue()) };
+    return base;
+  };
+  assert.equal(t.send(REQ).call.seq, 6);
+});
+
+test('순번 칸이 끝내 비어 있으면 순번을 1로 되돌리지 않고 server_error', () => {
+  const t = env({ callRows: [['', 'a'.repeat(32), NOW, NOW, "'x", 1, 1, 'CLASS', '', '', '', '', 'EXPIRED', '', '', '']] });
+  assert.deepEqual(t.send(REQ), { ok: false, error: 'server_error' });
+  assert.deepEqual(t.calls.log.values, []);
+});
+
+test('시트 값이 캐시보다 작게 읽혀도 캐시의 마지막 순번 다음부터 이어 간다', () => {
+  const t = env({ callRows: [[3, 'a'.repeat(32), NOW, NOW, "'x", 1, 1, 'CLASS', '', '', '', '', 'EXPIRED', '', '', '']], cacheInit: { LAST_SEQ: '7' } });
+  assert.equal(t.send(REQ).call.seq, 8);
+});

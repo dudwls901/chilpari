@@ -106,6 +106,7 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
       DigestAlgorithm: { SHA_256: 'SHA_256' },
       Charset: { UTF_8: 'UTF_8' },
       computeDigest: (alg, text) => [...createHash('sha256').update(text).digest()].map((b) => (b > 127 ? b - 256 : b)), // 구글처럼 부호 있는 바이트
+      sleep: () => {},
       getUuid: () => uuidQueue.shift() ?? `00000000-0000-4000-8000-${String(++uuidCount).padStart(12, '0')}` },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; } }) },
     ScriptApp: { getService: () => ({ getUrl: () => serverUrl }) },
