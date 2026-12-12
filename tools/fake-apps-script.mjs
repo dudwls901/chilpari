@@ -38,6 +38,8 @@ export function fakeSheet(name, { header = null, rows = 1000, hasContent = false
       getValue: () => cells[r - 1]?.[c - 1] ?? '',
       setValues(v) {
         if (failWrite) throw new Error('시트에 쓸 수 없습니다 (시험용 오류)');
+        // 진짜 시트처럼: 범위의 크기와 값의 크기가 다르면 오류
+        if (v.length !== nr || v.some((row) => row.length !== nc)) throw new Error(`범위(${nr}x${nc})와 값(${v.length}x${v[0]?.length})의 크기가 다릅니다`);
         log.values.push({ r, c, v: plain(v) });
         v.forEach((row, i) => row.forEach((val, j) => { (cells[r - 1 + i] ??= [])[c - 1 + j] = val; }));
         return this;
