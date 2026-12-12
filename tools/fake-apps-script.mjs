@@ -8,6 +8,11 @@ import { readFileSync, readdirSync } from 'node:fs';
 const SERVER_DIR = new URL('../server/', import.meta.url);
 
 // vm 안에서 만든 배열은 이 파일의 배열과 종류가 달라서, 값만 비교할 때 쓴다
+function htmlOutput(content) {
+  const out = { content, title: '', meta: {}, getContent: () => out.content, setTitle(t) { out.title = t; return out; }, addMetaTag(k, v) { out.meta[k] = v; return out; } };
+  return out;
+}
+
 export const plain = (v) => JSON.parse(JSON.stringify(v));
 
 export function fakeSheet(name, { header = null, rows = 1000, hasContent = false, data = null, failWrite = false, stripQuote = false } = {}) {
@@ -117,6 +122,14 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
       }),
     },
     console: { error: (m) => events.push('error: ' + m) },
+    ContentService: { createTextOutput: (text) => ({ text, getContent: () => text }) },
+    // HtmlService: .html 파일을 읽고 <?!= include_('이름') ?>만 풀어 준다 (실제 템플릿 기능 중 쓰는 것만)
+    HtmlService: {
+      createHtmlOutputFromFile: (name) => htmlOutput(readFileSync(new URL(`${name}.html`, SERVER_DIR), 'utf8')),
+      createTemplateFromFile: (name) => ({
+        evaluate: () => htmlOutput(readFileSync(new URL(`${name}.html`, SERVER_DIR), 'utf8').replace(/<\?!= include_\('([^']+)'\) \?>/g, (_, inc) => vm.runInContext(`include_('${inc}')`, sandbox))),
+      }),
+    },
   };
   vm.createContext(sandbox);
   // Apps Script처럼 server/ 안의 .js를 모두 불러온다 (core_generated.js가 먼저 오도록 정렬)

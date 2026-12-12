@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
-import { buildBundle, convertModule, moduleVar, readCoreFiles, OUT_FILE } from './sync-core.mjs';
+import { buildBundle, buildClientBundle, convertModule, moduleVar, readCoreFiles, OUT_FILE, CLIENT_OUT_FILE, CLIENT_MODULES } from './sync-core.mjs';
 
 // ---- 변환 규칙 ----
 
@@ -113,4 +113,46 @@ test('번들이 실제로 동작한다 (Apps Script에서 쓸 형태 그대로)'
   assert.equal(status, 'BOARD_RECEIVED');
   const err = run(`call_.validateCallRequest({}, { hasClass: () => true, findStudent: () => null }, config_.CONFIG).error`);
   assert.equal(err, 'bad_sender');
+});
+
+// ---- 화면용 묶음 (server/core_client.html) ----
+
+test('buildClientBundle: 요청한 파일과 그 의존 파일만 <script> 안에 넣는다', () => {
+  const files = [
+    { base: 'a', source: 'export const A = 1;\n' },
+    { base: 'b', source: "import { A } from './a.js';\nexport const B = A + 1;\n" },
+    { base: 'c', source: 'export const C = 3;\n' },
+  ];
+  const html = buildClientBundle(files, ['b']);
+  assert.match(html, /^<script>\n/);
+  assert.match(html, /<\/script>\n$/);
+  assert.match(html, /const a_ = /);
+  assert.match(html, /const b_ = /);
+  assert.doesNotMatch(html, /const c_ = /, '요청하지 않은 파일은 넣지 않는다');
+});
+
+test('buildClientBundle: 없는 파일, HTML을 깨뜨리는 글자는 오류', () => {
+  assert.throws(() => buildClientBundle([], ['nope']), /없습니다/);
+  assert.throws(() => buildClientBundle([{ base: 'x', source: "export const X = '</script>';\n" }], ['x']), /<\/script/);
+  assert.throws(() => buildClientBundle([{ base: 'x', source: "export const X = '<?';\n" }], ['x']), /<\?/);
+});
+
+test('server/core_client.html이 core/와 같다 (다르면 npm run sync:core)', () => {
+  assert.equal(readFileSync(CLIENT_OUT_FILE, 'utf8'), buildClientBundle(readCoreFiles()));
+});
+
+test('화면용 묶음은 브라우저에서 읽히고 board-ui의 함수를 `boardUi_`로 쓸 수 있다', () => {
+  const js = buildClientBundle(readCoreFiles()).replace(/^<script>\n/, '').replace(/<\/script>\n$/, '');
+  const sandbox = {};
+  vm.createContext(sandbox);
+  vm.runInContext(js + '\n;globalThis.out = boardUi_.className(1, 2);', sandbox);
+  assert.equal(sandbox.out, '1학년 2반');
+  assert.deepEqual(CLIENT_MODULES, ['board-ui']);
+});
+
+test('화면용 묶음에는 서버 전용 파일(호출 기록, 시트 쓰기 도우미 등)이 없다', () => {
+  const html = readFileSync(CLIENT_OUT_FILE, 'utf8');
+  for (const server of ['callRecord_', 'cell_', 'pseudonym_', 'rosterIndex_', 'schema_', 'permission_', 'poll_', 'report_']) {
+    assert.ok(!html.includes(`const ${server} =`), server);
+  }
 });

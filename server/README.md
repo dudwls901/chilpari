@@ -16,6 +16,8 @@
 | `Setup.js` | 관리 메뉴 `칠팔이 > 초기화`: 학생·호출 시트와 머리글을 만든다. 편집자만 실행 |
 | `Calls.js` | 화면에서 부르는 서버 함수 `sendCall`(호출 보내기). 잠금 안에서 순번을 정하고 한 줄을 쓴다 |
 | `Token.js` | 관리 메뉴 `칠팔이 > 연결 코드 만들기`와 보드 요청의 토큰 검사 `checkBoardToken_`. 해시만 Script Properties에 저장 |
+| `BoardPage.html` | 웹 보드 화면(B1 연결 설정, B2 대기). `Code.js`의 `doGet`이 `?page=board`로 내려 준다 |
+| `core_client.html` | 자동 생성. 화면에서 쓰는 core 로직(`npm run sync:core`) |
 | `Board.js` | 보드용 서버 함수 `boardPoll`(토큰 검사 → 마지막 신호 갱신 → 새 호출 돌려주기), `boardReport`(수신·표시 시도 보고를 전이표대로 반영) |
 | `Roster.js` | 관리 메뉴 `칠팔이 > 가명 명단 만들기`: 시험용 가명 학생 명단을 학생 시트에 채운다. 편집자만 실행 |
 | `core_generated.js` | **자동 생성. 직접 고치지 않는다.** `core/`의 순수 로직을 한 파일로 묶은 것 |

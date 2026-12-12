@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<!--
+  U3 웹 보드: B1 연결 설정, B2 대기 화면 (이슈 #21).
+  규칙
+  - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run(boardPoll)뿐이다.
+  - 연결 코드는 주소 표시줄·콘솔·화면에 남기지 않는다. 입력은 가려서 받고, 저장한 뒤에는 입력칸을 비운다.
+  - 논리는 core/board-ui.js(아래 core_client)에 있고, 여기는 화면을 그리고 이어 주기만 한다.
+-->
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: #0b1220; color: #e8eefc; font-family: 'Noto Sans KR', 'Malgun Gothic', sans-serif; }
+  [hidden] { display: none !important; }
+  main { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; }
+  h1 { font-size: 28px; margin: 0 0 16px; }
+  label { display: block; margin: 12px 0 4px; font-size: 18px; text-align: left; }
+  input, select, button { font: inherit; font-size: 22px; padding: 12px 16px; border-radius: 10px; border: 1px solid #3b4a6b; background: #17213a; color: #e8eefc; }
+  input { width: 100%; }
+  button { cursor: pointer; background: #2b5cff; border-color: #2b5cff; margin: 8px 6px 0; }
+  button.secondary { background: #17213a; border-color: #3b4a6b; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  .form { width: min(640px, 100%); }
+  .row { display: flex; gap: 12px; }
+  .row > div { flex: 1; }
+  #message { min-height: 2.4em; margin-top: 12px; font-size: 20px; }
+  .good { color: #6ee7a0; } .bad { color: #ff8a8a; }
+  #clock { font-size: min(26vw, 40vh); font-weight: 700; line-height: 1; letter-spacing: 0.02em; }
+  #date { font-size: 4vw; margin-top: 2vh; color: #9fb0d6; }
+  #class-name { font-size: 7vw; margin-top: 4vh; }
+  #status { font-size: 3vw; margin-top: 4vh; }
+  #note { font-size: 2.2vw; margin-top: 1vh; color: #ff8a8a; min-height: 1.4em; }
+  #gear { position: fixed; right: 16px; bottom: 16px; font-size: 28px; padding: 8px 14px; background: transparent; border-color: #3b4a6b; }
+</style>
+</head>
+<body>
+
+<main id="settings" hidden>
+  <div class="form">
+    <h1>보드 연결 설정</h1>
+    <label for="code">연결 코드</label>
+    <input id="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="관리자가 만든 연결 코드를 붙여넣으세요">
+    <p id="saved-hint" hidden>저장된 연결 코드가 있습니다 (<span id="masked"></span>). 바꾸려면 새 코드를 붙여넣으세요.</p>
+    <div class="row">
+      <div>
+        <label for="grade">학년</label>
+        <select id="grade"><option>1</option><option>2</option><option>3</option></select>
+      </div>
+      <div>
+        <label for="klass">반</label>
+        <input id="klass" type="number" min="1" max="99" inputmode="numeric" value="1">
+      </div>
+    </div>
+    <div>
+      <button id="test-btn" type="button">연결 테스트</button>
+      <button id="save-btn" type="button" disabled>저장</button>
+      <button id="cancel-btn" type="button" class="secondary" hidden>취소</button>
+    </div>
+    <div id="message" role="status"></div>
+  </div>
+</main>
+
+<main id="standby" hidden>
+  <div id="clock">--:--</div>
+  <div id="date"></div>
+  <div id="class-name"></div>
+  <div id="status"></div>
+  <div id="note"></div>
+  <button id="gear" type="button" title="설정" aria-label="설정">⚙️</button>
+</main>
+
+<?!= include_('core_client') ?>
+
+<script>
+  var STORAGE_KEY = 'chilpari.board';
+  var POLL_INTERVAL_SEC = 3;
+
+  var settings = null;       // { token, grade, class } 저장된(또는 이번에 저장한) 설정
+  var testedOk = false;      // 지금 입력한 값으로 연결 테스트를 통과했나
+  var cursor = 0;
+  var lastOkAt = null;
+  var failures = 0;
+  var lastNote = '';
+  var pollTimer = null;
+  var pollRun = 0;           // 값이 바뀌면 이전 폴링 고리는 멈춘다
+
+  function $(id) { return document.getElementById(id); }
+
+  function showScreen(name) {
+    $('settings').hidden = name !== 'settings';
+    $('standby').hidden = name !== 'standby';
+  }
+
+  // ---- 저장소 ----
+  function loadSettings() {
+    try { return boardUi_.parseStoredSettings(localStorage.getItem(STORAGE_KEY)); } catch (e) { return null; }
+  }
+  function storeSettings(s) {
+    try { localStorage.setItem(STORAGE_KEY, boardUi_.serializeSettings(s)); return true; } catch (e) { return false; }
+  }
+
+  // ---- B1 연결 설정 ----
+  function setMessage(text, kind) {
+    var el = $('message');
+    el.textContent = text;
+    el.className = kind || '';
+  }
+
+  function openSettings() {
+    pollRun++;
+    clearTimeout(pollTimer);
+    testedOk = false;
+    $('save-btn').disabled = true;
+    $('code').value = '';
+    $('saved-hint').hidden = settings === null;
+    $('masked').textContent = boardUi_.MASKED_CODE;
+    $('cancel-btn').hidden = settings === null;
+    if (settings) { $('grade').value = String(settings.grade); $('klass').value = String(settings.class); }
+    setMessage('', '');
+    showScreen('settings');
+  }
+
+  function readForm() {
+    return boardUi_.validateSettings({
+      code: $('code').value,
+      grade: $('grade').value,
+      klass: $('klass').value,
+      savedToken: settings ? settings.token : ''
+    });
+  }
+
+  var FORM_ERRORS = {
+    bad_code: '연결 코드를 확인하세요.',
+    bad_grade: '학년을 확인하세요.',
+    bad_class: '반을 확인하세요.'
+  };
+
+  function runTest() {
+    testedOk = false;
+    $('save-btn').disabled = true;
+    var checked = readForm();
+    if (!checked.ok) { setMessage(FORM_ERRORS[checked.error], 'bad'); return; }
+    setMessage('연결을 확인하는 중입니다…', '');
+    $('test-btn').disabled = true;
+    google.script.run
+      .withSuccessHandler(function (result) {
+        $('test-btn').disabled = false;
+        var d = boardUi_.describePollResult(result);
+        setMessage(d.text, d.ok ? 'good' : 'bad');
+        testedOk = d.ok;
+        $('save-btn').disabled = !d.ok;
+      })
+      .withFailureHandler(function () {
+        $('test-btn').disabled = false;
+        setMessage('서버에 닿지 않았습니다. 인터넷 연결을 확인하세요.', 'bad');
+      })
+      .boardPoll(checked.settings.token, checked.settings.grade, checked.settings.class, 0);
+  }
+
+  function saveForm() {
+    var checked = readForm();
+    if (!testedOk || !checked.ok) { setMessage('먼저 연결 테스트를 통과해야 합니다.', 'bad'); return; }
+    settings = checked.settings;
+    $('code').value = ''; // 입력칸에서 연결 코드를 지운다
+    var stored = storeSettings(settings);
+    startStandby();
+    if (!stored) setNote('이 브라우저는 설정을 저장하지 못합니다(시크릿 모드 등). 다시 열면 연결 코드를 다시 입력해야 합니다.');
+  }
+
+  // 입력을 바꾸면 이전 테스트 결과는 무효
+  ['code', 'grade', 'klass'].forEach(function (id) {
+    $(id).addEventListener('input', function () { testedOk = false; $('save-btn').disabled = true; });
+    $(id).addEventListener('change', function () { testedOk = false; $('save-btn').disabled = true; });
+  });
+  $('test-btn').addEventListener('click', runTest);
+  $('save-btn').addEventListener('click', saveForm);
+  $('cancel-btn').addEventListener('click', function () { if (settings) startStandby(); });
+  $('gear').addEventListener('click', openSettings);
+
+  // ---- B2 대기 화면 ----
+  function setNote(text) { lastNote = text; $('note').textContent = text; }
+
+  function tickClock() {
+    var now = new Date();
+    $('clock').textContent = boardUi_.formatClock(now);
+    $('date').textContent = boardUi_.formatDate(now);
+    if (settings) {
+      var s = boardUi_.connectionState({ lastOkAt: lastOkAt, failures: failures, now: Date.now() });
+      var checked = lastOkAt === null ? '' : '  (마지막 확인 ' + boardUi_.formatClockSeconds(new Date(lastOkAt)) + ')';
+      $('status').textContent = s.label + checked;
+      $('status').className = s.connected ? 'good' : 'bad';
+    }
+  }
+
+  function startStandby() {
+    showScreen('standby');
+    $('class-name').textContent = boardUi_.className(settings.grade, settings.class);
+    cursor = 0; lastOkAt = null; failures = 0;
+    setNote('');
+    tickClock();
+    pollRun++;
+    poll(pollRun);
+  }
+
+  // 이전 응답이 온 뒤에 다음 폴링을 예약한다 (응답이 느려도 요청이 겹치지 않는다).
+  // 이 이슈(#21)에서는 연결 상태만 확인한다. 받은 호출을 띄우는 일은 #22에서 한다.
+  function poll(run) {
+    if (run !== pollRun || !settings) return;
+    var startedAt = Date.now();
+    var done = function (ok, result) {
+      if (run !== pollRun) return;
+      var finishedAt = Date.now();
+      if (ok && result && result.ok) {
+        failures = 0; lastOkAt = finishedAt;
+        if (typeof result.cursor === 'number') cursor = result.cursor;
+        setNote('');
+      } else {
+        failures++;
+        setNote(ok ? boardUi_.describePollResult(result).text : '서버에 닿지 않습니다. 인터넷 연결을 확인하세요.');
+      }
+      tickClock();
+      pollTimer = setTimeout(function () { poll(run); }, boardUi_.nextPollDelayMs({ startedAt: startedAt, finishedAt: finishedAt, intervalSec: POLL_INTERVAL_SEC, failures: failures }));
+    };
+    google.script.run
+      .withSuccessHandler(function (result) { done(true, result); })
+      .withFailureHandler(function () { done(false, null); })
+      .boardPoll(settings.token, settings.grade, settings.class, cursor);
+  }
+
+  setInterval(tickClock, 1000);
+
+  // ---- 시작 ----
+  settings = loadSettings();
+  if (settings) startStandby(); else openSettings();
+</script>
+</body>
+</html>
