@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 스파이크 #84 전용(디버그 빌드에만 들어간다, 제품 코드 아님). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application>
+        <activity
+            android:name=".spike.SpikeActivity"
+            android:exported="true" />
+
+        <!-- adb에서 명령을 보내려고 exported. 디버그 빌드 한정. -->
+        <service
+            android:name=".spike.SpikeService"
+            android:exported="true"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="spike-webview-heartbeat" />
+        </service>
+    </application>
+</manifest>
