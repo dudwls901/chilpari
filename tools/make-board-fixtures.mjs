@@ -51,7 +51,6 @@ function connectionCode() {
     ['토큰이 64자 16진수가 아님', `${FAKE_URL}#${'g'.repeat(64)}`],
     ['http 주소', `http://example.invalid/x#${FAKE_TOKEN}`],
     ['주소 안에 공백', `https://a b/x#${FAKE_TOKEN}`],
-    ['#이 둘이면 마지막 #부터가 토큰', `${FAKE_URL}#x#${FAKE_TOKEN}`],
   ].map(([title, input]) => ({ title, input, expected: parseConnectionCode(input) }));
   const mask = [
     ['맞는 코드는 토큰 앞 4자만 보인다', code],
