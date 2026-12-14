@@ -4,9 +4,11 @@
 <base target="_top">
 <meta charset="utf-8">
 <!--
-  U1 명단 등록 창 (붙여넣기, 이슈 #16). 시트 메뉴 `칠팔이 > 명단 등록`이 연다 (server/RosterDialog.js).
+  U1 명단 등록 창 (붙여넣기 #16, 파일 올리기 #17). 시트 메뉴 `칠팔이 > 명단 등록`이 연다 (server/RosterDialog.js).
   규칙
   - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run(rosterPreview, rosterRegister)뿐이다.
+  - 파일은 이 창(브라우저) 안에서만 읽는다(FileReader, DecompressionStream, core/roster-file.js의 rosterFile_). 파일 내용 전체는 어디로도 가지 않는다.
+    파일에서 고른 한 학급의 번호·이름이 아래 글 칸에 채워지고, [미리보기]를 눌러야 그 글만 붙여넣기와 같은 길로 서버에 간다.
   - 붙여넣은 글은 서버가 다시 읽는다. 이 창은 미리보기 결과를 보여 주고 확인을 받는 일만 한다.
   - 화면 글자는 textContent로만 넣는다(이름에 들어 있을 수 있는 글자가 화면 코드로 해석되지 않게).
 -->
@@ -29,6 +31,12 @@
   #message { min-height: 2.6em; margin-top: 10px; font-weight: 600; }
   .good { color: #166534; } .bad { color: #b91c1c; } .warn { color: #92400e; }
   .actions { margin-top: 8px; }
+  .tabs { display: flex; gap: 6px; margin: 14px 0 6px; }
+  .tabs button { border-radius: 6px 6px 0 0; }
+  .tabs button.on { background: #eff6ff; border-color: #2563eb; font-weight: 600; }
+  #file-info { white-space: pre-wrap; margin-top: 6px; }
+  select { font: inherit; padding: 6px; max-width: 100%; }
+  #notices { background: #fffbeb; color: #92400e; }
 </style>
 </head>
 <body>
@@ -37,8 +45,25 @@
   <label for="klass">반</label> <input id="klass" type="number" min="1" max="99" value="1">
 </div>
 
-<h2>번호와 이름 붙여넣기</h2>
-<p>엑셀·구글 시트에서 번호와 이름 두 열을 복사해 붙여 넣으세요. 머리글·제목·합계 줄은 알아서 건너뜁니다.</p>
+<div class="tabs" role="tablist">
+  <button id="tab-paste" class="on" type="button" role="tab" aria-selected="true">붙여넣기</button>
+  <button id="tab-file" type="button" role="tab" aria-selected="false">파일 올리기</button>
+</div>
+
+<div id="panel-paste">
+  <p>엑셀·구글 시트에서 번호와 이름 두 열을 복사해 붙여 넣으세요. 머리글·제목·합계 줄은 알아서 건너뜁니다.</p>
+</div>
+
+<div id="panel-file" hidden>
+  <p>xlsx, csv, txt 파일을 고르세요(글자가 깨지는 CSV도 CP949로 읽습니다). 파일은 이 창 안에서만 읽고, 구글 시트 밖으로 보내지 않습니다. 파일에 학급이 여러 개면 아래에서 한 학급씩 고릅니다.</p>
+  <input id="file" type="file" accept=".xlsx,.csv,.txt,.tsv,text/csv,text/plain">
+  <div id="group-box" hidden>
+    <p><label for="group">학급</label> <select id="group"></select></p>
+  </div>
+  <div id="file-info"></div>
+</div>
+
+<h2>번호와 이름</h2>
 <textarea id="text" spellcheck="false" placeholder="1&#9;별하늘&#10;2&#9;봄이슬"></textarea>
 <div class="actions"><button id="preview-btn" class="primary" type="button">미리보기</button></div>
 
@@ -51,6 +76,10 @@
   <div id="existing" class="warn"></div>
   <h2>확인할 것</h2>
   <pre id="problems"></pre>
+  <div id="notices-box" hidden>
+    <h2>알림 (등록은 합니다)</h2>
+    <pre id="notices"></pre>
+  </div>
   <div id="skipped"></div>
   <h2>등록할 명단</h2>
   <pre id="rows"></pre>
@@ -61,6 +90,8 @@
   <button id="register-btn" class="primary" type="button" disabled>등록</button>
   <button id="close-btn" type="button">닫기</button>
 </div>
+
+<?!= include_('core_client') ?>
 
 <script>
 (function () {
@@ -77,6 +108,20 @@
     server_error: '등록하지 못했습니다. 잠시 뒤에 다시 시도하세요.'
   };
   var NETWORK = '서버에 닿지 않았습니다. 다시 시도하세요.';
+  var FILE_ERRORS = {
+    empty: '빈 파일입니다.',
+    too_big: '파일이 너무 큽니다(5MB 이하). 명단 부분만 따로 저장해 올리세요.',
+    xls_old: "예전 형식(.xls)입니다. 엑셀에서 '다른 이름으로 저장'으로 xlsx나 CSV로 저장해 올리세요.",
+    unsupported_type: '글자 파일(csv, txt)이나 xlsx가 아닙니다.',
+    not_xlsx: 'xlsx 파일이 아닙니다.',
+    encrypted: '암호가 걸린 파일은 읽을 수 없습니다. 암호를 풀고 저장해 올리세요.',
+    no_inflate: '이 브라우저는 xlsx의 압축을 풀지 못합니다. CSV로 저장해 올리거나 최신 크롬을 쓰세요.',
+    zip_too_big: '파일 안의 내용이 너무 큽니다.',
+    zip64: '너무 큰 xlsx입니다. 명단 부분만 따로 저장해 올리세요.'
+  };
+  var FILE_ERROR_DEFAULT = '파일을 읽지 못했습니다. 파일이 깨졌거나 지원하지 않는 모양입니다. CSV로 저장해 다시 올려 보세요.';
+  var SOURCE_LABEL = { columns: '학년·반 열', title: '제목 줄', studentId: '5자리 학번', sheetName: '탭 이름', fileName: '파일 이름' };
+  var MAX_INFLATED = 30 * 1024 * 1024; // xlsx 안의 파일 하나를 푼 크기 상한 (core/zip-read.js와 같은 값)
 
   var previewed = null; // 미리보기를 한 요청과 결과: { req, res }
   var confirming = false; // 교체 확인의 첫 번째 누름을 했는가
@@ -113,6 +158,9 @@
     $('problems').textContent = res.problems.length === 0
       ? '문제 없음'
       : res.problems.map(function (p) { return p.line + '번째 줄: ' + p.message; }).join('\n');
+    var notices = res.notices || [];
+    $('notices').textContent = notices.map(function (n) { return n.message; }).join('\n');
+    $('notices-box').hidden = notices.length === 0;
     var counts = {};
     res.skipped.forEach(function (s) { counts[s.reason] = (counts[s.reason] || 0) + 1; });
     var parts = Object.keys(counts).map(function (k) { return (SKIP_LABEL[k] || k) + ' ' + counts[k] + '줄'; });
@@ -172,6 +220,127 @@
       .withFailureHandler(function () { setWorking(false); say(NETWORK, 'bad'); })
       .rosterRegister(body);
   });
+
+  // ---------- 파일 올리기 (이슈 #17) ----------
+  // 파일은 이 창 안에서만 읽는다. 서버는 부르지 않는다. 고른 한 학급의 글만 글 칸에 채우고, [미리보기]가 그 글을 서버로 보낸다.
+  var groups = [];     // 읽은 파일의 학급 묶음 (core/roster-file.js)
+  var loadSeq = 0;     // 파일을 고를 때마다 올라가는 번호: 늦게 끝난 이전 읽기는 버린다
+
+  function showTab(file) {
+    $('panel-file').hidden = !file;
+    $('panel-paste').hidden = file;
+    $('tab-file').className = file ? 'on' : '';
+    $('tab-paste').className = file ? '' : 'on';
+    $('tab-file').setAttribute('aria-selected', file ? 'true' : 'false');
+    $('tab-paste').setAttribute('aria-selected', file ? 'false' : 'true');
+  }
+
+  // xlsx 안의 deflate(raw)를 브라우저 내장 DecompressionStream으로 푼다
+  function inflateRaw(bytes) {
+    if (typeof DecompressionStream === 'undefined' || typeof Blob === 'undefined') {
+      var unsupported = new Error('no_inflate');
+      unsupported.code = 'no_inflate';
+      return Promise.reject(unsupported);
+    }
+    var reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+    var chunks = [];
+    var total = 0;
+    function pump() {
+      return reader.read().then(function (r) {
+        if (r.done) {
+          var out = new Uint8Array(total);
+          var at = 0;
+          chunks.forEach(function (c) { out.set(c, at); at += c.length; });
+          return out;
+        }
+        total += r.value.length;
+        if (total > MAX_INFLATED) {
+          reader.cancel();
+          var big = new Error('zip_too_big');
+          big.code = 'zip_too_big';
+          throw big;
+        }
+        chunks.push(r.value);
+        return pump();
+      });
+    }
+    return pump();
+  }
+
+  function groupLabel(g) {
+    var name = g.grade === null ? '학년·반을 찾지 못함' : g.grade + '학년 ' + g.class + '반';
+    return name + ' · ' + g.readCount + '줄' + (g.problemCount > 0 ? ' · 확인할 것 ' + g.problemCount : '') + ' · ' + g.sheet;
+  }
+
+  function clearGroups() {
+    groups = [];
+    $('group').textContent = '';
+    $('group-box').hidden = true;
+  }
+
+  // 고른 학급을 글 칸에 채운다 (파일에서 읽은 글도 붙여넣기와 같은 길: 서버가 다시 읽고 검사한다)
+  function applyGroup(g) {
+    resetPreview();
+    $('text').value = g.text;
+    if (g.grade !== null) {
+      $('grade').value = String(g.grade);
+      $('klass').value = String(g.class);
+      say(g.grade + '학년 ' + g.class + '반으로 읽었습니다(' + SOURCE_LABEL[g.source] + '에서). 맞는지 확인하고 [미리보기]를 누르세요.', 'warn');
+    } else {
+      say('학년·반을 찾지 못했습니다. 위에서 학년과 반을 직접 정하고 [미리보기]를 누르세요.', 'warn');
+    }
+    if (g.tooLong) say('이 학급의 글이 너무 깁니다. 파일을 학급별로 나누어 올리세요.', 'bad');
+  }
+
+  function showFileResult(result, fileName) {
+    clearGroups();
+    groups = result.groups;
+    var lines = [fileName + ': ' + (result.kind === 'xlsx' ? 'xlsx, 탭 ' + result.sheetCount + '개' : '글자 파일' + (result.encoding === 'cp949' ? ' (CP949로 읽음)' : ''))];
+    result.notes.forEach(function (n) { lines.push(n); });
+    if (groups.length === 0) {
+      lines.push('번호와 이름이 있는 줄을 찾지 못했습니다.');
+      $('file-info').textContent = lines.join('\n');
+      say('이 파일에서 명단을 찾지 못했습니다.', 'bad');
+      return;
+    }
+    groups.forEach(function (g, i) {
+      var option = document.createElement('option');
+      option.value = String(i);
+      option.textContent = groupLabel(g);
+      $('group').appendChild(option);
+    });
+    $('group').value = '0';
+    $('group-box').hidden = groups.length < 2;
+    lines.push('학급 ' + groups.length + '개를 찾았습니다.' + (groups.length > 1 ? ' 한 번에 한 학급씩 등록합니다.' : ''));
+    $('file-info').textContent = lines.join('\n');
+    applyGroup(groups[0]);
+  }
+
+  $('file').addEventListener('change', function () {
+    var file = $('file').files && $('file').files[0];
+    var seq = ++loadSeq;
+    clearGroups();
+    $('file-info').textContent = '';
+    if (!file) return;
+    say('파일을 읽는 중입니다...', '');
+    var failed = function (code) { if (seq === loadSeq) say(FILE_ERRORS[code] || FILE_ERROR_DEFAULT, 'bad'); };
+    var reader = new FileReader();
+    reader.onerror = function () { failed('read'); };
+    reader.onload = function () {
+      rosterFile_.readUpload(new Uint8Array(reader.result), file.name, { inflate: inflateRaw })
+        .then(function (result) { if (seq === loadSeq) showFileResult(result, file.name); })
+        .catch(function (e) { failed(e && e.code); });
+    };
+    reader.readAsArrayBuffer(file);
+  });
+
+  $('group').addEventListener('change', function () {
+    var g = groups[Number($('group').value)];
+    if (g) applyGroup(g);
+  });
+
+  $('tab-paste').addEventListener('click', function () { showTab(false); });
+  $('tab-file').addEventListener('click', function () { showTab(true); });
 
   ['grade', 'klass', 'text'].forEach(function (id) { $(id).addEventListener('input', resetPreview); });
   $('close-btn').addEventListener('click', function () { google.script.host.close(); });

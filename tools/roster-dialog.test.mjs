@@ -9,6 +9,8 @@ import { fakeSheet, plain, setup } from './fake-apps-script.mjs';
 
 const PAGE = readFileSync(new URL('../server/RosterDialog.html', import.meta.url), 'utf8');
 const SERVER = readFileSync(new URL('../server/RosterDialog.js', import.meta.url), 'utf8');
+// 서버가 내려 주는 모양: core 묶음이 끼워진 것
+const EXPANDED = setup({ sheets: [] }).run("HtmlService.createTemplateFromFile('RosterDialog').evaluate().getContent()");
 const HEADERS_S = ['학년', '반', '번호', '이름', '표시여부'];
 
 // 진짜 시트처럼 맨 앞 작은따옴표를 저장값에서 빼고 읽어 준다 (stripQuote)
@@ -27,7 +29,9 @@ test('메뉴: 편집자가 열면 명단 등록 창이 뜬다 (제목·크기·�
   t.run('menuRosterDialog()');
   assert.equal(t.dialogs.length, 1);
   assert.equal(t.dialogs[0].title, '명단 등록');
-  assert.equal(t.dialogs[0].output.content, PAGE);
+  assert.equal(t.dialogs[0].output.content, EXPANDED);
+  assert.ok(!EXPANDED.includes('<?'), '풀리지 않은 템플릿 표시가 없다');
+  assert.ok(EXPANDED.includes('const rosterFile_ ='), '화면용 core 묶음이 들어간다');
   assert.ok(t.dialogs[0].output.width > 0 && t.dialogs[0].output.height > 0);
   assert.equal(t.alerts.length, 0);
 });
@@ -273,6 +277,8 @@ test('등록 뒤의 시트를 sendCall이 읽을 수 있다 (이름은 접두 �
 // ================= 화면: 정적 검사 =================
 const scripts = [...PAGE.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
 const PAGE_SCRIPT = scripts.at(-1);
+// 서버가 끼워 주는 화면용 core 묶음 (EXPANDED의 앞쪽 스크립트들)
+const CORE_SCRIPTS = [...EXPANDED.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).slice(0, -1).join('\n');
 
 test('화면: 외부 주소·외부 자원·네트워크 API를 쓰지 않는다 (절대 규칙 2)', () => {
   assert.ok(!/https?:\/\//i.test(PAGE), '주소가 없다');
@@ -301,29 +307,59 @@ function makeDom() {
   const els = {};
   for (const m of PAGE.matchAll(/<(\w+)([^>]*?)\sid="([^"]+)"([^>]*)>/g)) {
     const attrs = `${m[2]} ${m[4]}`;
-    els[m[3]] = {
-      tag: m[1],
+    els[m[3]] = fakeElement(m[1], {
       hidden: /(^|\s)hidden(\s|$)/.test(attrs),
       disabled: /(^|\s)disabled(\s|$)/.test(attrs),
       value: (attrs.match(/value="([^"]*)"/) || [])[1] ?? '',
-      textContent: '',
-      className: '',
-      listeners: {},
-      addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
-      fire(type) { (this.listeners[type] ?? []).forEach((fn) => fn({})); },
-    };
+    });
   }
   return els;
 }
 
+// 가짜 화면 요소. textContent에 ''를 넣으면 자식이 지워진다(진짜 요소처럼). 새 요소는 document.createElement로 만든다.
+function fakeElement(tag, init = {}) {
+  let text = '';
+  return {
+    tag,
+    hidden: false,
+    disabled: false,
+    value: '',
+    className: '',
+    children: [],
+    attrs: {},
+    files: null,
+    listeners: {},
+    ...init,
+    get textContent() { return text; },
+    set textContent(v) { text = String(v); if (text === '') this.children = []; },
+    appendChild(c) { this.children.push(c); return c; },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
+    fire(type) { (this.listeners[type] ?? []).forEach((fn) => fn({})); },
+  };
+}
+
+// 가짜 FileReader: 고른 가짜 파일 { name, bytes }의 바이트를 ArrayBuffer로 돌려준다 (비동기)
+class FakeFileReader {
+  readAsArrayBuffer(file) {
+    if (file.unreadable) { queueMicrotask(() => this.onerror?.()); return; }
+    queueMicrotask(() => {
+      this.result = file.bytes.buffer.slice(file.bytes.byteOffset, file.bytes.byteOffset + file.bytes.byteLength);
+      this.onload?.();
+    });
+  }
+}
+
 // 화면이 부르는 서버 함수는 가짜 환경의 진짜 서버 함수로 이어진다. 답은 deliver로 돌려준다 (그 사이 화면의 상태를 볼 수 있게).
-function openDialog({ sheet = studentSheet([...OLD_1_1, ...OTHERS]), env = {} } = {}) {
+function openDialog({ sheet = studentSheet([...OLD_1_1, ...OTHERS]), env = {}, withBrowserInflate = true } = {}) {
   const t = setup({ sheets: [sheet], ...env });
   const els = makeDom();
   const calls = []; // { name, args, ok, fail }
   const closed = { n: 0 };
   const sandbox = {
-    document: { getElementById: (id) => els[id] },
+    document: { getElementById: (id) => els[id], createElement: (tag) => fakeElement(tag) },
+    FileReader: FakeFileReader,
+    TextDecoder, // 브라우저에 있는 것. Blob·DecompressionStream은 withBrowserInflate일 때 아래에서 넣는다
     google: {
       script: {
         host: { close: () => { closed.n++; } },
@@ -336,6 +372,8 @@ function openDialog({ sheet = studentSheet([...OLD_1_1, ...OTHERS]), env = {} } 
     },
   };
   vm.createContext(sandbox);
+  if (withBrowserInflate) Object.assign(sandbox, { Blob, DecompressionStream });
+  vm.runInContext(CORE_SCRIPTS, sandbox); // 서버가 끼워 주는 화면용 core 묶음
   vm.runInContext(PAGE_SCRIPT, sandbox);
   const deliver = (i = calls.length - 1) => {
     const c = calls[i];
@@ -527,4 +565,222 @@ test('화면: 닫기는 창을 닫는다', () => {
   const d = openDialog();
   d.els['close-btn'].fire('click');
   assert.equal(d.closed.n, 1);
+});
+
+// ================= 화면: 파일 올리기 (이슈 #17) =================
+test('화면: google.script.run은 미리보기·등록 두 곳뿐이고 파일을 읽는 코드에는 서버 호출이 없다', () => {
+  assert.equal((PAGE_SCRIPT.match(/google\.script\.run/g) || []).length, 2);
+  const from = PAGE_SCRIPT.indexOf('// ---------- 파일 올리기');
+  const to = PAGE_SCRIPT.indexOf("['grade', 'klass', 'text'].forEach");
+  assert.ok(from > 0 && to > from);
+  const fileCode = PAGE_SCRIPT.slice(from, to);
+  assert.ok(fileCode.length > 1000 && !/google\.|rosterPreview|rosterRegister/.test(fileCode), '파일 코드는 서버를 부르지 않는다');
+});
+
+test('화면: 서버가 내려 주는 전체 페이지(core 묶음 포함)의 스크립트 문법이 맞고, 파일 읽기 core 파일은 환경 접근이 없다', () => {
+  for (const s of [...EXPANDED.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1])) assert.doesNotThrow(() => new vm.Script(s));
+  for (const f of ['roster-file', 'xlsx-read', 'zip-read', 'xml-lite', 'csv-read']) {
+    const code = readFileSync(new URL(`../core/${f}.js`, import.meta.url), 'utf8').split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
+    for (const bad of ['fetch(', 'XMLHttpRequest', 'WebSocket', 'sendBeacon', 'google', 'document', 'window', 'localStorage', 'require(', 'process', 'import(']) assert.ok(!code.includes(bad), `core/${f}.js에 ${bad} 없음`);
+  }
+});
+
+const SAMPLE = (f) => new Uint8Array(readFileSync(new URL(`../samples/${f}`, import.meta.url)));
+const settle = () => new Promise((resolve) => setTimeout(resolve, 40));
+const fileOf = (name, bytes) => ({ name, bytes });
+const pick = async (d, file) => {
+  d.els.file.files = file === null ? [] : [file];
+  d.els.file.fire('change');
+  await settle();
+};
+const upload = (d, f) => pick(d, fileOf(f, SAMPLE(f)));
+const groupLabels = (d) => d.els.group.children.map((o) => o.textContent);
+
+test('화면: 탭 버튼으로 붙여넣기와 파일 올리기 칸이 바뀐다 (글 칸은 그대로 보인다)', () => {
+  const d = openDialog();
+  assert.equal(d.els['panel-file'].hidden, true);
+  d.els['tab-file'].fire('click');
+  assert.deepEqual([d.els['panel-file'].hidden, d.els['panel-paste'].hidden, d.els['tab-file'].className, d.els['tab-file'].attrs['aria-selected']], [false, true, 'on', 'true']);
+  d.els['tab-paste'].fire('click');
+  assert.deepEqual([d.els['panel-file'].hidden, d.els['panel-paste'].hidden, d.els['tab-paste'].className], [true, false, 'on']);
+});
+
+test('화면: 학급별 탭 xlsx를 고르면 서버를 부르지 않고 첫 학급의 글과 학년·반이 채워진다', async () => {
+  const d = openDialog();
+  await upload(d, '01-sheet-per-class.xlsx');
+  assert.equal(d.calls.length, 0, '파일을 읽는 동안 서버로 아무것도 가지 않는다');
+  assert.deepEqual(groupLabels(d), ['1학년 1반 · 24줄 · 1-1', '1학년 2반 · 23줄 · 1-2', '2학년 1반 · 25줄 · 2-1']);
+  assert.equal(d.els['group-box'].hidden, false);
+  assert.deepEqual([d.els.grade.value, d.els.klass.value], ['1', '1']);
+  assert.equal(d.els.text.value.split('\n').length, 24);
+  assert.match(d.els.message.textContent, /1학년 1반으로 읽었습니다\(탭 이름에서\)/);
+  assert.match(d.els['file-info'].textContent, /01-sheet-per-class\.xlsx: xlsx, 탭 4개/);
+  assert.match(d.els['file-info'].textContent, /'안내'/);
+  assert.equal(d.els['register-btn'].disabled, true, '미리보기를 하기 전에는 등록할 수 없다');
+});
+
+test('화면: 학급을 바꾸면 글·학년·반이 바뀌고 미리보기가 취소된다. 미리보기에는 고른 학급의 글만 간다', async () => {
+  const d = openDialog();
+  await upload(d, '01-sheet-per-class.xlsx');
+  d.els['preview-btn'].fire('click'); d.deliver();
+  assert.equal(d.els.preview.hidden, false);
+  d.els.group.value = '2';
+  d.els.group.fire('change');
+  assert.equal(d.els.preview.hidden, true);
+  assert.deepEqual([d.els.grade.value, d.els.klass.value], ['2', '1']);
+  d.els['preview-btn'].fire('click');
+  assert.equal(d.calls.length, 2);
+  const sent = d.calls[1].args[0];
+  assert.deepEqual([sent.grade, sent.class], ['2', '1']);
+  assert.equal(sent.text.split('\n').length, 25, '다른 학급의 줄은 가지 않는다');
+  d.deliver();
+  assert.deepEqual([d.els['read-count'].textContent, d.els['register-count'].textContent], ['25', '25']);
+});
+
+test('화면: 병합 셀 전교 명단 → 학급을 골라 미리보기하고 등록하면 그 학급만 시트에 들어간다', async () => {
+  const d = openDialog({ sheet: studentSheet(OTHERS) });
+  await upload(d, '02-whole-school-merged.xlsx');
+  assert.equal(d.els.group.children.length, 5);
+  assert.match(d.els['file-info'].textContent, /학급 5개를 찾았습니다\. 한 번에 한 학급씩/);
+  d.els.group.value = '3'; // 2학년 2반
+  d.els.group.fire('change');
+  assert.deepEqual([d.els.grade.value, d.els.klass.value], ['2', '2']);
+  assert.match(d.els.message.textContent, /학년·반 열/);
+  d.els['preview-btn'].fire('click'); d.deliver();
+  assert.deepEqual([d.els['read-count'].textContent, d.els['register-count'].textContent, d.els.existing.textContent], ['8', '8', '']);
+  d.els['register-btn'].fire('click'); d.deliver();
+  assert.match(d.els.message.textContent, /8명을 등록했습니다/);
+  const rows = data(d.sheet);
+  assert.equal(rows.filter((r) => r[0] === 2 && r[1] === 2).length, 8);
+  assert.equal(rows.length, OTHERS.length + 8);
+});
+
+test('화면: CP949 CSV는 글자가 깨지지 않고 제목 줄에서 2학년 4반으로 읽힌다', async () => {
+  const d = openDialog();
+  await upload(d, '05-cp949.csv');
+  assert.deepEqual([d.els.grade.value, d.els.klass.value], ['2', '4']);
+  assert.ok(!d.els.text.value.includes('�'));
+  assert.match(d.els['file-info'].textContent, /CP949로 읽음/);
+  assert.match(d.els.message.textContent, /제목 줄에서/);
+  assert.equal(d.els['group-box'].hidden, true, '학급이 하나면 고르는 칸을 숨긴다');
+  d.els['preview-btn'].fire('click'); d.deliver();
+  assert.deepEqual([d.els['read-count'].textContent, d.els['register-count'].textContent, d.els.problems.textContent], ['20', '20', '문제 없음']);
+});
+
+test('화면: 5자리 학번과 반 블록 xlsx', async () => {
+  const d = openDialog();
+  await upload(d, '03-student-id-5digit.xlsx');
+  assert.deepEqual(groupLabels(d), ['1학년 1반 · 8줄 · 학번 명단', '1학년 2반 · 8줄 · 학번 명단', '2학년 3반 · 8줄 · 학번 명단']);
+  assert.match(d.els.message.textContent, /5자리 학번에서/);
+  await upload(d, '04-class-blocks.xlsx');
+  assert.deepEqual(groupLabels(d), ['1학년 1반 · 8줄 · 명렬표', '1학년 2반 · 7줄 · 명렬표', '2학년 1반 · 8줄 · 명렬표']);
+});
+
+test('화면: 학년·반이 없는 붙여넣기 텍스트 파일은 직접 정하라고 안내하고 학년·반 칸을 건드리지 않는다', async () => {
+  const d = openDialog();
+  d.els.grade.value = '3'; d.els.klass.value = '7';
+  await upload(d, '06-paste-text.txt');
+  assert.deepEqual(groupLabels(d), ['학년·반을 찾지 못함 · 12줄 · 06-paste-text']);
+  assert.deepEqual([d.els.grade.value, d.els.klass.value], ['3', '7']);
+  assert.match(d.els.message.textContent, /직접 정하고/);
+  d.els['preview-btn'].fire('click'); d.deliver();
+  assert.deepEqual([d.els['read-count'].textContent, d.els['register-count'].textContent], ['12', '12']);
+});
+
+test('화면: 까다로운 예 → 문제 행·알림이 표시되고 문제 없는 행만 등록할 수 있다', async () => {
+  const d = openDialog({ sheet: studentSheet() });
+  await upload(d, '07-tricky.csv');
+  assert.deepEqual([d.els.grade.value, d.els.klass.value], ['3', '2']);
+  d.els['preview-btn'].fire('click'); d.deliver();
+  assert.deepEqual([d.els['read-count'].textContent, d.els['register-count'].textContent], ['11', '8']);
+  const problems = d.els.problems.textContent;
+  assert.match(problems, /7번이 2줄에 겹칩니다 \(이름: 들온, 달람\)/);
+  assert.match(problems, /8번의 이름이 비어 있습니다/);
+  assert.equal(d.els['notices-box'].hidden, false);
+  const notices = d.els.notices.textContent;
+  assert.match(notices, /1번 이름에 공백이 있습니다/);
+  assert.match(notices, /3번 이름에 공백이 있습니다/);
+  assert.match(notices, /4번 이름이 4글자 이상입니다/);
+  assert.match(notices, /5번 이름에 로마자가 있습니다/);
+  assert.match(d.els.skipped.textContent, /합계 1줄/);
+  assert.equal(d.els.rows.textContent.split('\n').length, 8);
+  assert.ok(!d.els.rows.textContent.includes('들온') && !d.els.rows.textContent.includes('달람'), '번호가 겹친 두 행은 모두 빠진다');
+  d.els['register-btn'].fire('click'); d.deliver();
+  assert.match(d.els.message.textContent, /8명을 등록했습니다\. 문제가 있어 뺀 행: 3줄/);
+  const names = data(d.sheet).map((r) => r[3]);
+  assert.ok(names.includes("'별 하늘") && names.includes("'숲 바람") && names.includes("'별빛하늘") && names.includes("'Bom Iseul"));
+});
+
+test('화면: 알림이 없으면 알림 칸을 숨긴다', () => {
+  const d = openDialog();
+  paste(d, { text: '1\t별하늘' });
+  d.els['preview-btn'].fire('click'); d.deliver();
+  assert.equal(d.els['notices-box'].hidden, true);
+});
+
+// [이름, 파일, 기대 안내]
+const BAD_FILES = [
+  ['예전 xls', fileOf('a.xls', Uint8Array.of(0xd0, 0xcf, 0x11, 0xe0, 0, 0, 0, 0)), /예전 형식\(\.xls\)/],
+  ['글자 파일이 아닌 바이너리', fileOf('a.pdf', Uint8Array.of(0x25, 0x50, 0x44, 0x46, 0, 1, 2)), /글자 파일\(csv, txt\)이나 xlsx가 아닙니다/],
+  ['빈 파일', fileOf('a.csv', new Uint8Array(0)), /빈 파일/],
+  ['깨진 xlsx', fileOf('a.xlsx', Uint8Array.from({ length: 30 }, (_, i) => (i < 4 ? [0x50, 0x4b, 3, 4][i] : i))), /파일을 읽지 못했습니다/],
+  ['읽기 실패', { name: 'a.csv', bytes: new Uint8Array(1), unreadable: true }, /파일을 읽지 못했습니다/],
+  ['명단이 없는 글자 파일', fileOf('a.txt', new TextEncoder().encode('안녕하세요\n오늘은 월요일')), /명단을 찾지 못했습니다/],
+];
+for (const [name, file, expected] of BAD_FILES) {
+  test(`화면: 올릴 수 없는 파일(${name})은 안내만 나오고 글 칸과 서버는 그대로다`, async () => {
+    const d = openDialog();
+    d.els.text.value = '1\t남겨둔글';
+    await pick(d, file);
+    assert.match(d.els.message.textContent, expected);
+    assert.equal(d.els.message.className, 'bad');
+    assert.equal(d.els.text.value, '1\t남겨둔글');
+    assert.equal(d.calls.length, 0);
+    assert.ok(!/Error|code/.test(d.els.message.textContent), '예외 문구를 내보내지 않는다');
+  });
+}
+
+test('화면: 브라우저가 압축 풀기(DecompressionStream)를 지원하지 않으면 CSV로 저장하라고 안내한다', async () => {
+  const d = openDialog({ withBrowserInflate: false });
+  await upload(d, '01-sheet-per-class.xlsx');
+  assert.match(d.els.message.textContent, /이 브라우저는 xlsx의 압축을 풀지 못합니다/);
+  await upload(d, '05-cp949.csv');
+  assert.deepEqual([d.els.grade.value, d.els.klass.value], ['2', '4'], 'CSV는 압축 풀기 없이도 읽힌다');
+});
+
+test('화면: 파일 선택을 취소하면 이전 결과를 지우고 아무것도 하지 않는다', async () => {
+  const d = openDialog();
+  await upload(d, '01-sheet-per-class.xlsx');
+  await pick(d, null);
+  assert.equal(d.els.group.children.length, 0);
+  assert.equal(d.els['group-box'].hidden, true);
+  assert.equal(d.els['file-info'].textContent, '');
+  assert.equal(d.calls.length, 0);
+});
+
+test('화면: 파일을 연달아 고르면 마지막 파일만 반영한다 (늦게 끝난 이전 읽기는 버림)', async () => {
+  const d = openDialog();
+  d.els.file.files = [fileOf('06-paste-text.txt', SAMPLE('06-paste-text.txt'))];
+  d.els.file.fire('change');
+  d.els.file.files = [fileOf('05-cp949.csv', SAMPLE('05-cp949.csv'))];
+  d.els.file.fire('change');
+  await settle();
+  assert.deepEqual([d.els.grade.value, d.els.klass.value], ['2', '4']);
+  assert.equal(d.els.group.children.length, 1);
+  assert.match(d.els['file-info'].textContent, /05-cp949\.csv/);
+});
+
+test('화면: 파일 이름의 HTML 글자는 글자로만 들어간다', async () => {
+  const d = openDialog();
+  await pick(d, fileOf('<b>1-2</b>.csv', new TextEncoder().encode('1\t별하늘')));
+  assert.match(d.els['file-info'].textContent, /^<b>1-2<\/b>\.csv: /);
+});
+
+test('화면: 파일에서 채운 글을 고쳐도 미리보기는 고친 글을 서버로 보낸다 (파서는 서버 하나)', async () => {
+  const d = openDialog();
+  await upload(d, '01-sheet-per-class.xlsx');
+  d.els.text.value = '1\t고친이름';
+  d.els.text.fire('input');
+  d.els['preview-btn'].fire('click');
+  assert.equal(d.calls.at(-1).args[0].text, '1\t고친이름');
 });
