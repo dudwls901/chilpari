@@ -140,7 +140,10 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
       }),
     },
     console: { error: (m) => events.push('error: ' + m) },
-    ContentService: { createTextOutput: (text) => ({ text, getContent: () => text }) },
+    ContentService: {
+      MimeType: { JSON: 'JSON', TEXT: 'TEXT' },
+      createTextOutput: (text) => { const out = { text, mime: 'TEXT', getContent: () => text, setMimeType(m) { out.mime = m; return out; } }; return out; },
+    },
     // HtmlService: .html 파일을 읽고 <?!= include_('이름') ?>만 풀어 준다 (실제 템플릿 기능 중 쓰는 것만)
     HtmlService: {
       createHtmlOutputFromFile: (name) => htmlOutput(readFileSync(new URL(`${name}.html`, SERVER_DIR), 'utf8')),
