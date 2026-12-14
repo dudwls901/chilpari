@@ -586,12 +586,25 @@ test('화면: 서버가 내려 주는 전체 페이지(core 묶음 포함)의 �
 });
 
 const SAMPLE = (f) => new Uint8Array(readFileSync(new URL(`../samples/${f}`, import.meta.url)));
-const settle = () => new Promise((resolve) => setTimeout(resolve, 40));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const fileOf = (name, bytes) => ({ name, bytes });
+// 파일 읽기는 비동기(압축 해제 등)라서 걸리는 시간이 환경마다 다르다. 고정 시간을 기다리면 느린 CI에서 깨지므로,
+// 화면의 안내 글이 바뀔 때까지(최대 5초) 기다린다. 바뀔 것이 없는 경우(선택 취소)는 짧게만 기다린다.
+const snapshot = (d) => JSON.stringify([d.els['file-info'].textContent, d.els.message.textContent, d.els.text.value, d.els.group.children.length]);
 const pick = async (d, file) => {
+  const before = snapshot(d);
   d.els.file.files = file === null ? [] : [file];
   d.els.file.fire('change');
-  await settle();
+  if (file === null) { await sleep(40); return; }
+  // 바뀐 것이 보이면, 그 뒤로 100ms 동안 더 바뀌지 않을 때까지 기다린다 (읽기 중 안내 → 결과로 두 번 바뀔 수 있다)
+  let waited = 0;
+  while (waited < 5000 && snapshot(d) === before) { await sleep(10); waited += 10; }
+  let last = snapshot(d);
+  for (let quiet = 0; quiet < 100 && waited < 8000; ) {
+    await sleep(20); waited += 20;
+    const now = snapshot(d);
+    if (now === last) quiet += 20; else { last = now; quiet = 0; }
+  }
 };
 const upload = (d, f) => pick(d, fileOf(f, SAMPLE(f)));
 const groupLabels = (d) => d.els.group.children.map((o) => o.textContent);
@@ -764,7 +777,7 @@ test('화면: 파일을 연달아 고르면 마지막 파일만 반영한다 (�
   d.els.file.fire('change');
   d.els.file.files = [fileOf('05-cp949.csv', SAMPLE('05-cp949.csv'))];
   d.els.file.fire('change');
-  await settle();
+  await sleep(60);
   assert.deepEqual([d.els.grade.value, d.els.klass.value], ['2', '4']);
   assert.equal(d.els.group.children.length, 1);
   assert.match(d.els['file-info'].textContent, /05-cp949\.csv/);
