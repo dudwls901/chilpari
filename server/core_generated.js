@@ -1099,7 +1099,7 @@ const MESSAGES = {
   missing_number: (p) => `번호가 없습니다 (${p.name})`,
   empty_name: (p) => `${p.number}번의 이름이 비어 있습니다`,
   bad_number: (p) => `번호 ${p.number}은(는) 1~${LIMITS.MAX_NUMBER} 범위가 아닙니다`,
-  duplicate_number: (p) => `${p.number}번이 ${p.count}번 나옵니다 (이름: ${p.names.join(', ')}). 모두 등록하지 않습니다`,
+  duplicate_number: (p) => `${p.number}번이 ${p.count}줄에 겹칩니다 (이름: ${p.names.slice(0, 5).join(', ')}${p.names.length > 5 ? ' 외' : ''}). 모두 등록하지 않습니다`,
 };
 
 // 붙여넣은 글을 읽는다.

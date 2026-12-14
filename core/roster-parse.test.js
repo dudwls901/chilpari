@@ -77,7 +77,7 @@ test('파서 문제: 줄 번호는 1부터 센 원래 줄이다 (빈 줄·머리
 
 test('파서 문제: 문장에 번호와 이름이 들어 있다', () => {
   const r = parseRosterText('2\t별하늘\n2\t봄이슬\n3\t');
-  assert.match(r.problems[0].message, /2번이 2번 나옵니다/);
+  assert.match(r.problems[0].message, /2번이 2줄에 겹칩니다/);
   assert.match(r.problems[1].message, /3번의 이름이 비어 있습니다/);
 });
 
