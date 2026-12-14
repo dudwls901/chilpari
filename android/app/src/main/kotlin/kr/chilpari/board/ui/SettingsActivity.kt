@@ -1,0 +1,245 @@
+package kr.chilpari.board.ui
+
+import android.app.Activity
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.graphics.Color
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import java.util.concurrent.Executors
+import kr.chilpari.board.BoardService
+import kr.chilpari.board.R
+import kr.chilpari.board.net.HttpBoardTransport
+import kr.chilpari.board.settings.SaveResult
+import kr.chilpari.board.settings.ScreenSettings
+import kr.chilpari.board.settings.SettingsStore
+import kr.chilpari.board.settings.SettingsStores
+
+/** 저장소를 [SettingsGateway]로 보이게 하는 어댑터. */
+class StoreSettingsGateway(private val store: SettingsStore) : SettingsGateway {
+    override fun maskedCode(): String? = store.maskedCode()
+
+    override fun currentClass(): ScreenSettings? = store.readForScreen()
+
+    override fun save(code: String?, grade: Long, klass: Long): SaveResult = store.save(code, grade, klass)
+}
+
+/** 네트워크 일은 스레드 하나에서 하고 결과는 주 스레드로 돌려준다. */
+class MainThreadBackground : Background {
+    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "chilpari-settings-test").apply { isDaemon = true } }
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun <T> run(work: () -> T, done: (T) -> Unit) {
+        worker.execute {
+            val result = work()
+            main.post { done(result) }
+        }
+    }
+}
+
+/** 서비스를 코드 변경 때 멈췄다 시작한다. */
+class ServiceStarter(private val context: Context) : ServiceRestarter {
+    override fun apply(restart: Boolean): Boolean {
+        if (restart) BoardService.stop(context)
+        return BoardService.start(context)
+    }
+}
+
+/**
+ * B1 연결 설정 화면. 일반 Android View만 쓰는 얇은 껍데기이고 규칙은 모두 [SettingsPresenter]에 있다(JVM 시험).
+ * 터치 보드에서 쓰도록 글자와 버튼을 크게 하고, 붙여넣기 버튼과 화면 키보드 입력을 모두 받는다.
+ * 연결 코드는 가려서 입력받고, 저장된 코드는 가린 표시로만 보인다. 방향이 바뀌어도 다시 만들지 않는다(입력 유지).
+ */
+class SettingsActivity : Activity(), SettingsView {
+    private lateinit var presenter: SettingsPresenter
+    private lateinit var storedLabel: TextView
+    private lateinit var codeInput: EditText
+    private lateinit var gradeInput: EditText
+    private lateinit var classInput: EditText
+    private lateinit var noticeText: TextView
+    private lateinit var testButton: Button
+    private lateinit var saveButton: Button
+    private var rendering = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setTitle(R.string.settings_title)
+        setContentView(buildContent())
+
+        val store = SettingsStores.create(applicationContext)
+        val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        presenter = SettingsPresenter(
+            gateway = StoreSettingsGateway(store),
+            tester = PollConnectionTester(
+                stored = { store.readForPoller() },
+                transportFor = { url, token -> HttpBoardTransport(url, token, { }, allowLocalCleartext = debuggable) },
+            ),
+            restarter = ServiceStarter(applicationContext),
+            background = MainThreadBackground(),
+            view = this,
+        )
+        presenter.start()
+    }
+
+    override fun onDestroy() {
+        presenter.dispose()
+        super.onDestroy()
+    }
+
+    override fun close() = finish()
+
+    override fun render(state: SettingsUiState) {
+        rendering = true
+        try {
+            setIfDifferent(codeInput, state.code)
+            setIfDifferent(gradeInput, state.grade)
+            setIfDifferent(classInput, state.klass)
+            storedLabel.text = state.storedMask?.let { getString(R.string.settings_stored_code, it) }
+                ?: getString(R.string.settings_no_stored_code)
+            codeInput.hint = getString(if (state.storedMask != null) R.string.settings_code_hint_keep else R.string.settings_code_hint)
+            val running = state.test == TestStatus.RUNNING
+            testButton.isEnabled = state.canTest
+            saveButton.isEnabled = state.canSave
+            testButton.setText(if (running) R.string.settings_testing else R.string.settings_test)
+            noticeText.text = state.notice?.let { getString(noticeRes(it)) } ?: ""
+            noticeText.setTextColor(if (state.test == TestStatus.PASSED) COLOR_OK else COLOR_ERROR)
+        } finally {
+            rendering = false
+        }
+    }
+
+    private fun setIfDifferent(edit: EditText, text: String) {
+        if (edit.text.toString() != text) edit.setText(text)
+    }
+
+    private fun noticeRes(n: Notice): Int = when (n) {
+        Notice.NEED_CODE -> R.string.notice_need_code
+        Notice.BAD_CODE -> R.string.notice_bad_code
+        Notice.BAD_GRADE -> R.string.notice_bad_grade
+        Notice.BAD_CLASS -> R.string.notice_bad_class
+        Notice.TEST_PASSED -> R.string.notice_test_passed
+        Notice.TEST_BAD_TOKEN -> R.string.notice_test_bad_token
+        Notice.TEST_BAD_CLASS -> R.string.notice_test_bad_class
+        Notice.TEST_NOT_READY -> R.string.notice_test_not_ready
+        Notice.TEST_NETWORK -> R.string.notice_test_network
+        Notice.TEST_SERVER_ERROR -> R.string.notice_test_server_error
+        Notice.TEST_OTHER -> R.string.notice_test_other
+        Notice.TEST_FIRST -> R.string.notice_test_first
+        Notice.SAVE_STORAGE_UNAVAILABLE -> R.string.notice_save_storage
+        Notice.SAVED_SERVICE_NOT_STARTED -> R.string.notice_service_not_started
+    }
+
+    private fun buildContent(): View {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(32), dp(24), dp(32), dp(24))
+        }
+        column.addView(label(R.string.settings_title, TEXT_TITLE))
+        storedLabel = label(0, TEXT_BODY)
+        column.addView(storedLabel)
+
+        column.addView(label(R.string.settings_code_label, TEXT_BODY))
+        codeInput = editText(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        codeInput.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        codeInput.addTextChangedListener(watcher { presenter.onCodeChanged(it) })
+        val pasteButton = button(R.string.settings_paste) { presenter.onPaste(clipboardText()) }
+        val codeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        codeRow.addView(codeInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        codeRow.addView(pasteButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_HEIGHT_DP)))
+        column.addView(codeRow)
+
+        val classRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        gradeInput = editText(InputType.TYPE_CLASS_NUMBER).apply { minEms = 3 }
+        gradeInput.addTextChangedListener(watcher { presenter.onGradeChanged(it) })
+        classInput = editText(InputType.TYPE_CLASS_NUMBER).apply { minEms = 3 }
+        classInput.addTextChangedListener(watcher { presenter.onClassChanged(it) })
+        classRow.addView(label(R.string.settings_grade, TEXT_BODY))
+        classRow.addView(gradeInput)
+        classRow.addView(label(R.string.settings_class, TEXT_BODY).apply { setPadding(dp(24), 0, 0, 0) })
+        classRow.addView(classInput)
+        column.addView(classRow)
+
+        testButton = button(R.string.settings_test) { presenter.onTestClicked() }
+        saveButton = button(R.string.settings_save) { presenter.onSaveClicked() }
+        val cancelButton = button(R.string.settings_cancel) { presenter.onCancelClicked() }
+        val buttonRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (b in listOf(testButton, saveButton, cancelButton)) {
+            buttonRow.addView(b, LinearLayout.LayoutParams(0, dp(BUTTON_HEIGHT_DP), 1f).apply { setMargins(0, dp(16), dp(12), 0) })
+        }
+        column.addView(buttonRow)
+
+        noticeText = label(0, TEXT_BODY).apply { setPadding(0, dp(16), 0, 0) }
+        column.addView(noticeText)
+        return ScrollView(this).apply {
+            isFillViewport = true
+            addView(column)
+        }
+    }
+
+    private fun label(res: Int, sp: Float): TextView = TextView(this).apply {
+        if (res != 0) setText(res)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+        setTextColor(Color.BLACK)
+        setPadding(0, dp(8), 0, dp(4))
+    }
+
+    private fun editText(type: Int): EditText = EditText(this).apply {
+        inputType = type
+        setSingleLine(true)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, TEXT_INPUT)
+        minimumHeight = dp(BUTTON_HEIGHT_DP)
+    }
+
+    private fun button(res: Int, onClick: () -> Unit): Button = Button(this).apply {
+        setText(res)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, TEXT_BODY)
+        minHeight = dp(BUTTON_HEIGHT_DP)
+        setOnClickListener { onClick() }
+    }
+
+    private fun watcher(onChange: (String) -> Unit) = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+
+        override fun afterTextChanged(s: Editable?) {
+            if (!rendering) onChange(s?.toString() ?: "")
+        }
+    }
+
+    private fun clipboardText(): String? {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = cm.primaryClip ?: return null
+        if (clip.itemCount == 0) return null
+        return clip.getItemAt(0).coerceToText(this)?.toString()
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val TEXT_TITLE = 32f
+        private const val TEXT_BODY = 24f
+        private const val TEXT_INPUT = 28f
+        private const val BUTTON_HEIGHT_DP = 72
+        private const val COLOR_OK = 0xFF1B6E2D.toInt()
+        private const val COLOR_ERROR = 0xFFB3261E.toInt()
+
+        /** 이 화면을 여는 intent. 보드 화면의 ⚙️(`openSettings`)와 첫 실행이 쓴다. */
+        fun intent(context: Context): Intent = Intent(context, SettingsActivity::class.java)
+    }
+}
