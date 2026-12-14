@@ -41,10 +41,14 @@ test('저장 형식: 이름과 학급을 담고, 학급이 없으면 이름만',
 
 // [이름, 저장된 글자, 기대]
 for (const [name, text, expected] of [
-  ['정상', JSON.stringify({ v: 1, name: '가명교사', grade: 2, class: 5 }), { name: '가명교사', grade: 2, class: 5 }],
-  ['학급 없음', JSON.stringify({ v: 1, name: '가명교사' }), { name: '가명교사', grade: null, class: null }],
-  ['학급이 깨짐: 이름만 살린다', JSON.stringify({ v: 1, name: '가명교사', grade: 'x', class: 5 }), { name: '가명교사', grade: null, class: null }],
-  ['학년만 있음', JSON.stringify({ v: 1, name: '가명교사', grade: 2 }), { name: '가명교사', grade: null, class: null }],
+  ['정상', JSON.stringify({ v: 1, name: '가명교사', grade: 2, class: 5 }), { name: '가명교사', grade: 2, class: 5, place: '' }],
+  ['장소 있음', JSON.stringify({ v: 1, name: '가명교사', grade: 2, class: 5, place: ' 과학실  2 ' }), { name: '가명교사', grade: 2, class: 5, place: '과학실 2' }],
+  ['장소가 깨짐(문자열 아님): 장소만 버린다', JSON.stringify({ v: 1, name: '가명교사', grade: 2, class: 5, place: 7 }), { name: '가명교사', grade: 2, class: 5, place: '' }],
+  ['장소가 너무 김: 장소만 버린다', JSON.stringify({ v: 1, name: '가명교사', place: '가'.repeat(21) }), { name: '가명교사', grade: null, class: null, place: '' }],
+  ['장소 20자 정각은 살린다', JSON.stringify({ v: 1, name: '가명교사', place: '가'.repeat(20) }), { name: '가명교사', grade: null, class: null, place: '가'.repeat(20) }],
+  ['학급 없음', JSON.stringify({ v: 1, name: '가명교사' }), { name: '가명교사', grade: null, class: null, place: '' }],
+  ['학급이 깨짐: 이름만 살린다', JSON.stringify({ v: 1, name: '가명교사', grade: 'x', class: 5 }), { name: '가명교사', grade: null, class: null, place: '' }],
+  ['학년만 있음', JSON.stringify({ v: 1, name: '가명교사', grade: 2 }), { name: '가명교사', grade: null, class: null, place: '' }],
   ['이름이 너무 김', JSON.stringify({ v: 1, name: '가'.repeat(21) }), null],
   ['이름이 비어 있음', JSON.stringify({ v: 1, name: '  ' }), null],
   ['버전이 다름', JSON.stringify({ v: 2, name: '가명교사' }), null],
@@ -54,12 +58,23 @@ for (const [name, text, expected] of [
   ['배열', '[]', null],
   ['숫자', '5', null],
 ]) {
-  test(`저장값 읽기: ${name}`, () => assert.deepEqual(parseStoredTeacher(text, MAX), expected));
+  test(`저장값 읽기: ${name}`, () => assert.deepEqual(parseStoredTeacher(text, MAX, 20), expected));
 }
 
 test('저장했다가 읽으면 같은 값', () => {
-  const state = { name: '가명 교사', grade: 3, class: 11 };
-  assert.deepEqual(parseStoredTeacher(serializeTeacher(state), MAX), state);
+  const state = { name: '가명 교사', grade: 3, class: 11, place: '' };
+  assert.deepEqual(parseStoredTeacher(serializeTeacher(state), MAX, 20), state);
+  const withPlace = { name: '가명 교사', grade: 3, class: 11, place: '과학실' };
+  assert.deepEqual(parseStoredTeacher(serializeTeacher(withPlace), MAX, 20), withPlace);
+});
+
+test('저장 형식: 장소는 있을 때만 키를 쓴다(예전 저장값과 같은 모양, v는 1 그대로). 빈 장소·문자열 아닌 장소는 쓰지 않는다', () => {
+  assert.deepEqual(JSON.parse(serializeTeacher({ name: '가명교사', place: ' 과학실 ' })), { v: 1, name: '가명교사', place: '과학실' });
+  for (const place of ['', '   ', undefined, null, 5]) assert.deepEqual(JSON.parse(serializeTeacher({ name: '가명교사', place })), { v: 1, name: '가명교사' });
+});
+
+test('예전 저장값(장소 없음)을 장소 한도 인자 없이 읽어도 된다', () => {
+  assert.deepEqual(parseStoredTeacher(JSON.stringify({ v: 1, name: '가명교사' }), MAX), { name: '가명교사', grade: null, class: null, place: '' });
 });
 
 test('학급 칩: 서버 응답을 화면용으로, 깨진 항목은 뺀다', () => {
