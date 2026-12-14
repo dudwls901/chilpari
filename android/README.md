@@ -51,6 +51,17 @@ Android 클래스를 쓰지 않는 규칙들이다: 연결 코드(`ConnectionCod
 - **bad_token**: 폴링과 보고를 멈추고 `PollerListener.onNeedsReconnect()`로 알린다. 새 연결 코드로 전송을 바꾼 뒤 `resume()`.
 - 시험: `BoardPollerScenarioTest`(시나리오 표, 모든 행에서 `Rig.checkInvariants()`가 'DISPLAYED 보고 ⇒ 직전에 화면 확인', 호출 ID·단계당 성공 한 번, 요청이 겹치지 않음, 만료 호출 보고·건네기 없음, 로그·상태에 토큰·호출 내용 없음을 검사), `BoardPollerUnitTest`.
 
+## 다리 객체 (`kr.chilpari.board.bridge`)
+
+보드 화면(WebView)이 `window.ChilpariBoardBridge`로 부르는 열한 함수(`docs/spec-poc2.md` 3-3)다. 규칙은 순수 Kotlin `BridgeCore`에 있고(JVM에서 시험), `BoardBridge`는 `@JavascriptInterface`를 단 얇은 껍데기다. WebView에 심는 일(`addJavascriptInterface(BoardBridge(core), BoardBridge.NAME)`)은 호스트 이슈(#66)가 한다.
+
+- **포트**(`BridgePorts.kt`): `DisplayGate`(호스트의 '창이 보이고 그려졌다', 비동기·한 번 답), `SpeechPort`(`speak`/`stop`, 음성 이슈), `HostPort`(`setCallVisible`/`openSettings`), `AppInfoPort`, `ScreenSettingsSource`(`SettingsStore.readForScreen()`을 감쌈), `PollerPort`(`BoardPollerPort`가 `BoardPoller`를 감쌈). 음성 엔진은 상태가 바뀔 때 `BridgeCore.onSpeechEvent(callId, state)`를 부른다.
+- **인자 검사**: 호출 ID는 32자 소문자 16진수, `repeat` 1~5, 문장은 비어 있지 않고 300자 이하(넘으면 자르지 않고 무시), 순번은 0 이상 정수. 잘못된 것은 조용히 무시하고 `bad_arg`만 로그에 남긴다. 포트가 예외를 던져도 화면에는 전하지 않는다(`port_error`).
+- **토큰·주소 없음**: 설정은 `ScreenSettings`(학년·반·순번)만 받는다. `getAppInfo`는 정해 둔 여섯 항목만, 화면이 읽는 것과 같은 모양(`[A-Za-z0-9 ._+-]{1,40}`)일 때만 싣는다. 로그에는 호출 ID 앞 8자와 코드만 있다.
+- **`DISPLAYED` 게이트**: `reportShown` → 폴러가 건넨 호출인지 확인(`onScreenClaimsShown`) → `DisplayGate`에 물음 → 참일 때만 `onDrawConfirmed`. 거짓이거나 답이 없으면 서버에는 `RECEIVED`까지만 남는다. 같은 호출은 한 번만 넘기고, 화면이 다시 뜨면(`pageReady`) 이전 화면을 위해 기다리던 확인은 버린다.
+- **사건 큐**: poll 사건(최신 상태 하나만, `calls`는 보존, 재로드 때 다시 건넴)은 폴러가 쌓고, 다리는 `speech` 사건만 최대 32개 쌓는다. `takeEvents()`는 둘을 합쳐 준다.
+- **시험**: `BridgeArgsTest`(표면 열한 개·인자 표), `BridgeGateTest`(게이트 참/거짓/지연/두 번/재로드, 진짜 폴러와 가짜 서버에서 서버가 받은 보고로 판정), `BridgeEventsTest`, `BridgeSecrecyAndFixtureTest`(가짜 토큰을 흘려 응답·로그 검색, 예시 파일 일치). 예시 파일은 복사하지 않고 `tools/fixtures/bridge-samples.json`을 작업 폴더에서 위로 올라가며 찾아 읽는다(화면 시험과 같은 파일, CI도 같은 저장소 배치). Robolectric은 쓰지 않았다(오프라인 캐시에 없음). `@JavascriptInterface` 주석은 반사로 확인한다.
+
 ## 시험 기기 순서
 
 1. 연결된 실제 폰(`adb`). 첫 번째 자동 시험 기기다.
