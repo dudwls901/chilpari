@@ -244,6 +244,26 @@ class NativeSpeechTest {
     }
 
     @Test
+    fun lateCallbacksOfTheOldCallAreIgnoredWhileTheNewOneIsSpeaking() {
+        val t = SpeechRig.create()
+        t.speakAndWaitTone(repeat = 2, id = CALL_A)
+        val oldIds = t.engine.spoken.map { it.first }
+        t.speech.speak(CALL_B, SENTENCE, 2)
+        t.clock.advance(t.toneWait)
+        assertEquals(4, t.engine.spoken.size)
+        for (id in oldIds) {
+            t.engine.listener!!.onStart(id)
+            t.engine.listener!!.onDone(id)
+            t.engine.listener!!.onError(id)
+        }
+        assertEquals("새 호출은 아직 아무 사건도 받지 않았다", emptyList<Pair<String, String>>(), t.events)
+        t.engine.start(2)
+        t.engine.done(2)
+        t.engine.done(3)
+        assertEquals(listOf(CALL_B to "start", CALL_B to "done"), t.events)
+    }
+
+    @Test
     fun newSpeakDuringToneNeverSpeaksTheOldSentence() {
         val t = SpeechRig.create()
         t.speech.speak(CALL_A, "이전 가명 문장", 2)

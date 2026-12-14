@@ -79,6 +79,17 @@ Android 클래스를 쓰지 않는 규칙들이다: 연결 코드(`ConnectionCod
 - **사건 큐**: poll 사건(최신 상태 하나만, `calls`는 보존, 재로드 때 다시 건넴)은 폴러가 쌓고, 다리는 `speech` 사건만 최대 32개 쌓는다. `takeEvents()`는 둘을 합쳐 준다.
 - **시험**: `BridgeArgsTest`(표면 열한 개·인자 표), `BridgeGateTest`(게이트 참/거짓/지연/두 번/재로드, 진짜 폴러와 가짜 서버에서 서버가 받은 보고로 판정), `BridgeEventsTest`, `BridgeSecrecyAndFixtureTest`(가짜 토큰을 흘려 응답·로그 검색, 예시 파일 일치). 예시 파일은 복사하지 않고 `tools/fixtures/bridge-samples.json`을 작업 폴더에서 위로 올라가며 찾아 읽는다(화면 시험과 같은 파일, CI도 같은 저장소 배치). Robolectric은 쓰지 않았다(오프라인 캐시에 없음). `@JavascriptInterface` 주석은 반사로 확인한다.
 
+## 소리·음성 (`kr.chilpari.board.speech`)
+
+`SpeechPort`(다리의 `speak`/`stop`) 구현이다(`docs/spec-poc2.md` 3-5). 규칙은 순수 Kotlin이고 JVM에서 가짜 엔진·가짜 시계로 시험한다(Robolectric은 오프라인 캐시에 없어 쓰지 않았다). 시스템 호출은 `AndroidSpeech.kt`의 얇은 껍데기에만 있다.
+
+- **규칙(`NativeSpeech`, `VoiceSelector`)**: 호출이 오면 곧바로 알림음, 알림음 길이와 쉼(150ms)이 지나면 문장을 `repeat`번 엔진 대기열에 넣는다(`repeat`는 1 이상). 음성은 한국어이고 `isNetworkConnectionRequired`가 거짓이고 설치된 것만(네트워크 음성은 한국어여도 제외, 절대 규칙 2). 없거나 엔진을 못 쓰면 알림음만 내고 `novoice`. 사건은 첫 문장 시작 `start`, 마지막 반복 끝 `done`, 오류 `error`(남은 대기열을 비움)이며 알림음 구간에는 없다. 새 `speak`나 `stop`은 읽던 것·알림음·예약을 끊고, 끊긴 호출의 늦은 콜백은 무시한다(사건 없음). 엔진이 10초 안에 읽기를 시작하지 않으면 `error`. 엔진 초기화가 늦으면 알림음은 바로 내고 문장은 초기화 뒤에 넘긴다.
+- **문장 보관 없음**: 문장은 엔진에 넘기기 전까지만 쥐고(음성이 없으면 처음부터 쥐지 않는다) 넘기는 즉시 놓는다. 로그에는 호출 ID 앞 8자와 코드만(예외 문구도 쓰지 않음). 시험이 반사로 필드를 훑고 소스에서 로그 인자·네트워크·저장 호출을 찾는다.
+- **알림음(`ToneSynth`, `AudioTrackTone`)**: 880Hz, 1175Hz 두 음(0.5초)을 기기 안에서 PCM으로 합성해 알림 용도 `AudioTrack`으로 낸다. 번들된 음원·네트워크 없음.
+- **Android 쪽**: `AndroidTtsEngine`(표준 `TextToSpeech`, 엔진 패키지를 생성자 인자로 지정 가능, 알림 용도 `AudioAttributes`), `AudioManagerFocus`(알림 용도, 잠깐 점유·낮춤), `HandlerScheduler`. 묶음은 `AndroidSpeech.create(context, events, log, enginePackage)`이고 Looper가 있는 스레드에서 만든다. `events`는 `BridgeCore.onSpeechEvent`에 이어 준다(다리가 음성 객체를 먼저 받아야 하므로 호스트(#66)가 `lateinit`이나 중계로 잇는다). 서비스가 끝날 때 `shutdown()`.
+- **매니페스트**: Android 11 이상에서 설치된 TTS 엔진을 보려면 `<queries>`에 `android.intent.action.TTS_SERVICE`가 있어야 한다.
+- **기기에서만 확인되는 것**: 실제 음성이 나는지·발음, 보드의 한국어 음성 유무, HDMI 입력일 때 소리 경로, 알림 용도 소리가 방해 금지·음소거에서 어떻게 되는지. 계측 시험 계획은 `docs/speech-instrumented-plan.md`.
+
 ## 시험 기기 순서
 
 1. 연결된 실제 폰(`adb`). 첫 번째 자동 시험 기기다.
