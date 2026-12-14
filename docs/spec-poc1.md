@@ -142,7 +142,7 @@
 | `listClasses()` | 교사 | 없음 | `classes: [{ grade, class, count }]` |
 | `listStudents(grade, class)` | 교사 | 학년, 반 | `students: [{ number, name }]` (표시여부 `N` 제외) |
 | `sendCall(req)` | 교사 | 아래 참고 | `call: { id, seq, status, createdAt, expiresAt }` |
-| `getCallStatuses(ids)` | 교사 | 호출ID 배열 (최대 50) | `statuses: [{ id, status, receivedAt, displayedAt, displayState }]`, `boards: { '{학년}-{반}': lastSeenAt }` |
+| `getCallStatuses(ids)` | 교사 | 호출ID 배열 (최대 50) | `calls: [{ id, status, receivedAt, displayedAt, displayState }]`, `boards: { '{학년}-{반}': lastSeenAt }` |
 | `boardPoll(token, grade, class, cursor)` | 보드 | 아래 참고 | `calls: [...]`, `cursor`, `serverTime` |
 | `boardReport(token, callId, stage, displayState)` | 보드 | 아래 참고 | `status` |
 
@@ -203,6 +203,17 @@
 - 오류 [제안]: `bad_token`, `bad_request`(호출ID가 소문자 16진수 32자가 아님), `bad_stage`(`RECEIVED`/`DISPLAYED` 말고는 받지 않는다. 자동 닫힘·터치는 보고하지 않는다), `bad_display_state`, `not_found`, `expired`(만료된 호출), `busy`(잠금 10초 초과), `not_ready`, `server_error`. 인자 오류와 토큰 오류는 잠금을 잡기 전에 돌려준다.
 - 호출 한 줄을 찾아 읽고 바꾸는 일은 같은 잠금 안에서 한다. 쓰는 열은 `상태`, `수신시각`, `표시시각`, `표시상태` 네 개뿐이다. 표시 보고에서 `표시상태`는 처음 보고한 값이 남는다.
 
+### 5-3a. `getCallStatuses(ids)` [제안]
+
+교사 화면이 방금 보낸 호출들의 상태와 보드 마지막 신호를 가져간다. **읽기만 한다**(시트·캐시에 쓰지 않고 잠금도 잡지 않는다). 토큰을 받지 않는다: 교사용은 가입이 없고, 호출ID가 추측할 수 없는 값이며, 응답에 학생 이름·메시지·장소가 없다.
+
+- 인자: 호출ID 배열(소문자 16진수 32자, 최대 50개). 같은 ID는 한 번만 본다. 빈 배열은 `calls: []`, `boards: {}`.
+- 응답: `{ ok: true, calls, boards }`. `calls`는 요청한 순서이고 없는 ID는 뺀다. 각 항목은 `id, status, receivedAt, displayedAt, displayState` 다섯 개뿐이다(저장된 값 그대로, 비어 있으면 빈 글자).
+- 상태: 저장된 상태가 `ACCEPTED`/`BOARD_RECEIVED`이고 `만료시각 < 지금`이면 `EXPIRED`로 계산해 돌려준다(4-2 규칙 5, 시트는 바꾸지 않는다). 만료 시각 정각은 아직 만료가 아니고, `DISPLAY_ATTEMPTED`는 만료 뒤에도 그대로다.
+- `boards`: 찾은 호출들의 반만 담는다(키 `'{학년}-{반}'`). 값은 캐시 `BOARD_SEEN:{학년}-{반}`의 시각이고, 한 번도 신호가 없거나(캐시 6시간 만료 포함) 캐시를 읽지 못하면 `null`이다.
+- 오류: `bad_request`(배열이 아니거나 형식이 틀린 ID), `too_many`(50개 초과, 형식 검사보다 먼저), `not_ready`(호출 시트 없음), `server_error`.
+- 호출 시트는 호출ID 열만 먼저 읽고, 요청한 ID가 가장 위에 있는 줄부터 끝까지 한 번에 읽는다.
+
 ### 5-4. 관리 메뉴 (시트 편집자 전용)
 
 메뉴·등록 창에서만 쓰는 함수는 실행자가 시트 편집자인지 검사한 뒤 일한다. 화면에서 부를 수 있는 이름이어도 편집자가 아니면 `forbidden`으로 거부한다. 교사용 웹 콘솔에서 불러도 거부되는지는 실제 배포에서 시험한다 [확인필요, needs-device-test].
@@ -258,6 +269,7 @@
 | `core/state.test.js` | 4-2 전이표의 모든 칸(상태 4 × 입력 3), 멱등, 뒤로 가지 않음, 수신 유실 | 표 기반 |
 | `core/teacher-view.test.js` | 4-3 칩 결정표, 경계값(`NO_RESPONSE_SEC` 직전·직후, 만료 시각 정각) | 표 기반 |
 | `core/call.test.js` | 5-1 검증 오류 코드별, 클라이언트가 보낸 이름 무시, 길이 경계 | 표 기반 |
+| `core/call-status.test.js` | 5-3a 인자 검사(50개 경계), 만료 계산 경계(정각, 표시 시도 유지), 응답 필드 제한, 보드 키 선별 | 표 기반 |
 | `core/poll.test.js` | 5-2 필터: 반 필터, 커서, 만료 제외, 응답 필드 제한(보낸사람 미포함) | 표 기반 |
 | `core/tts-text.test.js` | 6 문장 표, 장소 빔·공백, 메시지 포함 옵션, 이름 안의 공백 | 표 기반 |
 | `core/config.test.js` | 최소값(`AUTO_CLOSE_SEC` ≥ 5) 같은 상수 검증 | 단위 |
