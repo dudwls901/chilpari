@@ -6,6 +6,7 @@
 | [workflow.md](workflow.md) | 브랜치, 커밋, PR, 리뷰, 역할, 컨텍스트 이어받기 |
 | [dev-environment.md](dev-environment.md) | Mac 설정: Claude Code, Android Studio, gh, clasp |
 | [spec-poc1.md](spec-poc1.md) | PoC-1 기술 명세: 시트 스키마, 상태 전이표, 서버 함수, 테스트 목록 |
+| [spec-poc2.md](spec-poc2.md) | PoC-2 기술 명세 [제안]: 안드로이드 보드 앱 구조, U4 측정 도구, 시험 전략, 이슈 분해 |
 | [spike-sheet-text-write.md](spike-sheet-text-write.md) | 실험 결과: 스크립트로 쓴 글이 시트에 어떻게 저장되나 (수식·날짜·숫자 변환) |
 
 앞으로 추가할 문서: 아키텍처, 그 밖의 실험 결과(spike).
