@@ -51,6 +51,7 @@ class ManifestTest {
                 "android.permission.POST_NOTIFICATIONS",
                 "android.permission.WAKE_LOCK",
                 "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+                "android.permission.RECEIVE_BOOT_COMPLETED",
             ),
             perms,
         )
@@ -68,5 +69,23 @@ class ManifestTest {
     fun launcherActivityIsTheOnlyExportedComponentInMain() {
         val exported = Regex("""android:exported="true"""").findAll(main).count()
         assertEquals(1, exported)
+    }
+
+    private fun receiverBlock(manifest: String, name: String): String {
+        val start = manifest.indexOf("""android:name="$name"""")
+        assertTrue("$name 선언 없음", start >= 0)
+        val open = manifest.lastIndexOf("<receiver", start)
+        return manifest.substring(open, manifest.indexOf("</receiver>", start))
+    }
+
+    @Test
+    fun bootReceiverIsPrivateAndOnlyHearsBootAndReplace() {
+        val r = receiverBlock(main, ".boot.BootReceiver")
+        assertTrue(r.contains("""android:exported="false""""))
+        assertFalse("직접 부팅(잠금 저장소)에서는 깨우지 않는다", r.contains("directBootAware"))
+        assertFalse(r.contains("LOCKED_BOOT_COMPLETED"))
+        val actions = Regex("""<action android:name="([^"]+)"""").findAll(r).map { it.groupValues[1] }.toSet()
+        assertEquals(setOf("android.intent.action.BOOT_COMPLETED", "android.intent.action.MY_PACKAGE_REPLACED"), actions)
+        assertEquals(1, Regex("<receiver").findAll(main).count())
     }
 }
