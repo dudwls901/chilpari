@@ -12,7 +12,7 @@
 | 파일 | 내용 |
 |---|---|
 | `appsscript.json` | Apps Script 설정 (시간대 Asia/Seoul, V8) |
-| `Code.js` | 진입점. 지금은 골격(`doGet`이 `core`가 읽히는지 확인) |
+| `Code.js` | 웹앱 진입점. `doGet`(화면·상태 글자), `doPost`(화면 없는 보드용 JSON 진입점: `boardPoll`·`boardReport`만 열고 같은 함수를 부른다, 명세 5-3b) |
 | `Setup.js` | 관리 메뉴 `칠팔이 > 초기화`: 학생·호출 시트와 머리글을 만든다. 편집자만 실행 |
 | `Calls.js` | 화면에서 부르는 서버 함수 `sendCall`(호출 보내기). 잠금 안에서 순번을 정하고 한 줄을 쓴다 |
 | `Classes.js` | 화면에서 부르는 서버 함수 `listClasses`(학급 목록), `listStudents`(한 학급의 학생 목록). 읽기만 한다 |
