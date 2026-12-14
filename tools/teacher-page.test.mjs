@@ -537,6 +537,7 @@ const statusAnswer = (n, status, seen = null) => ({ ok: true, calls: [{ id: hexI
 const cardEls = (p) => p.els['recent-list'].children;
 const cardInfo = (c) => ({ title: c.children[0].children[0].textContent, time: c.children[0].children[1].textContent, chip: c.children[0].children[2].textContent, chipClass: c.children[0].children[2].className, note: c.children[1].textContent });
 const chips = (p) => cardEls(p).map((c) => cardInfo(c).chip);
+const bannerText = (p) => p.els.banner.children.map((c) => c.children.map((x) => x.textContent).join(' ')).join(' | ');
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 // 1학년 1반, 2번 학생까지 고른 상태
@@ -964,14 +965,15 @@ test('조회에 실패하면 안내하고 3·6·12·24초로 늘려 가며 다�
     delays.push(p.timers[0].ms);
   }
   assert.deepEqual(delays, [3000, 6000, 12000, 24000, 24000]);
-  assert.match(p.els['recent-msg'].textContent, /서버에 닿지 않아/);
-  assert.equal(p.els['recent-msg'].className, 'msg bad');
+  assert.match(bannerText(p), /서버에 닿지 않아/);
+  assert.equal(p.els.banner.hidden, false);
   assert.equal(p.els.conn.textContent, '○ 연결 안 됨');
   assert.deepEqual(chips(p), ['보드 수신'], '실패했다고 칩을 바꾸지 않는다');
   p.fire();
   p.last('getCallStatuses').ok(statusAnswer(1, 'BOARD_RECEIVED'));
   assert.deepEqual(p.timers.map((t) => t.ms), [3000]);
-  assert.equal(p.els['recent-msg'].textContent, '');
+  assert.equal(bannerText(p), '');
+  assert.equal(p.els.banner.hidden, true);
   assert.equal(p.els.conn.textContent, '● 연결됨');
 });
 
@@ -980,7 +982,7 @@ test('서버가 오류 코드로 답해도(server_error 등) 같은 방식으로
   send(p, 1);
   p.fire();
   p.last('getCallStatuses').ok({ ok: false, error: 'server_error' });
-  assert.match(p.els['recent-msg'].textContent, /서버에서 호출 상태를 가져오지 못했습니다/);
+  assert.match(bannerText(p), /서버에서 호출 상태를 가져오지 못했습니다/);
   assert.deepEqual(p.timers.map((t) => t.ms), [3000]);
   p.fire();
   p.last('getCallStatuses').ok(undefined);
@@ -1084,4 +1086,435 @@ test('이름을 아직 모르는 처음 방문에서는 카드도 서버 호출�
   assert.equal(p.pending.length, 0);
   assert.equal(p.timers.length, 0);
   assert.equal(p.els['recent-empty'].hidden, false);
+});
+
+// =====================================================================
+// 상태 상세·다시 호출·오류 배너 (이슈 #20)
+// =====================================================================
+const answerWith = (n, status, extra = {}, seen = null) => ({ ok: true, calls: [{ id: hexId(n), status, receivedAt: '', displayedAt: '', displayState: '', ...extra }], boards: { '1-1': seen } });
+const headOf = (p, i = 0) => cardEls(p)[i].children[0];
+const detailOf = (p, i = 0) => cardEls(p)[i].children[2];
+const open = (p, i = 0) => headOf(p, i).fire('click');
+const stageText = (d) => Object.fromEntries(d.children.filter((c) => c.className.startsWith('stage ')).map((c) => [c.className.replace('stage stage-', ''), c.textContent]));
+const guidanceText = (d) => d.children.find((c) => c.className === 'guidance').textContent;
+const boardSeenLine = (d) => d.children.find((c) => c.className === 'boardseen')?.textContent ?? null;
+const actionsOf = (d) => d.children.find((c) => c.className === 'actions');
+const recallBtn = (p, i = 0) => actionsOf(detailOf(p, i))?.children.find((c) => c.className === 'recall-btn');
+const recallYes = (p, i = 0) => actionsOf(detailOf(p, i))?.children.find((c) => c.className === 'recall-yes');
+const recallNo = (p, i = 0) => actionsOf(detailOf(p, i))?.children.find((c) => c.className === 'secondary recall-no');
+const hhmmss = (ms) => new Date(ms).toTimeString().slice(0, 8);
+
+// 호출 1개를 보내고 응답 없음(20.001초)까지 진행한다
+function noResponse(p, n = 1) {
+  send(p, n);
+  p.clock.now = T0 + 20_001;
+  p.runTimer();
+  p.last('getCallStatuses').ok(statusAnswer(n, 'ACCEPTED'));
+  assert.deepEqual(chips(p).slice(0, 1), ['응답 없음']);
+}
+
+test('카드를 누르면 상세가 펼쳐지고 다시 누르면 접힌다. 한 번에 하나만 펼쳐진다', () => {
+  const p = ready();
+  send(p, 1);
+  send(p, 2);
+  assert.equal(cardEls(p)[0].children.length, 2, '처음에는 상세가 없다');
+  open(p, 0);
+  assert.ok(detailOf(p, 0));
+  assert.equal(cardEls(p)[0].className, 'card selected');
+  assert.equal(cardEls(p)[1].children.length, 2);
+  open(p, 1);
+  assert.equal(cardEls(p)[0].children.length, 2, '다른 카드를 누르면 앞의 것은 접힌다');
+  assert.ok(detailOf(p, 1));
+  open(p, 1);
+  assert.equal(cardEls(p)[1].children.length, 2);
+  assert.equal(p.all('getCallStatuses').length, 0, '누르는 것만으로 서버를 부르지 않는다');
+  headOf(p, 0).fire('keydown', { key: 'Enter' });
+  assert.ok(detailOf(p, 0), '키보드로도 펼칠 수 있다');
+});
+
+test('펼친 상세는 상태 조회로 카드가 다시 그려져도 유지된다', () => {
+  const p = ready();
+  send(p, 1);
+  open(p);
+  p.fire();
+  p.last('getCallStatuses').ok(statusAnswer(1, 'ACCEPTED'));
+  assert.ok(detailOf(p));
+});
+
+test('상세의 단계별 시각: 접수 → 보드 수신 → 표시 시도(표시 상태 포함)', () => {
+  const p = ready();
+  send(p, 1);
+  open(p);
+  assert.deepEqual(stageText(detailOf(p)), { sent: `보냄 ${hhmmss(T0)}`, received: '보드 수신 아직 없음', displayed: '표시 시도 아직 없음', expires: `만료 예정 ${hhmmss(T0 + 600_000)}` });
+  p.fire();
+  p.last('getCallStatuses').ok(answerWith(1, 'BOARD_RECEIVED', { receivedAt: iso(T0 + 4_000) }));
+  assert.deepEqual(stageText(detailOf(p)), { sent: `보냄 ${hhmmss(T0)}`, received: `보드 수신 ${hhmmss(T0 + 4_000)}`, displayed: '표시 시도 아직 없음', expires: `만료 예정 ${hhmmss(T0 + 600_000)}` });
+  p.fire();
+  p.last('getCallStatuses').ok(answerWith(1, 'DISPLAY_ATTEMPTED', { receivedAt: iso(T0 + 4_000), displayedAt: iso(T0 + 5_000), displayState: 'UNKNOWN' }));
+  assert.deepEqual(stageText(detailOf(p)), { sent: `보냄 ${hhmmss(T0)}`, received: `보드 수신 ${hhmmss(T0 + 4_000)}`, displayed: `표시 시도 ${hhmmss(T0 + 5_000)} · 화면 상태는 알 수 없음` });
+  assert.match(guidanceText(detailOf(p)), /학생이 봤는지는 알 수 없습니다/);
+});
+
+test('접수 카드에 높은 단계의 시각이 와도 상세에 보이지 않는다 (거짓 도달 금지)', () => {
+  const p = ready();
+  send(p, 1);
+  open(p);
+  p.fire();
+  p.last('getCallStatuses').ok(answerWith(1, 'ACCEPTED', { receivedAt: iso(T0 + 4_000), displayedAt: iso(T0 + 5_000), displayState: 'UNKNOWN' }));
+  const st = stageText(detailOf(p));
+  assert.equal(st.received, '보드 수신 아직 없음');
+  assert.equal(st.displayed, '표시 시도 아직 없음');
+  assert.ok(!p.sessionStore[RECENT_KEY].includes(iso(T0 + 5_000)));
+});
+
+// [칩 이름, 카드를 그 상태로 만드는 방법, 안내에 있어야 할 말]
+const CHIP_SETUPS = [
+  ['접수', (p) => { send(p, 1); }, /기다리세요/],
+  ['보드 수신', (p) => { send(p, 1); p.fire(); p.last('getCallStatuses').ok(answerWith(1, 'BOARD_RECEIVED', { receivedAt: iso(T0 + 2000) })); }, /화면에 띄웠다는 보고는 아직 없습니다/],
+  ['표시 시도', (p) => { send(p, 1); p.fire(); p.last('getCallStatuses').ok(answerWith(1, 'DISPLAY_ATTEMPTED', { receivedAt: iso(T0 + 2000), displayedAt: iso(T0 + 3000), displayState: 'UNKNOWN' })); }, /보드에 띄웠습니다\. 학생이 봤는지는 알 수 없습니다/],
+  ['응답 없음', (p) => { noResponse(p); }, /다시 호출\]하거나 교실에 전화/],
+  ['만료', (p) => { send(p, 1); p.fire(); p.last('getCallStatuses').ok(statusAnswer(1, 'EXPIRED')); }, /시간이 지났습니다/],
+];
+for (const [label, setup, expected] of CHIP_SETUPS) {
+  test(`안내 문구: ${label} 칩을 펼치면 뜻과 할 수 있는 일이 나온다 (학생이 봤다는 말은 없다)`, () => {
+    const p = ready();
+    setup(p);
+    assert.equal(cardInfo(cardEls(p)[0]).chip, label);
+    open(p);
+    const g = guidanceText(detailOf(p));
+    assert.match(g, expected);
+    assert.ok(!/전달|도달|읽음|읽었|확인했|열람|봤습니다/.test(g), g);
+  });
+}
+
+test('보드 마지막 신호: 확정되지 않은 호출에는 "N초 전 보드 신호", 신호가 없으면 없다고 말한다, 확정된 호출에는 말하지 않는다', () => {
+  const p = ready();
+  send(p, 1);
+  open(p);
+  assert.match(boardSeenLine(detailOf(p)), /보드의 신호가 아직 없습니다/);
+  p.clock.now = T0 + 12_000;
+  p.runTimer();
+  p.last('getCallStatuses').ok(answerWith(1, 'ACCEPTED', {}, iso(T0 + 5_000)));
+  assert.equal(boardSeenLine(detailOf(p)), '7초 전 보드 신호');
+  p.runTimer();
+  p.last('getCallStatuses').ok(answerWith(1, 'DISPLAY_ATTEMPTED', { receivedAt: iso(T0 + 5_000), displayedAt: iso(T0 + 6_000), displayState: 'UNKNOWN' }, iso(T0 + 5_000)));
+  assert.equal(boardSeenLine(detailOf(p)), null);
+});
+
+test('상세에는 학생 이름·메시지·장소가 나오지 않고, 저장소에도 두지 않는다', () => {
+  const p = ready();
+  p.els.message.value = '비밀메시지';
+  p.els.place.value = '비밀장소';
+  noResponse(p);
+  open(p);
+  const text = JSON.stringify(detailOf(p).children.map((c) => c.textContent));
+  for (const w of ['비밀메시지', '비밀장소', '가명 이']) assert.ok(!text.includes(w), w);
+  for (const store of [p.sessionStore[RECENT_KEY], JSON.stringify(p.storage)]) assert.ok(!store.includes('비밀메시지'));
+});
+
+// ---------- 다시 호출 ----------
+test('다시 호출 버튼은 응답 없음·만료에서만 나온다 (접수·보드 수신·표시 시도에서는 없다)', () => {
+  for (const [label, setup] of CHIP_SETUPS) {
+    const p = ready();
+    setup(p);
+    open(p);
+    assert.equal(Boolean(recallBtn(p)), label === '응답 없음' || label === '만료', label);
+  }
+});
+
+test('다시 호출: 누르면 확인 단계가 뜨고(아직 보내지 않는다), 취소하면 아무것도 보내지 않는다', () => {
+  const p = ready();
+  p.els.message.value = '교무실로 오세요';
+  p.els.place.value = '교무실';
+  p.els['call-btn'].fire('click');
+  p.last('sendCall').ok(sendOkResult(p, 1));
+  p.clock.now = T0 + 20_001;
+  p.runTimer();
+  p.last('getCallStatuses').ok(statusAnswer(1, 'ACCEPTED'));
+  open(p);
+  recallBtn(p).fire('click');
+  const text = actionsOf(detailOf(p)).children[0].textContent;
+  assert.equal(text, '1학년 1반 2번 가명 이에 다시 호출할까요? 메시지: 교무실로 오세요 / 장소: 교무실');
+  assert.equal(p.all('sendCall').length, 1);
+  recallNo(p).fire('click');
+  assert.equal(p.all('sendCall').length, 1);
+  assert.ok(recallBtn(p), '취소하면 다시 [다시 호출]이 보인다');
+});
+
+test('다시 호출: 같은 대상·같은 메시지·장소로 새 요청을 보내고, 새 카드가 맨 위에 생기며, 입력칸·기억한 장소는 그대로다', () => {
+  const p = ready();
+  p.els.message.value = '교무실로 오세요';
+  p.els.place.value = '교무실';
+  p.els['call-btn'].fire('click');
+  p.last('sendCall').ok(sendOkResult(p, 1));
+  p.els.message.value = '지금 쓰는 다른 메시지';
+  p.els.place.value = '운동장';
+  const storedBefore = p.storage[KEY];
+  p.clock.now = T0 + 20_001;
+  p.runTimer();
+  p.last('getCallStatuses').ok(statusAnswer(1, 'ACCEPTED'));
+  open(p);
+  recallBtn(p).fire('click');
+  recallYes(p).fire('click');
+  assert.equal(p.all('sendCall').length, 2);
+  assert.deepEqual(plain(p.last('sendCall').args), [{ sender: '가명교사', grade: 1, class: 1, type: 'STUDENT', number: 2, message: '교무실로 오세요', place: '교무실' }]);
+  p.last('sendCall').ok(sendOkResult(p, 2));
+  assert.equal(cardEls(p).length, 2);
+  assert.equal(cardInfo(cardEls(p)[0]).title, '1학년 1반 2번 가명 이');
+  assert.equal(cardInfo(cardEls(p)[0]).chip, '접수');
+  assert.ok(stageText(detailOf(p, 0)).sent, '새 카드가 펼쳐진다');
+  assert.equal(p.els.message.value, '지금 쓰는 다른 메시지', '입력칸을 건드리지 않는다');
+  assert.equal(p.els.place.value, '운동장');
+  assert.equal(p.storage[KEY], storedBefore, '다시 호출은 기억한 장소를 바꾸지 않는다');
+  assert.match(p.els['recent-note'].textContent, /다시 호출을 접수했습니다/);
+  assert.ok(p.sessionStore[RECENT_KEY].includes(hexId(2)));
+  assert.ok(!p.sessionStore[RECENT_KEY].includes('교무실로'), '다시 호출용 내용은 저장소에 두지 않는다');
+  // 옛 카드는 "다시 호출했습니다"로 바뀌고, 새 호출도 상태 조회에 들어간다
+  open(p, 1);
+  assert.equal(recallBtn(p, 1), undefined);
+  assert.match(actionsOf(detailOf(p, 1)).children[0].textContent, /다시 호출했습니다/);
+  p.fire();
+  assert.deepEqual(plain(p.last('getCallStatuses').args), [[hexId(2), hexId(1)]]);
+});
+
+test('다시 호출: 반 전체 호출은 CLASS로, 지금 고른 학급이 아니라 카드의 학급으로 보낸다', () => {
+  const p = ready();
+  p.els.message.value = '모이세요';
+  p.els['class-call-btn'].fire('click');
+  p.els['confirm-yes-btn'].fire('click');
+  p.last('sendCall').ok(sendOkResult(p, 1));
+  chip(p, '1학년 2반').fire('click');
+  p.last('listStudents').ok(STUDENTS_1_2);
+  p.clock.now = T0 + 20_001;
+  p.runTimer();
+  p.last('getCallStatuses').ok(statusAnswer(1, 'ACCEPTED'));
+  open(p);
+  recallBtn(p).fire('click');
+  assert.match(actionsOf(detailOf(p)).children[0].textContent, /^1학년 1반 전체에 다시 호출할까요\?/);
+  recallYes(p).fire('click');
+  assert.deepEqual(plain(p.last('sendCall').args), [{ sender: '가명교사', grade: 1, class: 1, type: 'CLASS', message: '모이세요', place: '' }]);
+});
+
+test('다시 호출 잠금: 보내는 동안 모든 호출 버튼이 잠기고, 확인을 다시 눌러도 두 번째 요청은 나가지 않는다', () => {
+  const p = ready();
+  noResponse(p);
+  open(p);
+  recallBtn(p).fire('click');
+  const yes = recallYes(p);
+  yes.fire('click');
+  yes.fire('click'); // 옛 버튼에 눌림이 또 와도
+  assert.equal(p.all('sendCall').length, 2);
+  assert.equal(p.els['call-btn'].disabled, true);
+  assert.equal(p.els['class-call-btn'].disabled, true);
+  p.els['call-btn'].fire('click');
+  assert.equal(p.all('sendCall').length, 2, '다시 호출을 보내는 동안 일반 호출도 나가지 않는다');
+  assert.match(p.els['recent-note'].textContent, /보내는 중/);
+  p.last('sendCall').ok(sendOkResult(p, 2));
+  assert.equal(cardEls(p).length, 2);
+  assert.equal(p.els['call-btn'].disabled, false);
+});
+
+test('일반 호출을 보내는 중에는 다시 호출 버튼이 잠기고 눌러도 나가지 않는다', () => {
+  const p = ready();
+  noResponse(p);
+  open(p);
+  p.els['call-btn'].fire('click'); // 일반 호출 전송 중
+  assert.equal(recallBtn(p).disabled, true);
+  recallBtn(p).fire('click');
+  assert.equal(recallYes(p), undefined, '확인 단계도 열리지 않는다');
+  assert.equal(p.all('sendCall').length, 2);
+});
+
+test('같은 카드로는 다시 호출을 한 번만 보낸다 (두 번 울리지 않게)', () => {
+  const p = ready();
+  noResponse(p);
+  open(p);
+  recallBtn(p).fire('click');
+  recallYes(p).fire('click');
+  p.last('sendCall').ok(sendOkResult(p, 2));
+  open(p, 1);
+  assert.equal(recallBtn(p, 1), undefined);
+  assert.equal(p.all('sendCall').length, 2);
+});
+
+test('확인 단계가 열린 사이에 칩이 바뀌면(표시 시도) 확인이 닫히고, 옛 확인 버튼을 눌러도 보내지 않는다', () => {
+  const p = ready();
+  noResponse(p);
+  open(p);
+  recallBtn(p).fire('click');
+  const yes = recallYes(p);
+  p.runTimer();
+  p.last('getCallStatuses').ok(answerWith(1, 'DISPLAY_ATTEMPTED', { receivedAt: iso(T0 + 21_000), displayedAt: iso(T0 + 22_000), displayState: 'UNKNOWN' }));
+  assert.equal(cardInfo(cardEls(p)[0]).chip, '표시 시도');
+  assert.equal(recallBtn(p), undefined);
+  assert.equal(recallYes(p), undefined);
+  yes.fire('click');
+  assert.equal(p.all('sendCall').length, 1, '표시 시도가 된 호출은 다시 보내지 않는다');
+});
+
+test('다시 호출 실패: 서버가 거부하면 새 카드 없이 배너로 알리고 같은 카드로 다시 시도할 수 있다', () => {
+  const p = ready();
+  noResponse(p);
+  open(p);
+  recallBtn(p).fire('click');
+  recallYes(p).fire('click');
+  p.last('sendCall').ok({ ok: false, error: 'rate_limited' });
+  assert.equal(cardEls(p).length, 1);
+  assert.match(bannerText(p), /호출이 보내지지 않음.*너무 많습니다/);
+  assert.equal(p.els['call-btn'].disabled, false);
+  assert.ok(recallBtn(p), '실패했으니 다시 시도할 수 있다');
+  recallBtn(p).fire('click');
+  recallYes(p).fire('click');
+  p.last('sendCall').ok(sendOkResult(p, 2));
+  assert.equal(cardEls(p).length, 2);
+  assert.equal(bannerText(p), '', '성공하면 보내기 오류가 걷힌다');
+  assert.equal(p.els.banner.hidden, true);
+});
+
+test('다시 호출 중 서버에 닿지 않으면 "보내졌는지 알 수 없음"으로 알리고 자동으로 다시 보내지 않는다', () => {
+  const p = ready();
+  noResponse(p);
+  open(p);
+  recallBtn(p).fire('click');
+  recallYes(p).fire('click');
+  p.last('sendCall').fail();
+  assert.match(bannerText(p), /호출이 보내졌는지 알 수 없음.*최근 호출을 확인/);
+  assert.equal(p.all('sendCall').length, 2);
+  assert.equal(cardEls(p).length, 1);
+  assert.equal(p.timers.length, 1, '상태 조회는 그대로 이어진다');
+});
+
+test('새로 고친 뒤에는 이전 메시지·장소가 남아 있지 않다: 확인 문구가 알리고 빈 메시지·장소로 보낸다', () => {
+  const p = ready();
+  p.els.message.value = '비밀메시지';
+  p.els.place.value = '비밀장소';
+  noResponse(p);
+  const q = openPage({ stored: saved(), session: p.sessionStore[RECENT_KEY] });
+  q.last('listClasses').ok(CLASSES);
+  q.clock.now = T0 + 30_000;
+  q.runTimer();
+  q.last('getCallStatuses').ok(statusAnswer(1, 'ACCEPTED'));
+  assert.deepEqual(chips(q), ['응답 없음']);
+  open(q);
+  recallBtn(q).fire('click');
+  assert.match(actionsOf(detailOf(q)).children[0].textContent, /이전 메시지·장소는 남아 있지 않아 비워서 보냅니다/);
+  recallYes(q).fire('click');
+  assert.deepEqual(plain(q.last('sendCall').args), [{ sender: '가명교사', grade: 1, class: 1, type: 'STUDENT', number: 2, message: '', place: '' }]);
+});
+
+test('서버 시계가 한 시간 어긋나 있어도 응답 없음 카드에서 다시 호출할 수 있다', () => {
+  const p = ready();
+  send(p, 1, 3_600_000);
+  p.clock.now = T0 + 20_001;
+  p.runTimer();
+  p.last('getCallStatuses').ok(statusAnswer(1, 'ACCEPTED'));
+  open(p);
+  assert.ok(recallBtn(p));
+});
+
+// ---------- 오류 배너 ----------
+test('#recent-msg는 없고 배너가 있다. 처음에는 숨겨져 있다', () => {
+  assert.ok(!PAGE.includes('recent-msg'));
+  const p = ready();
+  assert.equal(p.els.banner.hidden, true);
+  assert.equal(p.els['banner-close-btn'].hidden, true);
+});
+
+test('배너: 상태 조회에 실패하면 "상태를 알 수 없음", 성공하면 걷힌다. 칩은 마지막 값을 유지한다', () => {
+  const p = ready();
+  send(p, 1);
+  p.fire();
+  p.last('getCallStatuses').ok(statusAnswer(1, 'BOARD_RECEIVED'));
+  p.fire();
+  p.last('getCallStatuses').fail();
+  assert.equal(p.els.banner.hidden, false);
+  assert.match(bannerText(p), /^호출 상태를 알 수 없음 서버에 닿지 않아/);
+  assert.equal(p.els.banner.children[0].className, 'banner-item banner-status_unknown');
+  assert.doesNotMatch(bannerText(p), /보내지지 않|보내졌는지/, '호출이 안 보내졌다고 말하지 않는다');
+  assert.deepEqual(chips(p), ['보드 수신']);
+  p.fire();
+  p.last('getCallStatuses').ok({ ok: false, error: 'server_error' });
+  assert.match(bannerText(p), /서버에서 호출 상태를 가져오지 못했습니다/);
+  assert.equal(p.els.banner.children.length, 1, '같은 종류의 오류는 한 줄');
+  p.fire();
+  p.last('getCallStatuses').ok(statusAnswer(1, 'BOARD_RECEIVED'));
+  assert.equal(p.els.banner.hidden, true);
+  assert.equal(p.els.banner.children.length, 0);
+});
+
+test('배너는 서버가 준 글자를 내보내지 않는다 (상태 조회와 보내기 모두)', () => {
+  const p = ready();
+  send(p, 1);
+  p.fire();
+  p.last('getCallStatuses').ok({ ok: false, error: 'Exception: SecretTable at line 9', message: 'Exception: SecretTable' });
+  assert.ok(!/Exception|SecretTable/.test(bannerText(p)));
+  p.els['call-btn'].fire('click');
+  p.last('sendCall').ok({ ok: false, error: 'Exception: SecretTable', message: 'Exception: SecretTable', stack: 'at Foo' });
+  assert.ok(!/Exception|SecretTable|at Foo/.test(bannerText(p)));
+  assert.match(bannerText(p), /호출이 보내졌는지 알 수 없음/, '모르는 코드는 "보냈는지 모름"');
+});
+
+test('배너: 보내기 실패는 "보내지지 않음"과 "보냈는지 모름"을 구분하고, 상태 조회 오류와 함께 보인다', () => {
+  const p = ready();
+  send(p, 1);
+  p.fire();
+  p.last('getCallStatuses').fail();
+  p.els['call-btn'].fire('click');
+  p.last('sendCall').ok({ ok: false, error: 'busy' });
+  assert.deepEqual(p.els.banner.children.map((c) => c.className), ['banner-item banner-not_sent', 'banner-item banner-status_unknown']);
+  assert.match(bannerText(p), /^호출이 보내지지 않음 서버가 바쁩니다/);
+  p.els['call-btn'].fire('click');
+  assert.deepEqual(p.els.banner.children.map((c) => c.className), ['banner-item banner-status_unknown'], '다시 보내기를 시작하면 이전 보내기 오류는 걷힌다');
+  p.last('sendCall').fail();
+  assert.deepEqual(p.els.banner.children.map((c) => c.className), ['banner-item banner-send_unknown', 'banner-item banner-status_unknown']);
+  assert.match(p.els['call-msg'].textContent, /알 수 없습니다/, '호출 칸 안내는 그대로다');
+  p.fire();
+  p.last('getCallStatuses').ok(statusAnswer(1, 'ACCEPTED'));
+  assert.deepEqual(p.els.banner.children.map((c) => c.className), ['banner-item banner-send_unknown'], '상태 조회가 돌아와도 보내기 오류는 남는다');
+});
+
+test('배너의 [보내기 오류 닫기]는 보내기 오류만 걷고 상태 조회 오류는 남긴다', () => {
+  const p = ready();
+  send(p, 1);
+  p.fire();
+  p.last('getCallStatuses').fail();
+  p.els['call-btn'].fire('click');
+  p.last('sendCall').fail();
+  assert.equal(p.els['banner-close-btn'].hidden, false);
+  p.els['banner-close-btn'].fire('click');
+  assert.deepEqual(p.els.banner.children.map((c) => c.className), ['banner-item banner-status_unknown']);
+  assert.equal(p.els['banner-close-btn'].hidden, true);
+});
+
+test('보내기에 성공하면 이전 보내기 오류가 걷힌다', () => {
+  const p = ready();
+  p.els['call-btn'].fire('click');
+  p.last('sendCall').ok({ ok: false, error: 'server_error' });
+  assert.equal(p.els.banner.hidden, false);
+  send(p, 1);
+  assert.equal(p.els.banner.hidden, true);
+});
+
+// ---------- 예전 sessionStorage 카드 모양 ----------
+const oldShape = (n, status = 'ACCEPTED') => ({ id: hexId(n), type: 'STUDENT', grade: 1, class: 1, number: 2, name: '가명 이', createdAt: iso(T0), expiresAt: iso(T0 + 600_000), offsetMs: 0, status, boardSeen: null, serverFinal: status !== 'ACCEPTED' && status !== 'BOARD_RECEIVED', misses: 0 });
+
+test('예전 모양으로 저장된 카드(수신·표시 시각 없음)도 읽고, 펼치면 시각을 알 수 없다고 한다', () => {
+  const session = JSON.stringify({ v: 1, cards: [oldShape(1, 'DISPLAY_ATTEMPTED'), oldShape(2, 'BOARD_RECEIVED'), oldShape(3)] });
+  const p = openPage({ stored: saved(), session });
+  assert.deepEqual(chips(p), ['표시 시도', '보드 수신', '접수']);
+  open(p, 0);
+  assert.deepEqual(stageText(detailOf(p, 0)), { sent: `보냄 ${hhmmss(T0)}`, received: '보드 수신 (시각을 알 수 없음)', displayed: '표시 시도 (시각을 알 수 없음)' });
+  open(p, 1);
+  assert.equal(stageText(detailOf(p, 1)).received, '보드 수신 (시각을 알 수 없음)');
+  open(p, 2);
+  assert.equal(stageText(detailOf(p, 2)).received, '보드 수신 아직 없음');
+  assert.ok(!/띄웠/.test(guidanceText(detailOf(p, 2))));
+});
+
+test('저장값이 접수 카드에 표시 시각을 붙여 놓아도 상세에 나오지 않는다', () => {
+  const tampered = { ...oldShape(1), receivedAt: iso(T0 + 1000), displayedAt: iso(T0 + 2000), displayState: 'UNKNOWN' };
+  const p = openPage({ stored: saved(), session: JSON.stringify({ v: 1, cards: [tampered] }) });
+  open(p);
+  assert.equal(stageText(detailOf(p)).displayed, '표시 시도 아직 없음');
+  assert.equal(stageText(detailOf(p)).received, '보드 수신 아직 없음');
 });
