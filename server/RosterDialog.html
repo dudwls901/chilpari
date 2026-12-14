@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<!--
+  U1 명단 등록 창 (붙여넣기, 이슈 #16). 시트 메뉴 `칠팔이 > 명단 등록`이 연다 (server/RosterDialog.js).
+  규칙
+  - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run(rosterPreview, rosterRegister)뿐이다.
+  - 붙여넣은 글은 서버가 다시 읽는다. 이 창은 미리보기 결과를 보여 주고 확인을 받는 일만 한다.
+  - 화면 글자는 textContent로만 넣는다(이름에 들어 있을 수 있는 글자가 화면 코드로 해석되지 않게).
+-->
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: 'Noto Sans KR', 'Malgun Gothic', sans-serif; font-size: 14px; margin: 0; padding: 16px; color: #1f2937; }
+  [hidden] { display: none !important; }
+  h2 { font-size: 15px; margin: 16px 0 6px; }
+  label { font-weight: 600; }
+  input[type=number] { width: 72px; font: inherit; padding: 6px; }
+  textarea { width: 100%; height: 150px; font: inherit; padding: 8px; }
+  button { font: inherit; padding: 8px 14px; border-radius: 6px; border: 1px solid #9ca3af; background: #fff; cursor: pointer; }
+  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  .grid { display: flex; gap: 12px; margin: 8px 0; }
+  .box { flex: 1; border: 1px solid #d1d5db; border-radius: 8px; padding: 10px 12px; text-align: center; }
+  .box b { display: block; font-size: 26px; }
+  pre { margin: 0; padding: 8px; background: #f3f4f6; border-radius: 6px; max-height: 130px; overflow: auto; white-space: pre-wrap; font: inherit; }
+  #problems { background: #fef2f2; color: #991b1b; }
+  #message { min-height: 2.6em; margin-top: 10px; font-weight: 600; }
+  .good { color: #166534; } .bad { color: #b91c1c; } .warn { color: #92400e; }
+  .actions { margin-top: 8px; }
+</style>
+</head>
+<body>
+<div>
+  <label for="grade">학년</label> <input id="grade" type="number" min="1" max="3" value="1">
+  <label for="klass">반</label> <input id="klass" type="number" min="1" max="99" value="1">
+</div>
+
+<h2>번호와 이름 붙여넣기</h2>
+<p>엑셀·구글 시트에서 번호와 이름 두 열을 복사해 붙여 넣으세요. 머리글·제목·합계 줄은 알아서 건너뜁니다.</p>
+<textarea id="text" spellcheck="false" placeholder="1&#9;별하늘&#10;2&#9;봄이슬"></textarea>
+<div class="actions"><button id="preview-btn" class="primary" type="button">미리보기</button></div>
+
+<div id="preview" hidden>
+  <h2>미리보기</h2>
+  <div class="grid">
+    <div class="box"><b id="read-count">0</b>읽은 행 수</div>
+    <div class="box"><b id="register-count">0</b>등록할 행 수</div>
+  </div>
+  <div id="existing" class="warn"></div>
+  <h2>확인할 것</h2>
+  <pre id="problems"></pre>
+  <div id="skipped"></div>
+  <h2>등록할 명단</h2>
+  <pre id="rows"></pre>
+</div>
+
+<div id="message"></div>
+<div class="actions">
+  <button id="register-btn" class="primary" type="button" disabled>등록</button>
+  <button id="close-btn" type="button">닫기</button>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var SKIP_LABEL = { header: '머리글', title: '제목', summary: '합계' };
+  var ERRORS = {
+    forbidden: '이 시트의 편집자만 쓸 수 있습니다.',
+    not_ready: "'학생' 시트가 없거나 머리글이 맞지 않습니다. 메뉴 '칠팔이 > 초기화'를 먼저 실행하세요.",
+    bad_request: '학년(1~3)과 반(1~99)을 확인하세요.',
+    too_long: '붙여넣은 글이 너무 깁니다. 한 학급씩 나누어 붙여 넣으세요.',
+    no_rows: '등록할 행이 없습니다.',
+    busy: '다른 작업 중입니다. 잠시 뒤에 다시 눌러 주세요.',
+    confirm_required: '그 사이 명단이 바뀌었습니다. 미리보기를 다시 하세요.',
+    server_error: '등록하지 못했습니다. 잠시 뒤에 다시 시도하세요.'
+  };
+  var NETWORK = '서버에 닿지 않았습니다. 다시 시도하세요.';
+
+  var previewed = null; // 미리보기를 한 요청과 결과: { req, res }
+  var confirming = false; // 교체 확인의 첫 번째 누름을 했는가
+  var working = false;
+
+  function say(text, kind) { $('message').textContent = text; $('message').className = kind || ''; }
+  function errorText(code) { return ERRORS[code] || ERRORS.server_error; }
+
+  function currentRequest() {
+    return { grade: $('grade').value, class: $('klass').value, text: $('text').value };
+  }
+
+  function resetPreview() {
+    previewed = null;
+    confirming = false;
+    $('preview').hidden = true;
+    $('register-btn').disabled = true;
+    $('register-btn').textContent = '등록';
+    say('', '');
+  }
+
+  function setWorking(on) {
+    working = on;
+    $('preview-btn').disabled = on;
+    $('register-btn').disabled = on || previewed === null || previewed.res.registerCount === 0;
+  }
+
+  function render(res) {
+    $('read-count').textContent = String(res.readCount);
+    $('register-count').textContent = String(res.registerCount);
+    $('existing').textContent = res.existingCount > 0
+      ? res.grade + '학년 ' + res.class + '반에는 이미 ' + res.existingCount + '줄이 있습니다. 등록하면 그 반의 기존 명단을 지우고 바꿉니다. 다른 반은 바뀌지 않습니다.'
+      : '';
+    $('problems').textContent = res.problems.length === 0
+      ? '문제 없음'
+      : res.problems.map(function (p) { return p.line + '번째 줄: ' + p.message; }).join('\n');
+    var counts = {};
+    res.skipped.forEach(function (s) { counts[s.reason] = (counts[s.reason] || 0) + 1; });
+    var parts = Object.keys(counts).map(function (k) { return (SKIP_LABEL[k] || k) + ' ' + counts[k] + '줄'; });
+    $('skipped').textContent = parts.length === 0 ? '' : '건너뛴 줄: ' + parts.join(', ');
+    $('rows').textContent = res.rows.length === 0 ? '(없음)' : res.rows.map(function (r) { return r.number + '번  ' + r.name; }).join('\n');
+    $('register-btn').textContent = res.existingCount > 0 ? '교체하고 등록' : '등록';
+    $('preview').hidden = false;
+  }
+
+  $('preview-btn').addEventListener('click', function () {
+    if (working) return;
+    var req = currentRequest();
+    if (req.text.trim() === '') { say('붙여넣은 글이 없습니다.', 'bad'); return; }
+    resetPreview();
+    setWorking(true);
+    say('읽는 중입니다...', '');
+    google.script.run
+      .withSuccessHandler(function (res) {
+        setWorking(false);
+        if (!res || !res.ok) { say(errorText(res && res.error), 'bad'); return; }
+        previewed = { req: req, res: res };
+        render(res);
+        $('register-btn').disabled = res.registerCount === 0;
+        say(res.registerCount === 0 ? '등록할 행이 없습니다. 붙여넣은 글을 확인하세요.' : (res.problems.length > 0 ? '문제가 있는 행은 빼고 등록합니다. 위 목록을 확인하세요.' : ''), res.registerCount === 0 ? 'bad' : 'warn');
+      })
+      .withFailureHandler(function () { setWorking(false); say(NETWORK, 'bad'); })
+      .rosterPreview(req);
+  });
+
+  $('register-btn').addEventListener('click', function () {
+    if (working || previewed === null || previewed.res.registerCount === 0) return;
+    var existing = previewed.res.existingCount;
+    if (existing > 0 && !confirming) {
+      confirming = true;
+      $('register-btn').textContent = '정말 교체합니다';
+      say(previewed.req.grade + '학년 ' + previewed.req.class + '반의 기존 ' + existing + '줄을 지우고 ' + previewed.res.registerCount + '명으로 바꿉니다. 한 번 더 누르면 등록합니다.', 'warn');
+      return;
+    }
+    var req = previewed.req;
+    var body = { grade: req.grade, class: req.class, text: req.text, replace: existing > 0 };
+    setWorking(true);
+    say('등록하는 중입니다...', '');
+    google.script.run
+      .withSuccessHandler(function (res) {
+        setWorking(false);
+        if (!res || !res.ok) {
+          if (res && res.error === 'confirm_required') resetPreview();
+          say(errorText(res && res.error), 'bad');
+          return;
+        }
+        previewed = null;
+        confirming = false;
+        $('register-btn').disabled = true;
+        $('register-btn').textContent = '등록';
+        say(res.registered + '명을 등록했습니다.' + (res.replaced > 0 ? ' (기존 ' + res.replaced + '줄을 바꿨습니다)' : '') + (res.excluded > 0 ? ' 문제가 있어 뺀 행: ' + res.excluded + '줄.' : ''), 'good');
+      })
+      .withFailureHandler(function () { setWorking(false); say(NETWORK, 'bad'); })
+      .rosterRegister(body);
+  });
+
+  ['grade', 'klass', 'text'].forEach(function (id) { $(id).addEventListener('input', resetPreview); });
+  $('close-btn').addEventListener('click', function () { google.script.host.close(); });
+})();
+</script>
+</body>
+</html>
