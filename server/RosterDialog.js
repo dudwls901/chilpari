@@ -15,7 +15,7 @@ function menuRosterDialog() {
   try {
     assertEditor_();
     if (rosterSheet_() === null) throw new Error("'학생' 시트가 없거나 머리글이 맞지 않습니다. 먼저 메뉴 '칠팔이 > 초기화'를 실행하세요.");
-    const page = HtmlService.createHtmlOutputFromFile('RosterDialog').setWidth(760).setHeight(680);
+    const page = HtmlService.createHtmlOutputFromFile('RosterDialogPage').setWidth(760).setHeight(680);
     ui.showModalDialog(page, '명단 등록');
   } catch (e) {
     ui.alert('명단 등록 창을 열지 못했습니다', String(e && e.message ? e.message : e), ui.ButtonSet.OK);
