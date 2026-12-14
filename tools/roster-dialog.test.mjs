@@ -1,4 +1,4 @@
-// 명단 등록 창(server/RosterDialog.js, server/RosterDialog.html)을 가짜 Apps Script와 가짜 화면으로 시험한다.
+// 명단 등록 창(server/RosterDialog.js, server/RosterDialogPage.html)을 가짜 Apps Script와 가짜 화면으로 시험한다.
 // 진짜 시트 메뉴에서 창을 열고 붙여넣어 등록하는 것은 사람이 확인한다 (needs-device-test).
 // 이름은 모두 가명이다.
 import { test } from 'node:test';
@@ -7,7 +7,7 @@ import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { fakeSheet, plain, setup } from './fake-apps-script.mjs';
 
-const PAGE = readFileSync(new URL('../server/RosterDialog.html', import.meta.url), 'utf8');
+const PAGE = readFileSync(new URL('../server/RosterDialogPage.html', import.meta.url), 'utf8');
 const SERVER = readFileSync(new URL('../server/RosterDialog.js', import.meta.url), 'utf8');
 const HEADERS_S = ['학년', '반', '번호', '이름', '표시여부'];
 

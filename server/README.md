@@ -24,7 +24,7 @@
 | `Status.js` | 교사용 서버 함수 `getCallStatuses`(호출 상태와 보드 마지막 신호를 읽기만 한다. 토큰 없음) |
 | `Roster.js` | 관리 메뉴 `칠팔이 > 가명 명단 만들기`: 시험용 가명 학생 명단을 학생 시트에 채운다. 편집자만 실행 |
 | `RosterDialog.js` | 관리 메뉴 `칠팔이 > 명단 등록`과 창이 부르는 `rosterPreview`(미리보기), `rosterRegister`(등록). 편집자만. 잠금 안에서 위치를 정해 `setValues`로 쓰고 flush한 뒤 푼다 (명세 5-5) |
-| `RosterDialog.html` | 명단 등록 창 화면(붙여넣기 탭). `google.script.run`으로 위 두 함수만 부른다 |
+| `RosterDialogPage.html` | 명단 등록 창 화면(붙여넣기 탭). `google.script.run`으로 위 두 함수만 부른다 |
 | `Cleanup.js` | 정리 작업 `cleanupCalls`(시간 트리거가 1시간마다 부른다): 만료된 호출을 `EXPIRED`로 저장하고 24시간 지난 본문을 비운다. 잠금 안에서 읽고 필요한 칸만 쓰고 flush한 뒤 푼다. `초기화` 메뉴가 트리거를 켠다(중복 없이) |
 | `core_generated.js` | **자동 생성. 직접 고치지 않는다.** `core/`의 순수 로직을 한 파일로 묶은 것 |
 
