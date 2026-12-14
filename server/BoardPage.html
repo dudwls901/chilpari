@@ -9,6 +9,8 @@
   - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run(boardPoll, boardReport)뿐이다.
   - 연결 코드는 주소 표시줄·콘솔·화면에 남기지 않는다. 입력은 가려서 받고, 저장한 뒤에는 입력칸을 비운다.
   - 논리는 core/board-ui.js(아래 core_client)에 있고, 여기는 화면을 그리고 이어 주기만 한다.
+  - 앱 모드(이슈 #85): window.ChilpariBoardBridge가 있으면 앱(WebView) 안이다. 이때 화면은 자기 폴링·보고·소리·토큰 처리를 모두 끄고
+    서비스가 쌓아 둔 사건을 다리로 당겨 받는다(docs/spec-poc2.md 3-3). 다리가 없으면 아래 웹 동작과 같다.
 -->
 <style>
   * { box-sizing: border-box; }
@@ -47,6 +49,7 @@
   #diag h1 { font-size: 4vw; margin: 0 0 1vh; }
   #diag-report { width: 100%; height: 42vh; font: inherit; font-size: 2.2vw; background: #0b1220; color: #e8eefc; border: 1px solid #3b4a6b; border-radius: 10px; padding: 12px; resize: none; }
   #diag-msg { min-height: 1.6em; font-size: 2vw; color: #9fb0d6; margin-top: 1vh; }
+  #diag-app { font-size: 2vw; color: #9fb0d6; white-space: pre-line; margin-top: 1vh; }
   #gear { position: fixed; right: 16px; bottom: 16px; font-size: 28px; padding: 8px 14px; background: transparent; border-color: #3b4a6b; }
 </style>
 </head>
@@ -77,6 +80,15 @@
   </div>
 </main>
 
+<main id="app-setup" hidden>
+  <div class="form">
+    <h1>앱에서 연결 설정이 필요합니다</h1>
+    <div>
+      <button id="app-setup-btn" type="button">연결 설정 열기</button>
+    </div>
+  </div>
+</main>
+
 <main id="standby" hidden>
   <div id="clock">--:--</div>
   <div id="date"></div>
@@ -98,6 +110,7 @@
     <button id="diag-copy-btn" type="button">진단 리포트 복사</button>
     <button id="diag-close-btn" type="button" class="secondary">닫기</button>
   </div>
+  <div id="diag-app" hidden></div>
   <div id="diag-msg" role="status"></div>
 </main>
 
@@ -133,6 +146,34 @@
   var offsetMs = 0;          // 서버 시계 - 기기 시계. 만료 판단은 서버 시계에 맞춘다
   var SHOWN_KEY = 'chilpari.board.shown';
 
+  // ---- 앱 모드: 다리(bridge) ----
+  // 다리 표지는 객체의 존재뿐이다. 없으면 지금까지의 웹 동작 그대로다.
+  // 화면이 부르는 다리 함수는 이 목록(docs/spec-poc2.md 3-3)뿐이고, 어느 것에도 연결 코드는 건네지 않는다.
+  var BRIDGE_FUNCS = ['getSettings', 'pageReady', 'takeEvents', 'reportShown', 'saveShownSeq', 'resetCursor', 'speak', 'stopSpeech', 'setCallVisible', 'getAppInfo', 'openSettings'];
+  var bridge = (typeof window !== 'undefined' && window && window.ChilpariBoardBridge) ? window.ChilpariBoardBridge : null;
+  var appMode = bridge !== null;
+  var PULL_INTERVAL_MS = 250;
+  var callVisible = false;   // 호스트에 알린 호출 화면 상태
+  var speechCallId = null;   // 지금 읽는 중인 호출 (앱 모드)
+  var appVoiceOk = true;     // novoice 사건이 오면 거짓
+  var appInfoText = '';
+
+  function bridgeCall(name, a, b, c) {
+    if (!bridge || BRIDGE_FUNCS.indexOf(name) < 0) return undefined;
+    try {
+      var f = bridge[name];
+      if (typeof f !== 'function') return undefined;
+      var n = arguments.length - 1;
+      return n === 0 ? bridge[name]() : n === 1 ? bridge[name](a) : bridge[name](a, b, c);
+    } catch (e) { return undefined; }
+  }
+  // 다리는 문자열(JSON)로 값을 준다. 객체가 와도 받는다. 읽지 못하면 null.
+  function bridgeJson(v) {
+    if (v === null || v === undefined) return null;
+    if (typeof v === 'string') { if (v === '') return null; try { return JSON.parse(v); } catch (e) { return null; } }
+    return v;
+  }
+
   function $(id) { return document.getElementById(id); }
 
   function showScreen(name) {
@@ -141,6 +182,7 @@
     $('standby').hidden = name !== 'standby';
     $('call').hidden = name !== 'call';
     $('diag').hidden = name !== 'diag';
+    $('app-setup').hidden = name !== 'app-setup';
   }
 
   // ---- 저장소 ----
@@ -159,6 +201,7 @@
   }
 
   function openSettings() {
+    if (appMode) { bridgeCall('openSettings'); return; } // 연결 설정은 앱(네이티브)이 맡는다
     pollRun++;
     clearTimeout(pollTimer);
     queue = boardQueue_.createQueue(0);
@@ -230,6 +273,7 @@
   $('cancel-btn').addEventListener('click', function () { if (settings) startStandby(); });
   $('gear').addEventListener('click', openSettings);
   $('sound-btn').addEventListener('click', startSound);
+  $('app-setup-btn').addEventListener('click', function () { bridgeCall('openSettings'); });
 
   // ---- B2 대기 화면 ----
   function setNote(text) { lastNote = text; $('note').textContent = text; }
@@ -248,9 +292,11 @@
   }
 
   function loadShownSeq() {
+    if (appMode) return settings && Number.isInteger(settings.shownSeq) && settings.shownSeq > 0 ? settings.shownSeq : 0;
     try { return boardUi_.parseShown(localStorage.getItem(SHOWN_KEY), settings.grade, settings.class); } catch (e) { return 0; }
   }
   function saveShownSeq(seq) {
+    if (appMode) { bridgeCall('saveShownSeq', seq); return; }
     try { localStorage.setItem(SHOWN_KEY, boardUi_.serializeShown(settings.grade, settings.class, seq)); } catch (e) { /* 저장하지 못해도 호출 표시는 계속한다 */ }
   }
 
@@ -258,13 +304,34 @@
   function diagReport() {
     var s = settings || {};
     var conn = boardUi_.connectionState({ lastOkAt: lastOkAt, failures: failures, now: Date.now() });
-    return diag_.buildReport(diag, { now: Date.now(), grade: s.grade, klass: s.class, connected: conn.connected, failures: failures, soundOn: soundOn, hasSynth: !!synth(), voiceLang: voice ? voice.lang : null });
+    return diag_.buildReport(diag, { now: Date.now(), grade: s.grade, klass: s.class, connected: conn.connected, failures: failures, soundOn: appMode ? true : soundOn, hasSynth: appMode ? true : !!synth(), voiceLang: appMode ? (appVoiceOk ? 'ko-KR' : null) : (voice ? voice.lang : null) });
   }
-  function renderDiag() { $('diag-report').value = diagReport(); }
+  function renderDiag() { $('diag-report').value = diagReport(); if (appMode) renderAppInfo(); }
+
+  // 앱이 알려 주는 값(B4에만 보인다). 정해 둔 항목만, 모양이 맞는 값만 보이고 값이 없는 항목은 숨긴다. 진단 리포트에는 더하지 않는다.
+  var APP_INFO_FIELDS = [
+    ['appVersion', '앱 버전'], ['androidVersion', 'Android'], ['overlayPermission', '다른 앱 위에 표시 권한'],
+    ['notificationPermission', '알림 권한'], ['soundState', '소리'], ['voiceState', '음성']
+  ];
+  function renderAppInfo() {
+    var info = bridgeJson(bridgeCall('getAppInfo'));
+    var lines = [];
+    if (info && typeof info === 'object') {
+      APP_INFO_FIELDS.forEach(function (f) {
+        var v = info[f[0]];
+        if (typeof v === 'boolean') v = v ? '있음' : '없음';
+        else if (typeof v !== 'string' || !/^[A-Za-z0-9 ._+\-]{1,40}$/.test(v)) return;
+        lines.push(f[1] + ': ' + v);
+      });
+    }
+    appInfoText = lines.join('\n');
+    $('diag-app').textContent = appInfoText;
+    $('diag-app').hidden = lines.length === 0;
+  }
   function diagMessage(text) { $('diag-msg').textContent = text; }
 
   $('diag-btn').addEventListener('click', function () { diagMessage(''); showScreen('diag'); renderDiag(); });
-  $('diag-close-btn').addEventListener('click', function () { stopSpeech(); showScreen('standby'); });
+  $('diag-close-btn').addEventListener('click', function () { if (!appMode) stopSpeech(); showScreen('standby'); });
   $('diag-sound-btn').addEventListener('click', function () {
     if (!soundOn) startSound(); else beep(null); // 처음 누르는 것이 소리를 켜는 사람 동작이다
     diagMessage(audioCtx ? '알림음을 냈습니다. 들리지 않으면 기기 음량과 음소거를 확인하세요.' : '이 브라우저는 알림음을 낼 수 없습니다.');
@@ -311,45 +378,100 @@
     setNote('');
     tickClock();
     pollRun++;
+    if (appMode) { bridgeCall('pageReady', queue.lastShownSeq); return; } // 폴링은 서비스가 한다. 사건은 pullEvents가 당겨 온다
     poll(pollRun);
+  }
+
+  // 폴링 응답 한 번의 처리 (웹의 poll()과 앱의 poll 사건이 함께 쓴다).
+  // ok: 서버와 통신이 됐나, result: 서버 응답(통신이 안 됐으면 null), startedAt·finishedAt: 기기 시계(ms)
+  function applyPollOutcome(ok, result, startedAt, finishedAt) {
+    if (ok && result && result.ok) {
+      failures = 0; lastOkAt = finishedAt;
+      diag = diag_.recordPoll(diag, { ok: true, at: finishedAt, ms: finishedAt - startedAt });
+      if (boardQueue_.seqWentBack(result.lastSeq, Math.max(cursor, queue.lastShownSeq))) {
+        // 호출 시트가 비워져 순번이 처음부터 다시 시작했다: 기억한 순번을 버리고 다음 폴링부터 처음부터 받는다
+        queue = boardQueue_.createQueue(0);
+        cursor = 0;
+        saveShownSeq(0);
+        if (appMode) bridgeCall('resetCursor');
+      } else if (typeof result.cursor === 'number') {
+        cursor = result.cursor;
+      }
+      offsetMs = boardQueue_.clockOffsetMs(result.serverTime, finishedAt);
+      var got = boardQueue_.receive(queue, result.calls || [], nowMs());
+      queue = got.state;
+      // 수신 보고는 웹에서만 화면이 한다. 앱에서는 서비스가 한다(두 곳이 따로 보고하지 않게)
+      got.received.forEach(function (id) { if (!appMode) reportCall(id, 'RECEIVED', '', 0); diag = diag_.recordCall(diag, id); });
+      step();
+      setNote('');
+    } else {
+      failures++;
+      diag = diag_.recordPoll(diag, { ok: false, at: finishedAt, ms: finishedAt - startedAt, error: ok && result ? result.error : 'network' });
+      setNote(ok ? boardUi_.describePollResult(result).text : '서버에 닿지 않습니다. 인터넷 연결을 확인하세요.');
+    }
+    tickClock();
   }
 
   // 이전 응답이 온 뒤에 다음 폴링을 예약한다 (응답이 느려도 요청이 겹치지 않는다).
   function poll(run) {
-    if (run !== pollRun || !settings) return;
+    if (appMode || run !== pollRun || !settings) return;
     var startedAt = Date.now();
     var done = function (ok, result) {
       if (run !== pollRun) return;
       var finishedAt = Date.now();
-      if (ok && result && result.ok) {
-        failures = 0; lastOkAt = finishedAt;
-        diag = diag_.recordPoll(diag, { ok: true, at: finishedAt, ms: finishedAt - startedAt });
-        if (boardQueue_.seqWentBack(result.lastSeq, Math.max(cursor, queue.lastShownSeq))) {
-          // 호출 시트가 비워져 순번이 처음부터 다시 시작했다: 기억한 순번을 버리고 다음 폴링부터 처음부터 받는다
-          queue = boardQueue_.createQueue(0);
-          cursor = 0;
-          saveShownSeq(0);
-        } else if (typeof result.cursor === 'number') {
-          cursor = result.cursor;
-        }
-        offsetMs = boardQueue_.clockOffsetMs(result.serverTime, finishedAt);
-        var got = boardQueue_.receive(queue, result.calls || [], nowMs());
-        queue = got.state;
-        got.received.forEach(function (id) { reportCall(id, 'RECEIVED', '', 0); diag = diag_.recordCall(diag, id); });
-        step();
-        setNote('');
-      } else {
-        failures++;
-        diag = diag_.recordPoll(diag, { ok: false, at: finishedAt, ms: finishedAt - startedAt, error: ok && result ? result.error : 'network' });
-        setNote(ok ? boardUi_.describePollResult(result).text : '서버에 닿지 않습니다. 인터넷 연결을 확인하세요.');
-      }
-      tickClock();
+      applyPollOutcome(ok, result, startedAt, finishedAt);
       pollTimer = setTimeout(function () { poll(run); }, boardUi_.nextPollDelayMs({ startedAt: startedAt, finishedAt: finishedAt, intervalSec: POLL_INTERVAL_SEC, failures: failures }));
     };
     google.script.run
       .withSuccessHandler(function (result) { done(true, result); })
       .withFailureHandler(function () { done(false, null); })
       .boardPoll(settings.token, settings.grade, settings.class, cursor);
+  }
+
+  // ---- 앱 모드: 서비스가 쌓아 둔 사건을 당겨 온다 ----
+  function finiteOr(v, fallback) { return typeof v === 'number' && isFinite(v) ? v : fallback; }
+
+  function handlePollEvent(ev) {
+    var finishedAt = finiteOr(ev.finishedAt, Date.now());
+    var startedAt = finiteOr(ev.startedAt, finishedAt);
+    if (ev.ok === true) {
+      applyPollOutcome(true, { ok: true, calls: ev.calls, cursor: ev.cursor, lastSeq: ev.lastSeq, serverTime: ev.serverTime }, startedAt, finishedAt);
+    } else if (typeof ev.error === 'string' && ev.error !== 'network') {
+      applyPollOutcome(true, { ok: false, error: ev.error }, startedAt, finishedAt); // 서버가 거부했다 (연결 코드 오류 등)
+    } else {
+      applyPollOutcome(false, null, startedAt, finishedAt);
+    }
+  }
+
+  // 음성 사건: 읽는 중이면 자동 닫힘을 미룬다. 다른(이전) 호출의 사건은 무시한다.
+  function handleSpeechEvent(ev) {
+    if (ev.callId !== speechCallId) return;
+    if (ev.state === 'start') { speaking = true; speakStartedAt = Date.now(); appVoiceOk = true; }
+    else if (ev.state === 'done' || ev.state === 'error') { speaking = false; }
+    else if (ev.state === 'novoice') { speaking = false; appVoiceOk = false; } // B4 진단에 '한국어 기기 음성 없음'으로 보인다
+  }
+
+  function pullEvents() {
+    if (!appMode) return;
+    if (!settings) { // 연결 설정이 끝나면 곧바로 시작한다
+      var s = readAppSettings();
+      if (s) { settings = s; startStandby(); }
+      return;
+    }
+    var events = bridgeJson(bridgeCall('takeEvents'));
+    if (!Array.isArray(events)) return;
+    events.forEach(function (ev) {
+      if (!ev || typeof ev !== 'object') return;
+      if (ev.type === 'poll') handlePollEvent(ev);
+      else if (ev.type === 'speech') handleSpeechEvent(ev);
+    });
+  }
+
+  // 학년·반(과 이어 받을 순번)만 받는다. 연결 코드는 오지 않고, 왔더라도 쓰지 않는다.
+  function readAppSettings() {
+    var v = bridgeJson(bridgeCall('getSettings'));
+    if (!v || typeof v !== 'object' || !Number.isInteger(v.grade) || v.grade < 1 || !Number.isInteger(v.class) || v.class < 1) return null;
+    return { token: '', grade: v.grade, class: v.class, shownSeq: Number.isInteger(v.shownSeq) && v.shownSeq > 0 ? v.shownSeq : 0 };
   }
 
   // ---- B3 호출 화면 ----
@@ -414,6 +536,7 @@
   function stopSpeech() {
     speechRun++;
     speaking = false;
+    if (appMode) { speechCallId = null; bridgeCall('stopSpeech'); return; }
     var s = synth();
     if (s) { try { s.cancel(); } catch (e) { /* 이미 멈춘 것으로 본다 */ } }
   }
@@ -424,6 +547,13 @@
 
   // 호출이 뜰 때: 알림음 뒤에 문장을 ALERT_REPEAT번 읽는다. 문장은 한 번만 만든다.
   function announce(call) {
+    if (appMode) {
+      // 소리는 서비스가 낸다 (알림음 한 번 뒤 문장을 repeat번). 화면은 문장을 한 번 만들어 건넬 뿐이다.
+      speechCallId = call.id;
+      speaking = true; speakStartedAt = Date.now();
+      bridgeCall('speak', call.id, ttsText_.buildSpeech(call, settings.grade, settings.class, config_.CONFIG), config_.CONFIG.ALERT_REPEAT);
+      return;
+    }
     if (!soundOn) return;
     stopSpeech();
     var run = speechRun;
@@ -452,7 +582,7 @@
   // 자동 닫힘과 터치는 보고하지 않는다(절대 규칙 8). 통신 실패는 몇 번 다시 시도한다.
   function reportCall(id, stage, displayState, tries) {
     var s = settings;
-    if (!s) return;
+    if (!s || appMode) return; // 앱 모드의 화면은 서버에 아무것도 보내지 않는다
     var attempt = tries + 1;
     var handle = function (result) {
       if (boardQueue_.reportPolicy(result, attempt) === 'retry') {
@@ -488,13 +618,23 @@
       saveShownSeq(queue.lastShownSeq);
       renderCall(r.shown);
       showScreen('call');
-      reportCall(r.shown.id, 'DISPLAYED', 'UNKNOWN', 0); // 화면에 그린 뒤에만 보고한다
+      setCallVisible(true);
+      if (appMode) bridgeCall('reportShown', r.shown.id); // 화면에 그린 뒤에만 알린다. 서버 보고는 서비스가 한다
+      else reportCall(r.shown.id, 'DISPLAYED', 'UNKNOWN', 0); // 화면에 그린 뒤에만 보고한다
       announce(r.shown);
     } else if (queue.showing) {
       renderBar();
     } else if (!$('call').hidden) {
       showScreen('standby');
+      setCallVisible(false);
     }
+  }
+
+  // 호출 화면이 떴다/닫혔다를 앱에 알린다 (바뀔 때만)
+  function setCallVisible(visible) {
+    if (!appMode || visible === callVisible) return;
+    callVisible = visible;
+    bridgeCall('setCallVisible', visible);
   }
 
   // 화면을 터치하면 호출 화면만 닫는다. 서버에는 아무것도 보내지 않는다.
@@ -508,8 +648,18 @@
   setInterval(step, 250);
 
   // ---- 시작 ----
-  settings = loadSettings();
-  if (settings) startStandby(); else openSettings();
+  if (appMode) {
+    // B1 입력 폼과 localStorage는 쓰지 않는다. 학년·반은 다리에서 받는다.
+    $('sound-btn').hidden = true;
+    $('diag-sound-btn').hidden = true;
+    $('diag-voice-btn').hidden = true;
+    settings = readAppSettings();
+    if (settings) startStandby(); else showScreen('app-setup');
+    setInterval(pullEvents, PULL_INTERVAL_MS);
+  } else {
+    settings = loadSettings();
+    if (settings) startStandby(); else openSettings();
+  }
 </script>
 </body>
 </html>

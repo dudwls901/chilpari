@@ -86,24 +86,24 @@ server/BoardPage.html   앱 모드 표지와 다리 어댑터가 더해진 같�
 
 | 함수 | 뜻 |
 |---|---|
-| `getSettings()` | `{grade, class}` 또는 `null`(연결 설정이 아직 없음). 토큰은 주지 않는다 |
+| `getSettings()` | JSON 문자열 `{grade, class}`(이어 받을 순번 `shownSeq`를 더해 줄 수 있다. 없으면 0) 또는 `null`(연결 설정이 아직 없음). 토큰은 주지 않는다. 화면은 설정이 없으면 같은 주기로 다시 불러 설정이 끝나면 시작한다 |
 | `pageReady(shownSeq)` | 화면이 떴고 이 순번 이후부터 받겠다는 알림. 서비스는 커서를 맞춘다 |
 | `takeEvents()` | 쌓인 사건을 JSON 문자열(배열)로 가져가고 비운다. 화면이 약 250ms마다 부른다(`step()`과 같은 주기) |
 | `reportShown(callId)` | 화면이 이 호출을 **실제로 그렸다**는 알림. 서비스가 화면 가시성을 확인한 뒤에만 `DISPLAYED`를 보고한다(3-9) |
 | `saveShownSeq(seq)` | 띄운 마지막 순번 저장(앱 모드에서는 `localStorage` 대신) |
 | `resetCursor()` | 서버 순번이 되돌아간 것을 화면이 알아챘을 때 커서를 0으로 |
-| `speak(callId, text, repeat)` | 알림음 한 번 뒤 문장을 `repeat`번 읽는다(3-5). 문장은 화면의 `core/tts-text.js`가 만든다 |
+| `speak(callId, text, repeat)` | 알림음 한 번 뒤 문장을 `repeat`번 읽는다(3-5). 읽던 것이 있으면 멈추고 새로 시작한다(화면은 새 호출 앞에서 `stopSpeech`를 따로 부르지 않는다). 문장은 화면의 `core/tts-text.js`가 호출 한 건에 한 번 만든다 |
 | `stopSpeech()` | 읽던 음성과 알림음을 멈춘다(터치로 닫을 때) |
 | `setCallVisible(visible)` | 호출 화면이 떴다/닫혔다. 서비스는 창 크기를 바꾼다 |
-| `getAppInfo()` | B4에 보일 값(앱 버전, Android 버전, 권한 상태, 소리·음성 상태). 토큰·이름 없음 |
+| `getAppInfo()` | B4에 보일 값의 JSON 문자열. 화면은 `appVersion`, `androidVersion`, `overlayPermission`, `notificationPermission`(불리언), `soundState`, `voiceState`(짧은 영숫자 글자)만 읽고 모양이 다른 값과 다른 항목은 보이지 않는다. 토큰·이름 없음 |
 | `openSettings()` | 네이티브 연결 설정(B1)을 연다 |
 
 `takeEvents()`의 사건(서비스 → 화면):
 
 | 사건 | 담는 값 |
 |---|---|
-| `poll` | `ok`, `startedAt`, `finishedAt`(기기 시계 ms), 성공이면 `boardPoll` 응답 그대로(`calls`, `cursor`, `lastSeq`, `serverTime`), 실패면 오류 코드. 화면은 기존 `poll()`의 응답 처리 부분을 그대로 쓴다 |
-| `speech` | `callId`, `state`: `start` / `done` / `error` / `novoice`. 화면의 "읽는 중이면 자동 닫힘 보류"가 이것을 쓴다 |
+| `poll` | `type:"poll"`, `ok`, `startedAt`, `finishedAt`(기기 시계 ms), 성공이면 `boardPoll` 응답 필드를 그대로 평평하게(`calls`, `cursor`, `lastSeq`, `serverTime`), 실패면 `error`(서버가 거부했으면 그 코드 예 `bad_token`, 통신이 안 됐으면 `network`). 화면은 기존 `poll()`의 응답 처리 부분을 같은 함수로 쓴다 |
+| `speech` | `type:"speech"`, `callId`, `state`: `start` / `done` / `error` / `novoice`. 화면의 "읽는 중이면 자동 닫힘 보류"가 이것을 쓴다 |
 
 사건 목록은 크기 상한이 있고(오래된 `poll` 상태는 최신만 남김, `calls`는 떨어뜨리지 않음), 서비스가 죽었다 살아나면 `shownSeq` 이후를 서버에서 다시 받으므로 잃지 않는다.
 
