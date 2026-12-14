@@ -9,7 +9,7 @@ const SERVER_DIR = new URL('../server/', import.meta.url);
 
 // vm 안에서 만든 배열은 이 파일의 배열과 종류가 달라서, 값만 비교할 때 쓴다
 function htmlOutput(content) {
-  const out = { content, title: '', meta: {}, getContent: () => out.content, setTitle(t) { out.title = t; return out; }, addMetaTag(k, v) { out.meta[k] = v; return out; } };
+  const out = { content, title: '', meta: {}, width: null, height: null, getContent: () => out.content, setTitle(t) { out.title = t; return out; }, addMetaTag(k, v) { out.meta[k] = v; return out; }, setWidth(w) { out.width = w; return out; }, setHeight(h) { out.height = h; return out; } };
   return out;
 }
 
@@ -65,6 +65,7 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   const alerts = [];
   const prompts = [];
   const menus = [];
+  const dialogs = [];
   const list = [...sheets];
   const promptAnswers = [...(answers.prompts ?? [])];
   const alertAnswers = [...(answers.alerts ?? [])];
@@ -88,6 +89,7 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
       alerts.push({ title, msg, buttons });
       return buttons === 'YES_NO' ? (alertAnswers.shift() ?? 'YES') : 'OK';
     },
+    showModalDialog(output, title) { dialogs.push({ output, title }); },
     prompt(title, msg) {
       prompts.push({ title, msg });
       const a = promptAnswers.shift() ?? { button: 'OK', text: '' };
@@ -151,5 +153,5 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   // Apps Script처럼 server/ 안의 .js를 모두 불러온다 (core_generated.js가 먼저 오도록 정렬)
   const files = readdirSync(SERVER_DIR).filter((f) => f.endsWith('.js')).sort((a, b) => (a === 'core_generated.js' ? -1 : b === 'core_generated.js' ? 1 : a.localeCompare(b)));
   for (const f of files) vm.runInContext(readFileSync(new URL(f, SERVER_DIR), 'utf8'), sandbox, { filename: f });
-  return { sandbox, ss, list, alerts, prompts, menus, events, cache, props, triggers, run: (code) => vm.runInContext(code, sandbox) };
+  return { sandbox, ss, list, alerts, prompts, menus, dialogs, events, cache, props, triggers, run: (code) => vm.runInContext(code, sandbox) };
 }
