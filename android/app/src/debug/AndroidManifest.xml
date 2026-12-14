@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 스파이크 #84 전용(디버그 빌드에만 들어간다, 제품 코드 아님). -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -21,5 +22,12 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="spike-webview-heartbeat" />
         </service>
+
+        <!-- adb 시나리오(tools/android-service-scenario.sh)에서 서비스를 시작하려고 debug 빌드에서만 exported.
+             main 매니페스트는 exported=false이고 ManifestTest가 지킨다. -->
+        <service
+            android:name="kr.chilpari.board.BoardService"
+            android:exported="true"
+            tools:replace="android:exported" />
     </application>
 </manifest>

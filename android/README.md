@@ -51,6 +51,23 @@ Android 클래스를 쓰지 않는 규칙들이다: 연결 코드(`ConnectionCod
 - **bad_token**: 폴링과 보고를 멈추고 `PollerListener.onNeedsReconnect()`로 알린다. 새 연결 코드로 전송을 바꾼 뒤 `resume()`.
 - 시험: `BoardPollerScenarioTest`(시나리오 표, 모든 행에서 `Rig.checkInvariants()`가 'DISPLAYED 보고 ⇒ 직전에 화면 확인', 호출 ID·단계당 성공 한 번, 요청이 겹치지 않음, 만료 호출 보고·건네기 없음, 로그·상태에 토큰·호출 내용 없음을 검사), `BoardPollerUnitTest`.
 
+## 포그라운드 서비스 (`kr.chilpari.board.service`, `platform`)
+
+`BoardService`는 시스템 콜백을 `ServiceController`에 넘기기만 하는 얇은 껍데기다(`docs/spec-poc2.md` 3-4, 3-7). 결정은 모두 Android 클래스 없는 클래스에 있고 JVM에서 가짜로 시험한다(Robolectric은 쓰지 않는다).
+
+- **시작과 멈춤**: `BoardService.start(context)`는 `startForegroundService`, `stop(context)`는 `stopService`다. 시작 명령이 오면 **무엇보다 먼저** `startForeground`를 부른다(5초 규칙. 곧 멈출 때도 마찬가지). 저장된 설정이 없으면(`NOT_CONFIGURED`), 못 읽으면(`UNREADABLE`), 폴러를 못 만들면(`START_FAILED`) 멈추고 `START_STICKY` 재시작이 반복되지 않는다. `bad_token`이면 폴러가 멈추고(`runDue`가 `STOPPED`) 루프가 끝나며 서비스가 락을 놓고 끝난다(`BAD_TOKEN`). 어떤 길이든 `onDestroy`에서 락과 스레드를 남기지 않는다.
+- **되살아남**: `START_STICKY`. intent가 null로 되살아나면 저장소(`SettingsPollerStorage`: `SettingsStore`를 반에 묶은 `PollerStorage`)에서 마지막 순번을 읽어 거기서 이어 받는다.
+- **구동**: 스레드 하나(`chilpari-poller`, `PollWorker`)가 `PollLoop.step()`으로 `runDue()`를 부르고 돌려준 ms만큼 기다린다(`MonitorWaiter`, 확인된 `DISPLAYED`가 생기면 깨운다). 예상 못 한 예외는 종류만 로그에 남기고 3초 쉰 뒤 계속한다.
+- **락**: `ServiceLocks`가 부분 웨이크락과 와이파이락을 함께 쥐고 놓는다(멱등, 한쪽 실패가 다른 쪽을 막지 않음). 락이 실패해도 폴링은 돈다. 와이파이락은 Android 11~12에서 높은 성능 모드, 13 이상에서 저지연 모드(`AndroidLocks`가 `PlatformPolicy`의 선택을 상수로 바꾼다).
+- **버전 분기는 `platform.PlatformPolicy` 한 곳**: 알림 권한(API 33 이상에서만 요청, 거부해도 서비스는 돈다), 서비스 유형(API 34 이상에서 `startForeground`에 `specialUse`를 넘김), 와이파이락 방식. 다른 코드에 `SDK_INT` 비교를 두지 않는다(`PlatformPolicyTest`가 소스를 훑는다).
+- **매니페스트**: `foregroundServiceType="specialUse"`(+ 이유 속성), `exported=false`. 권한은 `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `POST_NOTIFICATIONS`, `WAKE_LOCK`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`. debug 매니페스트만 `exported=true`로 덮어 adb로 시작할 수 있게 한다(release에는 없음). `ManifestTest`가 글자로 지킨다.
+- **상시 알림**: 채널 `board_poller`(낮은 중요도, 소리 없음), 고정 문구만(호출·학생 정보 없음).
+- **다리 객체(#86)가 읽는 자리**: `PollerHostHolder.host`(`PollerHost`). 서비스가 도는 동안 `poller()`가 `BoardPoller`를 주고(다리는 `onPageReady`·`takeEvents`·`onScreenClaimsShown`·`saveShownSeq`·`resetCursor`·`status`를 부른다), 멈췄거나 시작 전이면 null이다. `state()`와 `lastStopReason()`으로 왜 멈췄는지(`BAD_TOKEN`이면 새 코드 필요 등)도 읽는다. 같은 프로세스라 바인더는 쓰지 않는다.
+- **배터리 최적화 제외**: `BatteryOptimizationLauncher.open(activity)`가 제외 요청 창, 제외 목록, 앱 정보 화면 순으로 열 수 있는 첫 화면을 연다(`BatteryOptimizationGuide`가 판단). 이미 제외돼 있으면 아무것도 열지 않는다. 허용은 사람이 누른다. 연결 설정 화면(#65)이 버튼에서 부른다.
+- **알림 권한 요청**: `MainActivity`가 처음 만들어질 때 `NotificationPermissionPrompt.requestIfNeeded`(API 33 이상에서만).
+- **기기 시나리오**: `tools/android-service-scenario.sh`(폰 먼저, 이어서 에뮬레이터 Android 11·13). `needs-device-test`. 서비스 유형, 락, 알림 채널, 죽은 뒤 되살아남, 권한 거부 중 유지를 `dumpsys`로 본다.
+- JVM에서 확인한 것: 시작 순서(포그라운드가 먼저), 중지 경로마다 락 해제, 낡은 스레드가 다음 실행을 멈추지 못함, 저장한 순번으로 재시작, 로그에 토큰·주소·호출 내용 없음. **기기에서만 확인되는 것**: 시스템이 정말 포그라운드·유형으로 올렸는지, 실제 락, 알림 채널, 프로세스 죽음 뒤 시스템의 되살림, 권한 거부 화면.
+
 ## 다리 객체 (`kr.chilpari.board.bridge`)
 
 보드 화면(WebView)이 `window.ChilpariBoardBridge`로 부르는 열한 함수(`docs/spec-poc2.md` 3-3)다. 규칙은 순수 Kotlin `BridgeCore`에 있고(JVM에서 시험), `BoardBridge`는 `@JavascriptInterface`를 단 얇은 껍데기다. WebView에 심는 일(`addJavascriptInterface(BoardBridge(core), BoardBridge.NAME)`)은 호스트 이슈(#66)가 한다.

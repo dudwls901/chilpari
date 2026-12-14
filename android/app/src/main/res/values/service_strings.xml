@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="service_channel_name">호출 수신</string>
+    <string name="service_notification_title">칠팔이 보드 실행 중</string>
+    <string name="service_notification_text">호출을 기다리고 있습니다</string>
+</resources>

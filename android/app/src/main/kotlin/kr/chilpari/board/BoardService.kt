@@ -1,10 +1,96 @@
 package kr.chilpari.board
 
 import android.app.Service
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.util.Log
+import kr.chilpari.board.net.BoardLog
+import kr.chilpari.board.platform.AndroidLocks
+import kr.chilpari.board.platform.ForegroundNotification
+import kr.chilpari.board.platform.PlatformPolicy
+import kr.chilpari.board.poller.PollerClock
+import kr.chilpari.board.service.DefaultPollerFactory
+import kr.chilpari.board.service.MonitorWaiter
+import kr.chilpari.board.service.PollLoop
+import kr.chilpari.board.service.PollWorker
+import kr.chilpari.board.service.PollerHostHolder
+import kr.chilpari.board.service.PollerSettingsSource
+import kr.chilpari.board.service.ServiceController
+import kr.chilpari.board.service.ServiceLocks
+import kr.chilpari.board.service.ServiceShell
+import kr.chilpari.board.service.WorkerFactory
+import kr.chilpari.board.settings.SettingsStores
 
-/** 폴링 서비스가 올라올 자리. 지금은 아무 일도 하지 않는다. */
+/**
+ * 폴링 포그라운드 서비스(spec-poc2 3-4). 시스템 콜백을 [ServiceController]에 넘기기만 하는 얇은 껍데기다.
+ * 결정(시작·멈춤·락·재시작)은 모두 컨트롤러와 순수 클래스에 있고 JVM 시험이 있다.
+ *
+ * 시작: `startForegroundService`로만 시작한다([start]). 불린 뒤 5초 안에 `startForeground`를 부른다(컨트롤러가 가장 먼저 한다).
+ * 멈춤: `stopService`([stop]) 또는 서비스 스스로(연결 코드 없음, bad_token). 어느 길이든 `onDestroy`에서 락을 놓는다.
+ */
 class BoardService : Service() {
+    private var controller: ServiceController? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val log = BoardLog { Log.i(TAG, it) }
+        val policy = PlatformPolicy(Build.VERSION.SDK_INT)
+        val store = SettingsStores.create(applicationContext)
+        val main = Handler(Looper.getMainLooper())
+        val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        controller = ServiceController(
+            settings = PollerSettingsSource { store.readForPoller() },
+            factory = DefaultPollerFactory(store, PollerClock { System.currentTimeMillis() }, log, allowLocalCleartext = debuggable),
+            locks = ServiceLocks(AndroidLocks.cpuLock(this), AndroidLocks.wifiLock(this, policy.wifiLockKind()), log),
+            foreground = ForegroundNotification(this, policy, log),
+            shell = ServiceShell {
+                main.post {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            },
+            registry = PollerHostHolder.registry,
+            newWorker = WorkerFactory { poller, onEnded ->
+                val waiter = MonitorWaiter()
+                PollWorker(PollLoop(poller, waiter, log), waiter, onEnded)
+            },
+            log = log,
+        )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // intent가 null이면 시스템이 죽은 서비스를 되살린 것이다(START_STICKY).
+        controller?.onStartCommand(restart = intent == null)
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        controller?.onDestroy()
+        controller = null
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "ChilpariService"
+
+        /** `startForegroundService`로 시작한다. 시스템이 지금 시작을 허락하지 않으면(백그라운드 제한) false. */
+        fun start(context: Context): Boolean = try {
+            context.startForegroundService(Intent(context, BoardService::class.java))
+            true
+        } catch (e: IllegalStateException) {
+            Log.i(TAG, "start refused kind=${e.javaClass.simpleName}")
+            false
+        }
+
+        /** 서비스를 끝낸다(연결 코드 삭제 때). `stopService`는 백그라운드에서도 허락된다. */
+        fun stop(context: Context): Boolean = context.stopService(Intent().setComponent(ComponentName(context, BoardService::class.java)))
+    }
 }
