@@ -11,9 +11,11 @@
 | `cell.js` | 시트에 쓸 사용자 글 준비(`toCellText`: 맨 앞 작은따옴표 접두) | 2장 쓰기 규칙 |
 | `pseudonym.js` | 가명 명단 만들기(`planRoster`, `generateRoster`) | 5-4 |
 | `roster-index.js` | 학생 시트의 행으로 학급·학생 찾기(`buildRosterIndex`) | 5-1 |
+| `class-list.js` | 학급 목록(`buildClassList`), 한 학급의 학생 목록(`buildStudentList`), 인자 검사(`validateClassArgs`) | 5 |
 | `call-record.js` | 호출 기록 만들기·시트 한 줄로 바꾸기·읽기, 호출ID, 분당 호출 수 | 2-2, 5-1 |
 | `token.js` | 보드 토큰 만들기·해시·검사, 연결 코드 만들기·읽기(해시 함수는 인자로 받는다) | 5-2, 5-4 |
 | `poll.js` | 보드 폴링: 인자 검사, 반·커서·만료 필터와 필드 제한, 읽기 생략 판단 | 5-2 |
+| `call-status.js` | 호출 상태 조회: ID 배열 검사(최대 50), 상태 계산(만료 반영)과 필드 제한, 보드 마지막 신호 모음 | 5-3a |
 | `report.js` | 보드 보고의 입력 검사, 보고로 바뀌는 열 | 5-3 |
 | `board-ui.js` | 웹 보드 화면의 논리: 시계·반 이름, 설정 검사·저장 형식, 연결 상태, 폴링 간격. 화면용 묶음(`server/core_client.html`)에도 들어간다 | 7 |
 | `tts-text.js` | 읽는 문장(개별·반 전체, 장소 있음·없음, 메시지 옵션)과 음성 고르기. 기기에 설치된 한국어 음성(localService)만 고른다 | 6 |
