@@ -90,7 +90,7 @@ const KO_LOCAL = { name: 'ko-local', lang: 'ko-KR', localService: true };
 const KO_NET = { name: 'ko-net', lang: 'ko-KR', localService: false };
 const EN_LOCAL = { name: 'en-local', lang: 'en-US', localService: true };
 
-function openPage({ stored = null, storageFails = false, shown = null, clock = { now: CLOCK0 }, voices = [EN_LOCAL, KO_NET, KO_LOCAL] } = {}) {
+function openPage({ stored = null, storageFails = false, shown = null, clock = { now: CLOCK0 }, voices = [EN_LOCAL, KO_NET, KO_LOCAL], bridge = null } = {}) {
   const els = makeDom();
   const storage = {};
   if (stored) storage['chilpari.board'] = stored;
@@ -123,6 +123,20 @@ function openPage({ stored = null, storageFails = false, shown = null, clock = {
     cancel: () => { speech.cancelled++; },
     onvoiceschanged: null,
   };
+  const runAccess = { count: 0 };
+  const runObj = {
+    withSuccessHandler(okFn) {
+      return {
+        withFailureHandler(failFn) {
+          return {
+            boardPoll: (...args) => pending.push({ args, ok: okFn, fail: failFn }),
+            // 보고를 보내는 순간 화면이 어떤 모습이었는지도 남긴다 (그린 뒤에 보고하는지 확인용)
+            boardReport: (...args) => reports.push({ args, ok: okFn, fail: failFn, screen: { callHidden: els.call.hidden, title: els['call-title'].textContent } }),
+          };
+        },
+      };
+    },
+  };
   const sandbox = {
     AudioContext: FakeAudioContext,
     speechSynthesis: speech.synth,
@@ -132,23 +146,8 @@ function openPage({ stored = null, storageFails = false, shown = null, clock = {
       getItem: (k) => (k in storage ? storage[k] : null),
       setItem: (k, v) => { if (storageFails) throw new Error('quota'); storage[k] = v; },
     },
-    google: {
-      script: {
-        run: {
-          withSuccessHandler(okFn) {
-            return {
-              withFailureHandler(failFn) {
-                return {
-                  boardPoll: (...args) => pending.push({ args, ok: okFn, fail: failFn }),
-                  // 보고를 보내는 순간 화면이 어떤 모습이었는지도 남긴다 (그린 뒤에 보고하는지 확인용)
-                  boardReport: (...args) => reports.push({ args, ok: okFn, fail: failFn, screen: { callHidden: els.call.hidden, title: els['call-title'].textContent } }),
-                };
-              },
-            };
-          },
-        },
-      },
-    },
+    window: bridge ? { ChilpariBoardBridge: bridge.api(els) } : {}, // 브라우저에는 window가 있다. 앱 모드 표지는 다리 객체뿐이다
+    google: { script: { get run() { runAccess.count++; return runObj; } } }, // 건드린 횟수를 센다 (앱 모드에서는 0이어야 한다)
     setTimeout: (fn, ms) => { timers.push({ fn, ms, kind: 'timeout' }); return timers.length; },
     clearTimeout: () => {},
     setInterval: (fn, ms) => { timers.push({ fn, ms, kind: 'interval' }); return timers.length; },
@@ -157,7 +156,7 @@ function openPage({ stored = null, storageFails = false, shown = null, clock = {
   vm.createContext(sandbox);
   vm.runInContext(scripts[0], sandbox);
   vm.runInContext(PAGE_SCRIPT, sandbox);
-  return { els, storage, pending, reports, timers, sandbox, clock, audio, speech };
+  return { els, storage, pending, reports, timers, sandbox, clock, audio, speech, runAccess, bridge };
 }
 const saved = (grade = 2, klass = 5) => JSON.stringify({ v: 1, token: TOKEN, grade, class: klass });
 
@@ -832,4 +831,387 @@ test('진단 화면은 서버로 아무것도 보내지 않는다 (boardPoll·bo
   for (const id of ['diag-sound-btn', 'diag-voice-btn', 'diag-copy-btn', 'diag-close-btn']) p.els[id].fire('click');
   assert.equal(p.pending.length, polls);
   assert.equal(p.reports.length, reports);
+});
+
+// =====================================================================
+// 앱 모드 (이슈 #85, docs/spec-poc2.md 3-3): window.ChilpariBoardBridge가 있으면 앱 안이다.
+// 가짜 다리는 tools/fixtures/bridge-samples.json의 모양대로 문자열(JSON)을 주고받는다.
+// 위의 시험은 다리가 없는 웹 모드의 시험이다(그대로 통과해야 한다).
+// =====================================================================
+const FIX = JSON.parse(readFileSync(new URL('./fixtures/bridge-samples.json', import.meta.url), 'utf8'));
+const DOC_FUNCS = Object.keys(FIX.functions['화면이_부른다']);
+const APP_SETTINGS = JSON.stringify({ grade: 1, class: 1 });
+
+function makeBridge({ settings = APP_SETTINGS, appInfo = null } = {}) {
+  const b = {
+    calls: [], // { name, args, screen }
+    queue: [],
+    settings,
+    appInfo,
+    push(...events) { b.queue.push(...events); },
+    names() { return b.calls.map((c) => c.name); },
+    of(name) { return b.calls.filter((c) => c.name === name); },
+    api(els) {
+      const api = {};
+      // 문서에 없는 함수는 만들지 않는다: 화면이 부르면 함수가 아니라서 시험이 잡는다
+      for (const name of DOC_FUNCS) {
+        api[name] = (...args) => {
+          b.calls.push({ name, args, screen: { callHidden: els.call.hidden, title: els['call-title'].textContent } });
+          if (name === 'getSettings') return b.settings;
+          if (name === 'getAppInfo') return b.appInfo;
+          if (name === 'takeEvents') { const out = JSON.stringify(b.queue); b.queue = []; return out; }
+          return undefined;
+        };
+      }
+      return api;
+    },
+  };
+  return b;
+}
+const openApp = (opts = {}, pageOpts = {}) => openPage({ ...pageOpts, bridge: makeBridge(opts) });
+// 앱 모드에서 등록되는 반복: tickClock(1000), step(250), pullEvents(250)
+const intervals = (p) => p.timers.filter((t) => t.kind === 'interval');
+const named = (p, name) => intervals(p).find((t) => t.fn.name === name).fn;
+const pull = (p) => named(p, 'pullEvents')();
+const appStep = (p) => named(p, 'step')();
+const appWait = (p, ms) => { p.clock.now += ms; appStep(p); };
+const ev = (name, patch = {}) => ({ ...structuredClone(FIX.events[name]), ...patch });
+const maxSeq = (calls) => Math.max(0, ...calls.map((c) => c.seq));
+const pollEv = (calls, patch = {}) => ({ ...ev('pollNoCalls'), calls, cursor: maxSeq(calls), lastSeq: maxSeq(calls), ...patch });
+const deliver = (p, ...events) => { p.bridge.push(...events); pull(p); };
+const speechEv = (callId, state) => ({ type: 'speech', callId, state });
+
+test('앱 모드: 다리 예시 파일은 3-3의 함수 11개와 사건을 담고 토큰·주소가 없다', () => {
+  assert.deepEqual([...DOC_FUNCS].sort(), ['getAppInfo', 'getSettings', 'openSettings', 'pageReady', 'reportShown', 'resetCursor', 'saveShownSeq', 'setCallVisible', 'speak', 'stopSpeech', 'takeEvents']);
+  const text = readFileSync(new URL('./fixtures/bridge-samples.json', import.meta.url), 'utf8');
+  assert.ok(!/https?:\/\//.test(text) && !/[0-9a-f]{64}/.test(text), '주소·토큰 모양 없음');
+  assert.ok(PAGE_SCRIPT.includes('ChilpariBoardBridge'));
+});
+
+test('앱 모드: 시작하면 학년·반을 받아 대기 화면을 띄우고 pageReady(순번)을 한 번 부른다. B1 폼·localStorage·폴링은 쓰지 않는다', () => {
+  const p = openApp({ settings: FIX.settings.configuredWithShownSeq });
+  assert.equal(p.els.standby.hidden, false);
+  assert.equal(p.els.settings.hidden, true);
+  assert.equal(p.els['class-name'].textContent, '2학년 5반');
+  assert.deepEqual(p.bridge.of('pageReady').map((c) => c.args), [[7]]);
+  assert.equal(p.bridge.of('getSettings').length, 1);
+  assert.equal(p.runAccess.count, 0);
+  assert.equal(p.pending.length, 0, '자기 폴링 없음');
+  assert.deepEqual(p.storage, {}, 'localStorage를 쓰지 않는다');
+  assert.equal(p.timers.filter((t) => t.kind === 'timeout').length, 0, '폴링 예약 없음');
+  assert.equal(p.els['sound-btn'].hidden, true, '[시작하기] 없음');
+});
+
+test('앱 모드: 순번이 없으면 pageReady(0)', () => {
+  const p = openApp({ settings: FIX.settings.configured });
+  assert.deepEqual(p.bridge.of('pageReady').map((c) => c.args), [[0]]);
+});
+
+test('앱 모드: 연결 설정이 없으면(null) 안내와 설정 열기 버튼만 보이고, 설정이 끝나면 시작한다', () => {
+  const p = openApp({ settings: FIX.settings.notConfigured });
+  assert.equal(p.els['app-setup'].hidden, false);
+  assert.equal(p.els.settings.hidden, true, 'B1 입력 폼은 쓰지 않는다');
+  assert.equal(p.els.standby.hidden, true);
+  assert.equal(p.bridge.of('pageReady').length, 0);
+  p.els['app-setup-btn'].fire('click');
+  assert.equal(p.bridge.of('openSettings').length, 1);
+  pull(p);
+  assert.equal(p.els['app-setup'].hidden, false, '아직 설정 전');
+  assert.equal(p.bridge.of('takeEvents').length, 0, '설정 전에는 사건을 당기지 않는다');
+  p.bridge.settings = FIX.settings.configured;
+  pull(p);
+  assert.equal(p.els['app-setup'].hidden, true);
+  assert.equal(p.els.standby.hidden, false);
+  assert.deepEqual(p.bridge.of('pageReady').map((c) => c.args), [[0]]);
+  assert.equal(p.runAccess.count, 0);
+});
+
+test('앱 모드: 읽을 수 없는 설정(깨진 글, 학년 0, 글자 숫자)은 설정 전으로 본다', () => {
+  for (const bad of ['{깨짐', '{"grade":0,"class":1}', '{"grade":"1","class":1}', '[]', '']) {
+    assert.equal(openApp({ settings: bad }).els['app-setup'].hidden, false, bad);
+  }
+});
+
+test('앱 모드: poll 사건으로 호출이 뜨고, 그린 뒤에 reportShown이 한 번 불린다. 화면은 RECEIVED를 보고하지 않는다', () => {
+  const p = openApp();
+  deliver(p, ev('pollOk'));
+  assert.equal(p.els.call.hidden, false);
+  assert.equal(p.els['call-title'].textContent, '3번 별하율');
+  const shown = p.bridge.of('reportShown');
+  assert.equal(shown.length, 1);
+  assert.deepEqual(shown[0].args, ['00000000000000000000000000000001']);
+  assert.equal(shown[0].screen.callHidden, false, '그린 뒤에 부른다');
+  assert.equal(shown[0].screen.title, '3번 별하율');
+  assert.equal(p.runAccess.count, 0, 'google.script.run을 건드리지 않는다');
+  assert.equal(p.reports.length, 0);
+  assert.equal(p.pending.length, 0);
+  deliver(p, ev('pollOk')); // 같은 호출을 다시 받아도 한 번뿐
+  assert.equal(p.bridge.of('reportShown').length, 1);
+});
+
+test('앱 모드: setCallVisible(true)가 reportShown보다 먼저, 닫히면 false. 바뀔 때만 부른다', () => {
+  const p = openApp();
+  deliver(p, ev('pollOk'));
+  assert.deepEqual(p.bridge.names().filter((n) => n === 'setCallVisible' || n === 'reportShown'), ['setCallVisible', 'reportShown']);
+  assert.deepEqual(p.bridge.of('setCallVisible').map((c) => c.args), [[true]]);
+  appWait(p, 31000); // 끝 알림이 없어도 30초 보호 뒤에는 닫힌다
+  assert.equal(p.els.call.hidden, true);
+  assert.deepEqual(p.bridge.of('setCallVisible').map((c) => c.args), [[true], [false]]);
+});
+
+test('앱 모드: 호출이 연달아 뜰 때 setCallVisible(true)를 되풀이하지 않는다', () => {
+  const p = openApp();
+  deliver(p, pollEv([callOf(1), callOf(2, { name: '새솔이' })]));
+  p.els.call.fire('click');
+  assert.equal(p.els['call-title'].textContent, '3번 새솔이');
+  assert.equal(p.bridge.of('reportShown').length, 2);
+  assert.deepEqual(p.bridge.of('setCallVisible').map((c) => c.args), [[true]]);
+});
+
+test('앱 모드: 만료된 호출은 뜨지 않고 reportShown도 speak도 없다', () => {
+  const p = openApp();
+  deliver(p, pollEv([callOf(1, { expiresAt: iso(CLOCK0 - 1000) })]));
+  assert.equal(p.els.call.hidden, true);
+  for (const n of ['reportShown', 'speak', 'setCallVisible']) assert.equal(p.bridge.of(n).length, 0, n);
+});
+
+test('앱 모드: 서버 시계 기준으로 만료를 판단한다 (기기 시계가 틀려도)', () => {
+  const p = openApp();
+  p.clock.now = CLOCK0 + 3600000; // 기기 시계가 서버보다 1시간 빠르다: 기기 기준이면 만료
+  deliver(p, pollEv([callOf(1)], { finishedAt: p.clock.now, startedAt: p.clock.now - 500, serverTime: iso(CLOCK0) }));
+  assert.equal(p.els.call.hidden, false);
+});
+
+test('앱 모드: 터치 닫힘·자동 닫힘 뒤 다리로 보고되는 것이 없다 (절대 규칙 8)', () => {
+  const p = openApp();
+  deliver(p, pollEv([callOf(1), callOf(2, { name: '새솔이' })]));
+  p.bridge.calls.length = 0;
+  p.els.call.fire('click'); // 1번을 닫으면 대기 중이던 2번이 뜬다
+  assert.deepEqual(p.bridge.names(), ['stopSpeech', 'saveShownSeq', 'reportShown', 'speak'], '닫힘 자체는 stopSpeech뿐, 나머지는 다음 호출을 띄운 것');
+  p.bridge.calls.length = 0;
+  appWait(p, 40000);
+  assert.equal(p.els.call.hidden, true);
+  assert.deepEqual(p.bridge.names(), ['setCallVisible'], '자동 닫힘은 화면 상태 알림 하나뿐');
+  assert.equal(p.runAccess.count, 0);
+});
+
+test('앱 모드: 소리는 서비스가 낸다. speak는 호출당 한 번(문장은 한 번 만든 것, ALERT_REPEAT), 화면은 알림음·음성을 쓰지 않는다', () => {
+  const p = openApp();
+  deliver(p, pollEv([callOf(1, { place: '과학실' })]));
+  deliver(p, pollEv([callOf(1, { place: '과학실' })])); // 같은 호출 다시
+  const speak = p.bridge.of('speak');
+  assert.equal(speak.length, 1);
+  assert.deepEqual(speak[0].args, [callOf(1).id, '별하율 학생, 과학실로 오세요.', 2]);
+  deliver(p, pollEv([callOf(2, { name: '새솔이' })]));
+  p.els.call.fire('click');
+  assert.equal(p.bridge.of('speak').length, 2, '호출 한 건에 한 번');
+  assert.equal(p.bridge.of('speak')[1].args[1], '새솔이 학생, 과학실로 오세요.');
+  assert.equal(p.audio.oscillators.length, 0);
+  assert.equal(p.audio.resumed, 0);
+  assert.equal(p.speech.spoken.length, 0);
+  assert.equal(p.speech.cancelled, 0);
+  assert.equal(p.els['sound-btn'].hidden, true);
+});
+
+test('앱 모드: 터치로 닫으면 stopSpeech가 불리고 화면의 speechSynthesis는 쓰지 않는다', () => {
+  const p = openApp();
+  deliver(p, pollEv([callOf(1)]));
+  assert.equal(p.bridge.of('stopSpeech').length, 0);
+  p.els.call.fire('click');
+  assert.equal(p.bridge.of('stopSpeech').length, 1);
+  assert.equal(p.speech.cancelled, 0);
+  assert.equal(p.els.call.hidden, true);
+});
+
+test('앱 모드: 읽는 중(speech start)에는 자동 닫힘을 미루고, done이면 닫는다', () => {
+  const p = openApp();
+  deliver(p, pollEv([callOf(1)]), speechEv(callOf(1).id, 'start'));
+  appWait(p, 21000);
+  assert.equal(p.els.call.hidden, false, '읽는 중에는 닫지 않는다');
+  deliver(p, speechEv(callOf(1).id, 'done'));
+  appWait(p, 300);
+  assert.equal(p.els.call.hidden, true);
+});
+
+test('앱 모드: 음성 오류·한국어 음성 없음 사건이 오면 자동 닫힘이 다시 동작한다', () => {
+  for (const state of ['error', 'novoice']) {
+    const p = openApp();
+    deliver(p, pollEv([callOf(1)]), speechEv(callOf(1).id, 'start'));
+    deliver(p, speechEv(callOf(1).id, state));
+    appWait(p, 21000);
+    assert.equal(p.els.call.hidden, true, state);
+  }
+});
+
+test('앱 모드: 끝 알림이 오지 않아도 30초 뒤에는 자동 닫힘을 막지 않는다', () => {
+  const p = openApp();
+  deliver(p, pollEv([callOf(1)]), speechEv(callOf(1).id, 'start'));
+  appWait(p, 29000);
+  assert.equal(p.els.call.hidden, false);
+  appWait(p, 2000);
+  assert.equal(p.els.call.hidden, true);
+});
+
+test('앱 모드: 이전 호출의 늦은 speech 사건은 지금 읽는 호출에 영향을 주지 않는다', () => {
+  const p = openApp();
+  deliver(p, pollEv([callOf(1), callOf(2, { name: '새솔이' })]), speechEv(callOf(1).id, 'start'));
+  p.els.call.fire('click'); // 2번 호출이 뜬다
+  deliver(p, speechEv(callOf(2).id, 'start'), speechEv(callOf(1).id, 'done'));
+  appWait(p, 21000);
+  assert.equal(p.els.call.hidden, false, '2번 호출은 아직 읽는 중');
+});
+
+test('앱 모드: 한국어 음성이 없다는(novoice) 사건은 B4 리포트에 안내로 나온다', () => {
+  const p = openApp();
+  deliver(p, pollEv([callOf(1)]), speechEv(callOf(1).id, 'novoice'));
+  p.els['diag-btn'].fire('click');
+  assert.match(p.els['diag-report'].value, /한국어 기기 음성: 없음 \(알림음만 낸다\)/);
+  assert.match(p.els['diag-report'].value, /소리: 켜짐/);
+});
+
+test('앱 모드: seqWentBack이면 resetCursor와 saveShownSeq(0)을 부르고, 새 호출을 처음부터 받아 띄운다', () => {
+  const p = openApp({ settings: FIX.settings.configuredWithShownSeq });
+  deliver(p, pollEv([callOf(8)])); // 기억한 순번 7 뒤의 호출
+  assert.equal(p.els.call.hidden, false);
+  assert.deepEqual(p.bridge.of('saveShownSeq').map((c) => c.args), [[8]]);
+  p.els.call.fire('click');
+  p.bridge.calls.length = 0;
+  deliver(p, pollEv([callOf(1)])); // 서버 순번이 되돌아갔다
+  assert.equal(p.bridge.of('resetCursor').length, 1);
+  assert.deepEqual(p.bridge.of('saveShownSeq').map((c) => c.args), [[0], [1]], '0으로 비운 뒤 새 호출을 띄우며 1을 저장');
+  assert.equal(p.els.call.hidden, false);
+  assert.equal(p.els['call-title'].textContent, '3번 별하율');
+});
+
+test('앱 모드: 서버 순번이 앞서 있으면 resetCursor를 부르지 않는다', () => {
+  const p = openApp({ settings: FIX.settings.configuredWithShownSeq });
+  deliver(p, pollEv([], { cursor: 7, lastSeq: 7 }));
+  assert.equal(p.bridge.of('resetCursor').length, 0);
+});
+
+test('앱 모드: 지난번에 띄운 순번 이하의 호출은 다시 띄우지 않는다 (재시작)', () => {
+  const p = openApp({ settings: FIX.settings.configuredWithShownSeq });
+  deliver(p, pollEv([callOf(7), callOf(8)]));
+  assert.deepEqual(p.bridge.of('reportShown').map((c) => c.args), [[callOf(8).id]]);
+});
+
+test('앱 모드: 띄운 순번은 localStorage가 아니라 saveShownSeq로 저장한다', () => {
+  const p = openApp();
+  deliver(p, pollEv([callOf(5)]));
+  assert.deepEqual(p.bridge.of('saveShownSeq').map((c) => c.args), [[5]]);
+  assert.deepEqual(p.storage, {});
+});
+
+test('앱 모드: poll 사건 처리는 웹과 같다 (진단 기록, 연결됨, 실패·거부 안내)', () => {
+  const p = openApp();
+  deliver(p, ev('pollNoCalls', { startedAt: CLOCK0 - 900 }));
+  assert.match(p.els.status.textContent, /^● 연결됨/);
+  p.els['diag-btn'].fire('click');
+  assert.match(p.els['diag-report'].value, /폴링 횟수: 성공 1번, 실패 0번/);
+  assert.match(p.els['diag-report'].value, /응답 0\.9초/);
+  p.els['diag-close-btn'].fire('click');
+  deliver(p, ev('pollRejected'));
+  assert.match(p.els.note.textContent, /연결 코드가 맞지 않습니다/);
+  deliver(p, ev('pollNetworkFail'));
+  assert.match(p.els.note.textContent, /서버에 닿지 않습니다/);
+  assert.match(p.els.status.textContent, /^○ 끊김/);
+  deliver(p, ev('pollNoCalls'));
+  assert.match(p.els.status.textContent, /^● 연결됨/);
+  assert.equal(p.els.note.textContent, '');
+  assert.equal(p.runAccess.count, 0);
+});
+
+test('앱 모드: 알 수 없는 사건·깨진 항목은 무시한다', () => {
+  const p = openApp();
+  deliver(p, { type: '모름' }, null, 5, 'x');
+  assert.equal(p.els.standby.hidden, false);
+  assert.equal(p.bridge.of('takeEvents').length, 1);
+});
+
+test('앱 모드: 사건은 약 250ms 주기로 당긴다', () => {
+  const p = openApp();
+  assert.equal(intervals(p).find((t) => t.fn.name === 'pullEvents').ms, 250);
+  pull(p); pull(p);
+  assert.equal(p.bridge.of('takeEvents').length, 2);
+});
+
+test('앱 모드: ⚙️는 네이티브 연결 설정을 연다 (화면의 B1을 쓰지 않는다)', () => {
+  const p = openApp();
+  p.els.gear.fire('click');
+  assert.equal(p.bridge.of('openSettings').length, 1);
+  assert.equal(p.els.settings.hidden, true);
+  assert.equal(p.els.standby.hidden, false);
+});
+
+test('앱 모드: B4는 getAppInfo의 값을 더 보이고, 값이 없는 항목은 숨긴다. 진단 리포트에는 더하지 않는다', () => {
+  const p = openApp({ appInfo: FIX.appInfo.full });
+  p.els['diag-btn'].fire('click');
+  assert.equal(p.els['diag-app'].hidden, false);
+  assert.equal(p.els['diag-app'].textContent, ['앱 버전: 0.1.0', 'Android: 13', '다른 앱 위에 표시 권한: 있음', '알림 권한: 없음', '소리: ok', '음성: ok'].join('\n'));
+  assert.ok(!p.els['diag-report'].value.includes('0.1.0'));
+  assert.equal(p.els['diag-sound-btn'].hidden, true, '화면의 소리 테스트는 앱 모드에서 쓰지 않는다');
+  assert.equal(p.els['diag-voice-btn'].hidden, true);
+  const tick = () => p.timers.find((t) => t.ms === 1000).fn();
+  p.bridge.appInfo = FIX.appInfo.partial; tick();
+  assert.equal(p.els['diag-app'].textContent, '앱 버전: 0.1.0');
+  p.bridge.appInfo = FIX.appInfo.empty; tick();
+  assert.equal(p.els['diag-app'].hidden, true);
+  p.bridge.appInfo = null; tick();
+  assert.equal(p.els['diag-app'].hidden, true);
+});
+
+test('앱 모드: getAppInfo의 허용되지 않은 항목·모양이 다른 값은 보이지 않는다 (토큰·이름 등)', () => {
+  const p = openApp({ appInfo: JSON.stringify({ appVersion: '<b>x</b>', androidVersion: '13', studentName: '별하율', token: TOKEN, soundState: 'ok'.repeat(30) }) });
+  p.els['diag-btn'].fire('click');
+  assert.equal(p.els['diag-app'].textContent, 'Android: 13');
+});
+
+test('앱 모드: 토큰이 화면 글자에도 다리 호출 인자에도 없다 (다리가 실수로 토큰을 줘도 쓰지 않는다)', () => {
+  const p = openApp({ settings: JSON.stringify({ grade: 1, class: 1, token: TOKEN, code: CODE }), appInfo: JSON.stringify({ appVersion: '1', token: TOKEN }) });
+  deliver(p, pollEv([callOf(1)]), ev('pollRejected'));
+  p.els.gear.fire('click');
+  p.els['diag-btn'].fire('click');
+  p.els.call.fire('click');
+  for (const [id, el] of Object.entries(p.els)) {
+    assert.ok(!String(el.textContent).includes(TOKEN) && !String(el.value).includes(TOKEN), id);
+  }
+  assert.ok(p.bridge.calls.length > 5);
+  const args = JSON.stringify(p.bridge.calls.map((c) => c.args));
+  assert.ok(!args.includes(TOKEN.slice(0, 16)) && !args.includes('script.google.com'), '다리 호출 인자에 토큰·주소 없음');
+  assert.equal(p.runAccess.count, 0);
+});
+
+test('앱 모드: 문서에 있는 다리 함수만 부르고, 소스에도 문서 밖 다리 호출이 없다', () => {
+  const p = openApp({ appInfo: FIX.appInfo.full });
+  deliver(p, pollEv([callOf(1)]), speechEv(callOf(1).id, 'start'));
+  p.els.gear.fire('click');
+  p.els['diag-btn'].fire('click');
+  p.els.call.fire('click');
+  assert.ok(p.bridge.names().every((n) => DOC_FUNCS.includes(n)));
+  const used = new Set([...PAGE_SCRIPT.matchAll(/bridgeCall\('([A-Za-z]+)'/g)].map((m) => m[1]));
+  assert.ok([...used].every((n) => DOC_FUNCS.includes(n)), [...used].join());
+  const listed = PAGE_SCRIPT.match(/var BRIDGE_FUNCS = \[([^\]]*)\]/)[1].match(/'(\w+)'/g).map((x) => x.slice(1, -1));
+  assert.deepEqual([...listed].sort(), [...DOC_FUNCS].sort());
+  assert.ok(!/\bbridge\.[A-Za-z]/.test(PAGE_SCRIPT), '다리는 bridgeCall 한 곳으로만 부른다');
+});
+
+test('앱 모드: 다리 함수가 예외를 던져도 화면은 계속 돈다', () => {
+  const bridge = makeBridge();
+  const makeApi = bridge.api;
+  bridge.api = (els) => { const a = makeApi(els); a.speak = () => { throw new Error('boom'); }; return a; };
+  const p = openPage({ bridge });
+  deliver(p, pollEv([callOf(1)]));
+  assert.equal(p.els.call.hidden, false);
+});
+
+test('웹 모드: window는 있어도 다리가 없으면 지금과 똑같이 폴링하고 보고한다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  assert.ok(p.sandbox.window && !('ChilpariBoardBridge' in p.sandbox.window));
+  assert.equal(p.pending.length, 1);
+  answer(p, [callOf(1)]);
+  assert.deepEqual(p.reports.map((r) => r.args[2]), ['RECEIVED', 'DISPLAYED']);
+  assert.equal(p.els['app-setup'].hidden, true);
+  assert.equal(p.els['sound-btn'].hidden, false);
+  assert.equal(p.els['diag-sound-btn'].hidden, false);
+  assert.equal(p.els['diag-app'].hidden, true);
 });
