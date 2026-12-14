@@ -8,6 +8,8 @@ const DATA_EXTENSIONS = ['.xlsx', '.xls', '.xlsm', '.ods', '.csv', '.tsv', '.hwp
 // 어디서든 커밋하면 안 되는 파일
 const SECRET_BASENAMES = ['.clasprc.json', '.clasp.json', 'local.properties', 'keystore.properties', 'google-services.json'];
 const SECRET_EXTENSIONS = ['.pem', '.key', '.jks', '.keystore'];
+// 빌드 산출물(서명된 APK·AAB에는 키가 묻어 있을 수 있고 저장소에 둘 이유가 없다)
+const BUILD_EXTENSIONS = ['.apk', '.aab'];
 // 어디서든 커밋하면 안 되는 폴더
 const FORBIDDEN_DIRS = ['reference/', '외부자료/', 'secrets/', 'private/'];
 
@@ -33,6 +35,10 @@ export function findViolations(paths) {
     }
     if (SECRET_EXTENSIONS.some((e) => lower.endsWith(e))) {
       violations.push({ path, reason: '키/인증서 파일' });
+      continue;
+    }
+    if (BUILD_EXTENSIONS.some((e) => lower.endsWith(e))) {
+      violations.push({ path, reason: '빌드 산출물(APK/AAB)은 커밋하지 않는다' });
       continue;
     }
     if (!inSamples && DATA_EXTENSIONS.some((e) => lower.endsWith(e))) {
