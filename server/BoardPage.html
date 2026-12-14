@@ -40,6 +40,8 @@
   #call-bar { width: 100%; height: 3vh; background: #17213a; border-radius: 2vh; overflow: hidden; margin-top: 4vh; }
   #call-bar-fill { height: 100%; width: 100%; background: #6ee7a0; }
   #call-waiting { font-size: 3vw; color: #9fb0d6; margin-top: 1vh; min-height: 1.4em; }
+  #sound-btn { font-size: 3vw; padding: 1.4vh 3vw; margin-top: 3vh; }
+  #sound-note { font-size: 2vw; margin-top: 1vh; color: #9fb0d6; min-height: 1.4em; }
   #gear { position: fixed; right: 16px; bottom: 16px; font-size: 28px; padding: 8px 14px; background: transparent; border-color: #3b4a6b; }
 </style>
 </head>
@@ -76,6 +78,8 @@
   <div id="class-name"></div>
   <div id="status"></div>
   <div id="note"></div>
+  <button id="sound-btn" type="button">시작하기 (소리 켜기)</button>
+  <div id="sound-note"></div>
   <button id="gear" type="button" title="설정" aria-label="설정">⚙️</button>
 </main>
 
@@ -113,6 +117,7 @@
   function $(id) { return document.getElementById(id); }
 
   function showScreen(name) {
+    if (name === 'settings') stopSpeech();
     $('settings').hidden = name !== 'settings';
     $('standby').hidden = name !== 'standby';
     $('call').hidden = name !== 'call';
@@ -204,6 +209,7 @@
   $('save-btn').addEventListener('click', saveForm);
   $('cancel-btn').addEventListener('click', function () { if (settings) startStandby(); });
   $('gear').addEventListener('click', openSettings);
+  $('sound-btn').addEventListener('click', startSound);
 
   // ---- B2 대기 화면 ----
   function setNote(text) { lastNote = text; $('note').textContent = text; }
@@ -272,8 +278,98 @@
   // ---- B3 호출 화면 ----
   function nowMs() { return Date.now() + offsetMs; }
 
-  // 음성이 나오는 동안은 자동으로 닫지 않는다 (음성 안내는 #23에서 붙인다)
-  function isSpeaking() { return false; }
+  // ---- 소리와 음성 (기기 안에서만) ----
+  // 브라우저는 사람이 한 번 누르기 전에는 소리를 내지 못하게 한다. 그래서 [시작하기]를 눌러야 켜지고, 기기를 다시 켜면 다시 눌러야 한다.
+  // 이름이 든 문장은 기기에 설치된 한국어 음성으로만 읽는다. 그런 음성이 없으면 알림음만 낸다.
+  var SPEECH_GUARD_MS = 30000; // 음성이 끝났다는 알림이 오지 않아도 이 시간 뒤에는 자동 닫힘을 막지 않는다
+  var soundOn = false;
+  var audioCtx = null;
+  var voice = null;
+  var speaking = false;
+  var speakStartedAt = 0;
+  var speechRun = 0;         // 값이 바뀌면 이전 호출의 음성 고리는 멈춘다
+
+  function synth() { return (typeof speechSynthesis !== 'undefined') ? speechSynthesis : null; }
+
+  function refreshVoice() {
+    var s = synth();
+    voice = s ? ttsText_.pickKoreanVoice(s.getVoices()) : null;
+    $('sound-note').textContent = !soundOn ? '' : (voice ? '' : '이 기기에 한국어 음성이 없어 알림음만 냅니다.');
+  }
+
+  function startSound() {
+    try {
+      var AC = typeof AudioContext !== 'undefined' ? AudioContext : null;
+      if (AC && !audioCtx) audioCtx = new AC();
+      if (audioCtx && audioCtx.resume) audioCtx.resume();
+    } catch (e) { audioCtx = null; }
+    soundOn = true;
+    $('sound-btn').hidden = true;
+    refreshVoice();
+    var s = synth();
+    if (s) {
+      s.onvoiceschanged = refreshVoice; // 음성 목록은 늦게 채워지는 기기가 있다
+      try { s.speak(new SpeechSynthesisUtterance('')); } catch (e) { /* 소리 없이 간다 */ }
+    }
+    beep(null);
+  }
+
+  // 짧은 두 음. 끝나면 done을 부른다 (소리를 낼 수 없으면 바로 부른다)
+  function beep(done) {
+    if (!audioCtx) { if (done) done(); return; }
+    try {
+      var t = audioCtx.currentTime;
+      var osc = audioCtx.createOscillator();
+      var gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, t);
+      osc.frequency.setValueAtTime(1175, t + 0.25);
+      gain.gain.setValueAtTime(0.3, t);
+      gain.gain.setValueAtTime(0, t + 0.5);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.onended = function () { if (done) done(); };
+      osc.start(t);
+      osc.stop(t + 0.5);
+    } catch (e) { if (done) done(); }
+  }
+
+  function stopSpeech() {
+    speechRun++;
+    speaking = false;
+    var s = synth();
+    if (s) { try { s.cancel(); } catch (e) { /* 이미 멈춘 것으로 본다 */ } }
+  }
+
+  function isSpeaking() {
+    return speaking && (Date.now() - speakStartedAt) < SPEECH_GUARD_MS;
+  }
+
+  // 호출이 뜰 때: 알림음 뒤에 문장을 ALERT_REPEAT번 읽는다. 문장은 한 번만 만든다.
+  function announce(call) {
+    if (!soundOn) return;
+    stopSpeech();
+    var run = speechRun;
+    var s = synth();
+    var text = ttsText_.buildSpeech(call, settings.grade, settings.class, config_.CONFIG);
+    var repeat = config_.CONFIG.ALERT_REPEAT;
+    var canSpeak = !!(s && voice);
+    if (canSpeak) { speaking = true; speakStartedAt = Date.now(); }
+    beep(function () {
+      if (run !== speechRun || !canSpeak) { if (run === speechRun) speaking = false; return; }
+      var speakOnce = function (n) {
+        if (run !== speechRun) return;
+        var u = new SpeechSynthesisUtterance(text);
+        u.lang = 'ko-KR';
+        u.voice = voice;
+        var next = function () { if (run !== speechRun) return; if (n + 1 < repeat) speakOnce(n + 1); else speaking = false; };
+        u.onend = next;
+        u.onerror = function () { if (run === speechRun) speaking = false; };
+        try { s.speak(u); } catch (e) { speaking = false; }
+      };
+      speakOnce(0);
+    });
+  }
 
   // 서버에 알린다. "수신"은 받았을 때, "표시 시도"는 화면에 띄운 직후에만 보낸다.
   // 자동 닫힘과 터치는 보고하지 않는다(절대 규칙 8). 통신 실패는 몇 번 다시 시도한다.
@@ -316,6 +412,7 @@
       renderCall(r.shown);
       showScreen('call');
       reportCall(r.shown.id, 'DISPLAYED', 'UNKNOWN', 0); // 화면에 그린 뒤에만 보고한다
+      announce(r.shown);
     } else if (queue.showing) {
       renderBar();
     } else if (!$('call').hidden) {
@@ -325,6 +422,7 @@
 
   // 화면을 터치하면 호출 화면만 닫는다. 서버에는 아무것도 보내지 않는다.
   $('call').addEventListener('click', function () {
+    stopSpeech();
     queue = boardQueue_.dismiss(queue).state;
     step();
   });
