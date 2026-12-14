@@ -26,6 +26,10 @@ cd android
 
 디버그 APK는 `app/build/outputs/apk/debug/app-debug.apk`에 생긴다. Gradle 래퍼 JAR은 커밋돼 있어서 Gradle을 따로 설치하지 않아도 된다.
 
+## 순수 로직(`kr.chilpari.board.logic`)
+
+Android 클래스를 쓰지 않는 규칙들이다: 연결 코드(`ConnectionCode`), 폴링 인자(`PollArgs`), 폴링 간격·백오프·지터(`PollSchedule`), 서버 시계·만료(`ServerClock`), 수신 보고 대상(`ReceiveTracker`), 보고 정책(`ReportPolicy`). 원본은 `core/`의 같은 이름 규칙이고, `src/test/resources/contract/`의 계약 픽스처를 JVM 시험(`ContractTest`)이 전부 읽어 같은 결과를 확인한다. 픽스처 JSON은 시험 전용 최소 읽기(`MiniJson`)로 읽는다(외부 의존성을 늘리지 않음).
+
 ## 시험 기기 순서
 
 1. 연결된 실제 폰(`adb`). 첫 번째 자동 시험 기기다.
