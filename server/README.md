@@ -15,6 +15,7 @@
 | `Code.js` | 진입점. 지금은 골격(`doGet`이 `core`가 읽히는지 확인) |
 | `Setup.js` | 관리 메뉴 `칠팔이 > 초기화`: 학생·호출 시트와 머리글을 만든다. 편집자만 실행 |
 | `Calls.js` | 화면에서 부르는 서버 함수 `sendCall`(호출 보내기). 잠금 안에서 순번을 정하고 한 줄을 쓴다 |
+| `Classes.js` | 화면에서 부르는 서버 함수 `listClasses`(학급 목록), `listStudents`(한 학급의 학생 목록). 읽기만 한다 |
 | `Token.js` | 관리 메뉴 `칠팔이 > 연결 코드 만들기`와 보드 요청의 토큰 검사 `checkBoardToken_`. 해시만 Script Properties에 저장 |
 | `BoardPage.html` | 웹 보드 화면(B1 연결 설정, B2 대기, B3 호출). `Code.js`의 `doGet`이 `?page=board`로 내려 준다 |
 | `core_client.html` | 자동 생성. 화면에서 쓰는 core 로직(`npm run sync:core`) |

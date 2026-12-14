@@ -152,7 +152,7 @@ test('화면용 묶음은 브라우저에서 읽히고 board-ui의 함수를 `bo
 
 test('화면용 묶음에는 서버 전용 파일(호출 기록, 시트 쓰기 도우미 등)이 없다', () => {
   const html = readFileSync(CLIENT_OUT_FILE, 'utf8');
-  for (const server of ['callRecord_', 'cell_', 'pseudonym_', 'rosterIndex_', 'schema_', 'permission_', 'poll_', 'report_']) {
+  for (const server of ['callRecord_', 'cell_', 'pseudonym_', 'rosterIndex_', 'classList_', 'schema_', 'permission_', 'poll_', 'report_']) {
     assert.ok(!html.includes(`const ${server} =`), server);
   }
 });

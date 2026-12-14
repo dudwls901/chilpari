@@ -146,6 +146,20 @@
 | `boardPoll(token, grade, class, cursor)` | 보드 | 아래 참고 | `calls: [...]`, `cursor`, `serverTime` |
 | `boardReport(token, callId, stage, displayState)` | 보드 | 아래 참고 | `status` |
 
+### 5-0. `listClasses()`, `listStudents(grade, class)` [제안]
+
+둘 다 학생 탭만 읽고 아무것도 쓰지 않는다. 명단 전체를 한 번에 주지 않는다.
+
+- `listClasses`: 학년·반 오름차순. `count`는 표시여부 `N`이 아닌 학생 수(번호가 겹치면 한 명으로 센다). 숨긴 학생만 있는 학급도 목록에 넣는다(`sendCall`이 받아 주는 학급과 같게 하려고, `count: 0`).
+- `listStudents`: 번호 오름차순, 표시여부 `N` 제외, 이름 앞뒤 공백 제거. 번호가 겹치면 먼저 나온 행. 학년·반은 글자로 온 숫자도 받는다.
+
+| 오류 코드 | 조건 |
+|---|---|
+| `bad_request` | `listStudents`의 학년·반이 1 이상의 정수가 아니다 (시트를 읽기 전에 거른다) |
+| `bad_class` | 학생 탭에 없는 학급 |
+| `not_ready` | 학생 탭이 없거나 머리글이 맞지 않는다 (호출 탭은 상관없다) |
+| `server_error` | 그 밖의 예외 (문구는 내보내지 않는다) |
+
 ### 5-1. `sendCall(req)`
 
 `req = { sender, grade, class, type, number?, message?, place?, clientId }`

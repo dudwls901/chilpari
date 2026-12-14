@@ -698,6 +698,96 @@ function buildBoards(boardKeys, lastSeen) {
 return { MAX_STATUS_IDS, validateStatusIds, classKey, selectCallStatuses, buildBoards };
 })();
 
+const rosterIndex_ = (() => {
+// 학생 시트에서 읽은 행으로 학급·학생을 찾는다. 시트는 읽지 않는다(행을 인자로 받는다).
+// 행: [학년, 반, 번호, 이름, 표시여부]. 시트가 숫자를 글자로 돌려주기도 하므로 둘 다 받는다.
+
+const toInt = (v) => {
+  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
+  if (typeof v === 'string' && /^\d+$/.test(v.trim())) return Number(v.trim());
+  return null;
+};
+
+// 표시여부: 비우면 Y. N이면 숨김
+const isVisible = (v) => String(v ?? '').trim().toUpperCase() !== 'N';
+
+// 행 하나를 읽는다. 학년·반·번호가 정수가 아니거나 이름이 비면 null (건너뛰는 행)
+function parseRosterRow(row) {
+  const grade = toInt(row[0]);
+  const klass = toInt(row[1]);
+  const number = toInt(row[2]);
+  const name = typeof row[3] === 'string' ? row[3].trim() : '';
+  if (grade === null || klass === null || number === null || name === '') return null;
+  return { grade, class: klass, number, name, visible: isVisible(row[4]) };
+}
+
+function buildRosterIndex(rows) {
+  const classes = new Set(); // '학년-반'
+  const students = new Map(); // '학년-반-번호' → { name }
+  for (const row of rows) {
+    const r = parseRosterRow(row);
+    if (r === null) continue; // 비었거나 깨진 행은 건너뛴다
+    classes.add(`${r.grade}-${r.class}`);
+    const key = `${r.grade}-${r.class}-${r.number}`;
+    if (r.visible && !students.has(key)) students.set(key, { name: r.name }); // 번호가 겹치면 먼저 나온 행
+  }
+  return {
+    hasClass: (grade, klass) => classes.has(`${grade}-${klass}`),
+    findStudent: (grade, klass, number) => students.get(`${grade}-${klass}-${number}`) ?? null,
+  };
+}
+
+return { parseRosterRow, buildRosterIndex };
+})();
+
+const classList_ = (() => {
+// 학급 목록과 한 학급의 학생 목록 (docs/spec-poc1.md 5장 listClasses, listStudents).
+// 시트는 읽지 않는다. 학생 시트의 행([학년, 반, 번호, 이름, 표시여부])을 인자로 받는다.
+// 깨진 행을 건너뛰는 규칙, 번호가 겹칠 때 먼저 나온 행을 쓰는 규칙, 표시여부 규칙은 roster-index.js와 같다.
+const { parseRosterRow } = rosterIndex_;
+
+// listStudents의 인자 검사: 학년·반은 1 이상의 정수(글자로 온 숫자도 받는다). 아니면 bad_request.
+function validateClassArgs(grade, klass) {
+  const toInt = (v) => (typeof v === 'number' && Number.isInteger(v) ? v : typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v.trim()) : null);
+  const g = toInt(grade);
+  const c = toInt(klass);
+  if (g === null || g < 1 || c === null || c < 1) return { ok: false, error: 'bad_request' };
+  return { ok: true, grade: g, class: c };
+}
+
+// 학급 목록: 학년·반 순. count는 화면에 보이는(표시여부 N이 아닌) 학생 수.
+// 숨긴 학생만 있는 학급도 목록에 넣는다(보낼 수 있는 학급 판정 hasClass와 같게 하려고).
+function buildClassList(rows) {
+  const classes = new Map(); // '학년-반' → { grade, class, numbers: Set }
+  for (const row of rows) {
+    const r = parseRosterRow(row);
+    if (r === null) continue;
+    const key = `${r.grade}-${r.class}`;
+    if (!classes.has(key)) classes.set(key, { grade: r.grade, class: r.class, numbers: new Set() });
+    if (r.visible) classes.get(key).numbers.add(r.number);
+  }
+  return [...classes.values()]
+    .sort((a, b) => a.grade - b.grade || a.class - b.class)
+    .map((c) => ({ grade: c.grade, class: c.class, count: c.numbers.size }));
+}
+
+// 한 학급의 학생 목록: 표시여부 N 제외, 번호 순. 학급이 시트에 없으면 null.
+function buildStudentList(rows, grade, klass) {
+  let found = false;
+  const byNumber = new Map();
+  for (const row of rows) {
+    const r = parseRosterRow(row);
+    if (r === null || r.grade !== grade || r.class !== klass) continue;
+    found = true;
+    if (r.visible && !byNumber.has(r.number)) byNumber.set(r.number, { number: r.number, name: r.name });
+  }
+  if (!found) return null;
+  return [...byNumber.values()].sort((a, b) => a.number - b.number);
+}
+
+return { validateClassArgs, buildClassList, buildStudentList };
+})();
+
 const config_ = (() => {
 // 설정 상수. 설정 탭은 두지 않고 코드 상수로 둔다(docs/spec-poc1.md 3장).
 // 값은 이 한 곳에서만 정한다. 학교별로 다르게 쓰려면 이 파일을 복사본에서 고치지 말고 여기서 바꾼다.
@@ -917,41 +1007,6 @@ function reportCells(record) {
 }
 
 return { validateReportArgs, REPORT_COLUMNS, reportCells };
-})();
-
-const rosterIndex_ = (() => {
-// 학생 시트에서 읽은 행으로 학급·학생을 찾는다. 시트는 읽지 않는다(행을 인자로 받는다).
-// 행: [학년, 반, 번호, 이름, 표시여부]. 시트가 숫자를 글자로 돌려주기도 하므로 둘 다 받는다.
-
-const toInt = (v) => {
-  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
-  if (typeof v === 'string' && /^\d+$/.test(v.trim())) return Number(v.trim());
-  return null;
-};
-
-// 표시여부: 비우면 Y. N이면 숨김
-const isVisible = (v) => String(v ?? '').trim().toUpperCase() !== 'N';
-
-function buildRosterIndex(rows) {
-  const classes = new Set(); // '학년-반'
-  const students = new Map(); // '학년-반-번호' → { name }
-  for (const row of rows) {
-    const grade = toInt(row[0]);
-    const klass = toInt(row[1]);
-    const number = toInt(row[2]);
-    const name = typeof row[3] === 'string' ? row[3].trim() : '';
-    if (grade === null || klass === null || number === null || name === '') continue; // 비었거나 깨진 행은 건너뛴다
-    classes.add(`${grade}-${klass}`);
-    const key = `${grade}-${klass}-${number}`;
-    if (isVisible(row[4]) && !students.has(key)) students.set(key, { name }); // 번호가 겹치면 먼저 나온 행
-  }
-  return {
-    hasClass: (grade, klass) => classes.has(`${grade}-${klass}`),
-    findStudent: (grade, klass, number) => students.get(`${grade}-${klass}-${number}`) ?? null,
-  };
-}
-
-return { buildRosterIndex };
 })();
 
 const ttsText_ = (() => {
