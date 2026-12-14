@@ -191,3 +191,24 @@ test('교체: 입력 배열을 바꾸지 않는다', () => {
   planReplace(existing, { grade: 1, class: 1 }, next);
   assert.deepEqual(existing, copy);
 });
+
+// ---------- 알림(notices): 등록은 하지만 눈으로 볼 이름 (이슈 #17) ----------
+// [이름, 붙여넣은 글, 기대 [번호, 코드]]
+const NOTICE_CASES = [
+  ['이름 안의 공백 (연속 공백은 하나로 줄어 등록)', '1\t별  하늘', [[1, 'space_in_name']]],
+  ['4글자 한글 이름', '1\t별빛하늘', [[1, 'long_name']]],
+  ['3글자 이름은 알리지 않는다', '1\t별하늘', []],
+  ['로마자 이름', '1\tSooni', [[1, 'latin_name']]],
+  ['로마자에 공백이 있으면 둘 다', '1\tBom Iseul', [[1, 'space_in_name'], [1, 'latin_name']]],
+  ['공백을 빼고 4글자 이상인 한글 이름은 둘 다', '1\t별 빛하늘', [[1, 'space_in_name'], [1, 'long_name']]],
+  ['번호 중복으로 빠지는 행은 알리지 않는다', '1\tBom Iseul\n1\t별하늘', []],
+  ['빈 이름과 합계도 알리지 않는다', '1\t\n합계\t1', []],
+];
+for (const [name, text, expected] of NOTICE_CASES) {
+  test(`알림: ${name}`, () => {
+    const r = parseRosterText(text);
+    assert.deepEqual(r.notices.map((n) => [n.number, n.code]), expected);
+    assert.ok(r.notices.every((n) => n.message.includes(String(n.number))));
+    assert.equal(r.registerCount, r.rows.length, '알림은 등록할 행 수를 줄이지 않는다');
+  });
+}

@@ -17,8 +17,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const CORE_DIR = join(ROOT, 'core');
 export const OUT_FILE = join(ROOT, 'server', 'core_generated.js');
 export const CLIENT_OUT_FILE = join(ROOT, 'server', 'core_client.html');
-// 브라우저(웹 보드·교사용 웹 화면)에서도 쓰는 core 파일. 이 파일들(과 이들이 불러오는 파일)만 화면용 묶음에 들어간다.
-export const CLIENT_MODULES = ['board-ui', 'board-queue', 'tts-text', 'diag', 'config'];
+// 브라우저(웹 보드·교사용 웹 화면·명단 등록 창)에서도 쓰는 core 파일. 이 파일들(과 이들이 불러오는 파일)만 화면용 묶음에 들어간다.
+export const CLIENT_MODULES = ['board-ui', 'board-queue', 'tts-text', 'diag', 'config', 'roster-file'];
 
 const HEADER = `// 자동 생성 파일입니다. 직접 고치지 마세요.
 // 원본은 core/ 이고, \`npm run sync:core\`로 다시 만듭니다. (tools/sync-core.mjs)
@@ -43,7 +43,7 @@ export function convertModule(base, source) {
       out.push(`const {${m[1]}} = ${moduleVar(m[2])};`);
     } else if (/^import\b/.test(line)) {
       throw new Error(`core/${base}.js: 지원하지 않는 import입니다 (형식: import { a, b } from './이름.js';): ${line}`);
-    } else if ((m = line.match(/^export (const|let|function|class) ([A-Za-z_$][\w$]*)/))) {
+    } else if ((m = line.match(/^export (?:async )?(const|let|function|class) ([A-Za-z_$][\w$]*)/))) {
       if (m[1] === 'let') throw new Error(`core/${base}.js: export let은 쓰지 않습니다 (${m[2]})`);
       exported.push(m[2]);
       out.push(line.replace(/^export /, ''));

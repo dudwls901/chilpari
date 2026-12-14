@@ -898,6 +898,81 @@ function validateConfig(config) {
 return { CONFIG, validateConfig };
 })();
 
+const csvRead_ = (() => {
+// csv·텍스트 파일 읽기 (이슈 #17). 환경에 의존하지 않는다(TextDecoder는 브라우저와 Node에 모두 있다).
+//
+// 글자 인코딩 판별(decodeBytes): BOM이 있으면 그것(UTF-8, UTF-16). 없으면 UTF-8로 엄격하게 읽어 보고(잘못된 바이트가 있으면 실패),
+// 실패하면 한국어 윈도 엑셀이 저장하는 CP949로 읽는다. 브라우저의 'euc-kr' 디코더는 CP949(확장 완성형)를 포함한다.
+// 칸 나누기(parseDelimited): 탭이 있으면 탭, 없고 쉼표가 있으면 쉼표, 둘 다 없으면 줄마다 한 칸. 큰따옴표로 감싼 칸을 지원한다.
+
+const CSV_LIMITS = Object.freeze({ MAX_ROWS: 5000 });
+
+// 바이트 → { text, encoding, lossy }
+function decodeBytes(bytes) {
+  const b = bytes;
+  const has = (...sig) => sig.every((v, i) => b[i] === v);
+  if (has(0xef, 0xbb, 0xbf)) return { text: new TextDecoder('utf-8').decode(b.subarray(3)), encoding: 'utf-8', lossy: false };
+  if (has(0xff, 0xfe)) return { text: new TextDecoder('utf-16le').decode(b.subarray(2)), encoding: 'utf-16le', lossy: false };
+  if (has(0xfe, 0xff)) return { text: new TextDecoder('utf-16be').decode(b.subarray(2)), encoding: 'utf-16be', lossy: false };
+  try {
+    return { text: new TextDecoder('utf-8', { fatal: true }).decode(b), encoding: 'utf-8', lossy: false };
+  } catch (e) {
+    const text = new TextDecoder('euc-kr').decode(b);
+    return { text, encoding: 'cp949', lossy: text.includes(String.fromCharCode(0xFFFD)) };
+  }
+}
+
+// 글 → 줄마다 칸 배열. 칸 앞뒤 공백은 그대로 둔다(정리는 명단 파서가 한다).
+function parseDelimited(text) {
+  const src = String(text ?? '').replace(new RegExp("^" + String.fromCharCode(0xFEFF)), '');
+  const probe = src.split(/\r\n|\n|\r/).slice(0, 30).join('\n');
+  const delimiter = probe.includes('\t') ? '\t' : probe.includes(',') ? ',' : null;
+  const rows = [];
+  if (delimiter === null) {
+    for (const line of src.split(/\r\n|\n|\r/)) rows.push([line]);
+  } else {
+    let row = [];
+    let cell = '';
+    let quoted = false;
+    let touched = false; // 이 줄에 글자나 구분자가 있었나
+    const endRow = () => {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+      touched = false;
+    };
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if (quoted) {
+        if (ch === '"') {
+          if (src[i + 1] === '"') { cell += '"'; i++; } else quoted = false;
+        } else cell += ch;
+      } else if (ch === '"' && cell === '') {
+        quoted = true;
+        touched = true;
+      } else if (ch === delimiter) {
+        row.push(cell);
+        cell = '';
+        touched = true;
+      } else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && src[i + 1] === '\n') i++;
+        endRow();
+      } else {
+        cell += ch;
+        touched = true;
+      }
+      if (rows.length > CSV_LIMITS.MAX_ROWS) break;
+    }
+    if (touched || cell !== '' || row.length > 0) endRow();
+  }
+  while (rows.length > 0 && rows[rows.length - 1].every((c) => c.trim() === '')) rows.pop();
+  return rows.slice(0, CSV_LIMITS.MAX_ROWS);
+}
+
+return { CSV_LIMITS, decodeBytes, parseDelimited };
+})();
+
 const diag_ = (() => {
 // 웹 보드 진단(B4)의 기록과 리포트 (docs/spec-poc1.md 7장, docs/decisions.md '보드 진단값').
 // 진단값은 서버로 보내지 않고 보드 화면 안에서만 쓴다. 상태는 바꾸지 않고 새 객체를 돌려준다.
@@ -1226,7 +1301,8 @@ const MESSAGES = {
 };
 
 // 붙여넣은 글을 읽는다.
-// 돌려주는 값: { rows, readCount, registerCount, problems, skipped }
+// 돌려주는 값: { rows, readCount, registerCount, problems, skipped, notices }
+//   notices: 등록은 하지만 알려 줄 것 [{ code, line, number, message }] (공백·로마자·4글자 이상 이름)
 //   rows: 등록할 행 [{ number, name, line }] (번호 오름차순)
 //   problems: [{ code, line, message, ... }]  (code: missing_number, empty_name, bad_number, duplicate_number)
 //   skipped: [{ line, reason }]  (reason: header, title, summary) 빈 줄은 세지도 알리지도 않는다
@@ -1263,7 +1339,28 @@ function parseRosterText(text) {
   const rows = data.filter((d) => !d.problem && !dupLines.has(d.line)).map((d) => ({ number: d.number, name: d.name, line: d.line })).sort((a, b) => a.number - b.number);
   problems.sort((a, b) => a.line - b.line);
   for (const p of problems) p.message = MESSAGES[p.code](p);
-  return { rows, readCount: data.length, registerCount: rows.length, problems, skipped };
+  return { rows, readCount: data.length, registerCount: rows.length, problems, skipped, notices: noticesFor(rows) };
+}
+
+// 등록은 하지만 눈으로 한 번 보면 좋은 이름 (이슈 #17). 등록할 행에서 빼지 않는다.
+//   space_in_name: 이름 안에 공백이 있다(연속 공백은 하나로 줄여 등록한다)  latin_name: 로마자가 들어 있다(음성이 어색할 수 있다)
+//   long_name: 한글 이름이 공백을 빼고 4글자 이상이다(복성 등일 수 있다. 길이 제한은 없다)
+const NOTICE_MESSAGES = {
+  space_in_name: (r) => `${r.number}번 이름에 공백이 있습니다 (공백 하나로 정리해 등록): ${r.name}`,
+  latin_name: (r) => `${r.number}번 이름에 로마자가 있습니다 (음성이 어색할 수 있음): ${r.name}`,
+  long_name: (r) => `${r.number}번 이름이 4글자 이상입니다 (그대로 등록): ${r.name}`,
+};
+
+function noticesFor(rows) {
+  const notices = [];
+  for (const r of rows) {
+    const codes = [];
+    if (r.name.includes(' ')) codes.push('space_in_name');
+    if (/[A-Za-z]/.test(r.name)) codes.push('latin_name');
+    else if (r.name.replace(/\s/g, '').length >= 4) codes.push('long_name');
+    for (const code of codes) notices.push({ code, line: r.line, number: r.number, message: NOTICE_MESSAGES[code](r) });
+  }
+  return notices;
 }
 
 // 학년·반 검사. 글자로 온 숫자도 받는다. { ok: true, grade, class } 또는 { ok: false, error: 'bad_request' }
@@ -1311,6 +1408,582 @@ function nameCell(v) {
 }
 
 return { LIMITS, parseRosterText, validateTarget, rowsToText, planReplace };
+})();
+
+const zipRead_ = (() => {
+// zip 읽기 (이슈 #17, xlsx 파일은 zip이다). 환경에 의존하지 않는다: 바이트(Uint8Array)를 받고, 압축 풀기는 인자로 받는다.
+//
+// 브라우저에서는 DecompressionStream('deflate-raw')로, Node 시험에서는 node:zlib로 풀도록 inflate를 바깥에서 넣는다.
+// 지원하는 것: 저장(0)·deflate(8), 중앙 디렉터리 읽기. 지원하지 않는 것: zip64, 암호 걸린 파일, 여러 조각 zip.
+// 오류는 Error에 code를 붙여 던진다: zip_broken, zip64, encrypted, zip_too_big, no_inflate.
+
+const ZIP_LIMITS = Object.freeze({
+  MAX_ENTRIES: 2000, // 한 zip 안의 파일 수
+  MAX_ENTRY_BYTES: 30 * 1024 * 1024, // 한 파일을 푼 크기 (zip 폭탄 방지)
+  MAX_TOTAL_BYTES: 100 * 1024 * 1024, // 우리가 푸는 파일 크기의 합
+});
+
+const fail = (code, message) => Object.assign(new Error(message), { code });
+
+// 중앙 디렉터리를 읽는다. 돌려주는 값: [{ name, method, flags, compressedSize, size, offset }]
+function readZipDirectory(bytes) {
+  if (!(bytes instanceof Uint8Array)) throw fail('zip_broken', 'zip 바이트가 아닙니다');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const len = bytes.byteLength;
+  if (len < 22) throw fail('zip_broken', 'zip이 너무 짧습니다');
+  // 끝 기록(EOCD)을 뒤에서부터 찾는다 (뒤에 주석이 최대 65535바이트 붙을 수 있다)
+  let eocd = -1;
+  for (let i = len - 22; i >= Math.max(0, len - 22 - 65535); i--) {
+    if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw fail('zip_broken', 'zip의 끝 기록을 찾지 못했습니다');
+  const count = view.getUint16(eocd + 10, true);
+  const dirSize = view.getUint32(eocd + 12, true);
+  const dirOffset = view.getUint32(eocd + 16, true);
+  if (count === 0xffff || dirSize === 0xffffffff || dirOffset === 0xffffffff) throw fail('zip64', 'zip64는 읽지 않습니다');
+  if (count > ZIP_LIMITS.MAX_ENTRIES) throw fail('zip_too_big', 'zip 안의 파일이 너무 많습니다');
+  if (dirOffset + dirSize > len) throw fail('zip_broken', '중앙 디렉터리 위치가 잘못됐습니다');
+
+  const entries = [];
+  const utf8 = new TextDecoder('utf-8');
+  let p = dirOffset;
+  for (let i = 0; i < count; i++) {
+    if (p + 46 > len || view.getUint32(p, true) !== 0x02014b50) throw fail('zip_broken', '중앙 디렉터리 항목이 잘못됐습니다');
+    const flags = view.getUint16(p + 8, true);
+    const method = view.getUint16(p + 10, true);
+    const compressedSize = view.getUint32(p + 20, true);
+    const size = view.getUint32(p + 24, true);
+    const nameLen = view.getUint16(p + 28, true);
+    const extraLen = view.getUint16(p + 30, true);
+    const commentLen = view.getUint16(p + 32, true);
+    const offset = view.getUint32(p + 42, true);
+    if (compressedSize === 0xffffffff || size === 0xffffffff || offset === 0xffffffff) throw fail('zip64', 'zip64는 읽지 않습니다');
+    if (p + 46 + nameLen > len) throw fail('zip_broken', '파일 이름이 잘못됐습니다');
+    const name = utf8.decode(bytes.subarray(p + 46, p + 46 + nameLen));
+    entries.push({ name, method, flags, compressedSize, size, offset });
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+
+// 한 파일의 내용을 꺼내는 함수를 만든다. inflate(Uint8Array) → Promise<Uint8Array>는 deflate(raw) 풀기.
+// 만든 함수 하나가 푸는 크기의 합도 제한한다.
+function makeExtractor(bytes, inflate) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let total = 0;
+  return async function extract(entry) {
+    if ((entry.flags & 1) !== 0) throw fail('encrypted', '암호가 걸린 파일입니다');
+    if (entry.size > ZIP_LIMITS.MAX_ENTRY_BYTES) throw fail('zip_too_big', `${entry.name}이(가) 너무 큽니다`);
+    total += entry.size;
+    if (total > ZIP_LIMITS.MAX_TOTAL_BYTES) throw fail('zip_too_big', '압축을 푼 크기가 너무 큽니다');
+    const p = entry.offset;
+    if (p + 30 > bytes.byteLength || view.getUint32(p, true) !== 0x04034b50) throw fail('zip_broken', '파일 머리가 잘못됐습니다');
+    const start = p + 30 + view.getUint16(p + 26, true) + view.getUint16(p + 28, true);
+    const end = start + entry.compressedSize;
+    if (end > bytes.byteLength) throw fail('zip_broken', '파일 내용이 잘렸습니다');
+    const raw = bytes.subarray(start, end);
+    if (entry.method === 0) return raw;
+    if (entry.method !== 8) throw fail('zip_broken', `지원하지 않는 압축 방식(${entry.method})입니다`);
+    if (typeof inflate !== 'function') throw fail('no_inflate', '압축 풀기 기능이 없습니다');
+    const out = await inflate(raw);
+    if (!(out instanceof Uint8Array) || out.byteLength !== entry.size) throw fail('zip_broken', '압축을 푼 크기가 맞지 않습니다');
+    return out;
+  };
+}
+
+return { ZIP_LIMITS, readZipDirectory, makeExtractor };
+})();
+
+const xmlLite_ = (() => {
+// 아주 작은 XML 읽기 (이슈 #17, xlsx 안의 XML용). 환경에 의존하지 않는다(브라우저의 DOMParser를 쓰지 않아 Node에서도 시험한다).
+//
+// 지원: 요소·속성·글자·CDATA·주석·XML 선언, 기본 문자 참조(&amp; &lt; &gt; &quot; &apos; &#N; &#xH;).
+// 이름 앞 접두(x:, r:)는 떼고 본다. DOCTYPE은 받지 않는다(엔티티 부풀리기 공격을 막으려고).
+// 요소 모양: { name, attrs: { 이름: 값 }, children: [요소], text: 직접 들어 있는 글자 }
+
+const XML_LIMITS = Object.freeze({ MAX_CHARS: 40 * 1024 * 1024, MAX_NODES: 600000, MAX_DEPTH: 64 });
+
+const fail = (message) => Object.assign(new Error(message), { code: 'xml_broken' });
+const local = (qname) => qname.slice(qname.indexOf(':') + 1);
+
+function decodeEntities(s) {
+  if (!s.includes('&')) return s;
+  return s.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g, (m, e) => {
+    if (e === 'amp') return '&';
+    if (e === 'lt') return '<';
+    if (e === 'gt') return '>';
+    if (e === 'quot') return '"';
+    if (e === 'apos') return "'";
+    const cp = e[1] === 'x' ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+    return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : '';
+  });
+}
+
+function parseXml(xml) {
+  if (typeof xml !== 'string') throw fail('XML이 글자가 아닙니다');
+  if (xml.length > XML_LIMITS.MAX_CHARS) throw fail('XML이 너무 큽니다');
+  const src = xml.charCodeAt(0) === 0xfeff ? xml.slice(1) : xml;
+  const root = { name: '#root', attrs: {}, children: [], text: '' };
+  const stack = [root];
+  let nodes = 0;
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const lt = src.indexOf('<', i);
+    const textEnd = lt < 0 ? n : lt;
+    if (textEnd > i) stack[stack.length - 1].text += decodeEntities(src.slice(i, textEnd));
+    if (lt < 0) break;
+    i = lt;
+    if (src.startsWith('<!--', i)) {
+      const e = src.indexOf('-->', i + 4);
+      if (e < 0) throw fail('주석이 닫히지 않았습니다');
+      i = e + 3;
+    } else if (src.startsWith('<![CDATA[', i)) {
+      const e = src.indexOf(']]>', i + 9);
+      if (e < 0) throw fail('CDATA가 닫히지 않았습니다');
+      stack[stack.length - 1].text += src.slice(i + 9, e);
+      i = e + 3;
+    } else if (src.startsWith('\u003c?', i) /* XML 선언·처리 명령. HTML에 끼우는 묶음에 여는 꺾쇠와 물음표가 붙어 나오면 안 돼서 이스케이프로 쓴다 */) {
+      const e = src.indexOf('?>', i + 2);
+      if (e < 0) throw fail('처리 명령이 닫히지 않았습니다');
+      i = e + 2;
+    } else if (src.startsWith('<!', i)) {
+      throw fail('DOCTYPE 같은 선언은 읽지 않습니다');
+    } else if (src.startsWith('</', i)) {
+      const e = src.indexOf('>', i);
+      if (e < 0) throw fail('닫는 태그가 닫히지 않았습니다');
+      const name = local(src.slice(i + 2, e).trim());
+      const top = stack.pop();
+      if (stack.length === 0 || top.name !== name) throw fail(`태그가 맞지 않습니다: ${name}`);
+      i = e + 1;
+    } else {
+      // 여는 태그. 속성 값 안의 '>'를 건너뛰며 끝을 찾는다.
+      let j = i + 1;
+      let quote = '';
+      while (j < n) {
+        const ch = src[j];
+        if (quote !== '') {
+          if (ch === quote) quote = '';
+        } else if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '>') break;
+        j++;
+      }
+      if (j >= n) throw fail('태그가 닫히지 않았습니다');
+      let inner = src.slice(i + 1, j);
+      const selfClose = inner.endsWith('/');
+      if (selfClose) inner = inner.slice(0, -1);
+      const m = inner.match(/^([^\s/>]+)([\s\S]*)$/);
+      if (m === null) throw fail('태그 이름이 없습니다');
+      const attrs = {};
+      for (const a of m[2].matchAll(/([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs[local(a[1])] = decodeEntities(a[2] ?? a[3] ?? '');
+      if (++nodes > XML_LIMITS.MAX_NODES) throw fail('요소가 너무 많습니다');
+      const el = { name: local(m[1]), attrs, children: [], text: '' };
+      stack[stack.length - 1].children.push(el);
+      if (!selfClose) {
+        if (stack.length >= XML_LIMITS.MAX_DEPTH) throw fail('태그가 너무 깊습니다');
+        stack.push(el);
+      }
+      i = j + 1;
+    }
+  }
+  if (stack.length !== 1) throw fail('닫히지 않은 태그가 있습니다');
+  if (root.children.length !== 1) throw fail('루트 요소가 하나가 아닙니다');
+  return root.children[0];
+}
+
+// 도우미
+const childrenOf = (el, name) => el.children.filter((c) => c.name === name);
+const firstChild = (el, name) => el.children.find((c) => c.name === name) ?? null;
+// 요소 아래의 모든 <name> 글자를 이어 붙인다 (공유 문자열의 <r><t>…</t></r> 조각을 잇는 데 쓴다). skip에 든 이름의 하위는 건너뛴다.
+function joinedText(el, name, skip = []) {
+  let out = '';
+  for (const c of el.children) {
+    if (skip.includes(c.name)) continue;
+    if (c.name === name) out += c.text;
+    else out += joinedText(c, name, skip);
+  }
+  return out;
+}
+
+return { XML_LIMITS, decodeEntities, parseXml, childrenOf, firstChild, joinedText };
+})();
+
+const xlsxRead_ = (() => {
+// xlsx 읽기 (이슈 #17). 환경에 의존하지 않는다: 바이트와 압축 풀기 함수를 받아 시트마다 글자 표(rows)를 돌려준다.
+// 브라우저는 DecompressionStream, Node 시험은 node:zlib을 inflate로 넣는다.
+//
+// 읽는 것: 시트 이름·순서(숨긴 시트는 건너뜀), 공유 문자열, 직접 든 글(inlineStr), 숫자, 병합된 칸.
+// 병합: 위아래로 합쳐진 칸(학년·반 열)은 맨 위 값을 아래 칸에도 채운다. 좌우로만 합쳐진 칸(제목 행)은 그대로 둔다.
+// 수식은 계산해 둔 값(<v>)을 읽는다. 서식·그림·차트는 무시한다.
+// 오류는 Error에 code를 붙여 던진다: not_xlsx, xml_broken, zip_*, no_inflate.
+
+const { readZipDirectory, makeExtractor } = zipRead_;
+const { parseXml, childrenOf, firstChild, joinedText } = xmlLite_;
+
+const XLSX_LIMITS = Object.freeze({
+  MAX_SHEETS: 60,
+  MAX_ROWS: 3000, // 시트마다 읽는 줄 수 (명단은 학교 전체여도 이보다 훨씬 적다)
+  MAX_COLS: 40,
+});
+
+const fail = (code, message) => Object.assign(new Error(message), { code });
+
+// 'AB12' → { row: 11, col: 27 } (0부터). 모양이 아니면 null
+function parseCellRef(ref) {
+  const m = /^([A-Za-z]{1,3})(\d{1,7})$/.exec(String(ref ?? ''));
+  if (m === null) return null;
+  let col = 0;
+  for (const ch of m[1].toUpperCase()) col = col * 26 + (ch.charCodeAt(0) - 64);
+  return { row: Number(m[2]) - 1, col: col - 1 };
+}
+
+// 'A2:A27' → { r1, c1, r2, c2 }. 칸 하나('B3')도 받는다
+function parseRange(ref) {
+  const [a, b = a] = String(ref ?? '').split(':');
+  const p = parseCellRef(a);
+  const q = parseCellRef(b);
+  if (p === null || q === null) return null;
+  return { r1: Math.min(p.row, q.row), c1: Math.min(p.col, q.col), r2: Math.max(p.row, q.row), c2: Math.max(p.col, q.col) };
+}
+
+// 엑셀이 글자 안에 넣는 _x000D_ 같은 이스케이프를 푼다
+const unescapeX = (s) => (s.includes('_x') ? s.replace(/_x([0-9a-fA-F]{4})_/g, (m, h) => String.fromCharCode(parseInt(h, 16))) : s);
+
+// 숫자 칸의 글자: 정수는 군더더기 없이 ('10101', '3'), 소수는 읽은 그대로
+function numberText(v) {
+  const t = String(v ?? '').trim();
+  if (t === '') return '';
+  const n = Number(t);
+  return Number.isFinite(n) && Number.isInteger(n) && Math.abs(n) < 1e15 ? String(n) : t;
+}
+
+function readSharedStrings(root) {
+  return childrenOf(root, 'si').map((si) => unescapeX(joinedText(si, 't', ['rPh', 'phoneticPr'])));
+}
+
+function readSheet(root, shared) {
+  const data = firstChild(root, 'sheetData');
+  const rows = [];
+  let truncated = false;
+  const put = (r, c, text) => {
+    if (r >= XLSX_LIMITS.MAX_ROWS || c >= XLSX_LIMITS.MAX_COLS) { if (text !== '') truncated = true; return; }
+    while (rows.length <= r) rows.push([]);
+    const row = rows[r];
+    while (row.length <= c) row.push('');
+    row[c] = text;
+  };
+  if (data !== null) {
+    let seqRow = -1;
+    for (const rowEl of childrenOf(data, 'row')) {
+      const rn = Number(rowEl.attrs.r);
+      seqRow = Number.isInteger(rn) && rn >= 1 ? rn - 1 : seqRow + 1;
+      let seqCol = -1;
+      for (const c of childrenOf(rowEl, 'c')) {
+        const pos = parseCellRef(c.attrs.r);
+        const col = pos === null ? seqCol + 1 : pos.col;
+        seqCol = col;
+        const type = c.attrs.t ?? 'n';
+        const v = firstChild(c, 'v');
+        let text = '';
+        if (type === 's') text = shared[Number(v?.text)] ?? '';
+        else if (type === 'inlineStr') text = unescapeX(joinedText(firstChild(c, 'is') ?? { children: [] }, 't', ['rPh']));
+        else if (type === 'str' || type === 'd') text = unescapeX(v?.text ?? '');
+        else if (type === 'b') text = v?.text.trim() === '1' ? 'TRUE' : 'FALSE';
+        else if (type === 'e') text = '';
+        else text = numberText(v?.text);
+        put(pos === null ? seqRow : pos.row, col, text);
+      }
+    }
+  }
+  // 병합: 위아래로 이어진 칸은 맨 위 값을 채운다
+  const merges = [];
+  const mc = firstChild(root, 'mergeCells');
+  if (mc !== null) {
+    for (const m of childrenOf(mc, 'mergeCell')) {
+      const r = parseRange(m.attrs.ref);
+      if (r === null) continue;
+      merges.push(r);
+      if (r.r2 === r.r1) continue;
+      const top = rows[r.r1]?.[r.c1] ?? '';
+      if (top === '') continue;
+      for (let rr = r.r1; rr <= Math.min(r.r2, XLSX_LIMITS.MAX_ROWS - 1); rr++) {
+        for (let cc = r.c1; cc <= Math.min(r.c2, XLSX_LIMITS.MAX_COLS - 1); cc++) {
+          if ((rows[rr]?.[cc] ?? '') === '') put(rr, cc, top);
+        }
+      }
+    }
+  }
+  while (rows.length > 0 && rows[rows.length - 1].every((v) => v === '')) rows.pop();
+  return { rows, merges, truncated };
+}
+
+// 'xl/' 아래 상대 경로를 풀어 정규화한다 ('/xl/worksheets/a.xml', 'worksheets/a.xml')
+function resolveTarget(target) {
+  const t = String(target ?? '');
+  return t.startsWith('/') ? t.slice(1) : 'xl/' + t;
+}
+
+// bytes: Uint8Array, inflate: (Uint8Array) => Promise<Uint8Array>
+// 돌려주는 값: { sheets: [{ name, rows, merges, truncated }] }
+async function readXlsx(bytes, inflate) {
+  const entries = readZipDirectory(bytes);
+  const byName = new Map(entries.map((e) => [e.name, e]));
+  const extract = makeExtractor(bytes, inflate);
+  const text = async (name) => new TextDecoder('utf-8').decode(await extract(byName.get(name)));
+
+  if (!byName.has('xl/workbook.xml')) throw fail('not_xlsx', 'xlsx 파일이 아닙니다 (xl/workbook.xml이 없습니다)');
+  const workbook = parseXml(await text('xl/workbook.xml'));
+  const rels = new Map();
+  if (byName.has('xl/_rels/workbook.xml.rels')) {
+    for (const r of childrenOf(parseXml(await text('xl/_rels/workbook.xml.rels')), 'Relationship')) rels.set(r.attrs.Id, r.attrs.Target);
+  }
+  const shared = byName.has('xl/sharedStrings.xml') ? readSharedStrings(parseXml(await text('xl/sharedStrings.xml'))) : [];
+
+  const sheetEls = childrenOf(firstChild(workbook, 'sheets') ?? { children: [] }, 'sheet').slice(0, XLSX_LIMITS.MAX_SHEETS);
+  const sheets = [];
+  for (const [i, s] of sheetEls.entries()) {
+    if (s.attrs.state === 'hidden' || s.attrs.state === 'veryHidden') continue;
+    const target = rels.get(s.attrs.id) ?? `worksheets/sheet${i + 1}.xml`;
+    const path = resolveTarget(target);
+    if (!byName.has(path)) continue;
+    const parsed = readSheet(parseXml(await text(path)), shared);
+    sheets.push({ name: s.attrs.name ?? `Sheet${i + 1}`, ...parsed });
+  }
+  return { sheets };
+}
+
+return { XLSX_LIMITS, parseCellRef, parseRange, readXlsx };
+})();
+
+const rosterFile_ = (() => {
+// 명단 파일 올리기 (이슈 #17, docs/spec-poc1.md 5-5). 환경에 의존하지 않는다.
+// 파일(xlsx, csv, 텍스트)의 바이트를 읽어 "학급별 묶음(groups)"으로 나눈다. 묶음마다 학년·반(찾았으면)과
+// 붙여넣기와 같은 글(text)을 만든다. 그 글은 서버의 같은 파서·검사(parseRosterText)를 거친다: 파일과 붙여넣기의 검증 길이 하나다.
+// 파일 내용은 이 안에서만 읽고 어디로도 보내지 않는다(네트워크·저장소 접근이 없다).
+//
+// 학년·반을 찾는 순서 (시트 하나마다, 앞에서 찾으면 멈춘다)
+//   1. 열: 머리글에 학년·반·번호·이름 열이 다 있으면 그 열에서 읽는다. 비어 있는 학년·반 칸은 위 칸 값을 이어 쓴다(병합된 칸은 xlsx 읽기가 이미 채운다).
+//   2. 제목 행: '1학년 3반'이 든 줄(다른 칸은 비거나 두 칸까지). 한 시트에 여러 개면 그 줄부터 다음 제목 줄 앞까지가 한 학급(반 블록).
+//   3. 학번: 번호 칸이 5자리 숫자(예 10101 = 1학년 01반 01번)이면 학년·반·번호로 나눈다.
+//   4. 탭 이름 / 파일 이름: '1-3', '1_3', '1.3', '1학년 3반', '1학년3반'.
+//   5. 못 찾으면 학년·반이 비어 있는(null) 묶음. 창에서 사람이 정한다.
+// 묶음의 text에서 번호·이름 두 칸 줄만 만든다(머리글 열 위치를 따라 고른다). 합계처럼 번호가 아닌 줄도 그대로 넘겨 파서가 건너뛰게 한다.
+
+const { parseRosterText, rowsToText, validateTarget, LIMITS } = rosterParse_;
+const { readXlsx } = xlsxRead_;
+const { decodeBytes, parseDelimited } = csvRead_;
+
+const FILE_LIMITS = Object.freeze({
+  MAX_FILE_BYTES: 5 * 1024 * 1024,
+  MAX_GROUPS: 120,
+  HEADER_SCAN_ROWS: 15, // 머리글을 찾는 위쪽 줄 수
+});
+
+const fail = (code, message) => Object.assign(new Error(message), { code });
+const compact = (s) => String(s ?? '').replace(/\s+/g, '').toLowerCase();
+const squash = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+const cell = (row, i) => squash(row[i] ?? '');
+const isBlankRow = (row) => row.every((c) => squash(c) === '');
+
+const NUM_HEADERS = new Set(['번호', '번', '학번', '연번', '순번', '출석번호', 'no', 'no.']);
+const NAME_HEADERS = new Set(['이름', '성명', '학생', '학생명', '학생이름', 'name']);
+const GC_TITLE_RE = /(\d)\s*학년\s*(\d{1,2})\s*반/;
+const GC_NAME_RE = /^\s*(\d)\s*(?:학년|[-_.])\s*(\d{1,2})\s*(?:반)?\s*$/;
+
+// 학년·반이 맞는 범위인지 보고 { grade, class } 또는 null
+function target(g, c) {
+  const t = validateTarget(Number(g), Number(c));
+  return t.ok ? { grade: t.grade, class: t.class } : null;
+}
+
+// 탭 이름·파일 이름에서 학년·반을 찾는다
+function classFromName(name) {
+  const s = String(name ?? '');
+  const m = GC_TITLE_RE.exec(s) ?? GC_NAME_RE.exec(s);
+  return m === null ? null : target(m[1], m[2]);
+}
+
+// 제목 줄에서 학년·반을 찾는다: 칸이 3개를 넘게 차 있는 줄은 자료 줄이라 제외
+function classFromTitleRow(row) {
+  const filled = row.map(squash).filter((c) => c !== '');
+  if (filled.length === 0 || filled.length > 3) return null;
+  const m = GC_TITLE_RE.exec(filled.join(' '));
+  return m === null ? null : target(m[1], m[2]);
+}
+
+// 5자리 학번 → { grade, class, number } 또는 null. 10101 = 1학년 01반 01번
+function decodeStudentId(text) {
+  const m = /^(\d)(\d{2})(\d{2})$/.exec(squash(text));
+  if (m === null) return null;
+  const t = target(m[1], Number(m[2]));
+  const number = Number(m[3]);
+  return t === null || number < 1 ? null : { grade: t.grade, class: t.class, number };
+}
+
+// 머리글 줄을 찾는다. need: 찾아야 하는 열 { num, name, grade?, klass? } → 열 위치 또는 null
+function findHeader(rows, wantGradeClass) {
+  const limit = Math.min(rows.length, FILE_LIMITS.HEADER_SCAN_ROWS);
+  for (let r = 0; r < limit; r++) {
+    const c = rows[r].map(compact);
+    const ni = c.findIndex((v) => NUM_HEADERS.has(v));
+    const mi = c.findIndex((v) => NAME_HEADERS.has(v));
+    if (ni < 0 || mi < 0 || ni === mi) continue;
+    if (!wantGradeClass) return { row: r, num: ni, name: mi };
+    const gi = c.findIndex((v) => v === '학년');
+    const ki = c.findIndex((v) => v === '반');
+    if (gi >= 0 && ki >= 0) return { row: r, num: ni, name: mi, grade: gi, klass: ki };
+  }
+  return null;
+}
+
+// 한 학급 줄들을 [번호, 이름] 표로 줄인다. 머리글이 있으면 그 열 위치를 따르고(머리글 위의 줄은 버린다), 없으면 첫 두 칸.
+function projectTable(rows) {
+  const header = findHeader(rows, false);
+  // 머리글이 없으면 첫 두 칸. 한 칸짜리 줄(탭·쉼표 없는 글자 파일의 '1 별하늘')은 그대로 둬 파서가 공백으로 나누게 한다.
+  const body = header === null ? rows.map((r) => (r.length <= 1 ? [cell(r, 0)] : [cell(r, 0), cell(r, 1)])) : rows.slice(header.row + 1).map((r) => [cell(r, header.num), cell(r, header.name)]);
+  return body.filter((r) => r[0] !== '' || r[1] !== '');
+}
+
+// ---------- 시트 하나에서 묶음 찾기 ----------
+// 돌려주는 값: { groups: [{ grade, class, source, table }], dropped }
+function detectSheet(sheet, nameSource) {
+  const rows = sheet.rows;
+
+  // 1. 열
+  const header = findHeader(rows, true);
+  if (header !== null) {
+    const byKey = new Map();
+    let curG = null;
+    let curC = null;
+    let dropped = 0;
+    for (const r of rows.slice(header.row + 1)) {
+      if (isBlankRow(r)) continue;
+      const g = cell(r, header.grade);
+      const k = cell(r, header.klass);
+      const num = cell(r, header.num);
+      const name = cell(r, header.name);
+      if (g !== '' && !/^\d+\s*(학년)?$/.test(g)) {
+        // 합계 같은 줄: 지금 학급에 붙여 파서가 건너뛰게 한다
+        if (curG !== null) byKey.get(`${curG}-${curC}`).table.push([g, name || num]);
+        continue;
+      }
+      if (g !== '') curG = Number(g.match(/^\d+/)[0]);
+      if (k !== '') curC = Number(k.match(/^\d+/)?.[0] ?? NaN);
+      const t = curG === null || curC === null ? null : target(curG, curC);
+      if (t === null) { dropped++; continue; }
+      const key = `${t.grade}-${t.class}`;
+      if (!byKey.has(key)) byKey.set(key, { grade: t.grade, class: t.class, source: 'columns', table: [] });
+      byKey.get(key).table.push([num, name]);
+    }
+    return { groups: [...byKey.values()], dropped };
+  }
+
+  // 2. 제목 행 (반 블록)
+  const titles = [];
+  rows.forEach((r, i) => {
+    const t = classFromTitleRow(r);
+    if (t !== null) titles.push({ index: i, ...t });
+  });
+  if (titles.length > 0) {
+    const groups = titles.map((t, n) => {
+      const end = n + 1 < titles.length ? titles[n + 1].index : rows.length;
+      return { grade: t.grade, class: t.class, source: 'title', table: projectTable(rows.slice(t.index + 1, end)) };
+    });
+    return { groups, dropped: 0 };
+  }
+
+  // 3. 5자리 학번
+  const table = projectTable(rows);
+  const numeric = table.filter((r) => /^\d+$/.test(r[0]));
+  const idRows = numeric.filter((r) => /^\d{5}$/.test(r[0]));
+  if (idRows.length > 0 && idRows.length >= numeric.length * 0.6) {
+    const byKey = new Map();
+    let current = null;
+    let dropped = 0;
+    for (const r of table) {
+      if (/^\d+$/.test(r[0])) {
+        const id = decodeStudentId(r[0]);
+        if (id === null) { dropped++; current = null; continue; }
+        const key = `${id.grade}-${id.class}`;
+        if (!byKey.has(key)) byKey.set(key, { grade: id.grade, class: id.class, source: 'studentId', table: [] });
+        current = byKey.get(key);
+        current.table.push([String(id.number), r[1]]);
+      } else if (current !== null) {
+        current.table.push(r); // 합계 같은 줄은 앞 학급에 붙여 파서가 건너뛰게 한다
+      }
+    }
+    return { groups: [...byKey.values()], dropped };
+  }
+
+  // 4. 탭 이름 / 파일 이름, 5. 못 찾음
+  const t = classFromName(sheet.name);
+  return { groups: [{ grade: t?.grade ?? null, class: t?.class ?? null, source: t === null ? null : nameSource, table }], dropped: 0 };
+}
+
+// sheets: [{ name, rows }] → { groups, notes }. 번호·이름 줄이 하나도 없는 묶음은 뺀다.
+function detectGroups(sheets, nameSource = 'sheetName') {
+  const groups = [];
+  const notes = [];
+  for (const sheet of sheets) {
+    const found = detectSheet(sheet, nameSource);
+    let kept = 0;
+    for (const g of found.groups) {
+      const text = rowsToText(g.table);
+      const parsed = parseRosterText(text);
+      // 번호가 있는 줄이 하나도 없으면(안내 문구뿐인 탭 등) 명단이 아니다
+      if (parsed.rows.length === 0 && parsed.problems.every((p) => p.code === 'missing_number')) continue;
+      kept++;
+      groups.push({
+        grade: g.grade,
+        class: g.class,
+        source: g.source,
+        sheet: sheet.name,
+        readCount: parsed.readCount,
+        registerCount: parsed.registerCount,
+        problemCount: parsed.problems.length,
+        tooLong: text.length > LIMITS.MAX_TEXT_LEN,
+        text,
+      });
+    }
+    if (kept === 0) notes.push(`'${sheet.name}'에서 번호와 이름 줄을 찾지 못해 건너뛰었습니다.`);
+    if (found.dropped > 0) notes.push(`'${sheet.name}'에서 학년·반이나 학번을 해석하지 못한 ${found.dropped}줄은 뺐습니다.`);
+    if (sheet.truncated) notes.push(`'${sheet.name}'이(가) 너무 커서 일부만 읽었습니다.`);
+  }
+  groups.sort((a, b) => (a.grade ?? 99) - (b.grade ?? 99) || (a.class ?? 99) - (b.class ?? 99));
+  groups.forEach((g, i) => { g.id = i; });
+  if (groups.length > FILE_LIMITS.MAX_GROUPS) {
+    notes.push(`학급이 ${groups.length}개라 앞의 ${FILE_LIMITS.MAX_GROUPS}개만 보여 줍니다.`);
+    groups.length = FILE_LIMITS.MAX_GROUPS;
+  }
+  return { groups, notes };
+}
+
+const baseName = (fileName) => String(fileName ?? '').replace(/^.*[\\/]/, '').replace(/\.[^.]*$/, '');
+
+// 파일 바이트를 읽는다. inflate는 xlsx 안의 압축을 푸는 함수(브라우저: DecompressionStream, 시험: node:zlib).
+// 돌려주는 값: { kind: 'xlsx' | 'text', encoding, sheetCount, groups, notes }
+// 오류(code): too_big, empty, xls_old, unsupported_type, not_xlsx, zip_broken, zip64, encrypted, zip_too_big, no_inflate, xml_broken
+async function readUpload(bytes, fileName, { inflate } = {}) {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) throw fail('empty', '빈 파일입니다');
+  if (bytes.byteLength > FILE_LIMITS.MAX_FILE_BYTES) throw fail('too_big', '파일이 너무 큽니다');
+  const is = (...sig) => sig.every((v, i) => bytes[i] === v);
+  if (is(0x50, 0x4b, 0x03, 0x04)) {
+    const { sheets } = await readXlsx(bytes, inflate);
+    const found = detectGroups(sheets, 'sheetName');
+    return { kind: 'xlsx', encoding: null, sheetCount: sheets.length, groups: found.groups, notes: found.notes };
+  }
+  if (is(0xd0, 0xcf, 0x11, 0xe0)) throw fail('xls_old', '예전 형식(.xls)입니다');
+  const utf16 = is(0xff, 0xfe) || is(0xfe, 0xff);
+  if (!utf16 && bytes.subarray(0, 4096).includes(0)) throw fail('unsupported_type', '글자 파일이 아닙니다');
+  const decoded = decodeBytes(bytes);
+  const rows = parseDelimited(decoded.text);
+  const found = detectGroups([{ name: baseName(fileName), rows }], 'fileName');
+  const notes = [...found.notes];
+  if (decoded.lossy) notes.push('읽을 수 없는 글자가 섞여 있습니다. 파일을 UTF-8 또는 xlsx로 저장해 다시 올려 보세요.');
+  return { kind: 'text', encoding: decoded.encoding, sheetCount: 1, groups: found.groups, notes };
+}
+
+return { FILE_LIMITS, classFromName, decodeStudentId, detectGroups, readUpload };
 })();
 
 const ttsText_ = (() => {
