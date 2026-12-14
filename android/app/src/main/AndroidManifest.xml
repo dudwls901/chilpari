@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 배터리 최적화 제외 요청 화면(직접 설치 배포라 스토어 정책 대상 아님, 허용은 사람이 누른다). -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 부팅·앱 업데이트 뒤 서비스 재시작(#64). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:allowBackup="false"
@@ -40,5 +42,16 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="classroom-call-board-poller" />
         </service>
+
+        <!-- 부팅 완료·앱 업데이트 뒤 재시작(#64). 방송은 시스템이 보내므로 exported=false여도 받는다.
+             directBootAware를 두지 않아 사용자 잠금 해제 전에는 깨어나지 않는다(앱 저장소가 잠겨 있다). -->
+        <receiver
+            android:name=".boot.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

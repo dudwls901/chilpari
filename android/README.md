@@ -68,6 +68,15 @@ Android 클래스를 쓰지 않는 규칙들이다: 연결 코드(`ConnectionCod
 - **기기 시나리오**: `tools/android-service-scenario.sh`(폰 먼저, 이어서 에뮬레이터 Android 11·13). `needs-device-test`. 서비스 유형, 락, 알림 채널, 죽은 뒤 되살아남, 권한 거부 중 유지를 `dumpsys`로 본다.
 - JVM에서 확인한 것: 시작 순서(포그라운드가 먼저), 중지 경로마다 락 해제, 낡은 스레드가 다음 실행을 멈추지 못함, 저장한 순번으로 재시작, 로그에 토큰·주소·호출 내용 없음. **기기에서만 확인되는 것**: 시스템이 정말 포그라운드·유형으로 올렸는지, 실제 락, 알림 채널, 프로세스 죽음 뒤 시스템의 되살림, 권한 거부 화면.
 
+## 부팅·업데이트 뒤 재시작 (`kr.chilpari.board.boot`)
+
+- **구조**: `BootReceiver`는 방송 이름을 `BootStart`에 넘기기만 하는 껍데기이고, 결정은 `BootStart`(JVM 시험)에 있다. 포트: `StorageUnlock`(`UserManager.isUserUnlocked`), `PollerSettingsSource`(서비스와 같은 읽기), `BoardServiceStarter`(`BoardService.start`).
+- **결정 순서**: `BOOT_COMPLETED`·`MY_PACKAGE_REPLACED`만 다룬다 → 저장소가 잠겨 있으면 읽지 않고 미룸 → 연결 설정이 없으면 아무것도 안 함(서비스도 알림도 없음) → 못 풀어도 시작 안 함 → 있으면 `startForegroundService`. 서비스를 먼저 띄우고 서비스가 스스로 멈추게 하지 않는 까닭은 서비스가 `startForeground`를 먼저 불러(5초 규칙) 코드가 없어도 알림이 한 번 뜨기 때문이다.
+- **직접 부팅(잠금 저장소)**: `LOCKED_BOOT_COMPLETED`는 받지 않는다. 연결 코드는 `filesDir`(자격 증명 보호 저장소)와 Keystore 키로 풀어서 사용자 잠금 해제 전에는 읽을 수 없고, 직접 부팅용 저장소로 옮기면 잠긴 기기에서 토큰이 약한 보호로 놓인다. 수신기를 `directBootAware`로 두지 않으므로 시스템은 잠금 해제 뒤에 `BOOT_COMPLETED`를 보내고 그때 시작한다. 잠금 없는 보드는 부팅 직후 곧바로 풀린다. 방송이 잠금 해제 전에 와도(`isUserUnlocked`가 false) 읽지 않고 미룬다(`DEFERRED_LOCKED`). 잠금 해제 방송(`USER_UNLOCKED`)은 매니페스트로 받을 수 없어 따로 기다리지 않는다.
+- **수신기는 `exported=false`**: 방송은 시스템이 보내므로 외부에 열 필요가 없다. 권한은 `RECEIVE_BOOT_COMPLETED` 하나 늘었다.
+- **Android 11·13·15**: `BOOT_COMPLETED`는 백그라운드 포그라운드 서비스 시작 제한의 예외라 `startForegroundService`가 허락된다. 서비스 유형은 `specialUse`라 Android 15의 부팅 시작 제한 대상(`dataSync` 등)이 아니다. `MY_PACKAGE_REPLACED`에서도 시스템이 거부하면(`IllegalStateException`) `START_REFUSED`로 로그만 남기고 끝난다(사람이 앱을 열어야 한다).
+- **기기 시나리오**: `tools/android-boot-scenario.sh`(에뮬레이터 Android 11·13 전용, 개인 폰 제외, `needs-device-test`). `adb reboot` 뒤 서비스·알림 유무와 첫 폴링까지 걸린 시간을 기록한다. 이 저장소의 작업에서는 돌리지 않았다.
+
 ## 다리 객체 (`kr.chilpari.board.bridge`)
 
 보드 화면(WebView)이 `window.ChilpariBoardBridge`로 부르는 열한 함수(`docs/spec-poc2.md` 3-3)다. 규칙은 순수 Kotlin `BridgeCore`에 있고(JVM에서 시험), `BoardBridge`는 `@JavascriptInterface`를 단 얇은 껍데기다. WebView에 심는 일(`addJavascriptInterface(BoardBridge(core), BoardBridge.NAME)`)은 호스트 이슈(#66)가 한다.
