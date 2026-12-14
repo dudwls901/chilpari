@@ -4,14 +4,16 @@
 <base target="_top">
 <meta charset="utf-8">
 <!--
-  U2 교사용 웹: T1 호출 화면 1 (이슈 #18). 이름 기억, 학급 고르기, 학생 고르기.
+  U2 교사용 웹: T1 호출 화면 (이슈 #18: 이름 기억, 학급·학생 고르기 / 이슈 #19: 호출 보내기, 최근 호출 패널).
   규칙
   - 가입·로그인은 없다. 이름은 한 번 입력하면 이 브라우저(localStorage)에만 기억한다.
   - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run뿐이다.
-    이 화면(이슈 #18)이 부르는 서버 함수: listClasses, listStudents. (호출 보내기 sendCall, 상태 getCallStatuses는 #19에서 더한다)
+    이 화면이 부르는 서버 함수: listClasses, listStudents, sendCall, getCallStatuses. 그 밖의 함수는 부르지 않는다(테스트로 확인).
   - 학급을 고를 때 그 학급의 학생만 불러온다. 이름은 서버가 준 그대로 보여 주고, 저장소에는 넣지 않는다(교사 이름과 마지막 학급만 저장).
   - 논리는 core/teacher-ui.js(아래 core_client)에 있고, 여기는 화면을 그리고 이어 주기만 한다.
-  - 호출 화면 2(#19)와 상태 상세(#20)는 이 파일의 아래 자리에 이어 붙인다: 선택 상태는 getSelection()으로 읽는다.
+  - 호출 보내기·최근 호출의 논리는 core/teacher-view.js(core_client)에 있다. 칩은 deriveTeacherStatus가 정한다:
+    "표시 시도"보다 더 많이 보여 주지 않는다(절대 규칙 8). 상태 상세·다시 호출·오류 배너(#20)는 renderCards()와 pollStatuses() 쪽에 이어 붙인다.
+  - 최근 호출 카드(호출ID, 교사가 고른 대상, 시각, 마지막 상태)는 탭을 닫으면 사라지는 sessionStorage에만 둔다. 메시지·장소·보낸사람은 두지 않는다.
 -->
 <style>
   * { box-sizing: border-box; }
@@ -42,6 +44,19 @@
   .msg { min-height: 1.5em; margin: 8px 0; }
   #picked { font-weight: 700; min-height: 1.5em; }
   #name-actions { margin-top: 12px; display: flex; gap: 10px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+  #confirm-box { margin-top: 12px; padding: 12px; border: 2px solid #2b5cff; border-radius: 10px; background: #eef2ff; }
+  #confirm-text { font-weight: 700; margin-bottom: 8px; }
+  .card { border: 1px solid #d5dbea; border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+  .card .head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+  .card .title { font-weight: 700; flex: 1 1 auto; }
+  .card .time { color: #5b6684; font-size: 16px; }
+  .card .note { margin-top: 6px; font-size: 16px; color: #3b4766; }
+  .status { display: inline-block; padding: 4px 12px; border-radius: 999px; font-weight: 700; font-size: 16px; border: 1px solid #b6c0d8; background: #eef1f8; color: #17213a; }
+  .status.s-received { background: #e2ecff; border-color: #2b5cff; }
+  .status.s-display_attempted { background: #dff5e7; border-color: #1a7f45; color: #0f5a30; }
+  .status.s-no_response { background: #fff0d6; border-color: #c77700; color: #7a4800; }
+  .status.s-expired { background: #f0f0f0; border-color: #8a8a8a; color: #555; }
 </style>
 </head>
 <body>
@@ -86,6 +101,34 @@
       <button id="students-retry-btn" type="button" class="secondary" hidden>다시 불러오기</button>
       <div id="picked" role="status"></div>
     </section>
+
+    <section id="call-box" hidden>
+      <h2>호출</h2>
+      <div id="call-target" role="status"></div>
+      <label for="message">메시지 (선택, 40자까지)</label>
+      <input id="message" type="text" autocomplete="off" placeholder="예: 교무실로 오세요">
+      <label for="place">장소 (선택, 20자까지. 마지막에 쓴 장소를 기억합니다)</label>
+      <input id="place" type="text" autocomplete="off" placeholder="예: 과학실">
+      <div class="row">
+        <button id="call-btn" type="button">호출하기</button>
+        <button id="class-call-btn" type="button" class="secondary">반 전체 호출</button>
+      </div>
+      <div id="confirm-box" hidden>
+        <div id="confirm-text"></div>
+        <div class="row">
+          <button id="confirm-yes-btn" type="button">호출 보내기</button>
+          <button id="confirm-no-btn" type="button" class="secondary">취소</button>
+        </div>
+      </div>
+      <div id="call-msg" class="msg" role="status"></div>
+    </section>
+
+    <section id="recent-box">
+      <h2>최근 호출</h2>
+      <div id="recent-msg" class="msg" role="status"></div>
+      <div id="recent-empty" class="msg">이 브라우저에서 보낸 호출이 여기에 나타납니다. (탭을 닫으면 사라집니다)</div>
+      <div id="recent-list"></div>
+    </section>
   </div>
 </main>
 
@@ -94,6 +137,10 @@
 <script>
   var STORAGE_KEY = 'chilpari.teacher';
   var SENDER_MAX = config_.CONFIG.SENDER_MAX_LEN;
+  var CONFIG = config_.CONFIG;
+  var LIMITS = { MESSAGE_MAX_LEN: CONFIG.MESSAGE_MAX_LEN, PLACE_MAX_LEN: CONFIG.PLACE_MAX_LEN };
+  var POLL_INTERVAL_SEC = CONFIG.POLL_INTERVAL_SEC;
+  var RECENT_KEY = 'chilpari.recent'; // sessionStorage: 탭을 닫으면 사라진다
 
   var teacher = null;        // { name } 저장된(또는 이번에 입력한) 이름. 없으면 null
   var chips = [];            // 학급 칩 (shapeClassChips)
@@ -104,7 +151,13 @@
   var classesRun = 0;        // 값이 바뀌면 이전 응답은 버린다 (늦게 온 응답이 새 선택을 덮지 않게)
   var studentsRun = 0;
   var studentsState = 'loading'; // 'loading' | 'error' | 'ready'
-  var rememberedGrade = null, rememberedClass = null;
+  var rememberedGrade = null, rememberedClass = null, rememberedPlace = '';
+  var sending = false;       // sendCall 응답을 기다리는 중: 호출 버튼을 잠근다
+  var confirming = false;    // [반 전체 호출] 확인 단계가 열려 있다
+  var cards = [];            // 최근 호출 카드 (teacherView_.makeCard), 최근 것이 앞
+  var pollTimer = null;      // 다음 상태 조회 예약
+  var pollBusy = false;      // getCallStatuses 응답을 기다리는 중: 이 동안은 다음 요청을 보내지 않는다 (겹침 없음)
+  var pollFailures = 0;
 
   function $(id) { return document.getElementById(id); }
 
@@ -120,11 +173,11 @@
 
   // ---- 저장소 ----
   function loadTeacher() {
-    try { return teacherUi_.parseStoredTeacher(localStorage.getItem(STORAGE_KEY), SENDER_MAX); } catch (e) { return null; }
+    try { return teacherUi_.parseStoredTeacher(localStorage.getItem(STORAGE_KEY), SENDER_MAX, CONFIG.PLACE_MAX_LEN); } catch (e) { return null; }
   }
   function storeTeacher() {
     try {
-      localStorage.setItem(STORAGE_KEY, teacherUi_.serializeTeacher({ name: teacher.name, grade: selected ? selected.grade : rememberedGrade, class: selected ? selected.class : rememberedClass }));
+      localStorage.setItem(STORAGE_KEY, teacherUi_.serializeTeacher({ name: teacher.name, grade: selected ? selected.grade : rememberedGrade, class: selected ? selected.class : rememberedClass, place: rememberedPlace }));
       return true;
     } catch (e) { return false; }
   }
@@ -221,6 +274,7 @@
     selected = null;
     renderChips();
     $('students-box').hidden = true;
+    updateCallControls();
     $('classes-msg').textContent = text;
     $('classes-msg').className = 'msg bad';
     $('classes-retry-btn').hidden = false;
@@ -230,6 +284,7 @@
 
   function chooseClass(c) {
     selected = c;
+    closeConfirm();
     rememberedGrade = c.grade; rememberedClass = c.class;
     storeTeacher(); // 저장하지 못해도 이번 선택은 계속된다 (이름을 저장할 때 이미 안내했다)
     renderChips();
@@ -295,6 +350,7 @@
       $('students-msg').textContent = students.length === 0 ? '이 학급에 표시할 학생이 없습니다.' : (shown.length === 0 ? '검색 결과가 없습니다.' : '');
     }
     $('picked').textContent = picked ? '선택: ' + selected.label + ' ' + picked.number + '번 ' + picked.name : '';
+    updateCallControls();
   }
 
   function pickStudent(s) {
@@ -304,18 +360,188 @@
 
   $('search').addEventListener('input', renderStudents);
 
+  // ---- 호출 보내기 (#19) ----
+  function setCallMsg(text, bad) {
+    $('call-msg').textContent = text;
+    $('call-msg').className = bad ? 'msg bad' : 'msg';
+  }
+
+  // 호출 버튼의 잠금과 안내. 전송 중이거나 확인 단계가 열려 있으면 두 버튼 모두 잠근다(중복 전송 방지).
+  function updateCallControls() {
+    $('call-box').hidden = selected === null;
+    var busy = sending || confirming;
+    $('call-btn').disabled = busy || picked === null;
+    $('class-call-btn').disabled = busy || selected === null;
+    $('call-target').textContent = picked
+      ? '호출 대상: ' + selected.label + ' ' + picked.number + '번 ' + picked.name
+      : '위에서 학생을 고르면 호출할 수 있습니다. 반 전체에 부르려면 [반 전체 호출]을 누르세요.';
+  }
+
+  function closeConfirm() {
+    confirming = false;
+    $('confirm-box').hidden = true;
+    updateCallControls();
+  }
+
+  function buildRequest(type) {
+    var sel = getSelection();
+    return teacherView_.buildSendRequest({
+      sender: sel.name, grade: sel.grade, class: sel.class, type: type, student: type === 'STUDENT' ? sel.student : null,
+      message: $('message').value, place: $('place').value
+    }, LIMITS);
+  }
+
+  // type: 'STUDENT' | 'CLASS'. 학생 이름은 보내지 않는다(서버가 명단에서 채운다).
+  function startSend(type) {
+    if (sending) return; // 응답이 오기 전에는 두 번째 요청을 보내지 않는다
+    var built = buildRequest(type);
+    if (!built.ok) { setCallMsg(teacherView_.describeLocalSendError(built.error, LIMITS), true); return; }
+    sending = true;
+    updateCallControls();
+    setCallMsg('호출을 보내는 중입니다…', false);
+    rememberedPlace = built.req.place;
+    storeTeacher(); // 마지막에 쓴 장소를 기억한다. 저장하지 못해도 호출은 보낸다
+    var sel = getSelection();
+    var target = { type: type, grade: sel.grade, class: sel.class, number: type === 'STUDENT' ? sel.student.number : null, name: type === 'STUDENT' ? sel.student.name : '' };
+    google.script.run
+      .withSuccessHandler(function (result) {
+        sending = false;
+        setConnected(true);
+        var parsed = teacherView_.parseSendResult(result);
+        if (!parsed.ok) { setCallMsg(teacherView_.describeSendError(parsed.result, LIMITS), true); updateCallControls(); return; }
+        cards = teacherView_.addCard(cards, teacherView_.makeCard(target, parsed.call, Date.now()));
+        saveCards();
+        renderCards();
+        $('message').value = '';
+        setCallMsg('호출을 접수했습니다. 아래 최근 호출에서 상태를 확인하세요.', false);
+        updateCallControls();
+        ensurePolling(POLL_INTERVAL_SEC * 1000);
+      })
+      .withFailureHandler(function () {
+        sending = false;
+        setConnected(false);
+        setCallMsg(teacherView_.SEND_NETWORK_TEXT, true);
+        updateCallControls();
+      })
+      .sendCall(built.req);
+  }
+
+  $('call-btn').addEventListener('click', function () { if (!sending && !confirming) startSend('STUDENT'); });
+  $('class-call-btn').addEventListener('click', function () {
+    if (sending || confirming || selected === null) return;
+    // 확인을 누른 뒤에야 길이 오류가 나오지 않도록 먼저 입력을 검사한다
+    var built = buildRequest('CLASS');
+    if (!built.ok) { setCallMsg(teacherView_.describeLocalSendError(built.error, LIMITS), true); return; }
+    confirming = true;
+    $('confirm-text').textContent = selected.label + ' 전체에 호출할까요?';
+    $('confirm-box').hidden = false;
+    setCallMsg('', false);
+    updateCallControls();
+  });
+  $('confirm-yes-btn').addEventListener('click', function () {
+    if (!confirming) return;
+    closeConfirm();
+    startSend('CLASS');
+  });
+  $('confirm-no-btn').addEventListener('click', closeConfirm);
+
+  // ---- 최근 호출 (#19) ----
+  function loadCards() {
+    try { return teacherView_.parseCards(sessionStorage.getItem(RECENT_KEY)); } catch (e) { return []; }
+  }
+  function saveCards() {
+    try { sessionStorage.setItem(RECENT_KEY, teacherView_.serializeCards(cards)); } catch (e) { /* 저장 못 해도 이 화면에서는 계속 쓴다 */ }
+  }
+
+  // 카드마다 칩을 정해 그린다. 칩은 teacherView_.cardView → deriveTeacherStatus 한 곳에서만 정한다.
+  // 상태 상세·다시 호출(#20)은 카드에 눌림 처리와 버튼을 더하는 식으로 이어 붙인다.
+  function renderCards() {
+    var box = $('recent-list');
+    box.textContent = '';
+    $('recent-empty').hidden = cards.length > 0;
+    var now = Date.now();
+    cards.forEach(function (card) {
+      var v = teacherView_.cardView(card, now, CONFIG);
+      var el = document.createElement('div');
+      el.className = 'card';
+      var head = document.createElement('div');
+      head.className = 'head';
+      var title = document.createElement('span');
+      title.className = 'title';
+      title.textContent = v.title;
+      var time = document.createElement('span');
+      time.className = 'time';
+      time.textContent = v.time + ' 보냄';
+      var chip = document.createElement('span');
+      chip.className = 'status s-' + v.chip.kind.toLowerCase();
+      chip.textContent = v.chip.label;
+      head.appendChild(title);
+      head.appendChild(time);
+      head.appendChild(chip);
+      var note = document.createElement('div');
+      note.className = 'note';
+      note.textContent = v.chip.note;
+      el.appendChild(head);
+      el.appendChild(note);
+      box.appendChild(el);
+    });
+  }
+
+  // 3초마다 물어본다. 이전 응답이 온 뒤에 다음 요청을 예약하므로 요청이 겹치지 않고, 실패하면 간격을 늘린다(3·6·12·24초).
+  // 물어볼 호출이 없으면(모두 표시 시도·만료로 확정됐거나 서버가 모른다고 한 것) 예약하지 않는다.
+  function ensurePolling(delayMs) {
+    if (pollTimer !== null || pollBusy) return;
+    if (teacherView_.pickPollIds(cards).length === 0) return;
+    pollTimer = setTimeout(pollStatuses, delayMs);
+  }
+
+  function pollStatuses() {
+    pollTimer = null;
+    var ids = teacherView_.pickPollIds(cards); // 최근 것부터 최대 50개
+    if (ids.length === 0) return;
+    pollBusy = true;
+    var startedAt = Date.now();
+    var done = function (ok, result) {
+      pollBusy = false;
+      var finishedAt = Date.now();
+      if (ok && result && result.ok) {
+        pollFailures = 0;
+        setConnected(true);
+        cards = teacherView_.applyStatuses(cards, result, ids);
+        saveCards();
+        $('recent-msg').textContent = '';
+        $('recent-msg').className = 'msg';
+      } else {
+        pollFailures++;
+        if (!ok) setConnected(false);
+        $('recent-msg').textContent = ok ? teacherView_.STATUS_FAIL_TEXT : teacherView_.STATUS_NETWORK_TEXT;
+        $('recent-msg').className = 'msg bad';
+      }
+      renderCards(); // 시간이 지나 바뀌는 칩(응답 없음·만료)도 이때 다시 정한다
+      ensurePolling(boardUi_.nextPollDelayMs({ startedAt: startedAt, finishedAt: finishedAt, intervalSec: POLL_INTERVAL_SEC, failures: pollFailures }));
+    };
+    google.script.run
+      .withSuccessHandler(function (result) { done(true, result); })
+      .withFailureHandler(function () { done(false, null); })
+      .getCallStatuses(ids);
+  }
+
   // ---- 시작 ----
   (function start() {
     $('school').textContent = config_.CONFIG.SCHOOL_NAME;
     var stored = loadTeacher();
     if (stored) {
       teacher = { name: stored.name };
-      rememberedGrade = stored.grade; rememberedClass = stored.class;
+      rememberedGrade = stored.grade; rememberedClass = stored.class; rememberedPlace = stored.place;
+      $('place').value = rememberedPlace;
       showWork();
       loadClasses();
     } else {
       showNameForm(false);
     }
+    cards = loadCards();
+    renderCards();
+    ensurePolling(0); // 새로 고친 뒤에도 이어서 상태를 본다
   })();
 </script>
 </body>
