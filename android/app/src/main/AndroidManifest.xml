@@ -2,6 +2,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 상시 서비스(폴러). 유형은 specialUse(spec-poc2 3-7). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Android 13 이상: 알림 권한(런타임 요청, 거부해도 서비스는 돈다). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 부분 웨이크락·와이파이락. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 배터리 최적화 제외 요청 화면(직접 설치 배포라 스토어 정책 대상 아님, 허용은 사람이 누른다). -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
         android:allowBackup="false"
@@ -20,9 +29,16 @@
             </intent-filter>
         </activity>
 
-        <!-- 이후 이슈에서 포그라운드 서비스(폴러)가 올라올 자리 -->
+        <!-- 폴러를 쥔 포그라운드 서비스. 앱 안에서만 시작한다(exported=false). -->
         <service
             android:name=".BoardService"
-            android:exported="false" />
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <!-- 사용 이유: 교실 전자칠판에 학생 호출을 띄우려고, 앱 화면이 뒤에 있어도 서버를 짧은 주기로 조회한다.
+                 (서버에서 받아야 하는 시점을 예측할 수 없고, 일정 시간 안에 끝나는 전송 작업이 아니다.) -->
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="classroom-call-board-poller" />
+        </service>
     </application>
 </manifest>
