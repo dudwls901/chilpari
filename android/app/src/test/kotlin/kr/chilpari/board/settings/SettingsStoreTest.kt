@@ -186,6 +186,19 @@ class SettingsStoreTest {
         assertEquals(12L, s.readForScreen()!!.shownSeq)
     }
 
+    @Test fun shownSeqDistinguishesSameGradeAndSameClassNumber() {
+        val s = store()
+        s.save(TEST_CODE, 3, 2)
+        s.saveShownSeq(3, 2, 12)
+        s.saveShownSeq(3, 1, 5)
+        s.saveShownSeq(1, 2, 8)
+        assertEquals(12L, s.readForScreen()!!.shownSeq)
+        s.save(null, 3, 1)
+        assertEquals(5L, s.readForScreen()!!.shownSeq)
+        s.save(null, 1, 2)
+        assertEquals(8L, s.readForScreen()!!.shownSeq)
+    }
+
     @Test fun shownSeqOverwritesAndRejectsBadInput() {
         val s = store()
         s.save(TEST_CODE, 3, 2)
