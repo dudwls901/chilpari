@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 평문 HTTP 금지. 디버그 빌드에서 로컬 시험용 예외가 필요하면 src/debug 에 따로 둔다. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>
