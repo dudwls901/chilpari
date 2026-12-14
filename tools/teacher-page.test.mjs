@@ -1518,3 +1518,35 @@ test('저장값이 접수 카드에 표시 시각을 붙여 놓아도 상세에 
   assert.equal(stageText(detailOf(p)).displayed, '표시 시도 아직 없음');
   assert.equal(stageText(detailOf(p)).received, '보드 수신 아직 없음');
 });
+
+test('다시 호출은 기억한 장소를 바꾸지 않는다 (옛 호출의 장소로 덮어쓰지 않는다)', () => {
+  const p = ready();
+  p.els.place.value = '교무실';
+  send(p, 1);
+  p.els.place.value = '과학실'; // 이제 기억한 장소는 과학실
+  send(p, 2);
+  assert.equal(JSON.parse(p.storage[KEY]).place, '과학실');
+  p.clock.now = T0 + 25_000;
+  p.runTimer();
+  p.last('getCallStatuses').ok({ ok: true, calls: [{ id: hexId(1), status: 'ACCEPTED' }, { id: hexId(2), status: 'ACCEPTED' }], boards: {} });
+  open(p, 1); // 첫 호출(응답 없음)
+  recallBtn(p, 1).fire('click');
+  assert.match(actionsOf(detailOf(p, 1)).children[0].textContent, /장소: 교무실/);
+  recallYes(p, 1).fire('click');
+  assert.equal(p.last('sendCall').args[0].place, '교무실');
+  assert.equal(JSON.parse(p.storage[KEY]).place, '과학실');
+});
+
+test('다시 호출 확인을 연 채로 일반 호출을 보내는 중이면, 확인을 눌러도 두 번째 요청은 나가지 않는다', () => {
+  const p = ready();
+  noResponse(p);
+  open(p);
+  recallBtn(p).fire('click');
+  p.els['call-btn'].fire('click'); // 일반 호출 전송 시작
+  assert.equal(p.all('sendCall').length, 2);
+  assert.equal(recallYes(p).disabled, true, '보내는 동안 확인 버튼도 잠긴다');
+  recallYes(p).fire('click'); // 잠금이 풀리기 전에 눌림이 들어와도
+  assert.equal(p.all('sendCall').length, 2);
+  p.last('sendCall').ok(sendOkResult(p, 2));
+  assert.equal(p.all('sendCall').length, 2);
+});
