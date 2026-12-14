@@ -7,6 +7,14 @@ WebView(시스템 것) + 포그라운드 서비스 구조의 보드 앱이다(`d
 - 평문 HTTP는 네트워크 보안 설정(`app/src/main/res/xml/network_security_config.xml`)에서 막는다.
 - 학교 이름, 주소, 토큰, keystore는 이 폴더 어디에도 두지 않는다. `*.apk`, `*.aab`, keystore, `local.properties`는 `.gitignore`와 `tools/check-repo-hygiene.mjs`가 막는다.
 
+## 전송 계층 (`kr.chilpari.board.net`)
+
+- `Transport`(한 번 시도) 뒤에 `HttpBoardTransport`(HttpURLConnection + `org.json`)가 있고, `BoardClient`가 보고 재시도(2초, 4초, 최대 3번)를 맡는다. 재시도 판단은 `ReportPolicy` 인터페이스(구현은 순수 로직 #58)로 받는다.
+- 토큰은 JSON 본문으로만 간다. 구글 웹앱의 POST 302는 직접 따라가며(GET, 본문·토큰 없음) 처음 주소와 같은 호스트나 구글 계열(`google.com`, `googleusercontent.com`)로만 간다. 307·308과 5번 넘는 리다이렉트는 `server_error`.
+- 로그에는 오류 코드와 호출 ID 앞 8자만. 예외 문구는 쓰지 않는다.
+- release는 https만. 평문 `http`는 `allowLocalCleartext`(debug에서만 켬)와 debug의 `network_security_config.xml`이 함께 열 때만, `localhost`·`127.0.0.1`·`10.0.2.2`에 한해 된다.
+- JVM 시험은 손으로 쓴 `ServerSocket` 가짜 서버를 쓴다(시험 클래스패스에 `com.sun.net.httpserver`가 보이지 않는다). JVM에서는 `android.jar`의 `org.json`이 빈 껍데기라 시험에만 `org.json:json`을 더했다.
+
 ## 빌드와 시험
 
 JDK 17과 Android SDK가 필요하다(SDK 위치는 `ANDROID_HOME` 환경 변수나 `local.properties`의 `sdk.dir`. 후자는 커밋하지 않는다).
