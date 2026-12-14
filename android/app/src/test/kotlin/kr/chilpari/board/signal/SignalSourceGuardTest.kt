@@ -42,7 +42,8 @@ class SignalSourceGuardTest {
     @Test
     fun usageAccessIsDeclaredAndNothingIsExportedForTheRecorder() {
         val main = src("main/AndroidManifest.xml").readText()
-        assertTrue(main.contains("android.permission.PACKAGE_USAGE_STATS"))
+        assertFalse("release에 사용 통계 권한이 있음", main.contains("PACKAGE_USAGE_STATS"))
+        assertTrue(src("debug/AndroidManifest.xml").readText().contains("android.permission.PACKAGE_USAGE_STATS"))
         assertTrue(main.contains("android.permission.ACCESS_NETWORK_STATE"))
         assertFalse("기록기용 노출 구성요소가 main에 있음", Regex("""signal[^>]*exported="true"""", RegexOption.IGNORE_CASE).containsMatchIn(main))
     }

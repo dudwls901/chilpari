@@ -33,6 +33,7 @@ class SignalCodecTest {
         SignalEvent.InputSourceChanged(InputLevel.L1, InputKind.HDMI),
         SignalEvent.ClockSkew(-2500),
         SignalEvent.ConditionSet.of(3)!!,
+        SignalEvent.ConditionCleared,
     )
 
     @Test

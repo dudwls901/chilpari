@@ -46,14 +46,42 @@ class FileSegmentStorage(private val dir: File) : SegmentStorage {
     }
 }
 
+/** 측정 조건 번호를 폴더의 작은 파일에 둔다(프로세스·부팅을 넘어 유지. 재부팅 실험의 부팅 사건도 기록되게). */
+class FileConditionStore(private val file: File) : ConditionStore {
+    override fun load(): Int? = try {
+        file.readText(Charsets.US_ASCII).trim().toIntOrNull()
+    } catch (e: Exception) {
+        null
+    }
+
+    override fun save(number: Int?) {
+        try {
+            if (number == null) file.delete() else file.writeText(number.toString(), Charsets.US_ASCII)
+        } catch (e: Exception) {
+            // 저장하지 못하면 이 프로세스 안에서만 유지된다
+        }
+    }
+}
+
 /** 프로세스에서 하나뿐인 기록기. 쓰기는 스레드 하나가 맡아 호출한 쪽(폴러 잠금 안 등)이 파일을 기다리지 않는다. */
 object SignalHub {
     private val lock = Any()
     private var recorder: SignalRecorder? = null
     private var log: SignalLog? = null
     private var dir: File? = null
+    private var gate: MeasurementGate? = null
+    private var gated: SignalSink? = null
 
-    fun sink(context: Context): SignalSink = ensure(context)
+    /** 측정 조건이 정해져 있을 때만 기록하는 입구(release에서는 조건을 정할 길이 없어 아무것도 기록하지 않는다). */
+    fun sink(context: Context): SignalSink {
+        ensure(context)
+        return synchronized(lock) { gated!! }
+    }
+
+    fun gate(context: Context): MeasurementGate {
+        ensure(context)
+        return synchronized(lock) { gate!! }
+    }
 
     /** 원본 로그가 있는 폴더(`adb pull`용). 앱 전용 외부 저장소가 있으면 거기, 없으면 내부 저장소. */
     fun directory(context: Context): File {
@@ -75,13 +103,17 @@ object SignalHub {
             val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "chilpari-signal").also { it.isDaemon = true } }
             dir = folder
             log = l
-            SignalRecorder(l, clock) { task ->
+            val g = MeasurementGate(FileConditionStore(File(folder, "condition.txt")))
+            gate = g
+            val rec = SignalRecorder(l, clock) { task ->
                 try {
                     executor.execute(task)
                 } catch (e: Exception) {
                     // 거절되면 이 사건만 버린다
                 }
-            }.also { recorder = it }
+            }
+            gated = GatedSink(rec, g)
+            rec.also { recorder = it }
         }
     }
 }
@@ -137,11 +169,21 @@ class UsageStatsForegroundSource(private val context: Context, private val nowMs
  * 서비스가 도는 동안 화면 켜짐/꺼짐, 네트워크, 앞 앱을 지켜본다. [start]/[stop]은 서비스의 onCreate/onDestroy에서 부른다.
  * 각 관찰은 서로 독립이라 하나가 실패해도(권한 없음 등) 나머지는 계속된다.
  */
-class SystemSignalWatchers(private val context: Context, private val sink: SignalSink) {
+class SystemSignalWatchers(
+    private val context: Context,
+    private val sink: SignalSink,
+    private val gate: MeasurementGate,
+    /** debug 빌드에서만 true. false면 사용 통계 확인 객체를 만들지도 않는다. */
+    private val foregroundAllowed: Boolean,
+) {
     private val main = Handler(Looper.getMainLooper())
     private val screen = EdgeRecorder(sink, SignalEvent.ScreenOn, SignalEvent.ScreenOff)
     private val net = EdgeRecorder(sink, SignalEvent.NetAvailable, SignalEvent.NetLost)
-    private val foreground = ForegroundPackageTracker(UsageStatsForegroundSource(context), sink)
+    private val foreground = if (foregroundAllowed) {
+        GatedForegroundTracker(ForegroundPackageTracker(UsageStatsForegroundSource(context), sink), gate, true)
+    } else {
+        null
+    }
     private var screenReceiver: BroadcastReceiver? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     private var ticking = false
@@ -149,7 +191,7 @@ class SystemSignalWatchers(private val context: Context, private val sink: Signa
     private val tick = object : Runnable {
         override fun run() {
             if (!ticking) return
-            foreground.tick()
+            foreground?.tick()
             main.postDelayed(this, FOREGROUND_TICK_MS)
         }
     }

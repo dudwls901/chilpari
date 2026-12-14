@@ -23,7 +23,7 @@ object SignalCodec {
         when (e) {
             SignalEvent.ServiceStart, SignalEvent.ServiceStop, SignalEvent.BootReceived, SignalEvent.DisplayAttached,
             SignalEvent.DisplayClosed, SignalEvent.ScreenOn, SignalEvent.ScreenOff, SignalEvent.NetAvailable,
-            SignalEvent.NetLost,
+            SignalEvent.NetLost, SignalEvent.ConditionCleared,
             -> Unit
             is SignalEvent.PollOk -> num("ms", e.durationMs)
             is SignalEvent.PollFail -> {
@@ -100,6 +100,7 @@ object SignalCodec {
         SignalKind.SCREEN_OFF -> SignalEvent.ScreenOff
         SignalKind.NET_AVAILABLE -> SignalEvent.NetAvailable
         SignalKind.NET_LOST -> SignalEvent.NetLost
+        SignalKind.CONDITION_CLEAR -> SignalEvent.ConditionCleared
         SignalKind.POLL_OK -> ms(f, "ms")?.let { SignalEvent.PollOk(it) }
         SignalKind.POLL_FAIL -> {
             val err = str(f, "err")?.let { ErrorCode.fromWire(it) }

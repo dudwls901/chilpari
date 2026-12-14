@@ -53,7 +53,7 @@ class BoardService : Service() {
         val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         val signals = SignalHub.sink(this)
         signals.record(SignalEvent.ServiceStart)
-        watchers = SystemSignalWatchers(this, signals).also { it.start() }
+        watchers = SystemSignalWatchers(this, signals, SignalHub.gate(this), foregroundAllowed = debuggable).also { it.start() }
         controller = ServiceController(
             settings = PollerSettingsSource { store.readForPoller() },
             factory = DefaultPollerFactory(store, PollerClock { System.currentTimeMillis() }, log, allowLocalCleartext = debuggable, observer = SignalPollerObserver(signals)),

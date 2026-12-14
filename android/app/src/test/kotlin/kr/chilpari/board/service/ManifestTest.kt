@@ -53,7 +53,6 @@ class ManifestTest {
                 "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
                 "android.permission.RECEIVE_BOOT_COMPLETED",
                 "android.permission.ACCESS_NETWORK_STATE", // 신호 기록기(#71)
-                "android.permission.PACKAGE_USAGE_STATS", // 신호 기록기(#71): 없으면 앞 앱 사건만 빠진다
             ),
             perms,
         )

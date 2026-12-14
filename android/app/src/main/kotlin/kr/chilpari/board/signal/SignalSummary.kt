@@ -41,6 +41,10 @@ object SignalSummary {
         var current: Pair<Int?, MutableList<SignalRecord>>? = null
         for (r in sorted) {
             val e = r.event
+            if (e is SignalEvent.ConditionCleared) {
+                current = null // 조건 구간의 끝. 그 뒤 기록은 '조건 미지정' 구간으로
+                continue
+            }
             if (e is SignalEvent.ConditionSet) {
                 current = e.number to mutableListOf()
                 out.add(current)

@@ -68,6 +68,10 @@ fun interface ForegroundPackageSource {
 class ForegroundPackageTracker(private val source: ForegroundPackageSource, private val sink: SignalSink) {
     private var last: PackageName? = null
 
+    fun reset() {
+        last = null
+    }
+
     fun tick() {
         val pkg = try {
             source.current()?.let { PackageName.of(it) }
@@ -77,6 +81,20 @@ class ForegroundPackageTracker(private val source: ForegroundPackageSource, priv
         if (pkg == last) return
         last = pkg
         sink.record(SignalEvent.ForegroundPkgChanged(pkg))
+    }
+}
+
+/**
+ * 앞 앱 확인의 문. 다른 앱이 앞에 있다는 것은 민감한 정보라서 **측정 조건이 정해져 있는 동안에만**, 그리고 허용된 빌드(debug)에서만 확인한다.
+ * 문이 닫히면 확인하지 않고(사용 통계를 읽지 않는다) 마지막 값을 잊어, 다시 열릴 때 지금 앞 앱을 새로 기록한다.
+ */
+class GatedForegroundTracker(
+    private val tracker: ForegroundPackageTracker,
+    private val gate: MeasurementGate,
+    private val allowedInThisBuild: Boolean,
+) {
+    fun tick() {
+        if (allowedInThisBuild && gate.active()) tracker.tick() else tracker.reset()
     }
 }
 

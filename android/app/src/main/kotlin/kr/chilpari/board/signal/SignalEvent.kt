@@ -93,6 +93,11 @@ sealed interface SignalEvent {
         override val kind get() = SignalKind.CLOCK_SKEW
     }
 
+    /** 측정 조건을 끝냈다. 이 사건 뒤로는 다시 조건이 정해질 때까지 아무것도 기록하지 않는다. */
+    data object ConditionCleared : SignalEvent {
+        override val kind get() = SignalKind.CONDITION_CLEAR
+    }
+
     /** 실험 모드가 표시하는 조건 번호(1~5, spec-poc2 4-2). [of]만 만들 수 있다. */
     class ConditionSet private constructor(val number: Int) : SignalEvent {
         override val kind get() = SignalKind.CONDITION_SET
@@ -131,6 +136,7 @@ enum class SignalKind(val wire: String) {
     INPUT_SOURCE_CHANGED("input_source_changed"),
     CLOCK_SKEW("clock_skew"),
     CONDITION_SET("condition_set"),
+    CONDITION_CLEAR("condition_clear"),
     ;
 
     companion object {
