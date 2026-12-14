@@ -718,3 +718,118 @@ test('띄운 적이 없어도 읽은 위치(cursor)가 서버 순번보다 크�
   answer(p, [callOf(3)], { lastSeq: 3 });
   assert.equal(p.els.call.hidden, false, '새 3번 호출이 뜬다');
 });
+
+// ---- B4 진단 (#24) ----
+const openDiag = (p) => p.els['diag-btn'].fire('click');
+const flush = () => new Promise((r) => setImmediate(r));
+
+test('[진단] 버튼으로 진단 화면을 열고 [닫기]로 대기 화면으로 돌아온다', () => {
+  const p = openPage({ stored: saved(2, 5) });
+  assert.equal(p.els.standby.hidden, false);
+  openDiag(p);
+  assert.equal(p.els.diag.hidden, false);
+  assert.equal(p.els.standby.hidden, true);
+  assert.match(p.els['diag-report'].value, /반: 2학년 5반/);
+  p.els['diag-close-btn'].fire('click');
+  assert.equal(p.els.diag.hidden, true);
+  assert.equal(p.els.standby.hidden, false);
+});
+
+test('진단 화면: 폴링 성공·실패와 응답 시간, 마지막 수신 호출ID가 기록된다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  answer(p, []);
+  p.clock.now += 3000; nextPoll(p);
+  p.pending.at(-1).ok({ ok: false, error: 'bad_token' });
+  p.clock.now += 3000; nextPoll(p);
+  p.pending.at(-1).fail();
+  p.clock.now += 3000; nextPoll(p);
+  answer(p, [callOf(1)]);
+  openDiag(p);
+  const r = p.els['diag-report'].value;
+  assert.match(r, /폴링 횟수: 성공 2번, 실패 2번/);
+  assert.match(r, /마지막 수신 호출ID: aaaaaaaa\n/, '호출ID의 앞 8자 (시험 호출ID는 a로 채운 값)');
+  assert.match(r, /마지막 실패: .*, network/);
+});
+
+test('진단 리포트에는 연결 코드·토큰·학생 이름·메시지·장소가 들어가지 않는다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  answer(p, [callOf(1, { name: '봄지아', message: '비밀 준비물', place: '비밀 교실' })]);
+  openDiag(p);
+  const r = p.els['diag-report'].value;
+  for (const secret of [TOKEN, '봄지아', '비밀 준비물', '비밀 교실', 'script.google.com']) assert.ok(!r.includes(secret), `리포트에 ${secret}`);
+});
+
+test('[소리 테스트]: 소리가 꺼져 있으면 켜고 알림음을 낸다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  openDiag(p);
+  assert.match(p.els['diag-report'].value, /소리: 꺼짐/);
+  p.els['diag-sound-btn'].fire('click');
+  assert.equal(p.els['sound-btn'].hidden, true, '[시작하기]와 같은 효과');
+  assert.ok(p.audio.oscillators.length >= 1);
+  assert.match(p.els['diag-msg'].textContent, /알림음을 냈습니다/);
+  assert.match(p.els['diag-report'].value, /소리: 켜짐/);
+  const before = p.audio.oscillators.length;
+  p.els['diag-sound-btn'].fire('click');
+  assert.equal(p.audio.oscillators.length, before + 1, '다시 누르면 또 낸다');
+});
+
+test('[음성 테스트]: 기기 한국어 음성으로 가명 문장을 읽는다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  openDiag(p);
+  const before = p.speech.spoken.length;
+  p.els['diag-voice-btn'].fire('click');
+  const u = p.speech.spoken.at(-1);
+  assert.ok(p.speech.spoken.length > before);
+  assert.equal(u.voice.name, 'ko-local');
+  assert.match(u.text, /가명 학생/);
+  assert.match(p.els['diag-msg'].textContent, /읽는 중/);
+  assert.match(p.els['diag-report'].value, /한국어 기기 음성: 있음 \(ko-KR\)/);
+});
+
+test('[음성 테스트]: 한국어 기기 음성이 없으면 읽지 않고 알려 준다', () => {
+  const p = openPage({ stored: saved(1, 1), voices: [EN_LOCAL, KO_NET] });
+  openDiag(p);
+  p.els['diag-voice-btn'].fire('click');
+  assert.deepEqual(p.speech.spoken.filter((u) => u.text !== ''), [], '네트워크 음성으로도 읽지 않는다 (소리 잠금 해제용 빈 문장은 제외)');
+  assert.match(p.els['diag-msg'].textContent, /한국어 기기 음성이 없어/);
+  assert.match(p.els['diag-report'].value, /한국어 기기 음성: 없음/);
+});
+
+test('[진단 리포트 복사]: 클립보드에 리포트를 쓴다', async () => {
+  const p = openPage({ stored: saved(1, 1) });
+  const copied = [];
+  p.sandbox.navigator = { clipboard: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } };
+  openDiag(p);
+  p.els['diag-copy-btn'].fire('click');
+  await flush();
+  assert.equal(copied.length, 1);
+  assert.equal(copied[0], p.els['diag-report'].value);
+  assert.equal(p.els['diag-msg'].textContent, '복사했습니다.');
+});
+
+test('[진단 리포트 복사]: 클립보드가 막혀 있으면 직접 복사하라고 안내한다', async () => {
+  const p = openPage({ stored: saved(1, 1) });
+  p.els['diag-report'].select = () => {};
+  p.sandbox.navigator = { clipboard: { writeText: () => Promise.reject(new Error('denied')) } };
+  openDiag(p);
+  p.els['diag-copy-btn'].fire('click');
+  await flush();
+  assert.match(p.els['diag-msg'].textContent, /직접 선택해 복사/);
+});
+
+test('진단 화면이 열려 있어도 새 호출은 호출 화면으로 뜬다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  openDiag(p);
+  answer(p, [callOf(1)]);
+  assert.equal(p.els.call.hidden, false);
+  assert.equal(p.els.diag.hidden, true);
+});
+
+test('진단 화면은 서버로 아무것도 보내지 않는다 (boardPoll·boardReport만 쓴다)', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  const polls = p.pending.length, reports = p.reports.length;
+  openDiag(p);
+  for (const id of ['diag-sound-btn', 'diag-voice-btn', 'diag-copy-btn', 'diag-close-btn']) p.els[id].fire('click');
+  assert.equal(p.pending.length, polls);
+  assert.equal(p.reports.length, reports);
+});
