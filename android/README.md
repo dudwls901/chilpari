@@ -41,6 +41,16 @@ Android 클래스를 쓰지 않는 규칙들이다: 연결 코드(`ConnectionCod
 - 백업 제외: `allowBackup=false` + `res/xml/data_extraction_rules.xml`(31 이상) + `res/xml/backup_rules.xml`(30). `BackupExclusionTest`가 글자로 확인한다.
 - JVM에서 확인한 것: 저장 형식, 변조·다른 키·잘린 데이터 거부, 평문이 파일 바이트 어디에도 없음, 실패 시 평문 대체 저장 없음. **기기에서만 확인되는 것**(진짜 Keystore 키 생성, `run-as`로 앱 파일과 WebView 저장소에서 토큰 문자열 찾기)은 계측 시험 이슈에서 한다. Robolectric은 Gradle 캐시에 없고 SDK jar를 새로 받아야 해서 이번에는 쓰지 않았고, Robolectric의 Keystore 흉내도 진짜 Keystore를 대신하지 못한다.
 
+## 폴러·보고기 (`kr.chilpari.board.poller`)
+
+`BoardPoller`가 앱의 유일한 폴러이자 보고기다(`docs/spec-poc2.md` 3-1, 3-4, 3-9). Android 클래스 없이 포트(`PollerClock`, `PollerStorage`, `PollerListener`, 기존 `Transport`·`BoardLog`)로만 말하므로 JVM에서 가짜 시계로 시험한다. 토큰은 이 클래스에 없고 전송이 쥔다.
+
+- **구동**: 서비스는 스레드 하나에서 `runDue()`를 부르고 돌려준 ms만큼 기다린다(`STOPPED`면 멈춤). 이전 응답이 온 뒤에만 다음 폴링이 나가고(겹쳐 불러도 하나), 간격은 `PollSchedule`(3초에서 응답 시간만큼 빼기, 연속 실패에만 백오프, 보드마다 지터)이다.
+- **보고**: `RECEIVED`는 서버 시계로 만료되지 않은 새 호출마다 한 번. `DISPLAYED`(`UNKNOWN`)는 화면이 `onScreenClaimsShown`으로 '그렸다'고 하고 호스트가 확인해 `onDrawConfirmed`를 부른 호출에만 한 번. 자동 닫힘·터치 닫힘을 받는 함수가 없다. 재시도는 `ReportPolicy`(2초, 4초, 3번)를 쓰되 기다리며 막지 않고 기한을 잡아 둔다. 같은 호출의 `DISPLAYED`는 `RECEIVED`가 끝난 뒤에 나간다.
+- **화면 접점**: `onPageReady(shownSeq)`, `takeEvents()`/`takeEventsJson()`, `saveShownSeq`, `resetCursor`가 다리 객체(3-3)의 대응 함수다. 사건 목록은 호출 없는 `poll` 상태를 최신 하나로 합치고, 호출이 든 사건은 떨어뜨리지 않는다. 화면이 다시 뜨면 아직 띄우지 않은 호출을 다시 건넨다.
+- **bad_token**: 폴링과 보고를 멈추고 `PollerListener.onNeedsReconnect()`로 알린다. 새 연결 코드로 전송을 바꾼 뒤 `resume()`.
+- 시험: `BoardPollerScenarioTest`(시나리오 표, 모든 행에서 `Rig.checkInvariants()`가 'DISPLAYED 보고 ⇒ 직전에 화면 확인', 호출 ID·단계당 성공 한 번, 요청이 겹치지 않음, 만료 호출 보고·건네기 없음, 로그·상태에 토큰·호출 내용 없음을 검사), `BoardPollerUnitTest`.
+
 ## 시험 기기 순서
 
 1. 연결된 실제 폰(`adb`). 첫 번째 자동 시험 기기다.
