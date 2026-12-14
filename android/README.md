@@ -1,4 +1,36 @@
 # android — U3 네이티브 보드 앱 (PoC-2)
 
-PoC-1이 통과한 뒤에 시작한다. 부팅 자동 실행, 상시 서비스(foreground service, dataSync 유형 아님), wake/wifi lock, 오버레이, Android `TextToSpeech`.
-음성 엔진은 표준 TextToSpeech 인터페이스만 쓴다(엔진 교체 가능).
+WebView(시스템 것) + 포그라운드 서비스 구조의 보드 앱이다(`docs/spec-poc2.md` 3-1). 지금은 빈 Activity와 서비스를 올릴 자리만 있는 골격이다. 이후 이슈가 폴러, 다리, 소리·음성, 부팅 자동 실행을 올린다.
+
+- 모듈 하나(`app`), Kotlin, `minSdk 30`(Android 11), `applicationId`는 `kr.chilpari.board`(일반 이름).
+- 버전은 `gradle/libs.versions.toml` 한 곳에서 정한다. 외부 의존성은 꼭 필요한 것만 둔다(시험용 JUnit, 이후 Robolectric·androidx.test). OkHttp, Compose, DI 프레임워크, `androidx.webkit`은 쓰지 않는다(이유: spec-poc2.md 3-1, 3-3).
+- 평문 HTTP는 네트워크 보안 설정(`app/src/main/res/xml/network_security_config.xml`)에서 막는다.
+- 학교 이름, 주소, 토큰, keystore는 이 폴더 어디에도 두지 않는다. `*.apk`, `*.aab`, keystore, `local.properties`는 `.gitignore`와 `tools/check-repo-hygiene.mjs`가 막는다.
+
+## 빌드와 시험
+
+JDK 17과 Android SDK가 필요하다(SDK 위치는 `ANDROID_HOME` 환경 변수나 `local.properties`의 `sdk.dir`. 후자는 커밋하지 않는다).
+
+```bash
+cd android
+./gradlew assembleDebug testDebugUnitTest
+```
+
+디버그 APK는 `app/build/outputs/apk/debug/app-debug.apk`에 생긴다. Gradle 래퍼 JAR은 커밋돼 있어서 Gradle을 따로 설치하지 않아도 된다.
+
+## 시험 기기 순서
+
+1. 연결된 실제 폰(`adb`). 첫 번째 자동 시험 기기다.
+2. 에뮬레이터: Android 11 = `Pixel_4_API_30`, Android 13 = `Pixel_6_Pro_API_33`.
+
+이 Mac에는 `cmdline-tools`가 없어 `avdmanager`·`sdkmanager`를 쓸 수 없다. AVD를 새로 만들거나 시스템 이미지를 받는 일은 사람이 Android Studio의 SDK Manager에서 한다. 이미 있는 AVD는 `emulator -avd <이름>`으로 켤 수 있다.
+
+## 기기 선택
+
+`adb devices`로 한 대만 연결돼 있으면 `adb` 명령이 그 기기를 그대로 쓴다. 여러 대면 환경 변수로 고른다.
+
+```bash
+ANDROID_SERIAL=<adb devices에 나온 값> adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+일련번호와 모델명은 저장소에 쓰지 않는다(이슈, PR, 문서 포함).

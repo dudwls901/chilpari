@@ -51,6 +51,19 @@ npm i -g @google/clasp
 4. 프로젝트 연결: `server/` 안에서 `clasp create` 또는 `.clasp.json`을 만듭니다. `.clasp.json`은 gitignore 대상이고, 예시는 `.clasp.json.example`로만 올립니다.
 5. 배포 확인은 배포한 웹앱 주소로 `doGet`/`doPost`를 호출하는 방식으로 합니다. `clasp run-function`은 GCP 프로젝트 연결과 추가 권한이 필요해서 PoC-1에서는 쓰지 않습니다.
 
+## 4-1. Android 빌드 (PoC-2)
+
+`android/`에 Gradle 래퍼가 들어 있어 Gradle 설치가 필요 없다. 필요한 것은 JDK 17과 Android SDK(`ANDROID_HOME`, 보통 `~/Library/Android/sdk`)다.
+
+```bash
+cd android
+./gradlew assembleDebug testDebugUnitTest   # 디버그 APK + JVM 시험
+```
+
+- 버전은 `android/gradle/libs.versions.toml` 한 곳에서 정한다. 처음 빌드할 때 Gradle과 의존성을 내려받으므로 네트워크가 필요하다.
+- 이 Mac에는 `cmdline-tools`가 없어 AVD를 새로 만들 수 없다(사람이 Android Studio에서 한다). 시험 기기 순서와 기기 선택(`ANDROID_SERIAL`)은 `android/README.md`에 있다.
+- `*.apk`, keystore, `local.properties`는 커밋하지 않는다(`.gitignore`와 위생 검사가 막는다). 서명 키는 GitHub Secrets에만 둔다(5절).
+
 ## 5. 비밀 정보 규칙
 
 - 토큰·비밀번호를 채팅이나 이슈에 붙여넣지 않습니다.
