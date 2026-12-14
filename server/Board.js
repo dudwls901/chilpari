@@ -24,16 +24,25 @@ function boardPoll(token, grade, klass, cursor) {
     } catch (e) {
       lastSeq = null;
     }
-    if (poll_.canSkipRead(lastSeq, args.cursor)) return { ok: true, calls: [], cursor: args.cursor, serverTime: now };
+    if (poll_.canSkipRead(lastSeq, args.cursor)) return { ok: true, calls: [], cursor: args.cursor, lastSeq: Number(lastSeq), serverTime: now };
 
     const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(schema_.SHEET_NAMES.CALLS);
     if (sheet === null) return { ok: false, error: 'not_ready' };
     const picked = poll_.selectBoardCalls(readCallsAfter_(sheet, args.cursor), { grade: args.grade, class: args.class, cursor: args.cursor, now: now });
-    return { ok: true, calls: picked.calls, cursor: picked.cursor, serverTime: now };
+    return { ok: true, calls: picked.calls, cursor: picked.cursor, lastSeq: lastSeqOf_(sheet), serverTime: now };
   } catch (e) {
     console.error('boardPoll 실패: ' + (e && e.message ? e.message : e));
     return { ok: false, error: 'server_error' };
   }
+}
+
+// 시트 마지막 줄의 순번. 줄이 없으면 0, 읽을 수 없으면 null (보드는 null이면 비교하지 않는다).
+// 보드가 기억한 순번보다 작으면 호출 시트가 비워진 것이라 보드가 순번을 처음부터 다시 받는다.
+function lastSeqOf_(sheet) {
+  const last = sheet.getLastRow();
+  if (last < 2) return 0;
+  const n = Number(sheet.getRange(last, 1).getValue());
+  return Number.isInteger(n) && n >= 0 ? n : null;
 }
 
 // 순번 > cursor인 기록들. 순번 열만 먼저 읽어 읽을 범위를 좁힌다 (순번은 위에서 아래로 커진다).

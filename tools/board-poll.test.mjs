@@ -91,7 +91,7 @@ test('캐시 LAST_SEQ가 커서 이하이면 호출 시트를 읽지 않는다',
   const getRange = t.calls.getRange;
   t.calls.getRange = (...a) => { reads++; return getRange(...a); };
   const r = t.poll(TOKEN, 1, 1, 1);
-  assert.deepEqual(r, { ok: true, calls: [], cursor: 1, serverTime: T0 });
+  assert.deepEqual(r, { ok: true, calls: [], cursor: 1, lastSeq: 1, serverTime: T0 });
   assert.equal(reads, 0);
   t.poll(TOKEN, 1, 1, 0);
   assert.ok(reads > 0, '커서가 뒤처졌으면 읽는다');
@@ -156,7 +156,7 @@ test('호출 시트가 없으면 not_ready', () => {
 
 test('호출이 하나도 없는 시트는 빈 응답', () => {
   const t = env();
-  assert.deepEqual(t.poll(TOKEN, 1, 1, 0), { ok: true, calls: [], cursor: 0, serverTime: T0 });
+  assert.deepEqual(t.poll(TOKEN, 1, 1, 0), { ok: true, calls: [], cursor: 0, lastSeq: 0, serverTime: T0 });
 });
 
 test('캐시가 모두 실패해도 시트에서 읽어 돌려준다', () => {
@@ -193,4 +193,18 @@ test('호출 시트가 길어도 커서 뒤의 줄만 읽는다', () => {
   assert.deepEqual(res.calls.map((c) => c.seq), [298, 299, 300]);
   const wide = sizes.filter(([, , nc]) => nc === 16);
   assert.deepEqual(wide, [[299, 3, 16]], '전체 열은 마지막 3줄만 읽는다');
+});
+
+test('응답에 시트의 마지막 순번(lastSeq)을 담는다: 보드가 기억한 순번이 시트보다 크면 시트가 비워진 것을 알 수 있다', () => {
+  const t = env();
+  t.send({ grade: 1, class: 1, number: 1 });
+  t.send({ grade: 1, class: 2, number: 1 });
+  assert.equal(t.poll(TOKEN, 1, 1, 0).lastSeq, 2);
+  assert.equal(t.poll(TOKEN, 1, 1, 17).lastSeq, 2, '커서가 시트보다 커도 시트의 실제 마지막 순번을 알려 준다');
+});
+
+test('캐시가 없어도(만료) 시트에서 마지막 순번을 읽어 알려 준다', () => {
+  const t = env({ callRows: [[4, 'a'.repeat(32), T0, '2026-12-10T09:10:00.000Z', "'x", 1, 1, 'CLASS', '', '', '', '', 'ACCEPTED', '', '', '']] });
+  assert.equal(t.poll(TOKEN, 1, 1, 9).lastSeq, 4, '시트를 읽는 경로에서도 lastSeq가 온다');
+  assert.equal(t.poll(TOKEN, 1, 1, 0).lastSeq, 4);
 });

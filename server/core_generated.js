@@ -101,7 +101,14 @@ function callTitle(call, grade, klass) {
   return call.number === null || call.number === undefined ? call.name : `${call.number}번 ${call.name}`;
 }
 
-return { createQueue, receive, advance, dismiss, remainingFraction, waitingCount, clockOffsetMs, reportPolicy, callTitle };
+// 서버의 마지막 순번이 보드가 기억한 순번보다 작으면 호출 시트가 비워지거나 되돌려진 것이다.
+// 그대로 두면 보드는 새 호출을 모두 "이미 본 것"으로 알고 조용해지므로, 기억한 순번을 버리고 처음부터 받는다.
+// serverLastSeq가 숫자가 아니면(서버가 알려 주지 않았거나 읽지 못함) 판단하지 않는다.
+function seqWentBack(serverLastSeq, rememberedSeq) {
+  return Number.isInteger(serverLastSeq) && Number.isInteger(rememberedSeq) && serverLastSeq < rememberedSeq;
+}
+
+return { createQueue, receive, advance, dismiss, remainingFraction, waitingCount, clockOffsetMs, reportPolicy, callTitle, seqWentBack };
 })();
 
 const token_ = (() => {

@@ -518,6 +518,31 @@ test('표시 시도 보고는 호출을 화면에 그린 뒤에만 보낸다', (
   assert.deepEqual(displayed.screen, { callHidden: false, title: '3번 별하율' });
 });
 
+// ---- 순번이 뒤로 간 경우: 호출 시트가 비워졌다 (실제 시험에서 보드가 조용해진 일) ----
+test('서버의 마지막 순번이 기억한 순번보다 작으면 기억을 버리고 처음부터 받아 새 호출을 띄운다', () => {
+  const p = openPage({ stored: saved(1, 1), shown: JSON.stringify({ v: 1, grade: 1, class: 1, seq: 17 }) });
+  assert.equal(p.pending[0].args[3], 17, '처음에는 기억한 순번부터 요청한다');
+  answer(p, [], { cursor: 17, lastSeq: 9 }); // 시트는 9번까지만 있다
+  assert.equal(JSON.parse(p.storage['chilpari.board.shown']).seq, 0, '기억한 순번을 지운다');
+  nextPoll(p);
+  assert.equal(p.pending.at(-1).args[3], 0, '다음 요청은 처음부터');
+  answer(p, [callOf(8)], { lastSeq: 9 });
+  assert.equal(p.els.call.hidden, false, '순번 8 호출이 뜬다');
+});
+
+test('서버 순번이 기억한 순번 이상이면 기억을 지우지 않는다', () => {
+  const p = openPage({ stored: saved(1, 1), shown: JSON.stringify({ v: 1, grade: 1, class: 1, seq: 5 }) });
+  answer(p, [], { cursor: 5, lastSeq: 5 });
+  assert.equal(JSON.parse(p.storage['chilpari.board.shown']).seq, 5);
+  nextPoll(p);
+  assert.equal(p.pending.at(-1).args[3], 5);
+});
+
+test('서버가 lastSeq를 주지 않으면(null) 기억을 지우지 않는다', () => {
+  const p = openPage({ stored: saved(1, 1), shown: JSON.stringify({ v: 1, grade: 1, class: 1, seq: 5 }) });
+  answer(p, [], { cursor: 5, lastSeq: null });
+  assert.equal(JSON.parse(p.storage['chilpari.board.shown']).seq, 5);
+});
 
 // ---- 소리와 음성 (#23) ----
 const startSound = (p) => p.els['sound-btn'].fire('click');
@@ -680,4 +705,16 @@ test('다음 호출이 뜨면 앞 호출의 음성은 멈추고 새 호출을 �
 test('소리 코드는 외부로 문장을 보내지 않는다 (기기 안 음성만)', () => {
   assert.ok(PAGE.includes('speechSynthesis'));
   assert.ok(!/SpeechRecognition|MediaRecorder|getUserMedia|new Audio\(|\.mp3|\.wav/.test(PAGE), '녹음·외부 음원 없음');
+});
+
+test('띄운 적이 없어도 읽은 위치(cursor)가 서버 순번보다 크면 처음부터 다시 받는다 (실제 시험에서 보드가 조용해진 일)', () => {
+  const p = openPage({ stored: saved(1, 1) }); // 기억한 순번은 0
+  answer(p, [], { cursor: 17, lastSeq: 17 });   // 시트에 17번까지 있었고 보드는 17까지 읽었다
+  nextPoll(p);
+  assert.equal(p.pending.at(-1).args[3], 17);
+  answer(p, [], { cursor: 17, lastSeq: 3 });    // 시트를 비운 뒤 새 호출은 3번부터 다시 시작했다
+  nextPoll(p);
+  assert.equal(p.pending.at(-1).args[3], 0, '읽은 위치를 버리고 처음부터');
+  answer(p, [callOf(3)], { lastSeq: 3 });
+  assert.equal(p.els.call.hidden, false, '새 3번 호출이 뜬다');
 });
