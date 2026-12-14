@@ -3,12 +3,14 @@
 agp = "8.6.0"
 kotlin = "2.1.20"
 junit = "4.13.2"
+orgjson = "20240303"
 compileSdk = "35"
 minSdk = "30"
 targetSdk = "35"
 
 [libraries]
 junit = { module = "junit:junit", version.ref = "junit" }
+orgjson = { module = "org.json:json", version.ref = "orgjson" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
