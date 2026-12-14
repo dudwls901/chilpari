@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>spike</title></head>
+<body style="background:#123;color:#fff;font:20px sans-serif">
+<div id="out">spike heartbeat</div>
+<iframe id="same" style="width:300px;height:60px"></iframe>
+<iframe id="sb" sandbox="allow-scripts" style="width:300px;height:60px"></iframe>
+<script>
+// 스파이크 #84: 1초 박동을 맨 바깥 문서와 안쪽 iframe 두 개(같은 출처 srcdoc, 샌드박스 srcdoc)에서 돌린다.
+var BEAT = "var seq=0,raf=0;(function r(){raf++;requestAnimationFrame(r)})();" +
+  "setInterval(function(){seq++;var m={name:NAME,seq:seq,js:Date.now(),raf:raf};raf=0;" +
+  "if(typeof Native!=='undefined'){Native.beat(NAME,seq,m.js,m.raf);}else{parent.postMessage(m,'*');}},1000);" +
+  "window.iframeOnly=function(){return 'iframe-'+NAME};" +
+  "if(typeof Native!=='undefined'){Native.log(NAME+' sees Native; call ok='+Native.echo('x'))}else{parent.postMessage({name:NAME,noNative:true},'*')}";
+function mk(name){return '<script>var NAME="'+name+'";'+BEAT+'<\/script>';}
+document.getElementById('same').srcdoc = mk('same');
+document.getElementById('sb').srcdoc = mk('sandbox');
+window.addEventListener('message', function(e){
+  var m=e.data; if(!m) return;
+  if(m.noNative){ Native.log(m.name+' does NOT see Native'); return; }
+  Native.beat(m.name+'-viaparent', m.seq, m.js, m.raf);
+});
+// 맨 바깥 문서 박동
+var seq=0, raf=0;
+(function r(){raf++;requestAnimationFrame(r)})();
+setInterval(function(){seq++; Native.beat('top', seq, Date.now(), raf); raf=0;
+  document.getElementById('out').textContent='top '+seq;},1000);
+Native.log('top sees Native; call ok='+Native.echo('x'));
+// evaluateJavascript 도달 범위 시험용
+window.topOnly=function(){return 'top-only'};
+</script>
+</body></html>
