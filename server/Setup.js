@@ -17,7 +17,7 @@ function menuInit() {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const plan = schema_.planInit(readHeaders_(ss));
     applyPlan_(ss, plan);
-    ui.alert('초기화', schema_.describePlan(plan), ui.ButtonSet.OK);
+    ui.alert('초기화', schema_.describePlan(plan) + '\n' + cleanupTriggerNote_(), ui.ButtonSet.OK);
   } catch (e) {
     ui.alert('초기화하지 못했습니다', String(e && e.message ? e.message : e), ui.ButtonSet.OK);
   }
