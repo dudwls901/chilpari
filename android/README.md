@@ -30,6 +30,17 @@ cd android
 
 Android 클래스를 쓰지 않는 규칙들이다: 연결 코드(`ConnectionCode`), 폴링 인자(`PollArgs`), 폴링 간격·백오프·지터(`PollSchedule`), 서버 시계·만료(`ServerClock`), 수신 보고 대상(`ReceiveTracker`), 보고 정책(`ReportPolicy`). 원본은 `core/`의 같은 이름 규칙이고, `src/test/resources/contract/`의 계약 픽스처를 JVM 시험(`ContractTest`)이 전부 읽어 같은 결과를 확인한다. 픽스처 JSON은 시험 전용 최소 읽기(`MiniJson`)로 읽는다(외부 의존성을 늘리지 않음).
 
+## 설정 저장소 (`kr.chilpari.board.settings`)
+
+연결 코드·학년·반·띄운 순번을 저장한다(`docs/spec-poc2.md` 3-8).
+
+- `SettingsStore`가 규칙을 맡고, 암호화(`SecretCipher`)와 파일(`BlobStore`)은 인터페이스 뒤에 있다. 실제 구현은 `AesGcmCipher`(AES-256-GCM, 키는 `KeystoreKeyProvider`가 주는 Android Keystore 키)와 `FileBlobStore`(앱 전용 `filesDir/settings/`)이고, 시험은 메모리 키·메모리 파일·고장 난 암호화로 바꿔 끼운다.
+- 연결 코드(주소 + 토큰)는 암호화한 파일(`connection.bin`)에만 둔다. 학년·반·반별 순번은 비밀이 아니라 `board.json`에 둔다. Keystore를 쓸 수 없으면 `SaveResult.StorageUnavailable`로 알리고 아무것도 쓰지 않는다(평문으로 대신 두지 않는다).
+- 읽기는 둘로 갈린다. `readForPoller()`(토큰 포함, 서비스만 쓴다)와 `readForScreen()`(`ScreenSettings`: 학년·반·순번뿐, 토큰 필드가 타입에 없다). 저장된 코드는 돌려주지 않고 `maskedCode()`의 가린 표시만 있다. 코드를 비우고 `save`하면 저장된 토큰을 두고 반만 바꾼다.
+- `discardShownSeqIfServerBehind(학년, 반, 서버 lastSeq)`: 서버 `lastSeq`가 기억한 순번보다 작으면(호출 시트가 비워짐) 기억을 버리고 true. 폴러가 응답마다 부른다.
+- 백업 제외: `allowBackup=false` + `res/xml/data_extraction_rules.xml`(31 이상) + `res/xml/backup_rules.xml`(30). `BackupExclusionTest`가 글자로 확인한다.
+- JVM에서 확인한 것: 저장 형식, 변조·다른 키·잘린 데이터 거부, 평문이 파일 바이트 어디에도 없음, 실패 시 평문 대체 저장 없음. **기기에서만 확인되는 것**(진짜 Keystore 키 생성, `run-as`로 앱 파일과 WebView 저장소에서 토큰 문자열 찾기)은 계측 시험 이슈에서 한다. Robolectric은 Gradle 캐시에 없고 SDK jar를 새로 받아야 해서 이번에는 쓰지 않았고, Robolectric의 Keystore 흉내도 진짜 Keystore를 대신하지 못한다.
+
 ## 시험 기기 순서
 
 1. 연결된 실제 폰(`adb`). 첫 번째 자동 시험 기기다.
