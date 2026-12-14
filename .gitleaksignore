@@ -1,0 +1,2 @@
+# 신호 기록기 시험 지원 코드의 가짜 토큰(시험용 값). 이후 커밋에서 조각으로 만들도록 고쳤지만 이전 커밋 기록이 남아 있어 이 한 건만 허용한다.
+7fcec22d911a58049bbbdd3590d8feb05a538587:android/app/src/test/kotlin/kr/chilpari/board/signal/SignalTestSupport.kt:generic-api-key:52
