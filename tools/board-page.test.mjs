@@ -706,3 +706,15 @@ test('소리 코드는 외부로 문장을 보내지 않는다 (기기 안 음�
   assert.ok(PAGE.includes('speechSynthesis'));
   assert.ok(!/SpeechRecognition|MediaRecorder|getUserMedia|new Audio\(|\.mp3|\.wav/.test(PAGE), '녹음·외부 음원 없음');
 });
+
+test('띄운 적이 없어도 읽은 위치(cursor)가 서버 순번보다 크면 처음부터 다시 받는다 (실제 시험에서 보드가 조용해진 일)', () => {
+  const p = openPage({ stored: saved(1, 1) }); // 기억한 순번은 0
+  answer(p, [], { cursor: 17, lastSeq: 17 });   // 시트에 17번까지 있었고 보드는 17까지 읽었다
+  nextPoll(p);
+  assert.equal(p.pending.at(-1).args[3], 17);
+  answer(p, [], { cursor: 17, lastSeq: 3 });    // 시트를 비운 뒤 새 호출은 3번부터 다시 시작했다
+  nextPoll(p);
+  assert.equal(p.pending.at(-1).args[3], 0, '읽은 위치를 버리고 처음부터');
+  answer(p, [callOf(3)], { lastSeq: 3 });
+  assert.equal(p.els.call.hidden, false, '새 3번 호출이 뜬다');
+});

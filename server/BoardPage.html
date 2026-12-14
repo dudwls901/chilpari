@@ -255,7 +255,7 @@
       var finishedAt = Date.now();
       if (ok && result && result.ok) {
         failures = 0; lastOkAt = finishedAt;
-        if (boardQueue_.seqWentBack(result.lastSeq, queue.lastShownSeq)) {
+        if (boardQueue_.seqWentBack(result.lastSeq, Math.max(cursor, queue.lastShownSeq))) {
           // 호출 시트가 비워져 순번이 처음부터 다시 시작했다: 기억한 순번을 버리고 다음 폴링부터 처음부터 받는다
           queue = boardQueue_.createQueue(0);
           cursor = 0;
