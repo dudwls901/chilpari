@@ -79,6 +79,21 @@ Android 클래스를 쓰지 않는 규칙들이다: 연결 코드(`ConnectionCod
 - **사건 큐**: poll 사건(최신 상태 하나만, `calls`는 보존, 재로드 때 다시 건넴)은 폴러가 쌓고, 다리는 `speech` 사건만 최대 32개 쌓는다. `takeEvents()`는 둘을 합쳐 준다.
 - **시험**: `BridgeArgsTest`(표면 열한 개·인자 표), `BridgeGateTest`(게이트 참/거짓/지연/두 번/재로드, 진짜 폴러와 가짜 서버에서 서버가 받은 보고로 판정), `BridgeEventsTest`, `BridgeSecrecyAndFixtureTest`(가짜 토큰을 흘려 응답·로그 검색, 예시 파일 일치). 예시 파일은 복사하지 않고 `tools/fixtures/bridge-samples.json`을 작업 폴더에서 위로 올라가며 찾아 읽는다(화면 시험과 같은 파일, CI도 같은 저장소 배치). Robolectric은 쓰지 않았다(오프라인 캐시에 없음). `@JavascriptInterface` 주석은 반사로 확인한다.
 
+## 연결 설정 화면 (`kr.chilpari.board.ui`)
+
+B1 연결 설정(`docs/spec-poc2.md` 3-8, 웹 보드 B1과 같은 규칙)은 일반 Android View 한 화면(`SettingsActivity`)이고, 규칙은 모두 Android 클래스 없는 `SettingsPresenter`에 있어 JVM에서 가짜로 시험한다(Robolectric은 쓰지 않는다).
+
+- **규칙**: [연결 테스트](`PollConnectionTester`: `BoardClient`로 `boardPoll` 한 번, 커서 0, 재시도 없음, 로그 없음)를 통과해야만 [저장]이 켜진다. 코드·학년·반 중 하나라도 바뀌면 통과가 취소되고(테스트가 도는 중에 바뀌면 그 결과도 버린다) 다시 테스트해야 한다. 코드를 비워 두면 저장된 코드로 테스트·저장한다(반만 바꿀 때. 저장된 코드가 없으면 비울 수 없다). 학년 1~9, 반 1~99. 저장된 코드는 `maskedCode()`의 가린 표시로만 보이고, 새로 친 코드는 저장하면 화면 상태에서 지운다.
+- **저장 뒤**: 코드나 학년·반이 달라졌으면 서비스를 멈췄다 시작하고(그래야 폴러가 새 설정으로 다시 만들어진다), 같으면 시작만 한 뒤 화면을 닫는다. 시스템이 시작을 거부하면 화면을 닫지 않고 안내한다.
+- **입력**: 글자 24~32sp, 버튼 높이 72dp, 붙여넣기 버튼 + 화면 키보드. 코드 칸은 가려서 받는다. 방향이 바뀌어도 화면을 다시 만들지 않는다(`configChanges`).
+- **여는 길**: `SettingsActivity.intent(context)`. 연결 설정이 없거나 읽을 수 없으면 `MainActivity`가 첫 실행에 열고, 보드 화면 호스트(#66)가 `openSettings()`에서 같은 intent를 쓴다. 매니페스트에서 `exported=false`다.
+- **debug 입구**(시험 자동화용, `src/debug`에만 있다): 가짜 서버용 가짜 코드를 `adb`로 저장하고 서비스를 다시 띄운다. main 매니페스트·소스에 이 입구가 없다는 것은 `SettingsManifestTest`가, 입구의 동작은 `src/testDebug`의 시험이 확인한다.
+
+  ```bash
+  adb shell am broadcast -n kr.chilpari.board/.debug.DebugConnectionReceiver \
+    -a kr.chilpari.board.debug.SET_CONNECTION --es code '<가짜 코드>' --ei grade 1 --ei class 1
+  ```
+
 ## 시험 기기 순서
 
 1. 연결된 실제 폰(`adb`). 첫 번째 자동 시험 기기다.

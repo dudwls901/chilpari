@@ -241,6 +241,17 @@ class SettingsPresenterTest {
     }
 
     @Test
+    fun newCodeWithSameClassStillRestartsService() {
+        gateway.mask = "마스크"
+        gateway.cls = ScreenSettings(1, 3, 0)
+        presenter.start()
+        presenter.onCodeChanged(OTHER_CODE)
+        testAndPass()
+        presenter.onSaveClicked()
+        assertEquals(listOf(true), restarter.applied)
+    }
+
+    @Test
     fun blankCodeWithoutStoredCodeIsRejectedWithoutPolling() {
         presenter.start()
         presenter.onGradeChanged("1")
