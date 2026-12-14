@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 신호 기록기(#71): 다른 앱이 앞에 있는지는 민감해서 측정용 debug 빌드에만 둔다. release에는 이 권한이 없다(ManifestTest). -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
 
     <application>
         <activity
@@ -26,6 +28,11 @@
         <!-- #65: adb로 가짜 연결 코드를 넣는 입구. debug 빌드에만 있고 main 매니페스트에는 없다(ManifestTest). -->
         <receiver
             android:name="kr.chilpari.board.debug.DebugConnectionReceiver"
+            android:exported="true" />
+
+        <!-- #71: 신호 기록기의 조건 표시·요약 내보내기를 adb로 부르는 입구. debug 빌드에만 있다. -->
+        <receiver
+            android:name="kr.chilpari.board.debug.DebugSignalReceiver"
             android:exported="true" />
 
         <!-- adb 시나리오(tools/android-service-scenario.sh)에서 서비스를 시작하려고 debug 빌드에서만 exported.

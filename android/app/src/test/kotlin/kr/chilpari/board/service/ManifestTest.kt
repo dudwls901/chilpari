@@ -52,6 +52,7 @@ class ManifestTest {
                 "android.permission.WAKE_LOCK",
                 "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
                 "android.permission.RECEIVE_BOOT_COMPLETED",
+                "android.permission.ACCESS_NETWORK_STATE", // 신호 기록기(#71)
             ),
             perms,
         )

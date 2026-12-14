@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 신호 기록기(#71): 네트워크 연결/끊김을 본다(일반 권한, 승인 화면 없음). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 상시 서비스(폴러). 유형은 specialUse(spec-poc2 3-7). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
