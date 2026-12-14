@@ -9,7 +9,7 @@ WebView(시스템 것) + 포그라운드 서비스 구조의 보드 앱이다(`d
 
 ## 전송 계층 (`kr.chilpari.board.net`)
 
-- `Transport`(한 번 시도) 뒤에 `HttpBoardTransport`(HttpURLConnection + `org.json`)가 있고, `BoardClient`가 보고 재시도(2초, 4초, 최대 3번)를 맡는다. 재시도 판단은 `ReportPolicy` 인터페이스(구현은 순수 로직 #58)로 받는다.
+- `Transport`(한 번 시도) 뒤에 `HttpBoardTransport`(HttpURLConnection + `org.json`)가 있고, `BoardClient`가 보고 재시도(2초, 4초, 최대 3번)를 맡는다. 재시도 판단과 지연은 순수 로직 `logic.ReportPolicy`를 그대로 쓴다(같은 규칙을 두 곳에 두지 않는다. 지키는 시험: `SingleDefinitionTest`).
 - 토큰은 JSON 본문으로만 간다. 구글 웹앱의 POST 302는 직접 따라가며(GET, 본문·토큰 없음) 처음 주소와 같은 호스트나 구글 계열(`google.com`, `googleusercontent.com`)로만 간다. 307·308과 5번 넘는 리다이렉트는 `server_error`.
 - 로그에는 오류 코드와 호출 ID 앞 8자만. 예외 문구는 쓰지 않는다.
 - release는 https만. 평문 `http`는 `allowLocalCleartext`(debug에서만 켬)와 debug의 `network_security_config.xml`이 함께 열 때만, `localhost`·`127.0.0.1`·`10.0.2.2`에 한해 된다.

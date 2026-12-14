@@ -17,16 +17,3 @@ fun interface Sleeper {
     @Throws(InterruptedException::class)
     fun sleep(millis: Long)
 }
-
-/** 보고 결과가 재시도 판단에 쓰이는 모양. 통신 실패는 이 객체 대신 null을 넘긴다(계약 픽스처 report-policy와 같다). */
-class ReportOutcome(val ok: Boolean, val error: String?)
-
-enum class ReportAction { DONE, RETRY, DROP }
-
-/**
- * 보고 재시도 판단(순수 로직). 이슈 #58의 `reportPolicy`가 구현한다.
- * 그쪽이 합쳐지기 전에는 이 최소 인터페이스만 두고, 시험에서는 계약 픽스처 표로 만든 구현을 쓴다.
- */
-fun interface ReportPolicy {
-    fun decide(outcome: ReportOutcome?, tries: Int): ReportAction
-}
