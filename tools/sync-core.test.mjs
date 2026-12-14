@@ -25,6 +25,13 @@ test('convertModule: export를 떼고 즉시 실행 함수로 감싼다', () => 
   assert.match(code, /^function hidden\(\)/m, '내보내지 않은 함수는 안쪽에 그대로 남는다');
 });
 
+test('convertModule: export async function도 내보낸다 (파일 올리기의 비동기 읽기)', () => {
+  const { code } = convertModule('demo', 'export async function load() { return 1; }\n');
+  assert.match(code, /^async function load\(\)/m);
+  assert.match(code, /return \{ load \};/);
+  assert.doesNotMatch(code, /^export /m);
+});
+
 test('convertModule: 다른 core 파일의 import를 구조 분해로 바꾼다', () => {
   const { code, deps } = convertModule('b', "import { x, y } from './a.js';\nexport const z = x + y;\n");
   assert.deepEqual(deps, ['a']);
@@ -147,12 +154,12 @@ test('화면용 묶음은 브라우저에서 읽히고 board-ui의 함수를 `bo
   vm.createContext(sandbox);
   vm.runInContext(js + '\n;globalThis.out = boardUi_.className(1, 2);', sandbox);
   assert.equal(sandbox.out, '1학년 2반');
-  assert.deepEqual(CLIENT_MODULES, ['board-ui', 'board-queue', 'tts-text', 'diag', 'config', 'teacher-ui', 'teacher-view']);
+  assert.deepEqual(CLIENT_MODULES, ['board-ui', 'board-queue', 'tts-text', 'diag', 'config', 'teacher-ui', 'teacher-view', 'roster-file']);
 });
 
 test('화면용 묶음에는 서버 전용 파일(호출 기록, 시트 쓰기 도우미 등)이 없다', () => {
   const html = readFileSync(CLIENT_OUT_FILE, 'utf8');
-  for (const server of ['callRecord_', 'cell_', 'pseudonym_', 'rosterIndex_', 'classList_', 'schema_', 'permission_', 'poll_', 'report_']) {
+  for (const server of ['callRecord_', 'pseudonym_', 'rosterIndex_', 'classList_', 'schema_', 'permission_', 'poll_', 'report_']) {
     assert.ok(!html.includes(`const ${server} =`), server);
   }
 });

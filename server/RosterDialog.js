@@ -1,4 +1,5 @@
-// U1 관리 메뉴: 명단 등록 창 (이슈 #16). 시트에서 `칠팔이 > 명단 등록`으로 열고, 학년·반을 정해 엑셀에서 복사한 번호·이름을 붙여 넣어 등록한다.
+// U1 관리 메뉴: 명단 등록 창 (이슈 #16, #17). 시트에서 `칠팔이 > 명단 등록`으로 열고, 학년·반을 정해 엑셀에서 복사한 번호·이름을 붙여 넣거나 파일(xlsx/csv)에서 채워 등록한다.
+// 파일은 창 안(브라우저)에서만 읽고 이 서버 함수들은 붙여넣기 때와 같은 글만 받는다(그래서 서버 함수는 늘지 않았다).
 // 글을 읽고 검사하는 일은 core(rosterParse_)가 하고, 여기서는 창을 열고 시트를 읽고 쓰기만 한다.
 //
 // 규칙
@@ -15,7 +16,7 @@ function menuRosterDialog() {
   try {
     assertEditor_();
     if (rosterSheet_() === null) throw new Error("'학생' 시트가 없거나 머리글이 맞지 않습니다. 먼저 메뉴 '칠팔이 > 초기화'를 실행하세요.");
-    const page = HtmlService.createHtmlOutputFromFile('RosterDialogPage').setWidth(760).setHeight(680);
+    const page = HtmlService.createTemplateFromFile('RosterDialogPage').evaluate().setWidth(760).setHeight(720);
     ui.showModalDialog(page, '명단 등록');
   } catch (e) {
     ui.alert('명단 등록 창을 열지 못했습니다', String(e && e.message ? e.message : e), ui.ButtonSet.OK);
@@ -42,6 +43,7 @@ function rosterPreview(req) {
       rows: parsed.rows.map((r) => ({ number: r.number, name: r.name })),
       problems: parsed.problems.map((p) => ({ code: p.code, line: p.line, message: p.message })),
       skipped: parsed.skipped,
+      notices: parsed.notices.map((n) => ({ code: n.code, line: n.line, message: n.message })),
     };
   } catch (e) {
     return rosterFail_('rosterPreview', e);

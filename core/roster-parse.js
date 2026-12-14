@@ -91,7 +91,8 @@ const MESSAGES = {
 };
 
 // 붙여넣은 글을 읽는다.
-// 돌려주는 값: { rows, readCount, registerCount, problems, skipped }
+// 돌려주는 값: { rows, readCount, registerCount, problems, skipped, notices }
+//   notices: 등록은 하지만 알려 줄 것 [{ code, line, number, message }] (공백·로마자·4글자 이상 이름)
 //   rows: 등록할 행 [{ number, name, line }] (번호 오름차순)
 //   problems: [{ code, line, message, ... }]  (code: missing_number, empty_name, bad_number, duplicate_number)
 //   skipped: [{ line, reason }]  (reason: header, title, summary) 빈 줄은 세지도 알리지도 않는다
@@ -128,7 +129,28 @@ export function parseRosterText(text) {
   const rows = data.filter((d) => !d.problem && !dupLines.has(d.line)).map((d) => ({ number: d.number, name: d.name, line: d.line })).sort((a, b) => a.number - b.number);
   problems.sort((a, b) => a.line - b.line);
   for (const p of problems) p.message = MESSAGES[p.code](p);
-  return { rows, readCount: data.length, registerCount: rows.length, problems, skipped };
+  return { rows, readCount: data.length, registerCount: rows.length, problems, skipped, notices: noticesFor(rows) };
+}
+
+// 등록은 하지만 눈으로 한 번 보면 좋은 이름 (이슈 #17). 등록할 행에서 빼지 않는다.
+//   space_in_name: 이름 안에 공백이 있다(연속 공백은 하나로 줄여 등록한다)  latin_name: 로마자가 들어 있다(음성이 어색할 수 있다)
+//   long_name: 한글 이름이 공백을 빼고 4글자 이상이다(복성 등일 수 있다. 길이 제한은 없다)
+const NOTICE_MESSAGES = {
+  space_in_name: (r) => `${r.number}번 이름에 공백이 있습니다 (공백 하나로 정리해 등록): ${r.name}`,
+  latin_name: (r) => `${r.number}번 이름에 로마자가 있습니다 (음성이 어색할 수 있음): ${r.name}`,
+  long_name: (r) => `${r.number}번 이름이 4글자 이상입니다 (그대로 등록): ${r.name}`,
+};
+
+function noticesFor(rows) {
+  const notices = [];
+  for (const r of rows) {
+    const codes = [];
+    if (r.name.includes(' ')) codes.push('space_in_name');
+    if (/[A-Za-z]/.test(r.name)) codes.push('latin_name');
+    else if (r.name.replace(/\s/g, '').length >= 4) codes.push('long_name');
+    for (const code of codes) notices.push({ code, line: r.line, number: r.number, message: NOTICE_MESSAGES[code](r) });
+  }
+  return notices;
 }
 
 // 학년·반 검사. 글자로 온 숫자도 받는다. { ok: true, grade, class } 또는 { ok: false, error: 'bad_request' }
