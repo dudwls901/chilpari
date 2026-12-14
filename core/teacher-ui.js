@@ -27,20 +27,23 @@ export function describeNameError(error, maxLen) {
 
 const toPositiveInt = (v) => (typeof v === 'number' && Number.isInteger(v) && v >= 1 ? v : null);
 
-// 브라우저 저장소에 넣을 글자. 이름과 마지막에 고른 학급만 둔다. 학생·메시지는 기억하지 않는다.
-// 호출 화면 2(#19)가 장소 같은 값을 더 기억할 때는 여기에 선택 필드를 더하거나 새 키를 쓴다.
+// 브라우저 저장소에 넣을 글자. 이름, 마지막에 고른 학급, 마지막에 쓴 장소만 둔다. 학생·메시지는 기억하지 않는다.
+// 장소(place)는 호출 화면 2(#19)가 더한 선택 필드다. 없거나 비면 키를 쓰지 않아 예전 저장값과 같은 모양이 된다(v도 그대로 1).
 export function serializeTeacher(state) {
   const out = { v: 1, name: state.name };
   if (toPositiveInt(state.grade) !== null && toPositiveInt(state.class) !== null) {
     out.grade = state.grade;
     out.class = state.class;
   }
+  const place = cleanText(state.place);
+  if (place !== '') out.place = place;
   return JSON.stringify(out);
 }
 
 // 저장된 글자를 읽는다. 깨졌거나 이름이 올바르지 않으면 null(이름을 다시 묻는다).
-// 학급이 깨졌으면 이름만 살린다. 돌려주는 값: { name, grade: number|null, class: number|null }
-export function parseStoredTeacher(text, maxLen) {
+// 학급이 깨졌으면 이름만 살린다. 장소가 없거나 깨졌거나 placeMaxLen을 넘으면 빈 글자(이름·학급은 살린다).
+// 돌려주는 값: { name, grade: number|null, class: number|null, place: string }
+export function parseStoredTeacher(text, maxLen, placeMaxLen = Infinity) {
   if (typeof text !== 'string' || text === '') return null;
   let data;
   try {
@@ -54,7 +57,8 @@ export function parseStoredTeacher(text, maxLen) {
   const g = toPositiveInt(data.grade);
   const c = toPositiveInt(data.class);
   const both = g !== null && c !== null;
-  return { name: checked.name, grade: both ? g : null, class: both ? c : null };
+  const place = cleanText(data.place);
+  return { name: checked.name, grade: both ? g : null, class: both ? c : null, place: length(place) <= placeMaxLen ? place : '' };
 }
 
 // 학급 선택 칩. 서버의 listClasses 응답을 화면용으로. count가 0이면 고를 학생이 없다는 뜻이다.

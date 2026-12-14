@@ -1343,20 +1343,23 @@ function describeNameError(error, maxLen) {
 
 const toPositiveInt = (v) => (typeof v === 'number' && Number.isInteger(v) && v >= 1 ? v : null);
 
-// 브라우저 저장소에 넣을 글자. 이름과 마지막에 고른 학급만 둔다. 학생·메시지는 기억하지 않는다.
-// 호출 화면 2(#19)가 장소 같은 값을 더 기억할 때는 여기에 선택 필드를 더하거나 새 키를 쓴다.
+// 브라우저 저장소에 넣을 글자. 이름, 마지막에 고른 학급, 마지막에 쓴 장소만 둔다. 학생·메시지는 기억하지 않는다.
+// 장소(place)는 호출 화면 2(#19)가 더한 선택 필드다. 없거나 비면 키를 쓰지 않아 예전 저장값과 같은 모양이 된다(v도 그대로 1).
 function serializeTeacher(state) {
   const out = { v: 1, name: state.name };
   if (toPositiveInt(state.grade) !== null && toPositiveInt(state.class) !== null) {
     out.grade = state.grade;
     out.class = state.class;
   }
+  const place = cleanText(state.place);
+  if (place !== '') out.place = place;
   return JSON.stringify(out);
 }
 
 // 저장된 글자를 읽는다. 깨졌거나 이름이 올바르지 않으면 null(이름을 다시 묻는다).
-// 학급이 깨졌으면 이름만 살린다. 돌려주는 값: { name, grade: number|null, class: number|null }
-function parseStoredTeacher(text, maxLen) {
+// 학급이 깨졌으면 이름만 살린다. 장소가 없거나 깨졌거나 placeMaxLen을 넘으면 빈 글자(이름·학급은 살린다).
+// 돌려주는 값: { name, grade: number|null, class: number|null, place: string }
+function parseStoredTeacher(text, maxLen, placeMaxLen = Infinity) {
   if (typeof text !== 'string' || text === '') return null;
   let data;
   try {
@@ -1370,7 +1373,8 @@ function parseStoredTeacher(text, maxLen) {
   const g = toPositiveInt(data.grade);
   const c = toPositiveInt(data.class);
   const both = g !== null && c !== null;
-  return { name: checked.name, grade: both ? g : null, class: both ? c : null };
+  const place = cleanText(data.place);
+  return { name: checked.name, grade: both ? g : null, class: both ? c : null, place: length(place) <= placeMaxLen ? place : '' };
 }
 
 // 학급 선택 칩. 서버의 listClasses 응답을 화면용으로. count가 0이면 고를 학생이 없다는 뜻이다.
@@ -1425,6 +1429,292 @@ function describeListError(result) {
 const NETWORK_ERROR_TEXT = '서버에 닿지 않았습니다. 인터넷 연결을 확인하세요.';
 
 return { cleanText, validateSenderName, describeNameError, serializeTeacher, parseStoredTeacher, shapeClassChips, pickRememberedClass, shapeStudents, filterStudents, describeListError, NETWORK_ERROR_TEXT };
+})();
+
+const teacherView_ = (() => {
+// 교사용 웹 화면(T1 호출 화면 2, 이슈 #19)의 순수 로직 (docs/spec-poc1.md 4-3, 9장).
+// 시계·저장소·서버는 인자로 받는다. 이 파일의 핵심 규칙은 하나다: 교사 화면은 "표시 시도"보다 더 많이 보여 주지 않는다.
+// "표시 시도"는 보드가 화면에 띄웠다는 보고이고, 학생이 봤다는 뜻이 아니다(절대 규칙 8).
+const { STATUS, isPastExpiry } = state_;
+const { MAX_STATUS_IDS } = callStatus_;
+const { clockOffsetMs } = boardQueue_;
+const { className } = boardUi_;
+const { cleanText } = teacherUi_;
+
+// ---------- 4-3 표시 상태 ----------
+
+// 칩 종류. 화면에 보이는 글자(label)는 접수 / 보드 수신 / 표시 시도 / 응답 없음 / 만료 다섯 가지뿐이다.
+const CHIP = Object.freeze({
+  ACCEPTED: 'ACCEPTED',
+  RECEIVED: 'RECEIVED',
+  DISPLAY_ATTEMPTED: 'DISPLAY_ATTEMPTED',
+  NO_RESPONSE: 'NO_RESPONSE',
+  EXPIRED: 'EXPIRED',
+});
+
+const DISPLAY_ATTEMPTED_NOTE = '보드에 띄웠습니다(학생이 봤는지는 알 수 없음)';
+
+const CHIP_TEXT = Object.freeze({
+  [CHIP.ACCEPTED]: { label: '접수', note: '서버가 호출을 받았습니다. 보드가 가져가기를 기다립니다.' },
+  [CHIP.RECEIVED]: { label: '보드 수신', note: '보드가 호출을 받았습니다. 화면에 표시했다는 보고는 아직 없습니다.' },
+  [CHIP.DISPLAY_ATTEMPTED]: { label: '표시 시도', note: DISPLAY_ATTEMPTED_NOTE },
+  [CHIP.NO_RESPONSE]: { label: '응답 없음', note: '보드가 호출을 받았다는 신호가 아직 없습니다. 보드가 켜져 있고 연결됐는지 확인하세요.' },
+  [CHIP.EXPIRED]: { label: '만료', note: '보드에 띄우기 전에 시간이 지났습니다.' },
+});
+
+const toMs = (iso) => (typeof iso === 'string' ? Date.parse(iso) : NaN);
+
+// 교사 화면에 보여 줄 호출 상태 (4-3 표). 위에서부터 먼저 맞는 것.
+//   call: { status, createdAt, expiresAt }  status는 서버가 돌려준 값(getCallStatuses), 시각은 sendCall 응답의 값
+//   boardLastSeen: 그 반 보드의 마지막 신호 시각(ISO) 또는 null. 칩을 바꾸지 않는다(4-3 표에 없다). 안내용으로 경과 초만 돌려준다.
+//   now: 서버 시계에 맞춘 지금(ISO). 기기 시계 + 서버와의 차이(deviceToServerNow)
+//   config: { NO_RESPONSE_SEC }
+// 만료·응답 없음의 경계는 모두 "지나야" 바뀐다(정각은 아직). 시각을 읽을 수 없으면 더 많이 보여 주는 쪽이 아니라 적게 보여 주는 쪽으로 간다.
+// 돌려주는 값: { kind, label, note, canRecall, serverFinal, boardSeenAgoSec }
+//   serverFinal: 서버가 돌려준 값이 더는 바뀌지 않는 상태(표시 시도·만료)라서 상태 조회를 멈춰도 되는가
+function deriveTeacherStatus(call, boardLastSeen, now, config) {
+  const c = call && typeof call === 'object' ? call : {};
+  const nowMs = toMs(now);
+  const seenMs = toMs(boardLastSeen);
+  const boardSeenAgoSec = Number.isFinite(nowMs) && Number.isFinite(seenMs) ? Math.max(0, Math.round((nowMs - seenMs) / 1000)) : null;
+  const done = (kind) => ({
+    kind,
+    label: CHIP_TEXT[kind].label,
+    note: CHIP_TEXT[kind].note,
+    canRecall: kind === CHIP.NO_RESPONSE || kind === CHIP.EXPIRED,
+    serverFinal: c.status === STATUS.DISPLAY_ATTEMPTED || c.status === STATUS.EXPIRED,
+    boardSeenAgoSec,
+  });
+
+  if (c.status === STATUS.DISPLAY_ATTEMPTED) return done(CHIP.DISPLAY_ATTEMPTED);
+  if (c.status === STATUS.EXPIRED) return done(CHIP.EXPIRED);
+  if (Number.isFinite(nowMs) && Number.isFinite(toMs(c.expiresAt)) && isPastExpiry({ expiresAt: c.expiresAt }, now)) return done(CHIP.EXPIRED);
+  if (c.status === STATUS.BOARD_RECEIVED) return done(CHIP.RECEIVED);
+  // 접수. 알 수 없는 상태 값도 가장 낮은 단계(접수)로 본다.
+  const createdMs = toMs(c.createdAt);
+  const limitMs = (config && Number.isFinite(config.NO_RESPONSE_SEC) ? config.NO_RESPONSE_SEC : Infinity) * 1000;
+  if (Number.isFinite(nowMs) && Number.isFinite(createdMs) && nowMs - createdMs > limitMs) return done(CHIP.NO_RESPONSE);
+  return done(CHIP.ACCEPTED);
+}
+
+// 서버 시계에 맞춘 지금(ISO). offsetMs는 서버 시계 − 기기 시계.
+function deviceToServerNow(deviceNowMs, offsetMs) {
+  const ms = deviceNowMs + (Number.isFinite(offsetMs) ? offsetMs : 0);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : '';
+}
+
+// ---------- 호출 보내기 ----------
+
+const length = (s) => [...s].length;
+
+// 화면 입력으로 sendCall 요청을 만든다. 서버가 같은 검사를 다시 하지만, 보내기 전에 걸러 헛된 왕복을 줄인다.
+//   input: { sender, grade, class, type: 'STUDENT'|'CLASS', student: { number } | null, message, place }
+//   limits: { MESSAGE_MAX_LEN, PLACE_MAX_LEN }
+// 성공: { ok: true, req }  실패: { ok: false, error: 'no_class' | 'no_student' | 'message_too_long' | 'place_too_long' | 'bad_type' }
+// 클라이언트는 학생 이름을 보내지 않는다(서버가 학생 탭에서 채운다).
+function buildSendRequest(input, limits) {
+  const i = input && typeof input === 'object' ? input : {};
+  if (!Number.isInteger(i.grade) || !Number.isInteger(i.class)) return { ok: false, error: 'no_class' };
+  if (i.type !== 'STUDENT' && i.type !== 'CLASS') return { ok: false, error: 'bad_type' };
+  if (i.type === 'STUDENT' && !(i.student && Number.isInteger(i.student.number))) return { ok: false, error: 'no_student' };
+  const message = cleanText(i.message);
+  const place = cleanText(i.place);
+  if (length(message) > limits.MESSAGE_MAX_LEN) return { ok: false, error: 'message_too_long' };
+  if (length(place) > limits.PLACE_MAX_LEN) return { ok: false, error: 'place_too_long' };
+  const req = { sender: cleanText(i.sender), grade: i.grade, class: i.class, type: i.type };
+  if (i.type === 'STUDENT') req.number = i.student.number;
+  req.message = message;
+  req.place = place;
+  return { ok: true, req };
+}
+
+function describeLocalSendError(error, limits) {
+  const texts = {
+    no_class: '학급을 먼저 고르세요.',
+    no_student: '호출할 학생을 고르세요.',
+    message_too_long: `메시지는 ${limits.MESSAGE_MAX_LEN}자까지 쓸 수 있습니다.`,
+    place_too_long: `장소는 ${limits.PLACE_MAX_LEN}자까지 쓸 수 있습니다.`,
+    bad_type: '호출 종류를 알 수 없습니다. 화면을 새로 고치세요.',
+  };
+  return texts[error] ?? '호출 내용을 확인하세요.';
+}
+
+// 서버가 돌려준 오류 코드 → 안내. 서버 문구는 내보내지 않고 코드만 본다. 아래는 server/Calls.js와 core/call.js가 돌려주는 코드 전부다.
+function describeSendError(result, limits) {
+  if (!result || typeof result !== 'object') return '서버에서 알 수 없는 응답이 왔습니다. 호출이 보내졌는지 최근 호출을 확인하세요.';
+  const texts = {
+    bad_request: '호출 내용이 올바르지 않습니다. 화면을 새로 고친 뒤 다시 시도하세요.',
+    bad_sender: '내 이름이 올바르지 않습니다. [이름 바꾸기]로 다시 입력하세요.',
+    bad_class: '그 학급을 찾을 수 없습니다. 명단이 바뀌었을 수 있으니 학급을 다시 고르세요.',
+    bad_type: '호출 종류를 알 수 없습니다. 화면을 새로 고치세요.',
+    bad_student: '그 학생을 찾을 수 없습니다. 명단이 바뀌었을 수 있으니 학생을 다시 고르세요.',
+    too_long: `메시지는 ${limits.MESSAGE_MAX_LEN}자, 장소는 ${limits.PLACE_MAX_LEN}자까지 쓸 수 있습니다.`,
+    rate_limited: '호출이 너무 많습니다. 잠시 뒤 다시 보내세요.',
+    not_ready: '학교 서버가 아직 준비되지 않았습니다(명단·호출 시트가 없습니다). 관리자에게 알려 주세요.',
+    busy: '서버가 바쁩니다. 호출은 보내지지 않았습니다. 잠시 뒤 다시 보내세요.',
+    server_error: '서버에 문제가 있습니다. 호출이 보내졌는지 최근 호출을 확인한 뒤, 없으면 다시 보내세요.',
+  };
+  return texts[result.error] ?? '호출을 보내지 못했습니다. 최근 호출을 확인한 뒤, 없으면 다시 보내세요.';
+}
+
+// 서버에 닿지 않았을 때: 서버가 호출을 저장했는지 알 수 없다. 그래서 자동으로 다시 보내지 않고 사람에게 알린다.
+const SEND_NETWORK_TEXT = '서버에 닿지 않았습니다. 호출이 보내졌는지 알 수 없습니다. 최근 호출을 확인한 뒤, 없으면 다시 보내세요.';
+
+// 최근 호출의 상태를 가져오지 못했을 때(#20이 배너로 확장한다). 서버 문구는 내보내지 않는다.
+const STATUS_NETWORK_TEXT = '서버에 닿지 않아 호출 상태를 갱신하지 못했습니다. 다시 시도합니다. 화면의 상태는 마지막으로 받은 값입니다.';
+const STATUS_FAIL_TEXT = '서버에서 호출 상태를 가져오지 못했습니다. 다시 시도합니다. 화면의 상태는 마지막으로 받은 값입니다.';
+
+const ID_RE = /^[0-9a-f]{32}$/;
+
+// sendCall 성공 응답을 검사한다. 호출ID·시각이 올바르지 않으면 카드를 만들지 않는다(없는 호출을 있다고 보여 주지 않는다).
+// 성공: { ok: true, call: { id, createdAt, expiresAt } }  실패: { ok: false, result }  (result는 describeSendError에 넘긴다)
+function parseSendResult(result) {
+  if (!result || typeof result !== 'object' || result.ok !== true) return { ok: false, result };
+  const c = result.call;
+  if (!c || typeof c.id !== 'string' || !ID_RE.test(c.id) || !Number.isFinite(toMs(c.createdAt)) || !Number.isFinite(toMs(c.expiresAt))) {
+    return { ok: false, result: { ok: false, error: 'bad_response' } };
+  }
+  return { ok: true, call: { id: c.id, createdAt: c.createdAt, expiresAt: c.expiresAt } };
+}
+
+// ---------- 최근 호출 카드 ----------
+// 카드에는 호출ID와 교사가 이미 고른 대상(학년·반·번호·이름)과 시각, 마지막으로 받은 상태만 둔다. 메시지·장소·보낸사람은 두지 않는다.
+
+const MAX_CARDS = MAX_STATUS_IDS; // 기억하는 최근 호출 수 = 한 번에 물을 수 있는 ID 수
+const MAX_MISSES = 3; // 서버가 연달아 이만큼 "그런 호출 없음"이라고 하면 그 카드는 더 묻지 않는다
+
+// 새 카드. target: { type, grade, class, number?, name? } (교사가 고른 대상), call: parseSendResult가 돌려준 call.
+// offsetMs(서버 시계 − 기기 시계)는 서버가 호출을 만든 시각(createdAt)과 응답을 받은 기기 시각(deviceNowMs)으로 어림한다.
+// 응답이 오는 데 걸린 시간만큼 서버 시계를 조금 이르게 어림하므로 "응답 없음"이 더 일찍이 아니라 조금 늦게 뜬다(거짓 도달은 없다).
+function makeCard(target, call, deviceNowMs) {
+  const isStudent = target.type === 'STUDENT';
+  return {
+    id: call.id,
+    type: isStudent ? 'STUDENT' : 'CLASS',
+    grade: target.grade,
+    class: target.class,
+    number: isStudent ? target.number : null,
+    name: isStudent ? target.name : '',
+    createdAt: call.createdAt,
+    expiresAt: call.expiresAt,
+    offsetMs: clockOffsetMs(call.createdAt, deviceNowMs),
+    status: STATUS.ACCEPTED,
+    boardSeen: null,
+    serverFinal: false,
+    misses: 0,
+  };
+}
+
+// 새 카드를 맨 앞에 두고 최대 max개만 남긴다. 같은 ID는 하나만.
+function addCard(cards, card, max = MAX_CARDS) {
+  return [card, ...cards.filter((c) => c.id !== card.id)].slice(0, max);
+}
+
+// 상태를 물어볼 호출ID (최근 것부터, 최대 max개). 서버가 값을 확정한 카드와 서버가 모른다고 한 카드는 뺀다.
+function pickPollIds(cards, max = MAX_STATUS_IDS) {
+  return cards.filter((c) => !c.serverFinal && c.misses < MAX_MISSES).slice(0, max).map((c) => c.id);
+}
+
+const VALID_STATUS = new Set(Object.values(STATUS));
+const RANK = { [STATUS.ACCEPTED]: 0, [STATUS.BOARD_RECEIVED]: 1, [STATUS.DISPLAY_ATTEMPTED]: 2, [STATUS.EXPIRED]: 2 };
+
+// getCallStatuses 응답을 카드에 반영한다. requestedIds는 그때 물어본 ID.
+// - 응답에 있는 카드: 상태·보드 마지막 신호를 갱신한다. 뒤로 가지 않는다(표시 시도·만료는 그대로, 접수가 수신보다 뒤에 오지 않는다).
+// - 물었는데 응답에 없는 카드: misses를 올린다(서버가 모르는 호출). 물어보지 않은 카드는 그대로 둔다.
+// 알 수 없는 상태 문자열은 무시한다(더 높은 단계로 보여 주지 않는다).
+function applyStatuses(cards, response, requestedIds) {
+  const calls = response && Array.isArray(response.calls) ? response.calls : [];
+  const boards = response && response.boards && typeof response.boards === 'object' ? response.boards : {};
+  const byId = new Map(calls.filter((c) => c && typeof c.id === 'string').map((c) => [c.id, c]));
+  const asked = new Set(requestedIds);
+  return cards.map((card) => {
+    if (!asked.has(card.id)) return card;
+    const got = byId.get(card.id);
+    if (!got) return { ...card, misses: card.misses + 1 };
+    let status = card.status;
+    if (VALID_STATUS.has(got.status) && RANK[got.status] > RANK[card.status]) status = got.status;
+    const seen = boards[`${card.grade}-${card.class}`];
+    return {
+      ...card,
+      status,
+      boardSeen: typeof seen === 'string' && seen !== '' ? seen : null,
+      serverFinal: status === STATUS.DISPLAY_ATTEMPTED || status === STATUS.EXPIRED,
+      misses: 0,
+    };
+  });
+}
+
+// 카드 한 장을 화면에 그릴 값으로: { title, time, chip }
+//   title: '1학년 2반 12번 가명열둘' / '1학년 2반 전체'    time: 'HH:MM:SS'(기기의 시간대, 서버가 호출을 만든 시각)
+function cardView(card, deviceNowMs, config) {
+  const where = className(card.grade, card.class);
+  const title = card.type === 'STUDENT' ? `${where} ${card.number}번 ${card.name}` : `${where} 전체`;
+  const chip = deriveTeacherStatus(card, card.boardSeen, deviceToServerNow(deviceNowMs, card.offsetMs), config);
+  return { title, time: formatClock(toMs(card.createdAt)), chip };
+}
+
+function formatClock(ms) {
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+// ---------- 세션 저장 (sessionStorage: 탭을 닫으면 사라진다) ----------
+
+const toInt = (v) => (Number.isInteger(v) && v >= 1 ? v : null);
+
+function serializeCards(cards) {
+  return JSON.stringify({
+    v: 1,
+    cards: cards.slice(0, MAX_CARDS).map((c) => ({
+      id: c.id, type: c.type, grade: c.grade, class: c.class, number: c.number, name: c.name,
+      createdAt: c.createdAt, expiresAt: c.expiresAt, offsetMs: c.offsetMs,
+      status: c.status, boardSeen: c.boardSeen, serverFinal: c.serverFinal, misses: c.misses,
+    })),
+  });
+}
+
+// 깨졌으면 빈 배열. 카드마다 검사해 올바르지 않은 것만 버린다. 저장된 상태가 위로 올라가 있어도 그대로 믿지 않고
+// 알 수 없는 상태는 접수로 되돌린다(화면이 더 많이 보여 주지 않도록).
+function parseCards(text) {
+  if (typeof text !== 'string' || text === '') return [];
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    return [];
+  }
+  if (!data || data.v !== 1 || !Array.isArray(data.cards)) return [];
+  const out = [];
+  for (const c of data.cards) {
+    if (!c || typeof c !== 'object' || typeof c.id !== 'string' || !ID_RE.test(c.id)) continue;
+    if (c.type !== 'STUDENT' && c.type !== 'CLASS') continue;
+    if (toInt(c.grade) === null || toInt(c.class) === null) continue;
+    if (c.type === 'STUDENT' && (toInt(c.number) === null || typeof c.name !== 'string')) continue;
+    if (!Number.isFinite(toMs(c.createdAt)) || !Number.isFinite(toMs(c.expiresAt))) continue;
+    if (out.some((o) => o.id === c.id)) continue;
+    const status = VALID_STATUS.has(c.status) ? c.status : STATUS.ACCEPTED;
+    out.push({
+      id: c.id,
+      type: c.type,
+      grade: c.grade,
+      class: c.class,
+      number: c.type === 'STUDENT' ? c.number : null,
+      name: c.type === 'STUDENT' ? c.name : '',
+      createdAt: c.createdAt,
+      expiresAt: c.expiresAt,
+      offsetMs: Number.isFinite(c.offsetMs) ? c.offsetMs : 0,
+      status,
+      boardSeen: typeof c.boardSeen === 'string' && c.boardSeen !== '' ? c.boardSeen : null,
+      serverFinal: status === STATUS.DISPLAY_ATTEMPTED || status === STATUS.EXPIRED,
+      misses: Number.isInteger(c.misses) && c.misses >= 0 ? c.misses : 0,
+    });
+  }
+  return out.slice(0, MAX_CARDS);
+}
+
+return { CHIP, DISPLAY_ATTEMPTED_NOTE, deriveTeacherStatus, deviceToServerNow, buildSendRequest, describeLocalSendError, describeSendError, SEND_NETWORK_TEXT, STATUS_NETWORK_TEXT, STATUS_FAIL_TEXT, parseSendResult, MAX_CARDS, MAX_MISSES, makeCard, addCard, pickPollIds, applyStatuses, cardView, formatClock, serializeCards, parseCards };
 })();
 
 const ttsText_ = (() => {
