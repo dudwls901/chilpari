@@ -36,6 +36,7 @@ class BoardPoller(
     private val log: BoardLog,
     private val random: Random = Random.Default,
     private val listener: PollerListener = object : PollerListener {},
+    private val observer: PollerObserver = PollerObserver.NONE,
 ) {
     private enum class EntryState { QUEUED, DONE, DROPPED }
 
@@ -122,6 +123,7 @@ class BoardPoller(
         if (!result.ok) {
             val error = result.error ?: "server_error"
             failures += 1
+            observe { observer.onPoll(false, finishedAt - startedAt, error, null) }
             pushEvent(PollEvent(false, startedAt, finishedAt, emptyList(), null, null, null, error))
             log.log("poll failed error=$error failures=$failures")
             if (error == ERROR_BAD_TOKEN) {
@@ -136,6 +138,7 @@ class BoardPoller(
         val serverTime = body.opt("serverTime") as? String
         offsetMs = ServerClock.offsetMs(serverTime, finishedAt)
         val serverLastSeq = longOrNull(body.opt("lastSeq"))
+        observe { observer.onPoll(true, finishedAt - startedAt, null, if (serverTime != null) offsetMs else null) }
 
         var reset = false
         if (serverLastSeq != null) {
@@ -171,6 +174,7 @@ class BoardPoller(
             retained[id] = (longOrNull(raw.opt("seq")) ?: 0L) to raw
             while (retained.size > RETAIN_CAP) retained.remove(retained.keys.first())
             enqueueReport(id, STAGE_RECEIVED, "")
+            observe { observer.onCallReceived(id) }
         }
         pushEvent(PollEvent(true, startedAt, finishedAt, handOver, serverCursor, serverLastSeq, serverTime, null))
         pollDueAt = nextPollAt(startedAt, finishedAt)
@@ -226,10 +230,17 @@ class BoardPoller(
         entry.tries += 1
         val outcome = if (result.isNetworkFailure) PolicyResult.NoResponse else PolicyResult.Response(result.ok, result.error)
         when (ReportPolicy.decide(outcome, entry.tries)) {
-            ReportAction.DONE -> entry.state = EntryState.DONE
-            ReportAction.RETRY -> entry.dueAt = clock.nowMs() + ReportPolicy.retryDelayMs(entry.tries)
+            ReportAction.DONE -> {
+                entry.state = EntryState.DONE
+                observe { observer.onReport(entry.callId, entry.stage, ReportOutcome.OK) }
+            }
+            ReportAction.RETRY -> {
+                entry.dueAt = clock.nowMs() + ReportPolicy.retryDelayMs(entry.tries)
+                observe { observer.onReport(entry.callId, entry.stage, ReportOutcome.RETRY) }
+            }
             ReportAction.DROP -> {
                 entry.state = EntryState.DROPPED
+                observe { observer.onReport(entry.callId, entry.stage, ReportOutcome.DROPPED) }
                 log.log("report id=" + entry.callId.take(ID_LOG_CHARS) + " stage=${entry.stage} dropped tries=${entry.tries}")
                 if (result.error == ERROR_BAD_TOKEN) stopForReconnect()
             }
@@ -333,6 +344,15 @@ class BoardPoller(
     private fun pushEvent(e: PollEvent) {
         events.removeAll { it.calls.isEmpty() }
         events.add(e)
+    }
+
+    /** 관찰자의 오류는 폴링에 번지지 않는다(예외 문구도 남기지 않는다). */
+    private inline fun observe(block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Exception) {
+            // 삼킨다
+        }
     }
 
     private fun longOrNull(v: Any?): Long? = (v as? Number)?.takeIf { it.toDouble() == Math.floor(it.toDouble()) }?.toLong()

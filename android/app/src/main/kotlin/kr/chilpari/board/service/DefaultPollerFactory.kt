@@ -7,6 +7,7 @@ import kr.chilpari.board.poller.BoardPoller
 import kr.chilpari.board.poller.PollerClock
 import kr.chilpari.board.poller.PollerConfig
 import kr.chilpari.board.poller.PollerListener
+import kr.chilpari.board.poller.PollerObserver
 import kr.chilpari.board.poller.SettingsPollerStorage
 import kr.chilpari.board.settings.PollerSettings
 import kr.chilpari.board.settings.SettingsStore
@@ -20,6 +21,7 @@ class DefaultPollerFactory(
     private val clock: PollerClock,
     private val log: BoardLog,
     private val allowLocalCleartext: Boolean,
+    private val observer: PollerObserver = PollerObserver.NONE,
     private val transportFor: (PollerSettings) -> Transport = { s ->
         HttpBoardTransport(s.serverUrl, s.token, log, allowLocalCleartext)
     },
@@ -34,6 +36,7 @@ class DefaultPollerFactory(
             storage = SettingsPollerStorage(store, settings.grade, settings.klass),
             log = log,
             listener = listener,
+            observer = observer,
         )
     }
 
