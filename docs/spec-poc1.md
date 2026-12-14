@@ -240,6 +240,18 @@
 - 오류: `bad_request`(배열이 아니거나 형식이 틀린 ID), `too_many`(50개 초과, 형식 검사보다 먼저), `not_ready`(호출 시트 없음), `server_error`.
 - 호출 시트는 호출ID 열만 먼저 읽고, 요청한 ID가 가장 위에 있는 줄부터 끝까지 한 번에 읽는다.
 
+### 5-3b. `doPost(e)`: 화면 없는 보드용 JSON 진입점 [제안]
+
+화면이 없는 보드(안드로이드 서비스)는 `google.script.run`을 쓸 수 없어서, 웹앱 `doPost`가 JSON 본문을 받아 5-2·5-3의 함수를 그대로 부른다. 배경은 `spec-poc2.md` 2장.
+
+- 본문: `{"action":"boardPoll","token":"…","grade":1,"class":3,"cursor":0}` 또는 `{"action":"boardReport","token":"…","callId":"…","stage":"RECEIVED","displayState":""}`.
+- `action`은 `boardPoll`·`boardReport` 둘뿐이다(대소문자·공백까지 정확히 같아야 한다). 그 밖은 `sendCall`을 포함해 모두 `{ ok: false, error: 'bad_request' }`이며 시트·캐시·잠금을 건드리지 않는다. 호출 보내기를 스크립트로 쏠 길을 만들지 않는다.
+- 토큰은 본문으로만 받는다. 주소(`e.parameter`)와 헤더는 읽지 않는다. 검사와 응답은 `boardPoll`·`boardReport`가 하므로 웹 보드와 같다(함수를 복제하지 않는다).
+- 본문이 없거나, JSON이 아니거나, JSON 객체가 아니거나(배열·숫자 등), 2048바이트를 넘으면(글자 수와 `postData.length` 중 하나라도) 아무것도 건드리지 않고 `bad_request`. 처리 중 예외는 `server_error`이고 문구는 응답에도 로그에도 내보내지 않는다.
+- 응답은 `ContentService` JSON(`application/json`). 오류 코드는 5-2·5-3과 같다.
+- `doGet`과 같은 웹앱 진입점이라 화면용 공개 함수 6개에는 들지 않는다.
+- 실제 배포의 POST 응답이 302 리다이렉트를 거쳐 JSON으로 오는지는 사람이 한 번 확인한다 [확인필요, needs-device-test].
+
 ### 5-4. 관리 메뉴 (시트 편집자 전용)
 
 메뉴·등록 창에서만 쓰는 함수는 실행자가 시트 편집자인지 검사한 뒤 일한다. 화면에서 부를 수 있는 이름이어도 편집자가 아니면 `forbidden`으로 거부한다. 교사용 웹 콘솔에서 불러도 거부되는지는 실제 배포에서 시험한다 [확인필요, needs-device-test].
