@@ -1,0 +1,89 @@
+{
+  "source": "core/token.js",
+  "description": "연결 코드 읽기(parse)와 가린 표시(mask). 토큰은 시험용 가짜 값",
+  "parse": [
+    {
+      "title": "맞는 코드",
+      "input": "https://script.google.com/macros/s/EXAMPLE/exec#3f2b8c1e9a4d4e6f8b7a0c1d2e3f4a5b11111111222243338444555555555555",
+      "expected": {
+        "ok": true,
+        "serverUrl": "https://script.google.com/macros/s/EXAMPLE/exec",
+        "token": "3f2b8c1e9a4d4e6f8b7a0c1d2e3f4a5b11111111222243338444555555555555"
+      }
+    },
+    {
+      "title": "앞뒤 공백 허용",
+      "input": "  https://script.google.com/macros/s/EXAMPLE/exec#3f2b8c1e9a4d4e6f8b7a0c1d2e3f4a5b11111111222243338444555555555555\n",
+      "expected": {
+        "ok": true,
+        "serverUrl": "https://script.google.com/macros/s/EXAMPLE/exec",
+        "token": "3f2b8c1e9a4d4e6f8b7a0c1d2e3f4a5b11111111222243338444555555555555"
+      }
+    },
+    {
+      "title": "빈 값",
+      "input": "",
+      "expected": {
+        "ok": false,
+        "error": "bad_code"
+      }
+    },
+    {
+      "title": "#이 없음",
+      "input": "https://script.google.com/macros/s/EXAMPLE/exec",
+      "expected": {
+        "ok": false,
+        "error": "bad_code"
+      }
+    },
+    {
+      "title": "토큰이 짧음",
+      "input": "https://script.google.com/macros/s/EXAMPLE/exec#abc",
+      "expected": {
+        "ok": false,
+        "error": "bad_code"
+      }
+    },
+    {
+      "title": "토큰이 64자 16진수가 아님",
+      "input": "https://script.google.com/macros/s/EXAMPLE/exec#gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg",
+      "expected": {
+        "ok": false,
+        "error": "bad_code"
+      }
+    },
+    {
+      "title": "http 주소",
+      "input": "http://example.invalid/x#3f2b8c1e9a4d4e6f8b7a0c1d2e3f4a5b11111111222243338444555555555555",
+      "expected": {
+        "ok": false,
+        "error": "bad_code"
+      }
+    },
+    {
+      "title": "주소 안에 공백",
+      "input": "https://a b/x#3f2b8c1e9a4d4e6f8b7a0c1d2e3f4a5b11111111222243338444555555555555",
+      "expected": {
+        "ok": false,
+        "error": "bad_code"
+      }
+    }
+  ],
+  "mask": [
+    {
+      "title": "맞는 코드는 토큰 앞 4자만 보인다",
+      "input": "https://script.google.com/macros/s/EXAMPLE/exec#3f2b8c1e9a4d4e6f8b7a0c1d2e3f4a5b11111111222243338444555555555555",
+      "expected": "https://script.google.co…#3f2b••••••••"
+    },
+    {
+      "title": "틀린 코드",
+      "input": "not-a-code",
+      "expected": "(올바르지 않은 코드)"
+    },
+    {
+      "title": "빈 값",
+      "input": "",
+      "expected": "(올바르지 않은 코드)"
+    }
+  ]
+}

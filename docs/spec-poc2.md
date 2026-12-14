@@ -131,13 +131,15 @@ WebView의 `speechSynthesis`는 기기마다 믿을 수 없어서(음성 목록�
 
 Kotlin으로 쓰는 순수 로직은 **통신과 보고 쪽 작은 부분뿐**이다. 큐·문장·진단 리포트는 JS 한 벌만 있다(이전 판의 Kotlin 재작성은 하지 않는다).
 
-`tools/make-board-fixtures.mjs`가 `core/`를 실행해 입력과 기대 출력을 `android/app/src/test/resources/contract/*.json`으로 만든다. `npm test`가 디스크의 파일과 다시 만든 결과를 비교하고(`check:core`와 같은 방식), Kotlin JVM 시험이 같은 파일을 읽어 같은 결과를 확인한다.
+`tools/make-board-fixtures.mjs`가 `core/`를 실행해 입력과 기대 출력을 `android/app/src/test/resources/contract/*.json`으로 만든다. 파일마다 `source`(원본), `description`, 사례 목록(`title`, `input`, 기대값)을 담고, 시각은 고정 상수·무작위는 seed로 정해 결정적이다. `npm run make:fixtures`로 쓰고 `--check`로 비교한다. `npm test`가 디스크의 파일과 다시 만든 결과를 비교하고(`check:core`와 같은 방식), Kotlin JVM 시험이 같은 파일을 읽어 같은 결과를 확인한다.
 
 | 픽스처 | 원본 | 내용 |
 |---|---|---|
-| `connection-code` | `core/token.js` | 맞는 코드, 틀린 코드(주소·토큰 형식), 가린 표시 |
-| `poll-args`, `backoff` | `core/poll.js`, 웹 보드 폴링 규칙 | 인자 검사, 성공·연속 실패 간격(3·6·12·24초) |
-| `time-offset`, `expiry` | `core/board-queue.js`의 `clockOffsetMs`, 만료 판단 | 기기 시계가 틀려도 만료 판단이 같음, 만료 호출은 수신 보고 대상이 아님 |
+| `connection-code` | `core/token.js` | `parse`(맞는 코드, 앞뒤 공백, 틀린 코드: `#` 없음·토큰 형식·http·공백)와 `mask`(가린 표시) |
+| `poll-args` | `core/poll.js` | 인자 검사(글자로 온 숫자, 커서 없음·null·음수·소수, 학년·반 오류) |
+| `backoff` | `core/board-ui.js`의 `nextPollDelayMs` | 성공 간격(응답 시간만큼 줄임), 연속 실패 간격(3·6·12·24초), 상한 |
+| `time-offset` | `core/board-queue.js`의 `clockOffsetMs` | 서버·기기 시계 차이(`offsets`), 기기 시계가 정확·느림·빠름이어도 만료 경계 판단이 같음(`judgement`) |
+| `expiry` | `core/board-queue.js`의 `receive` | 만료 호출·이미 본 호출·깨진 호출은 수신 보고 대상이 아님(`batches`를 차례로 받아 배치마다 보고할 ID) |
 | `report-policy` | `core/board-queue.js`의 `reportPolicy` | 보고 결과 → 끝·재시도·포기 |
 
 이름과 장소는 `core/pseudonym.js` 계열의 가명만 쓴다. 다리의 사건·함수 모양은 위 표(3-3)를 기준으로, Kotlin 쪽은 `org.json` 시험으로, 화면 쪽은 `tools/board-page.test.mjs`의 가짜 다리 시험으로 각각 확인한다(7장 #85, #86).

@@ -1,0 +1,138 @@
+{
+  "source": "core/board-queue.js",
+  "description": "서버 시계와 기기 시계의 차이(clockOffsetMs)와, 그 차이를 더한 시각으로 하는 만료 판단",
+  "offsets": [
+    {
+      "title": "서버가 5초 빠르다",
+      "input": {
+        "serverTime": "2026-12-10T09:00:05.000Z",
+        "deviceNowMs": 1796893200000
+      },
+      "expectedOffsetMs": 5000
+    },
+    {
+      "title": "서버가 2초 느리다",
+      "input": {
+        "serverTime": "2026-12-10T08:59:58.000Z",
+        "deviceNowMs": 1796893200000
+      },
+      "expectedOffsetMs": -2000
+    },
+    {
+      "title": "같다",
+      "input": {
+        "serverTime": "2026-12-10T09:00:00.000Z",
+        "deviceNowMs": 1796893200000
+      },
+      "expectedOffsetMs": 0
+    },
+    {
+      "title": "이상한 값이면 0",
+      "input": {
+        "serverTime": "not-a-time",
+        "deviceNowMs": 1796893200000
+      },
+      "expectedOffsetMs": 0
+    },
+    {
+      "title": "없으면 0",
+      "input": {
+        "serverTime": null,
+        "deviceNowMs": 1796893200000
+      },
+      "expectedOffsetMs": 0
+    }
+  ],
+  "judgement": [
+    {
+      "title": "기기 시계가 정확하다, 만료 1ms 전",
+      "input": {
+        "serverTime": "2026-12-10T09:01:00.000Z",
+        "deviceNowMs": 1796893260000,
+        "expiresAt": "2026-12-10T09:01:00.001Z"
+      },
+      "expectedOffsetMs": 0,
+      "expectedReceive": true
+    },
+    {
+      "title": "기기 시계가 정확하다, 만료 정각",
+      "input": {
+        "serverTime": "2026-12-10T09:01:00.000Z",
+        "deviceNowMs": 1796893260000,
+        "expiresAt": "2026-12-10T09:01:00.000Z"
+      },
+      "expectedOffsetMs": 0,
+      "expectedReceive": true
+    },
+    {
+      "title": "기기 시계가 정확하다, 만료 1ms 뒤",
+      "input": {
+        "serverTime": "2026-12-10T09:01:00.000Z",
+        "deviceNowMs": 1796893260000,
+        "expiresAt": "2026-12-10T09:00:59.999Z"
+      },
+      "expectedOffsetMs": 0,
+      "expectedReceive": false
+    },
+    {
+      "title": "기기 시계가 10분 느리다, 만료 1ms 전",
+      "input": {
+        "serverTime": "2026-12-10T09:01:00.000Z",
+        "deviceNowMs": 1796892660000,
+        "expiresAt": "2026-12-10T09:01:00.001Z"
+      },
+      "expectedOffsetMs": 600000,
+      "expectedReceive": true
+    },
+    {
+      "title": "기기 시계가 10분 느리다, 만료 정각",
+      "input": {
+        "serverTime": "2026-12-10T09:01:00.000Z",
+        "deviceNowMs": 1796892660000,
+        "expiresAt": "2026-12-10T09:01:00.000Z"
+      },
+      "expectedOffsetMs": 600000,
+      "expectedReceive": true
+    },
+    {
+      "title": "기기 시계가 10분 느리다, 만료 1ms 뒤",
+      "input": {
+        "serverTime": "2026-12-10T09:01:00.000Z",
+        "deviceNowMs": 1796892660000,
+        "expiresAt": "2026-12-10T09:00:59.999Z"
+      },
+      "expectedOffsetMs": 600000,
+      "expectedReceive": false
+    },
+    {
+      "title": "기기 시계가 10분 빠르다, 만료 1ms 전",
+      "input": {
+        "serverTime": "2026-12-10T09:01:00.000Z",
+        "deviceNowMs": 1796893860000,
+        "expiresAt": "2026-12-10T09:01:00.001Z"
+      },
+      "expectedOffsetMs": -600000,
+      "expectedReceive": true
+    },
+    {
+      "title": "기기 시계가 10분 빠르다, 만료 정각",
+      "input": {
+        "serverTime": "2026-12-10T09:01:00.000Z",
+        "deviceNowMs": 1796893860000,
+        "expiresAt": "2026-12-10T09:01:00.000Z"
+      },
+      "expectedOffsetMs": -600000,
+      "expectedReceive": true
+    },
+    {
+      "title": "기기 시계가 10분 빠르다, 만료 1ms 뒤",
+      "input": {
+        "serverTime": "2026-12-10T09:01:00.000Z",
+        "deviceNowMs": 1796893860000,
+        "expiresAt": "2026-12-10T09:00:59.999Z"
+      },
+      "expectedOffsetMs": -600000,
+      "expectedReceive": false
+    }
+  ]
+}

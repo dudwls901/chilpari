@@ -1,0 +1,96 @@
+{
+  "source": "core/board-ui.js",
+  "description": "다음 폴링까지 기다릴 시간(nextPollDelayMs): 성공 간격과 연속 실패 3·6·12·24초",
+  "cases": [
+    {
+      "title": "빠른 응답은 나머지만 기다린다",
+      "input": {
+        "startedAt": 0,
+        "finishedAt": 1000,
+        "intervalSec": 3,
+        "failures": 0
+      },
+      "expectedMs": 2000
+    },
+    {
+      "title": "느린 응답은 곧바로(0)",
+      "input": {
+        "startedAt": 0,
+        "finishedAt": 3057,
+        "intervalSec": 3,
+        "failures": 0
+      },
+      "expectedMs": 0
+    },
+    {
+      "title": "응답이 간격과 같으면 0",
+      "input": {
+        "startedAt": 0,
+        "finishedAt": 3000,
+        "intervalSec": 3,
+        "failures": 0
+      },
+      "expectedMs": 0
+    },
+    {
+      "title": "실패 1번: 3초",
+      "input": {
+        "startedAt": 0,
+        "finishedAt": 100,
+        "intervalSec": 3,
+        "failures": 1
+      },
+      "expectedMs": 3000
+    },
+    {
+      "title": "실패 2번: 6초",
+      "input": {
+        "startedAt": 0,
+        "finishedAt": 100,
+        "intervalSec": 3,
+        "failures": 2
+      },
+      "expectedMs": 6000
+    },
+    {
+      "title": "실패 3번: 12초",
+      "input": {
+        "startedAt": 0,
+        "finishedAt": 100,
+        "intervalSec": 3,
+        "failures": 3
+      },
+      "expectedMs": 12000
+    },
+    {
+      "title": "실패 4번: 24초",
+      "input": {
+        "startedAt": 0,
+        "finishedAt": 100,
+        "intervalSec": 3,
+        "failures": 4
+      },
+      "expectedMs": 24000
+    },
+    {
+      "title": "실패가 아주 많아도 24초에서 멈춘다",
+      "input": {
+        "startedAt": 0,
+        "finishedAt": 100,
+        "intervalSec": 3,
+        "failures": 50
+      },
+      "expectedMs": 24000
+    },
+    {
+      "title": "간격이 길면 30초에서 멈춘다",
+      "input": {
+        "startedAt": 0,
+        "finishedAt": 0,
+        "intervalSec": 20,
+        "failures": 3
+      },
+      "expectedMs": 30000
+    }
+  ]
+}
