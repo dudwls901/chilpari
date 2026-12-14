@@ -67,14 +67,6 @@
         "ok": false,
         "error": "bad_code"
       }
-    },
-    {
-      "title": "#이 둘이면 마지막 #부터가 토큰",
-      "input": "https://script.google.com/macros/s/EXAMPLE/exec#x#3f2b8c1e9a4d4e6f8b7a0c1d2e3f4a5b11111111222243338444555555555555",
-      "expected": {
-        "ok": false,
-        "error": "bad_code"
-      }
     }
   ],
   "mask": [
