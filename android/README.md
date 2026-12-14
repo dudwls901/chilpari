@@ -114,6 +114,26 @@ B1 연결 설정(`docs/spec-poc2.md` 3-8, 웹 보드 B1과 같은 규칙)은 일
 - **매니페스트**: Android 11 이상에서 설치된 TTS 엔진을 보려면 `<queries>`에 `android.intent.action.TTS_SERVICE`가 있어야 한다.
 - **기기에서만 확인되는 것**: 실제 음성이 나는지·발음, 보드의 한국어 음성 유무, HDMI 입력일 때 소리 경로, 알림 용도 소리가 방해 금지·음소거에서 어떻게 되는지. 계측 시험 계획은 `docs/speech-instrumented-plan.md`.
 
+## 신호 기록기 (`kr.chilpari.board.signal`)
+
+U4 측정 도구의 기록기다(`docs/spec-poc2.md` 4-1). 실험 중 보드에서 일어난 일을 시각과 함께 한 줄씩(JSON Lines) 앱 전용 폴더에 남기고, 요약(조건별 표 재료)을 만든다. 학생 이름·메시지·장소·연결 코드·토큰·주소는 구조적으로 기록될 수 없다. 규칙은 모두 Android 클래스 없는 Kotlin이고 JVM에서 가짜 저장소·가짜 시계로 시험한다(Robolectric은 쓰지 않는다).
+
+- **허용 목록은 타입이다**: 기록 입구는 `SignalSink.record(SignalEvent)` 하나이고, 사건 클래스에는 자유 문자열 인자가 없다(시험이 반사로 확인). 문자열이 필요한 자리는 검증을 통과해야 만들어지는 값(`CallIdPrefix`: 32자 호출 ID에서 앞 8자만, `PackageName`)이거나 닫힌 열거형(`ErrorCode`: 서버가 준 말이 목록에 없으면 `other`)이다.
+- **쓰기와 읽기 양쪽의 허용 목록 = `SignalCodec`**: 사건 종류마다 정해진 키만 쓰고, 읽을 때도 종류·키·값이 하나라도 맞지 않으면 줄을 버린다. `SignalLog`는 이 검사를 통과한 줄만 받고, 요약·내보내기는 이 검사를 통과한 줄만 읽는다. 그래서 파일에 누가 다른 글을 끼워도 내보내기에는 오르지 못한다.
+- **크기·나이 상한**(`SignalLimits`, 기본값은 제안): 조각 64KB, 합계 512KB, 7일. 조각 이름은 `signal-000001.jsonl` 꼴이고, 합계를 넘으면 가장 오래된 조각부터 지우며 현재 조각은 지우지 않는다. 폴더의 다른 파일은 읽지도 지우지도 않는다. 쓰기 오류는 삼키고 세기만 한다(`SignalRecorder.failedCount`). 디스크 쓰기는 스레드 하나가 맡는다(폴러 잠금 안에서 불러도 파일을 기다리지 않는다).
+- **무엇이 기록되나**: `service_start/stop`(서비스 onCreate/onDestroy), `boot_received`(`BOOT_COMPLETED`만), `poll_ok/fail`·`call_received`·`report_sent`(폴러의 `PollerObserver`), `clock_skew`(기기 시계 - 서버 시계, 처음 한 번과 1초 넘게 바뀔 때), `screen_on/off`·`net_available/lost`(서비스가 도는 동안 `SystemSignalWatchers`), `foreground_pkg_changed`(2초마다 사용 통계로 확인. 사용 통계 접근 권한이 없으면 이 사건만 빠지고 나머지는 그대로), `condition_set`(실험 조건 번호 1~5).
+- **다리 장식기(호스트 #66이 끼운다)**: 호스트가 아직 없어 연결하지 않았다. `RecordingDisplayGate`(게이트가 참일 때만 `display_attached`), `RecordingHostPort`(보이던 호출 화면이 닫힐 때 `display_closed`), `SpeechSignalTap`(`speak()`부터 시작까지의 지연을 재서 `tts_start/done/error`). 모두 문장을 쥐지 않고 안쪽으로 그대로 넘긴다. `input_source_changed`는 사건 형식만 있고 만드는 쪽이 없다(기종별 감지는 U4 실측 이슈).
+- **내보내기**: 요약 `SignalSummary.render(log.records())`(조건 구간별 표: 부팅~첫 폴링 성공, 폴링 성공/실패·시간, 네트워크·화면·앞 앱 시각표, 호출별 수신/부착/보고/음성 시각). 클립보드 복사(`SignalExport.copySummaryToClipboard`)와 로그 폴더의 `summary.txt`. 원본은 `adb pull`(폴더: 앱 전용 외부 저장소 `files/signals/`, 없으면 내부 저장소). 어느 쪽도 서버로 보내지 않는다(소스 훑기 시험이 네트워크·로그 사용이 없음을 지킨다). 조건 번호와 내보내기를 adb로 부르는 입구는 debug 빌드에만 있다.
+
+  ```bash
+  adb shell am broadcast -n kr.chilpari.board/.debug.DebugSignalReceiver -a kr.chilpari.board.debug.SET_CONDITION --ei no 2
+  adb shell am broadcast -n kr.chilpari.board/.debug.DebugSignalReceiver -a kr.chilpari.board.debug.EXPORT_SIGNALS
+  adb pull /sdcard/Android/data/kr.chilpari.board/files/signals/ ./signals/
+  ```
+
+- **권한**: `ACCESS_NETWORK_STATE`(승인 화면 없음)와 `PACKAGE_USAGE_STATS`(사용 통계 접근. 사람이 설정에서 허용해야 하고, 에뮬레이터는 `adb shell appops set kr.chilpari.board GET_USAGE_STATS allow`로 준다).
+- **기기에서만 확인되는 것**(`needs-device-test`, 이 작업에서는 하지 않았다): 화면 켜짐/꺼짐·와이파이 끄기·다른 앱 전환이 실제로 해당 사건으로 기록되는지(에뮬레이터), 사용 통계 권한 부여 전후의 앞 앱 사건, 앱 전용 폴더 경로와 `adb pull`, 클립보드 복사, 입력 소스 사건이 실제 보드에서 올라오는지.
+
 ## 시험 기기 순서
 
 1. 연결된 실제 폰(`adb`). 첫 번째 자동 시험 기기다.
