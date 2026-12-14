@@ -1,0 +1,362 @@
+{
+  "source": "core/board-queue.js",
+  "description": "폴링 응답의 호출을 받는 규칙(receive): batches를 차례로 받으며 배치마다 수신 보고할 호출 ID",
+  "cases": [
+    {
+      "title": "여러 호출은 받은 순서대로 보고한다",
+      "input": {
+        "lastShownSeq": 0,
+        "batches": [
+          {
+            "nowMs": 1796893200000,
+            "calls": [
+              {
+                "id": "call-2",
+                "seq": 2,
+                "type": "STUDENT",
+                "number": 2,
+                "name": "봄아율",
+                "expiresAt": "2026-12-10T09:10:00.000Z"
+              },
+              {
+                "id": "call-1",
+                "seq": 1,
+                "type": "STUDENT",
+                "number": 1,
+                "name": "들현솔",
+                "expiresAt": "2026-12-10T09:10:00.000Z"
+              },
+              {
+                "id": "call-3",
+                "seq": 3,
+                "type": "STUDENT",
+                "number": 3,
+                "name": "샘소원",
+                "expiresAt": "2026-12-10T09:10:00.000Z"
+              }
+            ]
+          }
+        ]
+      },
+      "expectedReceived": [
+        [
+          "call-2",
+          "call-1",
+          "call-3"
+        ]
+      ]
+    },
+    {
+      "title": "같은 호출이 또 와도 한 번만 보고한다",
+      "input": {
+        "lastShownSeq": 0,
+        "batches": [
+          {
+            "nowMs": 1796893200000,
+            "calls": [
+              {
+                "id": "call-1",
+                "seq": 1,
+                "type": "STUDENT",
+                "number": 1,
+                "name": "들현솔",
+                "expiresAt": "2026-12-10T09:10:00.000Z"
+              }
+            ]
+          },
+          {
+            "nowMs": 1796893203000,
+            "calls": [
+              {
+                "id": "call-1",
+                "seq": 1,
+                "type": "STUDENT",
+                "number": 1,
+                "name": "들현솔",
+                "expiresAt": "2026-12-10T09:10:00.000Z"
+              },
+              {
+                "id": "call-2",
+                "seq": 2,
+                "type": "STUDENT",
+                "number": 2,
+                "name": "봄아율",
+                "expiresAt": "2026-12-10T09:10:00.000Z"
+              }
+            ]
+          }
+        ]
+      },
+      "expectedReceived": [
+        [
+          "call-1"
+        ],
+        [
+          "call-2"
+        ]
+      ]
+    },
+    {
+      "title": "지난번에 띄운 순번 이하는 보고하지 않는다",
+      "input": {
+        "lastShownSeq": 5,
+        "batches": [
+          {
+            "nowMs": 1796893200000,
+            "calls": [
+              {
+                "id": "call-4",
+                "seq": 4,
+                "type": "STUDENT",
+                "number": 4,
+                "name": "잎건봄",
+                "expiresAt": "2026-12-10T09:10:00.000Z"
+              },
+              {
+                "id": "call-5",
+                "seq": 5,
+                "type": "STUDENT",
+                "number": 5,
+                "name": "들현솔",
+                "expiresAt": "2026-12-10T09:10:00.000Z"
+              },
+              {
+                "id": "call-6",
+                "seq": 6,
+                "type": "STUDENT",
+                "number": 6,
+                "name": "봄아율",
+                "expiresAt": "2026-12-10T09:10:00.000Z"
+              }
+            ]
+          }
+        ]
+      },
+      "expectedReceived": [
+        [
+          "call-6"
+        ]
+      ]
+    },
+    {
+      "title": "만료된 호출은 보고하지 않지만 본 것으로는 친다",
+      "input": {
+        "lastShownSeq": 0,
+        "batches": [
+          {
+            "nowMs": 1796893200000,
+            "calls": [
+              {
+                "id": "call-1",
+                "seq": 1,
+                "type": "STUDENT",
+                "number": 1,
+                "name": "들현솔",
+                "expiresAt": "2026-12-10T08:59:59.999Z"
+              },
+              {
+                "id": "call-2",
+                "seq": 2,
+                "type": "STUDENT",
+                "number": 2,
+                "name": "봄아율",
+                "expiresAt": "2026-12-10T09:10:00.000Z"
+              }
+            ]
+          },
+          {
+            "nowMs": 1796893201000,
+            "calls": [
+              {
+                "id": "call-1",
+                "seq": 1,
+                "type": "STUDENT",
+                "number": 1,
+                "name": "들현솔",
+                "expiresAt": "2026-12-10T09:10:00.000Z"
+              }
+            ]
+          }
+        ]
+      },
+      "expectedReceived": [
+        [
+          "call-2"
+        ],
+        []
+      ]
+    },
+    {
+      "title": "만료 정각은 아직 만료가 아니다",
+      "input": {
+        "lastShownSeq": 0,
+        "batches": [
+          {
+            "nowMs": 1796893200000,
+            "calls": [
+              {
+                "id": "call-1",
+                "seq": 1,
+                "type": "STUDENT",
+                "number": 1,
+                "name": "들현솔",
+                "expiresAt": "2026-12-10T09:00:00.000Z"
+              }
+            ]
+          }
+        ]
+      },
+      "expectedReceived": [
+        [
+          "call-1"
+        ]
+      ]
+    },
+    {
+      "title": "만료 1ms 뒤는 보고하지 않는다",
+      "input": {
+        "lastShownSeq": 0,
+        "batches": [
+          {
+            "nowMs": 1796893200001,
+            "calls": [
+              {
+                "id": "call-1",
+                "seq": 1,
+                "type": "STUDENT",
+                "number": 1,
+                "name": "들현솔",
+                "expiresAt": "2026-12-10T09:00:00.000Z"
+              }
+            ]
+          }
+        ]
+      },
+      "expectedReceived": [
+        []
+      ]
+    },
+    {
+      "title": "만료 시각이 이상한 호출은 보고하지 않는다",
+      "input": {
+        "lastShownSeq": 0,
+        "batches": [
+          {
+            "nowMs": 1796893200000,
+            "calls": [
+              {
+                "id": "call-1",
+                "seq": 1,
+                "type": "STUDENT",
+                "number": 1,
+                "name": "들현솔",
+                "expiresAt": "not-a-time"
+              },
+              {
+                "id": "call-2",
+                "seq": 2,
+                "type": "STUDENT",
+                "number": 2,
+                "name": "봄아율",
+                "expiresAt": "2026-12-10T09:10:00.000Z"
+              }
+            ]
+          }
+        ]
+      },
+      "expectedReceived": [
+        [
+          "call-2"
+        ]
+      ]
+    },
+    {
+      "title": "id가 없는 호출은 건너뛴다",
+      "input": {
+        "lastShownSeq": 0,
+        "batches": [
+          {
+            "nowMs": 1796893200000,
+            "calls": [
+              {
+                "seq": 1,
+                "expiresAt": "2026-12-10T09:00:01.000Z"
+              },
+              {
+                "id": "call-2",
+                "seq": 2,
+                "type": "STUDENT",
+                "number": 2,
+                "name": "봄아율",
+                "expiresAt": "2026-12-10T09:10:00.000Z"
+              }
+            ]
+          }
+        ]
+      },
+      "expectedReceived": [
+        [
+          "call-2"
+        ]
+      ]
+    },
+    {
+      "title": "순번이 글자인 호출은 건너뛴다",
+      "input": {
+        "lastShownSeq": 0,
+        "batches": [
+          {
+            "nowMs": 1796893200000,
+            "calls": [
+              {
+                "id": "call-x",
+                "seq": "1",
+                "expiresAt": "2026-12-10T09:00:01.000Z"
+              },
+              {
+                "id": "call-2",
+                "seq": 2,
+                "type": "STUDENT",
+                "number": 2,
+                "name": "봄아율",
+                "expiresAt": "2026-12-10T09:10:00.000Z"
+              }
+            ]
+          }
+        ]
+      },
+      "expectedReceived": [
+        [
+          "call-2"
+        ]
+      ]
+    },
+    {
+      "title": "null 호출은 건너뛴다",
+      "input": {
+        "lastShownSeq": 0,
+        "batches": [
+          {
+            "nowMs": 1796893200000,
+            "calls": [
+              null,
+              {
+                "id": "call-2",
+                "seq": 2,
+                "type": "STUDENT",
+                "number": 2,
+                "name": "봄아율",
+                "expiresAt": "2026-12-10T09:10:00.000Z"
+              }
+            ]
+          }
+        ]
+      },
+      "expectedReceived": [
+        [
+          "call-2"
+        ]
+      ]
+    }
+  ]
+}

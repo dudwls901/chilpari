@@ -1,0 +1,146 @@
+{
+  "source": "core/poll.js",
+  "description": "보드 폴링 인자 검사(validatePollArgs). 입력에 없는 키는 undefined",
+  "cases": [
+    {
+      "title": "정상",
+      "input": {
+        "grade": 1,
+        "class": 2,
+        "cursor": 5
+      },
+      "expected": {
+        "ok": true,
+        "grade": 1,
+        "class": 2,
+        "cursor": 5
+      }
+    },
+    {
+      "title": "글자로 온 숫자",
+      "input": {
+        "grade": "1",
+        "class": "2",
+        "cursor": "5"
+      },
+      "expected": {
+        "ok": true,
+        "grade": 1,
+        "class": 2,
+        "cursor": 5
+      }
+    },
+    {
+      "title": "커서 없음은 0",
+      "input": {
+        "grade": 1,
+        "class": 2
+      },
+      "expected": {
+        "ok": true,
+        "grade": 1,
+        "class": 2,
+        "cursor": 0
+      }
+    },
+    {
+      "title": "커서 null은 0",
+      "input": {
+        "grade": 1,
+        "class": 2,
+        "cursor": null
+      },
+      "expected": {
+        "ok": true,
+        "grade": 1,
+        "class": 2,
+        "cursor": 0
+      }
+    },
+    {
+      "title": "커서 빈 글은 0",
+      "input": {
+        "grade": 1,
+        "class": 2,
+        "cursor": ""
+      },
+      "expected": {
+        "ok": true,
+        "grade": 1,
+        "class": 2,
+        "cursor": 0
+      }
+    },
+    {
+      "title": "학년 0",
+      "input": {
+        "grade": 0,
+        "class": 2,
+        "cursor": 0
+      },
+      "expected": {
+        "ok": false,
+        "error": "bad_request"
+      }
+    },
+    {
+      "title": "반이 글자",
+      "input": {
+        "grade": 1,
+        "class": "가",
+        "cursor": 0
+      },
+      "expected": {
+        "ok": false,
+        "error": "bad_request"
+      }
+    },
+    {
+      "title": "학년 없음",
+      "input": {
+        "class": 2,
+        "cursor": 0
+      },
+      "expected": {
+        "ok": false,
+        "error": "bad_request"
+      }
+    },
+    {
+      "title": "커서가 음수",
+      "input": {
+        "grade": 1,
+        "class": 2,
+        "cursor": -1
+      },
+      "expected": {
+        "ok": false,
+        "error": "bad_request"
+      }
+    },
+    {
+      "title": "커서가 소수",
+      "input": {
+        "grade": 1,
+        "class": 2,
+        "cursor": 1.5
+      },
+      "expected": {
+        "ok": false,
+        "error": "bad_request"
+      }
+    },
+    {
+      "title": "커서가 글자",
+      "input": {
+        "grade": 1,
+        "class": 2,
+        "cursor": "abc"
+      },
+      "expected": {
+        "ok": false,
+        "error": "bad_request"
+      }
+    }
+  ]
+}

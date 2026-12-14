@@ -1,0 +1,150 @@
+{
+  "source": "core/board-queue.js",
+  "description": "보고 결과에 따른 다음 행동(reportPolicy, 최대 3번): done | retry | drop",
+  "maxTries": 3,
+  "cases": [
+    {
+      "title": "성공",
+      "input": {
+        "result": {
+          "ok": true,
+          "status": "BOARD_RECEIVED"
+        },
+        "tries": 1
+      },
+      "expected": "done"
+    },
+    {
+      "title": "통신 실패(null)",
+      "input": {
+        "result": null,
+        "tries": 1
+      },
+      "expected": "retry"
+    },
+    {
+      "title": "통신 실패, 2번째 시도",
+      "input": {
+        "result": null,
+        "tries": 2
+      },
+      "expected": "retry"
+    },
+    {
+      "title": "통신 실패, 마지막 시도",
+      "input": {
+        "result": null,
+        "tries": 3
+      },
+      "expected": "drop"
+    },
+    {
+      "title": "서버가 바쁨",
+      "input": {
+        "result": {
+          "ok": false,
+          "error": "busy"
+        },
+        "tries": 2
+      },
+      "expected": "retry"
+    },
+    {
+      "title": "서버가 바쁨, 마지막 시도",
+      "input": {
+        "result": {
+          "ok": false,
+          "error": "busy"
+        },
+        "tries": 3
+      },
+      "expected": "drop"
+    },
+    {
+      "title": "서버 오류",
+      "input": {
+        "result": {
+          "ok": false,
+          "error": "server_error"
+        },
+        "tries": 1
+      },
+      "expected": "retry"
+    },
+    {
+      "title": "서버 오류, 마지막 시도",
+      "input": {
+        "result": {
+          "ok": false,
+          "error": "server_error"
+        },
+        "tries": 3
+      },
+      "expected": "drop"
+    },
+    {
+      "title": "만료는 다시 보내도 같다",
+      "input": {
+        "result": {
+          "ok": false,
+          "error": "expired"
+        },
+        "tries": 1
+      },
+      "expected": "drop"
+    },
+    {
+      "title": "없는 호출",
+      "input": {
+        "result": {
+          "ok": false,
+          "error": "not_found"
+        },
+        "tries": 1
+      },
+      "expected": "drop"
+    },
+    {
+      "title": "연결 코드가 틀림",
+      "input": {
+        "result": {
+          "ok": false,
+          "error": "bad_token"
+        },
+        "tries": 1
+      },
+      "expected": "drop"
+    },
+    {
+      "title": "잘못된 요청",
+      "input": {
+        "result": {
+          "ok": false,
+          "error": "bad_request"
+        },
+        "tries": 1
+      },
+      "expected": "drop"
+    },
+    {
+      "title": "모르는 응답",
+      "input": {
+        "result": {
+          "ok": false
+        },
+        "tries": 1
+      },
+      "expected": "drop"
+    },
+    {
+      "title": "성공이면 시도 횟수와 무관",
+      "input": {
+        "result": {
+          "ok": true
+        },
+        "tries": 3
+      },
+      "expected": "done"
+    }
+  ]
+}

@@ -11,6 +11,7 @@
     "test": "node --test",
     "hygiene": "node tools/check-repo-hygiene.mjs",
     "sync:core": "node tools/sync-core.mjs",
-    "check:core": "node tools/sync-core.mjs --check"
+    "check:core": "node tools/sync-core.mjs --check",
+    "make:fixtures": "node tools/make-board-fixtures.mjs"
   }
 }
