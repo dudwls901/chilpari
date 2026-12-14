@@ -28,6 +28,11 @@
             android:name="kr.chilpari.board.debug.DebugConnectionReceiver"
             android:exported="true" />
 
+        <!-- #71: 신호 기록기의 조건 표시·요약 내보내기를 adb로 부르는 입구. debug 빌드에만 있다. -->
+        <receiver
+            android:name="kr.chilpari.board.debug.DebugSignalReceiver"
+            android:exported="true" />
+
         <!-- adb 시나리오(tools/android-service-scenario.sh)에서 서비스를 시작하려고 debug 빌드에서만 exported.
              main 매니페스트는 exported=false이고 ManifestTest가 지킨다. -->
         <service

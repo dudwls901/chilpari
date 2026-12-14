@@ -26,6 +26,10 @@ import kr.chilpari.board.service.ServiceLocks
 import kr.chilpari.board.service.ServiceShell
 import kr.chilpari.board.service.WorkerFactory
 import kr.chilpari.board.settings.SettingsStores
+import kr.chilpari.board.signal.SignalEvent
+import kr.chilpari.board.signal.SignalHub
+import kr.chilpari.board.signal.SignalPollerObserver
+import kr.chilpari.board.signal.SystemSignalWatchers
 
 /**
  * 폴링 포그라운드 서비스(spec-poc2 3-4). 시스템 콜백을 [ServiceController]에 넘기기만 하는 얇은 껍데기다.
@@ -36,6 +40,7 @@ import kr.chilpari.board.settings.SettingsStores
  */
 class BoardService : Service() {
     private var controller: ServiceController? = null
+    private var watchers: SystemSignalWatchers? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -46,9 +51,12 @@ class BoardService : Service() {
         val store = SettingsStores.create(applicationContext)
         val main = Handler(Looper.getMainLooper())
         val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        val signals = SignalHub.sink(this)
+        signals.record(SignalEvent.ServiceStart)
+        watchers = SystemSignalWatchers(this, signals).also { it.start() }
         controller = ServiceController(
             settings = PollerSettingsSource { store.readForPoller() },
-            factory = DefaultPollerFactory(store, PollerClock { System.currentTimeMillis() }, log, allowLocalCleartext = debuggable),
+            factory = DefaultPollerFactory(store, PollerClock { System.currentTimeMillis() }, log, allowLocalCleartext = debuggable, observer = SignalPollerObserver(signals)),
             locks = ServiceLocks(AndroidLocks.cpuLock(this), AndroidLocks.wifiLock(this, policy.wifiLockKind()), log),
             foreground = ForegroundNotification(this, policy, log),
             shell = ServiceShell {
@@ -73,6 +81,9 @@ class BoardService : Service() {
     }
 
     override fun onDestroy() {
+        watchers?.stop()
+        watchers = null
+        SignalHub.sink(this).record(SignalEvent.ServiceStop)
         controller?.onDestroy()
         controller = null
         super.onDestroy()
