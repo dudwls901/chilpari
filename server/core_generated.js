@@ -788,6 +788,63 @@ function buildStudentList(rows, grade, klass) {
 return { validateClassArgs, buildClassList, buildStudentList };
 })();
 
+const cleanup_ = (() => {
+// 정리 작업의 대상 선정 (docs/spec-poc1.md 2-2, 4-2 규칙 5·6). 시트는 읽지 않는다.
+// 호출 시트의 행(열 순서는 schema.js)과 현재 시각을 받아 "어느 행에 무엇을 쓸지"만 돌려준다.
+//
+// 1. 만료 처리: 저장된 상태가 ACCEPTED/BOARD_RECEIVED이고 만료 시각이 지났으면 EXPIRED로 저장한다.
+//    만료 시각 정각은 아직 만료가 아니다. DISPLAY_ATTEMPTED(띄운 사실)와 이미 EXPIRED인 행은 건드리지 않는다.
+// 2. 본문 삭제: 생성시각으로부터 BODY_RETENTION_SEC(24시간)가 지난 행의 본문(보낸사람, 이름, 메시지, 장소)을 비운다.
+//    순번·상태·시각은 남긴다. 본문이 이미 비어 있으면 다시 쓰지 않는다.
+//
+// 읽을 수 없는 행(순번이 없거나 시각을 읽을 수 없음)은 건드리지 않고 넘어간다. 오류를 던지지 않는다.
+const { CALL_COLUMNS } = schema_;
+const { rowToRecord } = callRecord_;
+const { STATUS, isPastExpiry } = state_;
+
+// 24시간이 지나면 비우는 열
+const BODY_COLUMNS = Object.freeze(['보낸사람', '이름', '메시지', '장소']);
+
+const validMs = (iso) => Number.isFinite(Date.parse(iso));
+
+// 정수 목록 → 이어지는 것끼리 묶은 { start, length } 목록. 시트에 쓰는 횟수를 줄이려고 쓴다.
+function consecutiveRuns(indices) {
+  const sorted = [...new Set(indices)].sort((a, b) => a - b);
+  const runs = [];
+  for (const i of sorted) {
+    const last = runs[runs.length - 1];
+    if (last && last.start + last.length === i) last.length += 1;
+    else runs.push({ start: i, length: 1 });
+  }
+  return runs;
+}
+
+// 본문 열 중 서로 이웃한 것끼리 묶은 { start(0부터), length }. 예: 보낸사람 / 이름·메시지·장소
+function bodyColumnRuns() {
+  return consecutiveRuns(BODY_COLUMNS.map((name) => CALL_COLUMNS.indexOf(name)));
+}
+
+// rows: 호출 시트 데이터 행(머리글 제외)들. now: ISO 8601 문자열.
+// 돌려주는 값: { expire: [행 위치...], clear: [행 위치...] } (rows 안의 0부터 시작하는 위치, 오름차순)
+function planCleanup(rows, now, config) {
+  const plan = { expire: [], clear: [] };
+  if (!Array.isArray(rows) || !validMs(now)) return plan;
+  const retentionMs = config.BODY_RETENTION_SEC * 1000;
+  rows.forEach((row, i) => {
+    if (!Array.isArray(row)) return;
+    const r = rowToRecord(row);
+    if (r.seq === null) return; // 빈 줄이거나 읽을 수 없는 줄
+    const open = r.status === STATUS.ACCEPTED || r.status === STATUS.BOARD_RECEIVED;
+    if (open && validMs(r.expiresAt) && isPastExpiry(r, now)) plan.expire.push(i);
+    const hasBody = r.sender !== '' || r.name !== '' || r.message !== '' || r.place !== '';
+    if (hasBody && validMs(r.createdAt) && Date.parse(now) - Date.parse(r.createdAt) > retentionMs) plan.clear.push(i);
+  });
+  return plan;
+}
+
+return { BODY_COLUMNS, consecutiveRuns, bodyColumnRuns, planCleanup };
+})();
+
 const config_ = (() => {
 // 설정 상수. 설정 탭은 두지 않고 코드 상수로 둔다(docs/spec-poc1.md 3장).
 // 값은 이 한 곳에서만 정한다. 학교별로 다르게 쓰려면 이 파일을 복사본에서 고치지 말고 여기서 바꾼다.
@@ -797,6 +854,7 @@ const CONFIG = Object.freeze({
   AUTO_CLOSE_SEC: 20, // 보드의 호출 화면이 자동으로 닫히는 시간 (최소 MIN_AUTO_CLOSE_SEC)
   MIN_AUTO_CLOSE_SEC: 5,
   CALL_TTL_SEC: 600, // 호출 만료까지 10분
+  BODY_RETENTION_SEC: 86400, // 호출 본문(보낸사람, 이름, 메시지, 장소)을 남겨 두는 시간: 24시간 (정리 작업이 지운다)
   POLL_INTERVAL_SEC: 3,
   NO_RESPONSE_SEC: 20, // 접수 후 보드 수신이 없으면 "응답 없음"으로 보는 시간
   ALERT_REPEAT: 2, // 알림음 뒤 음성 반복 횟수
@@ -816,6 +874,7 @@ function validateConfig(config) {
   for (const key of [
     'MIN_AUTO_CLOSE_SEC',
     'CALL_TTL_SEC',
+    'BODY_RETENTION_SEC',
     'POLL_INTERVAL_SEC',
     'NO_RESPONSE_SEC',
     'ALERT_REPEAT',
@@ -837,6 +896,70 @@ function validateConfig(config) {
 }
 
 return { CONFIG, validateConfig };
+})();
+
+const diag_ = (() => {
+// 웹 보드 진단(B4)의 기록과 리포트 (docs/spec-poc1.md 7장, docs/decisions.md '보드 진단값').
+// 진단값은 서버로 보내지 않고 보드 화면 안에서만 쓴다. 상태는 바꾸지 않고 새 객체를 돌려준다.
+//
+// 규칙
+// - 리포트에는 정해 둔 항목만 넣는다(허용 목록). 연결 코드·토큰·학생 이름·메시지·장소는 기록에도 리포트에도 들어가지 않는다.
+//   호출은 ID의 앞 8자만 남긴다. 오류는 영문 소문자 코드(bad_token 등)만 남기고 그 밖의 글은 "unknown"으로 바꾼다.
+// - 응답 시간은 최근 20번만 기억한다.
+const { formatClockSeconds } = boardUi_;
+
+const MAX_SAMPLES = 20;
+
+function createDiag() {
+  return { samples: [], okCount: 0, failCount: 0, lastOk: null, lastFail: null, lastCallId: null };
+}
+
+const safeError = (e) => (typeof e === 'string' && /^[a-z_]{1,30}$/.test(e) ? e : 'unknown');
+
+// 폴링 한 번의 결과를 기록한다. at: 끝난 시각(ms), ms: 걸린 시간, ok: 성공 여부, error: 실패 코드(네트워크 실패는 'network')
+function recordPoll(diag, { ok, at, ms, error }) {
+  const duration = Number.isFinite(ms) && ms >= 0 ? Math.round(ms) : null;
+  const samples = duration === null ? diag.samples : [...diag.samples, duration].slice(-MAX_SAMPLES);
+  if (ok) return { ...diag, samples, okCount: diag.okCount + 1, lastOk: { at, ms: duration } };
+  return { ...diag, samples, failCount: diag.failCount + 1, lastFail: { at, error: safeError(error) } };
+}
+
+// 마지막으로 받은 호출. ID의 앞 8자만 남긴다.
+function recordCall(diag, id) {
+  return typeof id === 'string' && id ? { ...diag, lastCallId: id.slice(0, 8) } : diag;
+}
+
+const seconds = (ms) => `${(ms / 1000).toFixed(1)}초`;
+const clock = (ms) => formatClockSeconds(new Date(ms));
+
+// 응답 시간 통계: { count, avg, max } (기록이 없으면 count 0)
+function responseStats(diag) {
+  const s = diag.samples;
+  if (s.length === 0) return { count: 0, avg: null, max: null };
+  return { count: s.length, avg: s.reduce((a, b) => a + b, 0) / s.length, max: Math.max(...s) };
+}
+
+// env: { now(ms), grade, klass, connected(bool), failures, soundOn, hasSynth, voiceLang(없으면 null) } — 이 항목만 읽는다
+function buildReport(diag, env) {
+  const stats = responseStats(diag);
+  const lines = [
+    '칠팔이 웹 보드 진단 리포트',
+    `시각: ${clock(env.now)}`,
+    `반: ${Number.isInteger(env.grade) && Number.isInteger(env.klass) ? `${env.grade}학년 ${env.klass}반` : '설정 없음'}`,
+    `연결: ${env.connected ? '연결됨' : '끊김'} (연속 실패 ${Number.isInteger(env.failures) ? env.failures : 0}번)`,
+    `마지막 성공: ${diag.lastOk ? `${clock(diag.lastOk.at)}${diag.lastOk.ms === null ? '' : `, 응답 ${seconds(diag.lastOk.ms)}`}` : '없음'}`,
+    `마지막 실패: ${diag.lastFail ? `${clock(diag.lastFail.at)}, ${diag.lastFail.error}` : '없음'}`,
+    `응답 시간(최근 ${stats.count}번): ${stats.count === 0 ? '기록 없음' : `평균 ${seconds(stats.avg)}, 최대 ${seconds(stats.max)}`}`,
+    `폴링 횟수: 성공 ${diag.okCount}번, 실패 ${diag.failCount}번`,
+    `마지막 수신 호출ID: ${diag.lastCallId ?? '없음'}`,
+    `소리: ${env.soundOn ? '켜짐' : '꺼짐 ([시작하기]를 누르기 전)'}`,
+    `음성 엔진: ${env.hasSynth ? '있음' : '없음'}`,
+    `한국어 기기 음성: ${env.voiceLang ? `있음 (${/^[A-Za-z_-]{2,12}$/.test(env.voiceLang) ? env.voiceLang : '?'})` : '없음 (알림음만 낸다)'}`,
+  ];
+  return lines.join('\n');
+}
+
+return { MAX_SAMPLES, createDiag, recordPoll, recordCall, responseStats, buildReport };
 })();
 
 const permission_ = (() => {

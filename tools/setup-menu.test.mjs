@@ -94,7 +94,7 @@ test('화면에서 부를 수 있는 전역 함수는 진입점과 메뉴용 함
   const t = setup();
   const globals = Object.keys(t.sandbox).filter((k) => typeof t.sandbox[k] === 'function');
   const menuFunctions = ['onOpen', 'menuInit', 'menuPseudonymRoster', 'menuRosterDialog', 'menuConnectionCode'];
-  const entryPoints = ['doGet', 'listClasses', 'listStudents', 'sendCall', 'getCallStatuses', 'boardPoll', 'boardReport', 'rosterPreview', 'rosterRegister']; // 명단 등록 창이 부르는 2개(편집자 전용, RosterDialog.js)와 웹앱 진입점과 화면에서 부르는 서버 함수(6개 중 지금까지 만든 것)
+  const entryPoints = ['doGet', 'listClasses', 'listStudents', 'sendCall', 'getCallStatuses', 'boardPoll', 'boardReport', 'cleanupCalls', 'rosterPreview', 'rosterRegister']; // cleanupCalls는 시간 트리거 진입점이라 이름이 밑줄로 끝날 수 없다. // 웹앱 진입점과 화면에서 부르는 서버 함수(6개 중 지금까지 만든 것)
   for (const g of globals) {
     assert.ok(menuFunctions.includes(g) || entryPoints.includes(g) || g.endsWith('_'), `${g}는 화면에서 부를 수 있는 이름이다`);
   }

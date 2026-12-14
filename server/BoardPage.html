@@ -42,6 +42,11 @@
   #call-waiting { font-size: 3vw; color: #9fb0d6; margin-top: 1vh; min-height: 1.4em; }
   #sound-btn { font-size: 3vw; padding: 1.4vh 3vw; margin-top: 3vh; }
   #sound-note { font-size: 2vw; margin-top: 1vh; color: #9fb0d6; min-height: 1.4em; }
+  #diag-btn { position: fixed; left: 16px; bottom: 16px; font-size: 20px; padding: 8px 14px; background: transparent; border-color: #3b4a6b; }
+  #diag { align-items: stretch; text-align: left; padding: 3vh 4vw; }
+  #diag h1 { font-size: 4vw; margin: 0 0 1vh; }
+  #diag-report { width: 100%; height: 42vh; font: inherit; font-size: 2.2vw; background: #0b1220; color: #e8eefc; border: 1px solid #3b4a6b; border-radius: 10px; padding: 12px; resize: none; }
+  #diag-msg { min-height: 1.6em; font-size: 2vw; color: #9fb0d6; margin-top: 1vh; }
   #gear { position: fixed; right: 16px; bottom: 16px; font-size: 28px; padding: 8px 14px; background: transparent; border-color: #3b4a6b; }
 </style>
 </head>
@@ -80,7 +85,20 @@
   <div id="note"></div>
   <button id="sound-btn" type="button">시작하기 (소리 켜기)</button>
   <div id="sound-note"></div>
+  <button id="diag-btn" type="button" title="진단" aria-label="진단">진단</button>
   <button id="gear" type="button" title="설정" aria-label="설정">⚙️</button>
+</main>
+
+<main id="diag" hidden>
+  <h1>보드 진단</h1>
+  <textarea id="diag-report" readonly aria-label="진단 리포트"></textarea>
+  <div>
+    <button id="diag-sound-btn" type="button">소리 테스트</button>
+    <button id="diag-voice-btn" type="button">음성 테스트</button>
+    <button id="diag-copy-btn" type="button">진단 리포트 복사</button>
+    <button id="diag-close-btn" type="button" class="secondary">닫기</button>
+  </div>
+  <div id="diag-msg" role="status"></div>
 </main>
 
 <main id="call" hidden>
@@ -110,6 +128,7 @@
   var lastNote = '';
   var pollTimer = null;
   var pollRun = 0;           // 값이 바뀌면 이전 폴링 고리는 멈춘다
+  var diag = diag_.createDiag(); // 진단 기록 (이 화면 안에서만 쓰고 서버로 보내지 않는다)
   var queue = boardQueue_.createQueue(0); // 호출 큐 (받은 호출, 띄운 호출)
   var offsetMs = 0;          // 서버 시계 - 기기 시계. 만료 판단은 서버 시계에 맞춘다
   var SHOWN_KEY = 'chilpari.board.shown';
@@ -121,6 +140,7 @@
     $('settings').hidden = name !== 'settings';
     $('standby').hidden = name !== 'standby';
     $('call').hidden = name !== 'call';
+    $('diag').hidden = name !== 'diag';
   }
 
   // ---- 저장소 ----
@@ -224,6 +244,7 @@
       $('status').textContent = s.label + checked;
       $('status').className = s.connected ? 'good' : 'bad';
     }
+    if (!$('diag').hidden) renderDiag();
   }
 
   function loadShownSeq() {
@@ -232,6 +253,53 @@
   function saveShownSeq(seq) {
     try { localStorage.setItem(SHOWN_KEY, boardUi_.serializeShown(settings.grade, settings.class, seq)); } catch (e) { /* 저장하지 못해도 호출 표시는 계속한다 */ }
   }
+
+  // ---- B4 진단 ----
+  function diagReport() {
+    var s = settings || {};
+    var conn = boardUi_.connectionState({ lastOkAt: lastOkAt, failures: failures, now: Date.now() });
+    return diag_.buildReport(diag, { now: Date.now(), grade: s.grade, klass: s.class, connected: conn.connected, failures: failures, soundOn: soundOn, hasSynth: !!synth(), voiceLang: voice ? voice.lang : null });
+  }
+  function renderDiag() { $('diag-report').value = diagReport(); }
+  function diagMessage(text) { $('diag-msg').textContent = text; }
+
+  $('diag-btn').addEventListener('click', function () { diagMessage(''); showScreen('diag'); renderDiag(); });
+  $('diag-close-btn').addEventListener('click', function () { stopSpeech(); showScreen('standby'); });
+  $('diag-sound-btn').addEventListener('click', function () {
+    if (!soundOn) startSound(); else beep(null); // 처음 누르는 것이 소리를 켜는 사람 동작이다
+    diagMessage(audioCtx ? '알림음을 냈습니다. 들리지 않으면 기기 음량과 음소거를 확인하세요.' : '이 브라우저는 알림음을 낼 수 없습니다.');
+    renderDiag();
+  });
+  $('diag-voice-btn').addEventListener('click', function () {
+    if (!soundOn) startSound();
+    refreshVoice();
+    var sy = synth();
+    if (!sy || !voice) { diagMessage('이 기기에는 한국어 기기 음성이 없어 읽을 수 없습니다.'); renderDiag(); return; }
+    stopSpeech();
+    var u = new SpeechSynthesisUtterance('음성 테스트입니다. 가명 학생, 과학실로 오세요.');
+    u.lang = 'ko-KR';
+    u.voice = voice;
+    try { sy.speak(u); diagMessage('음성을 읽는 중입니다. 들리지 않으면 기기 음량을 확인하세요.'); } catch (e) { diagMessage('음성을 읽지 못했습니다.'); }
+    renderDiag();
+  });
+  $('diag-copy-btn').addEventListener('click', function () {
+    var text = diagReport();
+    $('diag-report').value = text;
+    var fallback = function () {
+      try {
+        $('diag-report').select();
+        if (typeof document.execCommand === 'function' && document.execCommand('copy')) { diagMessage('복사했습니다.'); return; }
+      } catch (e) { /* 아래 안내로 */ }
+      diagMessage('자동으로 복사하지 못했습니다. 위 글을 직접 선택해 복사하세요.');
+    };
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { diagMessage('복사했습니다.'); }, fallback);
+        return;
+      }
+    } catch (e) { /* 아래 방법으로 */ }
+    fallback();
+  });
 
   function startStandby() {
     showScreen('standby');
@@ -255,6 +323,7 @@
       var finishedAt = Date.now();
       if (ok && result && result.ok) {
         failures = 0; lastOkAt = finishedAt;
+        diag = diag_.recordPoll(diag, { ok: true, at: finishedAt, ms: finishedAt - startedAt });
         if (boardQueue_.seqWentBack(result.lastSeq, Math.max(cursor, queue.lastShownSeq))) {
           // 호출 시트가 비워져 순번이 처음부터 다시 시작했다: 기억한 순번을 버리고 다음 폴링부터 처음부터 받는다
           queue = boardQueue_.createQueue(0);
@@ -266,11 +335,12 @@
         offsetMs = boardQueue_.clockOffsetMs(result.serverTime, finishedAt);
         var got = boardQueue_.receive(queue, result.calls || [], nowMs());
         queue = got.state;
-        got.received.forEach(function (id) { reportCall(id, 'RECEIVED', '', 0); });
+        got.received.forEach(function (id) { reportCall(id, 'RECEIVED', '', 0); diag = diag_.recordCall(diag, id); });
         step();
         setNote('');
       } else {
         failures++;
+        diag = diag_.recordPoll(diag, { ok: false, at: finishedAt, ms: finishedAt - startedAt, error: ok && result ? result.error : 'network' });
         setNote(ok ? boardUi_.describePollResult(result).text : '서버에 닿지 않습니다. 인터넷 연결을 확인하세요.');
       }
       tickClock();
