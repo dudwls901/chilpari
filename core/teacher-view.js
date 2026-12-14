@@ -1,7 +1,7 @@
 // 교사용 웹 화면(T1 호출 화면 2, 이슈 #19)의 순수 로직 (docs/spec-poc1.md 4-3, 9장).
 // 시계·저장소·서버는 인자로 받는다. 이 파일의 핵심 규칙은 하나다: 교사 화면은 "표시 시도"보다 더 많이 보여 주지 않는다.
 // "표시 시도"는 보드가 화면에 띄웠다는 보고이고, 학생이 봤다는 뜻이 아니다(절대 규칙 8).
-import { STATUS, isPastExpiry } from './state.js';
+import { STATUS, DISPLAY_STATES, isPastExpiry } from './state.js';
 import { MAX_STATUS_IDS } from './call-status.js';
 import { clockOffsetMs } from './board-queue.js';
 import { className } from './board-ui.js';
@@ -126,7 +126,7 @@ export function describeSendError(result, limits) {
 // 서버에 닿지 않았을 때: 서버가 호출을 저장했는지 알 수 없다. 그래서 자동으로 다시 보내지 않고 사람에게 알린다.
 export const SEND_NETWORK_TEXT = '서버에 닿지 않았습니다. 호출이 보내졌는지 알 수 없습니다. 최근 호출을 확인한 뒤, 없으면 다시 보내세요.';
 
-// 최근 호출의 상태를 가져오지 못했을 때(#20이 배너로 확장한다). 서버 문구는 내보내지 않는다.
+// 최근 호출의 상태를 가져오지 못했을 때(오류 배너, core/teacher-detail.js). 서버 문구는 내보내지 않는다.
 export const STATUS_NETWORK_TEXT = '서버에 닿지 않아 호출 상태를 갱신하지 못했습니다. 다시 시도합니다. 화면의 상태는 마지막으로 받은 값입니다.';
 export const STATUS_FAIL_TEXT = '서버에서 호출 상태를 가져오지 못했습니다. 다시 시도합니다. 화면의 상태는 마지막으로 받은 값입니다.';
 
@@ -144,7 +144,7 @@ export function parseSendResult(result) {
 }
 
 // ---------- 최근 호출 카드 ----------
-// 카드에는 호출ID와 교사가 이미 고른 대상(학년·반·번호·이름)과 시각, 마지막으로 받은 상태만 둔다. 메시지·장소·보낸사람은 두지 않는다.
+// 카드에는 호출ID와 교사가 이미 고른 대상(학년·반·번호·이름)과 서버가 준 시각(생성·만료·수신·표시)·표시 상태, 마지막으로 받은 상태만 둔다. 메시지·장소·보낸사람은 두지 않는다.
 
 export const MAX_CARDS = MAX_STATUS_IDS; // 기억하는 최근 호출 수 = 한 번에 물을 수 있는 ID 수
 export const MAX_MISSES = 3; // 서버가 연달아 이만큼 "그런 호출 없음"이라고 하면 그 카드는 더 묻지 않는다
@@ -165,10 +165,25 @@ export function makeCard(target, call, deviceNowMs) {
     expiresAt: call.expiresAt,
     offsetMs: clockOffsetMs(call.createdAt, deviceNowMs),
     status: STATUS.ACCEPTED,
+    receivedAt: '',
+    displayedAt: '',
+    displayState: '',
     boardSeen: null,
     serverFinal: false,
     misses: 0,
   };
+}
+
+// 서버 시각(ISO)이 읽히면 그대로, 아니면 빈 글자. 상태 상세(T2)에 보이는 시각은 이 검사를 거친 것뿐이다.
+const cleanIso = (v) => (Number.isFinite(toMs(v)) ? v : '');
+const cleanDisplayState = (v) => (DISPLAY_STATES.includes(v) ? v : '');
+
+// 단계별 시각·표시 상태를 카드에 둘 값. 서버가 준 사실만 두되, 낮은 상태에서는 더 높은 단계의 값을 두지 않는다(거짓 도달 방지).
+//   수신 시각은 접수 상태가 아닐 때만, 표시 시각·표시 상태는 표시 시도일 때만.
+function stageFields(status, got, prev) {
+  const receivedAt = status === STATUS.ACCEPTED ? '' : cleanIso(got.receivedAt) || prev.receivedAt;
+  if (status !== STATUS.DISPLAY_ATTEMPTED) return { receivedAt, displayedAt: '', displayState: '' };
+  return { receivedAt, displayedAt: cleanIso(got.displayedAt) || prev.displayedAt, displayState: cleanDisplayState(got.displayState) || prev.displayState };
 }
 
 // 새 카드를 맨 앞에 두고 최대 max개만 남긴다. 같은 ID는 하나만.
@@ -203,6 +218,7 @@ export function applyStatuses(cards, response, requestedIds) {
     return {
       ...card,
       status,
+      ...stageFields(status, got, card),
       boardSeen: typeof seen === 'string' && seen !== '' ? seen : null,
       serverFinal: status === STATUS.DISPLAY_ATTEMPTED || status === STATUS.EXPIRED,
       misses: 0,
@@ -236,7 +252,7 @@ export function serializeCards(cards) {
     cards: cards.slice(0, MAX_CARDS).map((c) => ({
       id: c.id, type: c.type, grade: c.grade, class: c.class, number: c.number, name: c.name,
       createdAt: c.createdAt, expiresAt: c.expiresAt, offsetMs: c.offsetMs,
-      status: c.status, boardSeen: c.boardSeen, serverFinal: c.serverFinal, misses: c.misses,
+      status: c.status, receivedAt: c.receivedAt, displayedAt: c.displayedAt, displayState: c.displayState, boardSeen: c.boardSeen, serverFinal: c.serverFinal, misses: c.misses,
     })),
   });
 }
@@ -261,6 +277,8 @@ export function parseCards(text) {
     if (!Number.isFinite(toMs(c.createdAt)) || !Number.isFinite(toMs(c.expiresAt))) continue;
     if (out.some((o) => o.id === c.id)) continue;
     const status = VALID_STATUS.has(c.status) ? c.status : STATUS.ACCEPTED;
+    // 단계별 시각은 예전 저장값에는 없다(없으면 빈 글자). 있어도 상태보다 높은 단계의 값은 믿지 않는다.
+    const stages = stageFields(status, c, { receivedAt: '', displayedAt: '', displayState: '' });
     out.push({
       id: c.id,
       type: c.type,
@@ -272,6 +290,7 @@ export function parseCards(text) {
       expiresAt: c.expiresAt,
       offsetMs: Number.isFinite(c.offsetMs) ? c.offsetMs : 0,
       status,
+      ...stages,
       boardSeen: typeof c.boardSeen === 'string' && c.boardSeen !== '' ? c.boardSeen : null,
       serverFinal: status === STATUS.DISPLAY_ATTEMPTED || status === STATUS.EXPIRED,
       misses: Number.isInteger(c.misses) && c.misses >= 0 ? c.misses : 0,

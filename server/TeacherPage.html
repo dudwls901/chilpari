@@ -4,7 +4,8 @@
 <base target="_top">
 <meta charset="utf-8">
 <!--
-  U2 교사용 웹: T1 호출 화면 (이슈 #18: 이름 기억, 학급·학생 고르기 / 이슈 #19: 호출 보내기, 최근 호출 패널).
+  U2 교사용 웹: T1 호출 화면 (이슈 #18: 이름 기억, 학급·학생 고르기 / 이슈 #19: 호출 보내기, 최근 호출 패널)
+  와 T2 호출 상태 상세 (이슈 #20: 카드를 눌러 단계별 시각·안내, 다시 호출, 오류 배너).
   규칙
   - 가입·로그인은 없다. 이름은 한 번 입력하면 이 브라우저(localStorage)에만 기억한다.
   - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run뿐이다.
@@ -12,7 +13,9 @@
   - 학급을 고를 때 그 학급의 학생만 불러온다. 이름은 서버가 준 그대로 보여 주고, 저장소에는 넣지 않는다(교사 이름과 마지막 학급만 저장).
   - 논리는 core/teacher-ui.js(아래 core_client)에 있고, 여기는 화면을 그리고 이어 주기만 한다.
   - 호출 보내기·최근 호출의 논리는 core/teacher-view.js(core_client)에 있다. 칩은 deriveTeacherStatus가 정한다:
-    "표시 시도"보다 더 많이 보여 주지 않는다(절대 규칙 8). 상태 상세·다시 호출·오류 배너(#20)는 renderCards()와 pollStatuses() 쪽에 이어 붙인다.
+    "표시 시도"보다 더 많이 보여 주지 않는다(절대 규칙 8).
+  - 상태 상세·안내 문구·다시 호출 요청·오류 배너의 논리는 core/teacher-detail.js(teacherDetail_)에 있다. 다시 호출은 칩이 응답 없음·만료일 때만 열린다.
+    다시 호출에 쓰는 메시지·장소는 이 탭의 메모리에만 두고(저장소에는 두지 않는다), 새로 고치면 사라진다.
   - 최근 호출 카드(호출ID, 교사가 고른 대상, 시각, 마지막 상태)는 탭을 닫으면 사라지는 sessionStorage에만 둔다. 메시지·장소·보낸사람은 두지 않는다.
 -->
 <style>
@@ -57,6 +60,16 @@
   .status.s-display_attempted { background: #dff5e7; border-color: #1a7f45; color: #0f5a30; }
   .status.s-no_response { background: #fff0d6; border-color: #c77700; color: #7a4800; }
   .status.s-expired { background: #f0f0f0; border-color: #8a8a8a; color: #555; }
+  .card .head { cursor: pointer; }
+  .card.selected { border-color: #2b5cff; box-shadow: 0 0 0 2px #cfdcff; }
+  .detail { margin-top: 8px; padding: 10px 12px; background: #f4f6fb; border-radius: 8px; font-size: 16px; }
+  .detail .stage { margin: 2px 0; }
+  .detail .boardseen { margin-top: 6px; color: #5b6684; }
+  .detail .guidance { margin-top: 8px; font-weight: 600; }
+  .detail .actions { margin-top: 10px; }
+  .banner-item { margin-bottom: 8px; padding: 10px 12px; border-radius: 8px; border: 2px solid #c0392b; background: #fdecea; color: #7b1f16; }
+  .banner-item .banner-title { display: block; font-weight: 700; }
+  .banner-item.banner-status_unknown { border-color: #c77700; background: #fff0d6; color: #7a4800; }
 </style>
 </head>
 <body>
@@ -125,7 +138,9 @@
 
     <section id="recent-box">
       <h2>최근 호출</h2>
-      <div id="recent-msg" class="msg" role="status"></div>
+      <div id="banner" role="alert" hidden></div>
+      <button id="banner-close-btn" type="button" class="secondary" hidden>보내기 오류 닫기</button>
+      <div id="recent-note" class="msg" role="status"></div>
       <div id="recent-empty" class="msg">이 브라우저에서 보낸 호출이 여기에 나타납니다. (탭을 닫으면 사라집니다)</div>
       <div id="recent-list"></div>
     </section>
@@ -158,6 +173,12 @@
   var pollTimer = null;      // 다음 상태 조회 예약
   var pollBusy = false;      // getCallStatuses 응답을 기다리는 중: 이 동안은 다음 요청을 보내지 않는다 (겹침 없음)
   var pollFailures = 0;
+  var selectedCardId = null; // 눌러서 상세를 펼친 카드의 호출ID
+  var recalling = null;      // 다시 호출 확인 단계가 열려 있는 카드의 호출ID
+  var recallContent = {};    // 호출ID → { message, place }. 다시 호출용으로 이 탭의 메모리에만 둔다(저장소에는 두지 않는다)
+  var recalled = {};         // 이미 다시 호출한 카드의 호출ID (같은 카드로 두 번 보내지 않는다)
+  var pollError = null;      // 상태 조회 실패 종류: 'network' | 'server' | null (성공하면 지운다)
+  var sendError = null;      // 호출 보내기 실패: { network: true } | { result } | null (다음 보내기를 시작하면 지운다)
 
   function $(id) { return document.getElementById(id); }
 
@@ -391,39 +412,117 @@
     }, LIMITS);
   }
 
+  function setRecentNote(text, bad) {
+    $('recent-note').textContent = text;
+    $('recent-note').className = bad ? 'msg bad' : 'msg';
+  }
+
+  // 오류 배너: 호출 보내기 실패와 상태 조회 실패를 따로 보여 준다. 문구는 core의 고정 문구뿐이고 서버가 준 글자는 내보내지 않는다.
+  function renderBanner() {
+    var box = $('banner');
+    box.textContent = '';
+    var items = teacherDetail_.describeBanner({ poll: pollError, send: sendError }, LIMITS);
+    items.forEach(function (item) {
+      var el = document.createElement('div');
+      el.className = 'banner-item banner-' + item.tone.toLowerCase();
+      var title = document.createElement('span');
+      title.className = 'banner-title';
+      title.textContent = item.title;
+      var text = document.createElement('span');
+      text.className = 'banner-text';
+      text.textContent = item.text;
+      el.appendChild(title);
+      el.appendChild(text);
+      box.appendChild(el);
+    });
+    box.hidden = items.length === 0;
+    $('banner-close-btn').hidden = sendError === null;
+  }
+
+  $('banner-close-btn').addEventListener('click', function () { sendError = null; renderBanner(); });
+
   // type: 'STUDENT' | 'CLASS'. 학생 이름은 보내지 않는다(서버가 명단에서 채운다).
-  function startSend(type) {
+  // recall: 다시 호출이면 { card, content }. 같은 보내기 길(잠금, 요청 검사, 오류 안내)을 쓰되 대상은 카드의 것이고,
+  //   입력칸·기억한 장소는 건드리지 않는다.
+  function startSend(type, recall) {
     if (sending) return; // 응답이 오기 전에는 두 번째 요청을 보내지 않는다
-    var built = buildRequest(type);
-    if (!built.ok) { setCallMsg(teacherView_.describeLocalSendError(built.error, LIMITS), true); return; }
+    var built = recall ? teacherDetail_.buildRecallRequest(recall.card, recall.content, teacher.name, LIMITS, Date.now(), CONFIG) : buildRequest(type);
+    if (!built.ok) {
+      if (recall) setRecentNote(built.error === 'not_recallable' ? teacherDetail_.describeRecallError(built.error) : teacherView_.describeLocalSendError(built.error, LIMITS), true);
+      else setCallMsg(teacherView_.describeLocalSendError(built.error, LIMITS), true);
+      renderCards();
+      return;
+    }
     sending = true;
+    sendError = null;
+    renderBanner();
     updateCallControls();
-    setCallMsg('호출을 보내는 중입니다…', false);
-    rememberedPlace = built.req.place;
-    storeTeacher(); // 마지막에 쓴 장소를 기억한다. 저장하지 못해도 호출은 보낸다
-    var sel = getSelection();
-    var target = { type: type, grade: sel.grade, class: sel.class, number: type === 'STUDENT' ? sel.student.number : null, name: type === 'STUDENT' ? sel.student.name : '' };
+    if (recall) setRecentNote('다시 호출을 보내는 중입니다…', false);
+    else setCallMsg('호출을 보내는 중입니다…', false);
+    var target;
+    if (recall) {
+      target = { type: recall.card.type, grade: recall.card.grade, class: recall.card.class, number: recall.card.number, name: recall.card.name };
+    } else {
+      rememberedPlace = built.req.place;
+      storeTeacher(); // 마지막에 쓴 장소를 기억한다. 저장하지 못해도 호출은 보낸다
+      var sel = getSelection();
+      target = { type: type, grade: sel.grade, class: sel.class, number: type === 'STUDENT' ? sel.student.number : null, name: type === 'STUDENT' ? sel.student.name : '' };
+    }
+    var content = { message: built.req.message, place: built.req.place };
+    renderCards(); // 보내는 동안 [다시 호출]도 잠근다
     google.script.run
       .withSuccessHandler(function (result) {
         sending = false;
         setConnected(true);
         var parsed = teacherView_.parseSendResult(result);
-        if (!parsed.ok) { setCallMsg(teacherView_.describeSendError(parsed.result, LIMITS), true); updateCallControls(); return; }
-        cards = teacherView_.addCard(cards, teacherView_.makeCard(target, parsed.call, Date.now()));
+        if (!parsed.ok) {
+          sendError = { result: parsed.result };
+          renderBanner();
+          if (recall) setRecentNote('', false);
+          else setCallMsg(teacherView_.describeSendError(parsed.result, LIMITS), true);
+          updateCallControls();
+          renderCards();
+          return;
+        }
+        var card = teacherView_.makeCard(target, parsed.call, Date.now());
+        cards = teacherView_.addCard(cards, card);
+        recallContent[card.id] = content;
+        pruneMemory();
         saveCards();
+        if (recall) {
+          recalled[recall.card.id] = true;
+          selectedCardId = card.id; // 새 호출의 상태를 바로 볼 수 있게 펼친다
+          setRecentNote('다시 호출을 접수했습니다. 새 호출의 상태를 확인하세요.', false);
+        } else {
+          $('message').value = '';
+          setCallMsg('호출을 접수했습니다. 아래 최근 호출에서 상태를 확인하세요.', false);
+        }
         renderCards();
-        $('message').value = '';
-        setCallMsg('호출을 접수했습니다. 아래 최근 호출에서 상태를 확인하세요.', false);
         updateCallControls();
         ensurePolling(POLL_INTERVAL_SEC * 1000);
       })
       .withFailureHandler(function () {
         sending = false;
         setConnected(false);
-        setCallMsg(teacherView_.SEND_NETWORK_TEXT, true);
+        sendError = { network: true };
+        renderBanner();
+        if (recall) setRecentNote('', false);
+        else setCallMsg(teacherView_.SEND_NETWORK_TEXT, true);
         updateCallControls();
+        renderCards();
       })
       .sendCall(built.req);
+  }
+
+  // 카드에서 밀려난 호출의 메모리 기록을 지운다
+  function pruneMemory() {
+    var keep = {};
+    cards.forEach(function (c) { keep[c.id] = true; });
+    [recallContent, recalled].forEach(function (map) {
+      Object.keys(map).forEach(function (id) { if (!keep[id]) delete map[id]; });
+    });
+    if (selectedCardId !== null && !keep[selectedCardId]) selectedCardId = null;
+    if (recalling !== null && !keep[recalling]) recalling = null;
   }
 
   $('call-btn').addEventListener('click', function () { if (!sending && !confirming) startSend('STUDENT'); });
@@ -454,18 +553,27 @@
   }
 
   // 카드마다 칩을 정해 그린다. 칩은 teacherView_.cardView → deriveTeacherStatus 한 곳에서만 정한다.
-  // 상태 상세·다시 호출(#20)은 카드에 눌림 처리와 버튼을 더하는 식으로 이어 붙인다.
+  // 카드 윗줄을 누르면 상세(단계별 시각, 안내, 다시 호출)가 펼쳐진다. 상세 논리는 teacherDetail_.detailView.
   function renderCards() {
     var box = $('recent-list');
     box.textContent = '';
     $('recent-empty').hidden = cards.length > 0;
     var now = Date.now();
+    // 확인 단계가 열려 있던 카드가 더는 다시 호출할 수 없으면(상태가 바뀌었다) 먼저 닫는다
+    if (recalling !== null) {
+      var asked = cards.filter(function (c) { return c.id === recalling; })[0];
+      if (!asked || !teacherDetail_.detailView(asked, now, CONFIG).canRecall) recalling = null;
+    }
     cards.forEach(function (card) {
       var v = teacherView_.cardView(card, now, CONFIG);
+      var open = selectedCardId === card.id;
       var el = document.createElement('div');
-      el.className = 'card';
+      el.className = 'card' + (open ? ' selected' : '');
       var head = document.createElement('div');
       head.className = 'head';
+      head.tabIndex = 0;
+      head.addEventListener('click', function () { toggleCard(card.id); });
+      head.addEventListener('keydown', function (e) { if (e && (e.key === 'Enter' || e.key === ' ')) toggleCard(card.id); });
       var title = document.createElement('span');
       title.className = 'title';
       title.textContent = v.title;
@@ -483,8 +591,88 @@
       note.textContent = v.chip.note;
       el.appendChild(head);
       el.appendChild(note);
+      if (open) el.appendChild(renderDetail(card, v.title, now));
       box.appendChild(el);
     });
+  }
+
+  function toggleCard(id) {
+    selectedCardId = selectedCardId === id ? null : id;
+    recalling = null;
+    renderCards();
+  }
+
+  function renderDetail(card, cardTitle, now) {
+    var d = teacherDetail_.detailView(card, now, CONFIG);
+    var el = document.createElement('div');
+    el.className = 'detail';
+    d.stages.forEach(function (st) {
+      var line = document.createElement('div');
+      line.className = 'stage stage-' + st.key;
+      line.textContent = st.text;
+      el.appendChild(line);
+    });
+    if (d.boardSeen !== null) {
+      var seen = document.createElement('div');
+      seen.className = 'boardseen';
+      seen.textContent = d.boardSeen;
+      el.appendChild(seen);
+    }
+    var guide = document.createElement('div');
+    guide.className = 'guidance';
+    guide.textContent = d.guidance;
+    el.appendChild(guide);
+    if (d.canRecall) el.appendChild(renderRecall(card, cardTitle));
+    return el;
+  }
+
+  // [다시 호출]: 응답 없음·만료인 카드에서만 나온다. 누르면 확인 단계(무엇을 보낼지 보여 줌)를 거친다. 같은 카드로는 한 번만.
+  function renderRecall(card, cardTitle) {
+    var box = document.createElement('div');
+    box.className = 'actions';
+    if (recalled[card.id]) {
+      var done = document.createElement('div');
+      done.className = 'recalled';
+      done.textContent = '다시 호출했습니다. 새 호출이 최근 호출 맨 위에 있습니다.';
+      box.appendChild(done);
+      return box;
+    }
+    if (recalling === card.id) {
+      var text = document.createElement('div');
+      text.className = 'recall-text';
+      text.textContent = teacherDetail_.recallConfirmText(cardTitle, recallContent[card.id] || null);
+      var yes = document.createElement('button');
+      yes.type = 'button';
+      yes.className = 'recall-yes';
+      yes.textContent = '다시 호출 보내기';
+      yes.disabled = sending;
+      yes.addEventListener('click', function () { confirmRecall(card.id); });
+      var no = document.createElement('button');
+      no.type = 'button';
+      no.className = 'secondary recall-no';
+      no.textContent = '취소';
+      no.addEventListener('click', function () { recalling = null; renderCards(); });
+      box.appendChild(text);
+      box.appendChild(yes);
+      box.appendChild(no);
+      return box;
+    }
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'recall-btn';
+    btn.textContent = '다시 호출';
+    btn.disabled = sending;
+    btn.addEventListener('click', function () { if (sending) return; recalling = card.id; renderCards(); });
+    box.appendChild(btn);
+    return box;
+  }
+
+  function confirmRecall(id) {
+    if (sending || recalling !== id) return;
+    var card = cards.filter(function (c) { return c.id === id; })[0];
+    recalling = null;
+    if (!card) { renderCards(); return; }
+    startSend(card.type, { card: card, content: recallContent[id] || null });
   }
 
   // 3초마다 물어본다. 이전 응답이 온 뒤에 다음 요청을 예약하므로 요청이 겹치지 않고, 실패하면 간격을 늘린다(3·6·12·24초).
@@ -509,14 +697,13 @@
         setConnected(true);
         cards = teacherView_.applyStatuses(cards, result, ids);
         saveCards();
-        $('recent-msg').textContent = '';
-        $('recent-msg').className = 'msg';
+        pollError = null; // 다시 닿았으니 상태 조회 오류는 걷는다
       } else {
         pollFailures++;
         if (!ok) setConnected(false);
-        $('recent-msg').textContent = ok ? teacherView_.STATUS_FAIL_TEXT : teacherView_.STATUS_NETWORK_TEXT;
-        $('recent-msg').className = 'msg bad';
+        pollError = ok ? 'server' : 'network';
       }
+      renderBanner();
       renderCards(); // 시간이 지나 바뀌는 칩(응답 없음·만료)도 이때 다시 정한다
       ensurePolling(boardUi_.nextPollDelayMs({ startedAt: startedAt, finishedAt: finishedAt, intervalSec: POLL_INTERVAL_SEC, failures: pollFailures }));
     };
