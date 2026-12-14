@@ -38,6 +38,13 @@
             </intent-filter>
         </activity>
 
+        <!-- B1 연결 설정. 앱 안에서만 연다(exported=false). 방향이 바뀌어도 다시 만들지 않아 입력을 유지한다. -->
+        <activity
+            android:name=".ui.SettingsActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|smallestScreenSize"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- 폴러를 쥔 포그라운드 서비스. 앱 안에서만 시작한다(exported=false). -->
         <service
             android:name=".BoardService"

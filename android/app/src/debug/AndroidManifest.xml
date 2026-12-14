@@ -23,6 +23,11 @@
                 android:value="spike-webview-heartbeat" />
         </service>
 
+        <!-- #65: adb로 가짜 연결 코드를 넣는 입구. debug 빌드에만 있고 main 매니페스트에는 없다(ManifestTest). -->
+        <receiver
+            android:name="kr.chilpari.board.debug.DebugConnectionReceiver"
+            android:exported="true" />
+
         <!-- adb 시나리오(tools/android-service-scenario.sh)에서 서비스를 시작하려고 debug 빌드에서만 exported.
              main 매니페스트는 exported=false이고 ManifestTest가 지킨다. -->
         <service
