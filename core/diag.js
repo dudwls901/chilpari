@@ -1,0 +1,59 @@
+// 웹 보드 진단(B4)의 기록과 리포트 (docs/spec-poc1.md 7장, docs/decisions.md '보드 진단값').
+// 진단값은 서버로 보내지 않고 보드 화면 안에서만 쓴다. 상태는 바꾸지 않고 새 객체를 돌려준다.
+//
+// 규칙
+// - 리포트에는 정해 둔 항목만 넣는다(허용 목록). 연결 코드·토큰·학생 이름·메시지·장소는 기록에도 리포트에도 들어가지 않는다.
+//   호출은 ID의 앞 8자만 남긴다. 오류는 영문 소문자 코드(bad_token 등)만 남기고 그 밖의 글은 "unknown"으로 바꾼다.
+// - 응답 시간은 최근 20번만 기억한다.
+import { formatClockSeconds } from './board-ui.js';
+
+export const MAX_SAMPLES = 20;
+
+export function createDiag() {
+  return { samples: [], okCount: 0, failCount: 0, lastOk: null, lastFail: null, lastCallId: null };
+}
+
+const safeError = (e) => (typeof e === 'string' && /^[a-z_]{1,30}$/.test(e) ? e : 'unknown');
+
+// 폴링 한 번의 결과를 기록한다. at: 끝난 시각(ms), ms: 걸린 시간, ok: 성공 여부, error: 실패 코드(네트워크 실패는 'network')
+export function recordPoll(diag, { ok, at, ms, error }) {
+  const duration = Number.isFinite(ms) && ms >= 0 ? Math.round(ms) : null;
+  const samples = duration === null ? diag.samples : [...diag.samples, duration].slice(-MAX_SAMPLES);
+  if (ok) return { ...diag, samples, okCount: diag.okCount + 1, lastOk: { at, ms: duration } };
+  return { ...diag, samples, failCount: diag.failCount + 1, lastFail: { at, error: safeError(error) } };
+}
+
+// 마지막으로 받은 호출. ID의 앞 8자만 남긴다.
+export function recordCall(diag, id) {
+  return typeof id === 'string' && id ? { ...diag, lastCallId: id.slice(0, 8) } : diag;
+}
+
+const seconds = (ms) => `${(ms / 1000).toFixed(1)}초`;
+const clock = (ms) => formatClockSeconds(new Date(ms));
+
+// 응답 시간 통계: { count, avg, max } (기록이 없으면 count 0)
+export function responseStats(diag) {
+  const s = diag.samples;
+  if (s.length === 0) return { count: 0, avg: null, max: null };
+  return { count: s.length, avg: s.reduce((a, b) => a + b, 0) / s.length, max: Math.max(...s) };
+}
+
+// env: { now(ms), grade, klass, connected(bool), failures, soundOn, hasSynth, voiceLang(없으면 null) } — 이 항목만 읽는다
+export function buildReport(diag, env) {
+  const stats = responseStats(diag);
+  const lines = [
+    '칠팔이 웹 보드 진단 리포트',
+    `시각: ${clock(env.now)}`,
+    `반: ${Number.isInteger(env.grade) && Number.isInteger(env.klass) ? `${env.grade}학년 ${env.klass}반` : '설정 없음'}`,
+    `연결: ${env.connected ? '연결됨' : '끊김'} (연속 실패 ${Number.isInteger(env.failures) ? env.failures : 0}번)`,
+    `마지막 성공: ${diag.lastOk ? `${clock(diag.lastOk.at)}${diag.lastOk.ms === null ? '' : `, 응답 ${seconds(diag.lastOk.ms)}`}` : '없음'}`,
+    `마지막 실패: ${diag.lastFail ? `${clock(diag.lastFail.at)}, ${diag.lastFail.error}` : '없음'}`,
+    `응답 시간(최근 ${stats.count}번): ${stats.count === 0 ? '기록 없음' : `평균 ${seconds(stats.avg)}, 최대 ${seconds(stats.max)}`}`,
+    `폴링 횟수: 성공 ${diag.okCount}번, 실패 ${diag.failCount}번`,
+    `마지막 수신 호출ID: ${diag.lastCallId ?? '없음'}`,
+    `소리: ${env.soundOn ? '켜짐' : '꺼짐 ([시작하기]를 누르기 전)'}`,
+    `음성 엔진: ${env.hasSynth ? '있음' : '없음'}`,
+    `한국어 기기 음성: ${env.voiceLang ? `있음 (${/^[A-Za-z_-]{2,12}$/.test(env.voiceLang) ? env.voiceLang : '?'})` : '없음 (알림음만 낸다)'}`,
+  ];
+  return lines.join('\n');
+}

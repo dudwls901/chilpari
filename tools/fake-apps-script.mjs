@@ -61,7 +61,7 @@ export function fakeSheet(name, { header = null, rows = 1000, hasContent = false
 }
 
 // answers: { prompts: [{ button: 'OK'|'CANCEL', text }], alerts: ['YES'|'NO'] } 를 앞에서부터 하나씩 쓴다
-export function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, sheets = [], answers = {}, uuids = [], lockTimeout = false, cacheFails = false, cacheInit = {}, props = {}, serverUrl = 'https://script.google.com/macros/s/EXAMPLE/exec' } = {}) {
+export function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, sheets = [], answers = {}, uuids = [], lockTimeout = false, cacheFails = false, cacheInit = {}, props = {}, initialTriggers = [], triggerFails = false, serverUrl = 'https://script.google.com/macros/s/EXAMPLE/exec' } = {}) {
   const alerts = [];
   const prompts = [];
   const menus = [];
@@ -97,6 +97,7 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   // 잠금과 캐시, UUID: 일어난 일은 events에 순서대로 남는다
   const events = [];
   const cache = { ...cacheInit };
+  const triggers = [...initialTriggers];
   const uuidQueue = [...uuids];
   let uuidCount = 0;
   const sandbox = {
@@ -109,7 +110,21 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
       sleep: () => {},
       getUuid: () => uuidQueue.shift() ?? `00000000-0000-4000-8000-${String(++uuidCount).padStart(12, '0')}` },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; } }) },
-    ScriptApp: { getService: () => ({ getUrl: () => serverUrl }) },
+    // 트리거: triggers에 만든 것이 쌓인다. 시험이 미리 넣어 둘 수 있다 ({ handler, type, hours })
+    ScriptApp: {
+      getService: () => ({ getUrl: () => serverUrl }),
+      getProjectTriggers: () => triggers.map((t) => ({ getHandlerFunction: () => t.handler, getEventType: () => t.type, _t: t })),
+      deleteTrigger: (h) => { const i = triggers.indexOf(h._t); if (i >= 0) triggers.splice(i, 1); },
+      newTrigger: (handler) => {
+        const t = { handler, type: 'CLOCK', hours: null };
+        const builder = {
+          timeBased: () => builder,
+          everyHours: (n) => { t.hours = n; return builder; },
+          create: () => { if (triggerFails) throw new Error('트리거를 만들 수 없습니다 (시험용)'); triggers.push(t); return { getHandlerFunction: () => t.handler }; },
+        };
+        return builder;
+      },
+    },
     LockService: {
       getScriptLock: () => ({
         waitLock() { if (lockTimeout) throw new Error('잠금을 얻지 못했습니다 (시험용)'); events.push('lock'); },
@@ -136,5 +151,5 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   // Apps Script처럼 server/ 안의 .js를 모두 불러온다 (core_generated.js가 먼저 오도록 정렬)
   const files = readdirSync(SERVER_DIR).filter((f) => f.endsWith('.js')).sort((a, b) => (a === 'core_generated.js' ? -1 : b === 'core_generated.js' ? 1 : a.localeCompare(b)));
   for (const f of files) vm.runInContext(readFileSync(new URL(f, SERVER_DIR), 'utf8'), sandbox, { filename: f });
-  return { sandbox, ss, list, alerts, prompts, menus, events, cache, props, run: (code) => vm.runInContext(code, sandbox) };
+  return { sandbox, ss, list, alerts, prompts, menus, events, cache, props, triggers, run: (code) => vm.runInContext(code, sandbox) };
 }

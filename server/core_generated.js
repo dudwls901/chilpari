@@ -646,6 +646,205 @@ function countRecentCalls(createdAts, now, windowSeconds) {
 return { addSeconds, makeCallId, buildCallRecord, recordToRow, rowToRecord, countRecentCalls };
 })();
 
+const callStatus_ = (() => {
+// 교사 화면의 호출 상태 조회(getCallStatuses)의 순수 로직 (docs/spec-poc1.md 5-3a). 시트·캐시는 읽지 않는다.
+const { resolveStatus } = state_;
+
+const MAX_STATUS_IDS = 50;
+
+const ID_RE = /^[0-9a-f]{32}$/;
+
+// 인자 검사: 호출ID 배열(소문자 16진수 32자), 최대 MAX_STATUS_IDS개. 같은 ID는 한 번만 남긴다(처음 나온 순서).
+// 오류: bad_request(배열이 아님·형식이 틀린 ID), too_many(50개 초과; 형식 검사보다 먼저 거른다)
+function validateStatusIds(ids) {
+  if (!Array.isArray(ids)) return { ok: false, error: 'bad_request' };
+  if (ids.length > MAX_STATUS_IDS) return { ok: false, error: 'too_many' };
+  for (const id of ids) {
+    if (typeof id !== 'string' || !ID_RE.test(id)) return { ok: false, error: 'bad_request' };
+  }
+  return { ok: true, ids: [...new Set(ids)] };
+}
+
+// 학년-반 키: boardPoll이 캐시에 쓰는 BOARD_SEEN:{학년}-{반}의 뒷부분과 같다
+const classKey = (grade, klass) => `${grade}-${klass}`;
+
+// 요청한 ID에 해당하는 기록만 골라 교사 화면용 필드로 줄인다. 없는 ID는 뺀다. 요청한 순서를 지킨다.
+// 저장된 상태가 접수·보드 수신인데 만료 시각이 지났으면 EXPIRED로 계산해 돌려준다(시트는 바꾸지 않는다).
+// 반환 boardKeys: 찾은 호출들의 반(학년-반) 목록. 중복 없음.
+function selectCallStatuses(records, ids, now) {
+  const byId = new Map();
+  for (const r of records) if (!byId.has(r.id)) byId.set(r.id, r);
+  const calls = [];
+  const keys = new Set();
+  for (const id of ids) {
+    const r = byId.get(id);
+    if (r === undefined) continue;
+    calls.push({ id: r.id, status: resolveStatus(r, now), receivedAt: r.receivedAt, displayedAt: r.displayedAt, displayState: r.displayState });
+    keys.add(classKey(r.grade, r.class));
+  }
+  return { calls, boardKeys: [...keys] };
+}
+
+// 보드 마지막 신호 모음: 키마다 값이 있으면 그 시각, 한 번도 신호가 없으면 null
+function buildBoards(boardKeys, lastSeen) {
+  const boards = {};
+  for (const key of boardKeys) {
+    const v = lastSeen[key];
+    boards[key] = typeof v === 'string' && v !== '' ? v : null;
+  }
+  return boards;
+}
+
+return { MAX_STATUS_IDS, validateStatusIds, classKey, selectCallStatuses, buildBoards };
+})();
+
+const rosterIndex_ = (() => {
+// 학생 시트에서 읽은 행으로 학급·학생을 찾는다. 시트는 읽지 않는다(행을 인자로 받는다).
+// 행: [학년, 반, 번호, 이름, 표시여부]. 시트가 숫자를 글자로 돌려주기도 하므로 둘 다 받는다.
+
+const toInt = (v) => {
+  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
+  if (typeof v === 'string' && /^\d+$/.test(v.trim())) return Number(v.trim());
+  return null;
+};
+
+// 표시여부: 비우면 Y. N이면 숨김
+const isVisible = (v) => String(v ?? '').trim().toUpperCase() !== 'N';
+
+// 행 하나를 읽는다. 학년·반·번호가 정수가 아니거나 이름이 비면 null (건너뛰는 행)
+function parseRosterRow(row) {
+  const grade = toInt(row[0]);
+  const klass = toInt(row[1]);
+  const number = toInt(row[2]);
+  const name = typeof row[3] === 'string' ? row[3].trim() : '';
+  if (grade === null || klass === null || number === null || name === '') return null;
+  return { grade, class: klass, number, name, visible: isVisible(row[4]) };
+}
+
+function buildRosterIndex(rows) {
+  const classes = new Set(); // '학년-반'
+  const students = new Map(); // '학년-반-번호' → { name }
+  for (const row of rows) {
+    const r = parseRosterRow(row);
+    if (r === null) continue; // 비었거나 깨진 행은 건너뛴다
+    classes.add(`${r.grade}-${r.class}`);
+    const key = `${r.grade}-${r.class}-${r.number}`;
+    if (r.visible && !students.has(key)) students.set(key, { name: r.name }); // 번호가 겹치면 먼저 나온 행
+  }
+  return {
+    hasClass: (grade, klass) => classes.has(`${grade}-${klass}`),
+    findStudent: (grade, klass, number) => students.get(`${grade}-${klass}-${number}`) ?? null,
+  };
+}
+
+return { parseRosterRow, buildRosterIndex };
+})();
+
+const classList_ = (() => {
+// 학급 목록과 한 학급의 학생 목록 (docs/spec-poc1.md 5장 listClasses, listStudents).
+// 시트는 읽지 않는다. 학생 시트의 행([학년, 반, 번호, 이름, 표시여부])을 인자로 받는다.
+// 깨진 행을 건너뛰는 규칙, 번호가 겹칠 때 먼저 나온 행을 쓰는 규칙, 표시여부 규칙은 roster-index.js와 같다.
+const { parseRosterRow } = rosterIndex_;
+
+// listStudents의 인자 검사: 학년·반은 1 이상의 정수(글자로 온 숫자도 받는다). 아니면 bad_request.
+function validateClassArgs(grade, klass) {
+  const toInt = (v) => (typeof v === 'number' && Number.isInteger(v) ? v : typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v.trim()) : null);
+  const g = toInt(grade);
+  const c = toInt(klass);
+  if (g === null || g < 1 || c === null || c < 1) return { ok: false, error: 'bad_request' };
+  return { ok: true, grade: g, class: c };
+}
+
+// 학급 목록: 학년·반 순. count는 화면에 보이는(표시여부 N이 아닌) 학생 수.
+// 숨긴 학생만 있는 학급도 목록에 넣는다(보낼 수 있는 학급 판정 hasClass와 같게 하려고).
+function buildClassList(rows) {
+  const classes = new Map(); // '학년-반' → { grade, class, numbers: Set }
+  for (const row of rows) {
+    const r = parseRosterRow(row);
+    if (r === null) continue;
+    const key = `${r.grade}-${r.class}`;
+    if (!classes.has(key)) classes.set(key, { grade: r.grade, class: r.class, numbers: new Set() });
+    if (r.visible) classes.get(key).numbers.add(r.number);
+  }
+  return [...classes.values()]
+    .sort((a, b) => a.grade - b.grade || a.class - b.class)
+    .map((c) => ({ grade: c.grade, class: c.class, count: c.numbers.size }));
+}
+
+// 한 학급의 학생 목록: 표시여부 N 제외, 번호 순. 학급이 시트에 없으면 null.
+function buildStudentList(rows, grade, klass) {
+  let found = false;
+  const byNumber = new Map();
+  for (const row of rows) {
+    const r = parseRosterRow(row);
+    if (r === null || r.grade !== grade || r.class !== klass) continue;
+    found = true;
+    if (r.visible && !byNumber.has(r.number)) byNumber.set(r.number, { number: r.number, name: r.name });
+  }
+  if (!found) return null;
+  return [...byNumber.values()].sort((a, b) => a.number - b.number);
+}
+
+return { validateClassArgs, buildClassList, buildStudentList };
+})();
+
+const cleanup_ = (() => {
+// 정리 작업의 대상 선정 (docs/spec-poc1.md 2-2, 4-2 규칙 5·6). 시트는 읽지 않는다.
+// 호출 시트의 행(열 순서는 schema.js)과 현재 시각을 받아 "어느 행에 무엇을 쓸지"만 돌려준다.
+//
+// 1. 만료 처리: 저장된 상태가 ACCEPTED/BOARD_RECEIVED이고 만료 시각이 지났으면 EXPIRED로 저장한다.
+//    만료 시각 정각은 아직 만료가 아니다. DISPLAY_ATTEMPTED(띄운 사실)와 이미 EXPIRED인 행은 건드리지 않는다.
+// 2. 본문 삭제: 생성시각으로부터 BODY_RETENTION_SEC(24시간)가 지난 행의 본문(보낸사람, 이름, 메시지, 장소)을 비운다.
+//    순번·상태·시각은 남긴다. 본문이 이미 비어 있으면 다시 쓰지 않는다.
+//
+// 읽을 수 없는 행(순번이 없거나 시각을 읽을 수 없음)은 건드리지 않고 넘어간다. 오류를 던지지 않는다.
+const { CALL_COLUMNS } = schema_;
+const { rowToRecord } = callRecord_;
+const { STATUS, isPastExpiry } = state_;
+
+// 24시간이 지나면 비우는 열
+const BODY_COLUMNS = Object.freeze(['보낸사람', '이름', '메시지', '장소']);
+
+const validMs = (iso) => Number.isFinite(Date.parse(iso));
+
+// 정수 목록 → 이어지는 것끼리 묶은 { start, length } 목록. 시트에 쓰는 횟수를 줄이려고 쓴다.
+function consecutiveRuns(indices) {
+  const sorted = [...new Set(indices)].sort((a, b) => a - b);
+  const runs = [];
+  for (const i of sorted) {
+    const last = runs[runs.length - 1];
+    if (last && last.start + last.length === i) last.length += 1;
+    else runs.push({ start: i, length: 1 });
+  }
+  return runs;
+}
+
+// 본문 열 중 서로 이웃한 것끼리 묶은 { start(0부터), length }. 예: 보낸사람 / 이름·메시지·장소
+function bodyColumnRuns() {
+  return consecutiveRuns(BODY_COLUMNS.map((name) => CALL_COLUMNS.indexOf(name)));
+}
+
+// rows: 호출 시트 데이터 행(머리글 제외)들. now: ISO 8601 문자열.
+// 돌려주는 값: { expire: [행 위치...], clear: [행 위치...] } (rows 안의 0부터 시작하는 위치, 오름차순)
+function planCleanup(rows, now, config) {
+  const plan = { expire: [], clear: [] };
+  if (!Array.isArray(rows) || !validMs(now)) return plan;
+  const retentionMs = config.BODY_RETENTION_SEC * 1000;
+  rows.forEach((row, i) => {
+    if (!Array.isArray(row)) return;
+    const r = rowToRecord(row);
+    if (r.seq === null) return; // 빈 줄이거나 읽을 수 없는 줄
+    const open = r.status === STATUS.ACCEPTED || r.status === STATUS.BOARD_RECEIVED;
+    if (open && validMs(r.expiresAt) && isPastExpiry(r, now)) plan.expire.push(i);
+    const hasBody = r.sender !== '' || r.name !== '' || r.message !== '' || r.place !== '';
+    if (hasBody && validMs(r.createdAt) && Date.parse(now) - Date.parse(r.createdAt) > retentionMs) plan.clear.push(i);
+  });
+  return plan;
+}
+
+return { BODY_COLUMNS, consecutiveRuns, bodyColumnRuns, planCleanup };
+})();
+
 const config_ = (() => {
 // 설정 상수. 설정 탭은 두지 않고 코드 상수로 둔다(docs/spec-poc1.md 3장).
 // 값은 이 한 곳에서만 정한다. 학교별로 다르게 쓰려면 이 파일을 복사본에서 고치지 말고 여기서 바꾼다.
@@ -655,6 +854,7 @@ const CONFIG = Object.freeze({
   AUTO_CLOSE_SEC: 20, // 보드의 호출 화면이 자동으로 닫히는 시간 (최소 MIN_AUTO_CLOSE_SEC)
   MIN_AUTO_CLOSE_SEC: 5,
   CALL_TTL_SEC: 600, // 호출 만료까지 10분
+  BODY_RETENTION_SEC: 86400, // 호출 본문(보낸사람, 이름, 메시지, 장소)을 남겨 두는 시간: 24시간 (정리 작업이 지운다)
   POLL_INTERVAL_SEC: 3,
   NO_RESPONSE_SEC: 20, // 접수 후 보드 수신이 없으면 "응답 없음"으로 보는 시간
   ALERT_REPEAT: 2, // 알림음 뒤 음성 반복 횟수
@@ -674,6 +874,7 @@ function validateConfig(config) {
   for (const key of [
     'MIN_AUTO_CLOSE_SEC',
     'CALL_TTL_SEC',
+    'BODY_RETENTION_SEC',
     'POLL_INTERVAL_SEC',
     'NO_RESPONSE_SEC',
     'ALERT_REPEAT',
@@ -695,6 +896,70 @@ function validateConfig(config) {
 }
 
 return { CONFIG, validateConfig };
+})();
+
+const diag_ = (() => {
+// 웹 보드 진단(B4)의 기록과 리포트 (docs/spec-poc1.md 7장, docs/decisions.md '보드 진단값').
+// 진단값은 서버로 보내지 않고 보드 화면 안에서만 쓴다. 상태는 바꾸지 않고 새 객체를 돌려준다.
+//
+// 규칙
+// - 리포트에는 정해 둔 항목만 넣는다(허용 목록). 연결 코드·토큰·학생 이름·메시지·장소는 기록에도 리포트에도 들어가지 않는다.
+//   호출은 ID의 앞 8자만 남긴다. 오류는 영문 소문자 코드(bad_token 등)만 남기고 그 밖의 글은 "unknown"으로 바꾼다.
+// - 응답 시간은 최근 20번만 기억한다.
+const { formatClockSeconds } = boardUi_;
+
+const MAX_SAMPLES = 20;
+
+function createDiag() {
+  return { samples: [], okCount: 0, failCount: 0, lastOk: null, lastFail: null, lastCallId: null };
+}
+
+const safeError = (e) => (typeof e === 'string' && /^[a-z_]{1,30}$/.test(e) ? e : 'unknown');
+
+// 폴링 한 번의 결과를 기록한다. at: 끝난 시각(ms), ms: 걸린 시간, ok: 성공 여부, error: 실패 코드(네트워크 실패는 'network')
+function recordPoll(diag, { ok, at, ms, error }) {
+  const duration = Number.isFinite(ms) && ms >= 0 ? Math.round(ms) : null;
+  const samples = duration === null ? diag.samples : [...diag.samples, duration].slice(-MAX_SAMPLES);
+  if (ok) return { ...diag, samples, okCount: diag.okCount + 1, lastOk: { at, ms: duration } };
+  return { ...diag, samples, failCount: diag.failCount + 1, lastFail: { at, error: safeError(error) } };
+}
+
+// 마지막으로 받은 호출. ID의 앞 8자만 남긴다.
+function recordCall(diag, id) {
+  return typeof id === 'string' && id ? { ...diag, lastCallId: id.slice(0, 8) } : diag;
+}
+
+const seconds = (ms) => `${(ms / 1000).toFixed(1)}초`;
+const clock = (ms) => formatClockSeconds(new Date(ms));
+
+// 응답 시간 통계: { count, avg, max } (기록이 없으면 count 0)
+function responseStats(diag) {
+  const s = diag.samples;
+  if (s.length === 0) return { count: 0, avg: null, max: null };
+  return { count: s.length, avg: s.reduce((a, b) => a + b, 0) / s.length, max: Math.max(...s) };
+}
+
+// env: { now(ms), grade, klass, connected(bool), failures, soundOn, hasSynth, voiceLang(없으면 null) } — 이 항목만 읽는다
+function buildReport(diag, env) {
+  const stats = responseStats(diag);
+  const lines = [
+    '칠팔이 웹 보드 진단 리포트',
+    `시각: ${clock(env.now)}`,
+    `반: ${Number.isInteger(env.grade) && Number.isInteger(env.klass) ? `${env.grade}학년 ${env.klass}반` : '설정 없음'}`,
+    `연결: ${env.connected ? '연결됨' : '끊김'} (연속 실패 ${Number.isInteger(env.failures) ? env.failures : 0}번)`,
+    `마지막 성공: ${diag.lastOk ? `${clock(diag.lastOk.at)}${diag.lastOk.ms === null ? '' : `, 응답 ${seconds(diag.lastOk.ms)}`}` : '없음'}`,
+    `마지막 실패: ${diag.lastFail ? `${clock(diag.lastFail.at)}, ${diag.lastFail.error}` : '없음'}`,
+    `응답 시간(최근 ${stats.count}번): ${stats.count === 0 ? '기록 없음' : `평균 ${seconds(stats.avg)}, 최대 ${seconds(stats.max)}`}`,
+    `폴링 횟수: 성공 ${diag.okCount}번, 실패 ${diag.failCount}번`,
+    `마지막 수신 호출ID: ${diag.lastCallId ?? '없음'}`,
+    `소리: ${env.soundOn ? '켜짐' : '꺼짐 ([시작하기]를 누르기 전)'}`,
+    `음성 엔진: ${env.hasSynth ? '있음' : '없음'}`,
+    `한국어 기기 음성: ${env.voiceLang ? `있음 (${/^[A-Za-z_-]{2,12}$/.test(env.voiceLang) ? env.voiceLang : '?'})` : '없음 (알림음만 낸다)'}`,
+  ];
+  return lines.join('\n');
+}
+
+return { MAX_SAMPLES, createDiag, recordPoll, recordCall, responseStats, buildReport };
 })();
 
 const permission_ = (() => {
@@ -865,41 +1130,6 @@ function reportCells(record) {
 }
 
 return { validateReportArgs, REPORT_COLUMNS, reportCells };
-})();
-
-const rosterIndex_ = (() => {
-// 학생 시트에서 읽은 행으로 학급·학생을 찾는다. 시트는 읽지 않는다(행을 인자로 받는다).
-// 행: [학년, 반, 번호, 이름, 표시여부]. 시트가 숫자를 글자로 돌려주기도 하므로 둘 다 받는다.
-
-const toInt = (v) => {
-  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
-  if (typeof v === 'string' && /^\d+$/.test(v.trim())) return Number(v.trim());
-  return null;
-};
-
-// 표시여부: 비우면 Y. N이면 숨김
-const isVisible = (v) => String(v ?? '').trim().toUpperCase() !== 'N';
-
-function buildRosterIndex(rows) {
-  const classes = new Set(); // '학년-반'
-  const students = new Map(); // '학년-반-번호' → { name }
-  for (const row of rows) {
-    const grade = toInt(row[0]);
-    const klass = toInt(row[1]);
-    const number = toInt(row[2]);
-    const name = typeof row[3] === 'string' ? row[3].trim() : '';
-    if (grade === null || klass === null || number === null || name === '') continue; // 비었거나 깨진 행은 건너뛴다
-    classes.add(`${grade}-${klass}`);
-    const key = `${grade}-${klass}-${number}`;
-    if (isVisible(row[4]) && !students.has(key)) students.set(key, { name }); // 번호가 겹치면 먼저 나온 행
-  }
-  return {
-    hasClass: (grade, klass) => classes.has(`${grade}-${klass}`),
-    findStudent: (grade, klass, number) => students.get(`${grade}-${klass}-${number}`) ?? null,
-  };
-}
-
-return { buildRosterIndex };
 })();
 
 const ttsText_ = (() => {
