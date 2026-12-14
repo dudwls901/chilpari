@@ -68,6 +68,15 @@ Android 클래스를 쓰지 않는 규칙들이다: 연결 코드(`ConnectionCod
 - **기기 시나리오**: `tools/android-service-scenario.sh`(폰 먼저, 이어서 에뮬레이터 Android 11·13). `needs-device-test`. 서비스 유형, 락, 알림 채널, 죽은 뒤 되살아남, 권한 거부 중 유지를 `dumpsys`로 본다.
 - JVM에서 확인한 것: 시작 순서(포그라운드가 먼저), 중지 경로마다 락 해제, 낡은 스레드가 다음 실행을 멈추지 못함, 저장한 순번으로 재시작, 로그에 토큰·주소·호출 내용 없음. **기기에서만 확인되는 것**: 시스템이 정말 포그라운드·유형으로 올렸는지, 실제 락, 알림 채널, 프로세스 죽음 뒤 시스템의 되살림, 권한 거부 화면.
 
+## 부팅·업데이트 뒤 재시작 (`kr.chilpari.board.boot`)
+
+- **구조**: `BootReceiver`는 방송 이름을 `BootStart`에 넘기기만 하는 껍데기이고, 결정은 `BootStart`(JVM 시험)에 있다. 포트: `StorageUnlock`(`UserManager.isUserUnlocked`), `PollerSettingsSource`(서비스와 같은 읽기), `BoardServiceStarter`(`BoardService.start`).
+- **결정 순서**: `BOOT_COMPLETED`·`MY_PACKAGE_REPLACED`만 다룬다 → 저장소가 잠겨 있으면 읽지 않고 미룸 → 연결 설정이 없으면 아무것도 안 함(서비스도 알림도 없음) → 못 풀어도 시작 안 함 → 있으면 `startForegroundService`. 서비스를 먼저 띄우고 서비스가 스스로 멈추게 하지 않는 까닭은 서비스가 `startForeground`를 먼저 불러(5초 규칙) 코드가 없어도 알림이 한 번 뜨기 때문이다.
+- **직접 부팅(잠금 저장소)**: `LOCKED_BOOT_COMPLETED`는 받지 않는다. 연결 코드는 `filesDir`(자격 증명 보호 저장소)와 Keystore 키로 풀어서 사용자 잠금 해제 전에는 읽을 수 없고, 직접 부팅용 저장소로 옮기면 잠긴 기기에서 토큰이 약한 보호로 놓인다. 수신기를 `directBootAware`로 두지 않으므로 시스템은 잠금 해제 뒤에 `BOOT_COMPLETED`를 보내고 그때 시작한다. 잠금 없는 보드는 부팅 직후 곧바로 풀린다. 방송이 잠금 해제 전에 와도(`isUserUnlocked`가 false) 읽지 않고 미룬다(`DEFERRED_LOCKED`). 잠금 해제 방송(`USER_UNLOCKED`)은 매니페스트로 받을 수 없어 따로 기다리지 않는다.
+- **수신기는 `exported=false`**: 방송은 시스템이 보내므로 외부에 열 필요가 없다. 권한은 `RECEIVE_BOOT_COMPLETED` 하나 늘었다.
+- **Android 11·13·15**: `BOOT_COMPLETED`는 백그라운드 포그라운드 서비스 시작 제한의 예외라 `startForegroundService`가 허락된다. 서비스 유형은 `specialUse`라 Android 15의 부팅 시작 제한 대상(`dataSync` 등)이 아니다. `MY_PACKAGE_REPLACED`에서도 시스템이 거부하면(`IllegalStateException`) `START_REFUSED`로 로그만 남기고 끝난다(사람이 앱을 열어야 한다).
+- **기기 시나리오**: `tools/android-boot-scenario.sh`(에뮬레이터 Android 11·13 전용, 개인 폰 제외, `needs-device-test`). `adb reboot` 뒤 서비스·알림 유무와 첫 폴링까지 걸린 시간을 기록한다. 이 저장소의 작업에서는 돌리지 않았다.
+
 ## 다리 객체 (`kr.chilpari.board.bridge`)
 
 보드 화면(WebView)이 `window.ChilpariBoardBridge`로 부르는 열한 함수(`docs/spec-poc2.md` 3-3)다. 규칙은 순수 Kotlin `BridgeCore`에 있고(JVM에서 시험), `BoardBridge`는 `@JavascriptInterface`를 단 얇은 껍데기다. WebView에 심는 일(`addJavascriptInterface(BoardBridge(core), BoardBridge.NAME)`)은 호스트 이슈(#66)가 한다.
@@ -93,6 +102,17 @@ B1 연결 설정(`docs/spec-poc2.md` 3-8, 웹 보드 B1과 같은 규칙)은 일
   adb shell am broadcast -n kr.chilpari.board/.debug.DebugConnectionReceiver \
     -a kr.chilpari.board.debug.SET_CONNECTION --es code '<가짜 코드>' --ei grade 1 --ei class 1
   ```
+
+## 소리·음성 (`kr.chilpari.board.speech`)
+
+`SpeechPort`(다리의 `speak`/`stop`) 구현이다(`docs/spec-poc2.md` 3-5). 규칙은 순수 Kotlin이고 JVM에서 가짜 엔진·가짜 시계로 시험한다(Robolectric은 오프라인 캐시에 없어 쓰지 않았다). 시스템 호출은 `AndroidSpeech.kt`의 얇은 껍데기에만 있다.
+
+- **규칙(`NativeSpeech`, `VoiceSelector`)**: 호출이 오면 곧바로 알림음, 알림음 길이와 쉼(150ms)이 지나면 문장을 `repeat`번 엔진 대기열에 넣는다(`repeat`는 1 이상). 음성은 한국어이고 `isNetworkConnectionRequired`가 거짓이고 설치된 것만(네트워크 음성은 한국어여도 제외, 절대 규칙 2). 없거나 엔진을 못 쓰면 알림음만 내고 `novoice`. 사건은 첫 문장 시작 `start`, 마지막 반복 끝 `done`, 오류 `error`(남은 대기열을 비움)이며 알림음 구간에는 없다. 새 `speak`나 `stop`은 읽던 것·알림음·예약을 끊고, 끊긴 호출의 늦은 콜백은 무시한다(사건 없음). 엔진이 10초 안에 읽기를 시작하지 않으면 `error`. 엔진 초기화가 늦으면 알림음은 바로 내고 문장은 초기화 뒤에 넘긴다.
+- **문장 보관 없음**: 문장은 엔진에 넘기기 전까지만 쥐고(음성이 없으면 처음부터 쥐지 않는다) 넘기는 즉시 놓는다. 로그에는 호출 ID 앞 8자와 코드만(예외 문구도 쓰지 않음). 시험이 반사로 필드를 훑고 소스에서 로그 인자·네트워크·저장 호출을 찾는다.
+- **알림음(`ToneSynth`, `AudioTrackTone`)**: 880Hz, 1175Hz 두 음(0.5초)을 기기 안에서 PCM으로 합성해 알림 용도 `AudioTrack`으로 낸다. 번들된 음원·네트워크 없음.
+- **Android 쪽**: `AndroidTtsEngine`(표준 `TextToSpeech`, 엔진 패키지를 생성자 인자로 지정 가능, 알림 용도 `AudioAttributes`), `AudioManagerFocus`(알림 용도, 잠깐 점유·낮춤), `HandlerScheduler`. 묶음은 `AndroidSpeech.create(context, events, log, enginePackage)`이고 Looper가 있는 스레드에서 만든다. `events`는 `BridgeCore.onSpeechEvent`에 이어 준다(다리가 음성 객체를 먼저 받아야 하므로 호스트(#66)가 `lateinit`이나 중계로 잇는다). 서비스가 끝날 때 `shutdown()`.
+- **매니페스트**: Android 11 이상에서 설치된 TTS 엔진을 보려면 `<queries>`에 `android.intent.action.TTS_SERVICE`가 있어야 한다.
+- **기기에서만 확인되는 것**: 실제 음성이 나는지·발음, 보드의 한국어 음성 유무, HDMI 입력일 때 소리 경로, 알림 용도 소리가 방해 금지·음소거에서 어떻게 되는지. 계측 시험 계획은 `docs/speech-instrumented-plan.md`.
 
 ## 시험 기기 순서
 
