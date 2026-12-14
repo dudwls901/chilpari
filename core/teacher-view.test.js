@@ -237,7 +237,7 @@ test('카드 만들기: 접수 상태로 시작하고 서버 시계와의 차이
   const card = makeCard(student, { id: hexId(1), createdAt: created, expiresAt: expires }, T0 - 2000);
   assert.deepEqual(card, {
     id: hexId(1), type: 'STUDENT', grade: 1, class: 2, number: 12, name: '가명열둘', createdAt: created, expiresAt: expires,
-    offsetMs: 2000, status: 'ACCEPTED', boardSeen: null, serverFinal: false, misses: 0,
+    offsetMs: 2000, status: 'ACCEPTED', receivedAt: '', displayedAt: '', displayState: '', boardSeen: null, serverFinal: false, misses: 0,
   });
   const cls = makeCard({ type: 'CLASS', grade: 3, class: 1, number: 7, name: '들어가면안됨' }, { id: hexId(2), createdAt: created, expiresAt: expires }, T0);
   assert.equal(cls.number, null);
@@ -372,4 +372,53 @@ test('카드 복원: 저장값의 serverFinal을 믿지 않고 상태에서 다�
   assert.equal(a.serverFinal, false);
   const [b] = parseCards(JSON.stringify({ v: 1, cards: [{ ...good, status: 'DISPLAY_ATTEMPTED', serverFinal: false }] }));
   assert.equal(b.serverFinal, true);
+});
+
+// ---------- 단계별 시각 (#20) ----------
+const later = (sec) => iso(T0 + sec * 1000);
+const answer = (n, status, extra = {}) => ({ calls: [{ id: hexId(n), status, receivedAt: '', displayedAt: '', displayState: '', ...extra }], boards: {} });
+
+// [이름, 서버가 준 항목, 기대 { status, receivedAt, displayedAt, displayState }]
+const STAGE_TABLE = [
+  ['접수: 시각이 없다', { status: 'ACCEPTED' }, { status: 'ACCEPTED', receivedAt: '', displayedAt: '', displayState: '' }],
+  ['접수인데 수신 시각이 와 있어도 두지 않는다(낮은 상태에 높은 단계의 값을 두지 않는다)', { status: 'ACCEPTED', receivedAt: later(2) }, { status: 'ACCEPTED', receivedAt: '', displayedAt: '', displayState: '' }],
+  ['보드 수신: 수신 시각', { status: 'BOARD_RECEIVED', receivedAt: later(2) }, { status: 'BOARD_RECEIVED', receivedAt: later(2), displayedAt: '', displayState: '' }],
+  ['보드 수신인데 표시 시각이 와 있어도 두지 않는다', { status: 'BOARD_RECEIVED', receivedAt: later(2), displayedAt: later(3), displayState: 'UNKNOWN' }, { status: 'BOARD_RECEIVED', receivedAt: later(2), displayedAt: '', displayState: '' }],
+  ['표시 시도: 수신·표시 시각과 표시 상태', { status: 'DISPLAY_ATTEMPTED', receivedAt: later(2), displayedAt: later(3), displayState: 'UNKNOWN' }, { status: 'DISPLAY_ATTEMPTED', receivedAt: later(2), displayedAt: later(3), displayState: 'UNKNOWN' }],
+  ['표시 시도: 알 수 없는 표시 상태는 버린다', { status: 'DISPLAY_ATTEMPTED', receivedAt: later(2), displayedAt: later(3), displayState: 'SEEN' }, { status: 'DISPLAY_ATTEMPTED', receivedAt: later(2), displayedAt: later(3), displayState: '' }],
+  ['표시 시도: 읽을 수 없는 시각은 버린다', { status: 'DISPLAY_ATTEMPTED', receivedAt: 'x', displayedAt: 5, displayState: 'ANDROID' }, { status: 'DISPLAY_ATTEMPTED', receivedAt: '', displayedAt: '', displayState: 'ANDROID' }],
+  ['만료: 받은 뒤 만료됐으면 수신 시각은 남고 표시 시각은 없다', { status: 'EXPIRED', receivedAt: later(2) }, { status: 'EXPIRED', receivedAt: later(2), displayedAt: '', displayState: '' }],
+  ['만료: 받지 못하고 만료', { status: 'EXPIRED' }, { status: 'EXPIRED', receivedAt: '', displayedAt: '', displayState: '' }],
+];
+for (const [name, got, want] of STAGE_TABLE) {
+  test(`단계별 시각 반영: ${name}`, () => {
+    const [card] = applyStatuses([sent(1)], answer(1, got.status, got), [hexId(1)]);
+    assert.deepEqual({ status: card.status, receivedAt: card.receivedAt, displayedAt: card.displayedAt, displayState: card.displayState }, want);
+  });
+}
+
+test('단계별 시각 반영: 이미 받은 시각은 빈 값으로 지워지지 않는다', () => {
+  let cards = applyStatuses([sent(1)], answer(1, 'BOARD_RECEIVED', { receivedAt: later(2) }), [hexId(1)]);
+  cards = applyStatuses(cards, answer(1, 'BOARD_RECEIVED', { receivedAt: '' }), [hexId(1)]);
+  assert.equal(cards[0].receivedAt, later(2));
+  cards = applyStatuses(cards, answer(1, 'DISPLAY_ATTEMPTED', { receivedAt: later(2), displayedAt: later(3), displayState: 'UNKNOWN' }), [hexId(1)]);
+  assert.equal(cards[0].displayedAt, later(3));
+});
+
+test('카드에 둔 단계 값은 저장·복원해도 그대로이고, 메시지·장소·보낸사람은 여전히 없다', () => {
+  const card = { ...sent(1), status: 'DISPLAY_ATTEMPTED', receivedAt: later(2), displayedAt: later(3), displayState: 'UNKNOWN', serverFinal: true };
+  assert.deepEqual(parseCards(serializeCards([card])), [card]);
+  const keys = Object.keys(JSON.parse(serializeCards([card])).cards[0]).sort();
+  assert.deepEqual(keys, ['class', 'createdAt', 'displayState', 'displayedAt', 'expiresAt', 'grade', 'id', 'misses', 'name', 'number', 'offsetMs', 'receivedAt', 'serverFinal', 'status', 'boardSeen', 'type'].sort());
+});
+
+test('예전 저장 모양(단계 필드 없음)도 읽고 빈 글자로 채운다. 상태보다 높은 단계의 시각은 믿지 않는다', () => {
+  const old = JSON.parse(serializeCards([sent(1)])).cards[0];
+  delete old.receivedAt; delete old.displayedAt; delete old.displayState;
+  const [a] = parseCards(JSON.stringify({ v: 1, cards: [old] }));
+  assert.deepEqual([a.receivedAt, a.displayedAt, a.displayState], ['', '', '']);
+  const [b] = parseCards(JSON.stringify({ v: 1, cards: [{ ...old, status: 'ACCEPTED', receivedAt: later(2), displayedAt: later(3), displayState: 'UNKNOWN' }] }));
+  assert.deepEqual([b.receivedAt, b.displayedAt, b.displayState], ['', '', ''], '저장값이 접수 카드에 표시 시각을 붙여도 버린다');
+  const [c] = parseCards(JSON.stringify({ v: 1, cards: [{ ...old, status: 'BOARD_RECEIVED', receivedAt: later(2), displayedAt: later(3), displayState: 'UNKNOWN' }] }));
+  assert.deepEqual([c.receivedAt, c.displayedAt, c.displayState], [later(2), '', '']);
 });
