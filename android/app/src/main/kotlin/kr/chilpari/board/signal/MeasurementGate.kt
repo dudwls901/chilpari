@@ -9,7 +9,7 @@ interface ConditionStore {
 
 /**
  * 측정 중인지의 문. 조건 번호(1~5)가 정해져 있는 동안만 열린다. 정상으로 도는 보드는 조건을 정할 일이 없으므로
- * 아무것도 저장하지 않는다. 조건을 정하는 길은 debug 빌드의 adb 입구뿐이다.
+ * 아무것도 저장하지 않는다. 조건을 정하는 길은 둘뿐이다: debug 빌드의 adb 입구, 그리고 모든 빌드에서 앱 안의 측정 화면(실험 모드, #72).
  */
 class MeasurementGate(private val store: ConditionStore) {
     @Volatile private var current: Int? = store.load()?.takeIf { it in 1..5 }
