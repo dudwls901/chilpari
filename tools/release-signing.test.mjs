@@ -167,6 +167,11 @@ test('점검기: 위반 매니페스트를 거부한다(표 기반)', () => {
   }
 });
 
+test('점검기: 오버레이 권한은 릴리스에서 허용한다(웹뷰 호스트가 쓴다)', () => {
+  const dump = GOOD + '\n      A: ...:name(0x01010003)="android.permission.SYSTEM_ALERT_WINDOW"';
+  assert.deepEqual(checkManifestDump(dump, {}), []);
+});
+
 test('점검기: 평문 HTTP를 허용하는 네트워크 설정을 거부한다', () => {
   const bad = 'A: http://schemas.android.com/apk/res/android:cleartextTrafficPermitted(0x0101055f)=true';
   const good = 'A: http://schemas.android.com/apk/res/android:cleartextTrafficPermitted(0x0101055f)=false';
