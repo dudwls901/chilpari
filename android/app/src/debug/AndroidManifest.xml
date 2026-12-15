@@ -40,6 +40,16 @@
             android:name="kr.chilpari.board.debug.VoiceCheckActivity"
             android:exported="true" />
 
+        <!-- #69: 기기 시나리오 ⑨가 문장 횟수를 세는 가짜 TTS 엔진. debug 빌드에만 있다(FakeTtsReachabilityTest). -->
+        <service
+            android:name="kr.chilpari.board.debug.FakeTtsService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.TTS_SERVICE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+
         <!-- adb 시나리오(tools/android-service-scenario.sh)에서 서비스를 시작하려고 debug 빌드에서만 exported.
              main 매니페스트는 exported=false이고 ManifestTest가 지킨다. -->
         <service
