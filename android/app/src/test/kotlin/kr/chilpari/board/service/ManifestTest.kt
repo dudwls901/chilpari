@@ -53,6 +53,7 @@ class ManifestTest {
                 "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
                 "android.permission.RECEIVE_BOOT_COMPLETED",
                 "android.permission.ACCESS_NETWORK_STATE", // 신호 기록기(#71)
+                "android.permission.SYSTEM_ALERT_WINDOW", // 오버레이 호스트(#66)
             ),
             perms,
         )

@@ -19,7 +19,7 @@ export function checkManifestDump(dump, { minVersionCode = 0, expectedVersionNam
   if (/Debug(Connection|Signal)Receiver/.test(dump)) problems.push('debug 입구(Debug*Receiver)가 있다');
   if (/\.spike\./i.test(dump)) problems.push('스파이크(debug 전용) 구성요소가 있다');
   if (dump.includes('android.permission.PACKAGE_USAGE_STATS')) problems.push('PACKAGE_USAGE_STATS 권한이 있다(debug 전용)');
-  if (dump.includes('android.permission.SYSTEM_ALERT_WINDOW')) problems.push('SYSTEM_ALERT_WINDOW 권한이 있다(debug 전용)');
+  // SYSTEM_ALERT_WINDOW 는 허용한다: 웹뷰 호스트가 서비스 소유 오버레이 창을 쓰기로 정했다(docs/spec-poc2.md 3-4, 스파이크 #84 결과).
   // BoardService 는 앱 안에서만 시작한다. debug 가 adb 시작용으로 exported=true 로 덮어쓴 흔적이 없어야 한다.
   const blocks = dump.split(/\n(?=\s*E: )/);
   const board = blocks.find((b) => /BoardService"/.test(b));

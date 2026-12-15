@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 배터리 최적화 제외 요청 화면(직접 설치 배포라 스토어 정책 대상 아님, 허용은 사람이 누른다). -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 호출 화면을 다른 앱 위에 띄우는 오버레이 창(#66). 특수 권한이라 설정 화면에서 사람이 허용한다. 없으면 소리·알림만 쓴다. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- 부팅·앱 업데이트 뒤 서비스 재시작(#64). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
