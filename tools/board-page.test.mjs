@@ -1149,8 +1149,8 @@ test('앱 모드: B4는 getAppInfo의 값을 더 보이고, 값이 없는 항목
   assert.equal(p.els['diag-app'].hidden, false);
   assert.equal(p.els['diag-app'].textContent, ['앱 버전: 0.1.0', 'Android: 13', '다른 앱 위에 표시 권한: 있음', '알림 권한: 없음', '소리: ok', '음성: ok'].join('\n'));
   assert.ok(!p.els['diag-report'].value.includes('0.1.0'));
-  assert.equal(p.els['diag-sound-btn'].hidden, true, '화면의 소리 테스트는 앱 모드에서 쓰지 않는다');
-  assert.equal(p.els['diag-voice-btn'].hidden, true);
+  assert.equal(p.els['diag-sound-btn'].hidden, false, '앱 모드의 소리 테스트는 네이티브가 낸다');
+  assert.equal(p.els['diag-voice-btn'].hidden, false);
   const tick = () => p.timers.find((t) => t.ms === 1000).fn();
   p.bridge.appInfo = FIX.appInfo.partial; tick();
   assert.equal(p.els['diag-app'].textContent, '앱 버전: 0.1.0');
@@ -1158,6 +1158,100 @@ test('앱 모드: B4는 getAppInfo의 값을 더 보이고, 값이 없는 항목
   assert.equal(p.els['diag-app'].hidden, true);
   p.bridge.appInfo = null; tick();
   assert.equal(p.els['diag-app'].hidden, true);
+});
+
+const TEST_SPEECH_ID = 'ffffffffffffffffffffffffffffffff';
+
+test('앱 모드 B4: 앱 값(API 레벨·배터리·표시 방식 포함)과 권한 안내 한 줄, 설정 화면 버튼', () => {
+  const p = openApp({ appInfo: FIX.appInfo.native });
+  p.els['diag-btn'].fire('click');
+  assert.equal(p.els['diag-app'].textContent, [
+    '앱 버전: 0.1.0', 'Android: 13', 'API 레벨: 33', '다른 앱 위에 표시 권한: 없음', '배터리 최적화 제외: 없음',
+    '알림 권한: 있음', '음성: novoice', '표시 방식: activity'].join('\n'));
+  assert.equal(p.els['diag-guide'].hidden, false);
+  const guide = p.els['diag-guide'].textContent.split('\n');
+  assert.equal(guide.length, 2, '없는 권한(오버레이·배터리)만 한 줄씩');
+  assert.match(guide[0], /다른 앱 위에 표시/);
+  assert.match(guide[1], /배터리 최적화/);
+  assert.equal(p.els['diag-settings-btn'].hidden, false);
+  assert.equal(p.bridge.of('openSettings').length, 0);
+  p.els['diag-settings-btn'].fire('click');
+  assert.equal(p.bridge.of('openSettings').length, 1, '별도 권한 함수 없이 같은 openSettings()');
+  assert.ok(p.bridge.names().every((n) => DOC_FUNCS.includes(n)));
+});
+
+test('앱 모드 B4: 권한이 모두 있으면 안내와 설정 버튼이 없다. 값이 사라지면 다시 숨는다', () => {
+  const p = openApp({ appInfo: FIX.appInfo.nativeAllGranted });
+  p.els['diag-btn'].fire('click');
+  assert.equal(p.els['diag-guide'].hidden, true);
+  assert.equal(p.els['diag-settings-btn'].hidden, true);
+  const tick = () => p.timers.find((t) => t.ms === 1000).fn();
+  p.bridge.appInfo = FIX.appInfo.native; tick();
+  assert.equal(p.els['diag-settings-btn'].hidden, false, '권한이 거둬진 것이 다음 갱신에 보인다');
+  p.bridge.appInfo = FIX.appInfo.nativeAllGranted; tick();
+  assert.equal(p.els['diag-settings-btn'].hidden, true, '설정에서 허용하고 돌아오면 사라진다');
+  p.bridge.appInfo = FIX.appInfo.native; tick();
+  p.bridge.appInfo = null; tick();
+  assert.equal(p.els['diag-settings-btn'].hidden, true);
+  assert.equal(p.els['diag-guide'].hidden, true);
+});
+
+test('앱 모드 B4: 권한 값이 불리언이 아니거나 없으면 안내를 만들지 않는다', () => {
+  const p = openApp({ appInfo: JSON.stringify({ overlayPermission: 'false', batteryOptimizationExempt: 0, notificationPermission: null }) });
+  p.els['diag-btn'].fire('click');
+  assert.equal(p.els['diag-guide'].hidden, true);
+  assert.equal(p.els['diag-settings-btn'].hidden, true);
+});
+
+test('앱 모드 B4: [소리 테스트]는 네이티브 speak만 부르고 화면은 소리를 내지 않는다 (이중 소리 없음)', () => {
+  const p = openApp({ appInfo: FIX.appInfo.nativeAllGranted });
+  p.els['diag-btn'].fire('click');
+  p.els['diag-sound-btn'].fire('click');
+  const calls = p.bridge.of('speak');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].args[0], TEST_SPEECH_ID);
+  assert.equal(calls[0].args[2], 1);
+  assert.match(calls[0].args[1], /소리 테스트/);
+  assert.equal(p.audio.oscillators.length, 0, '화면의 알림음 없음');
+  assert.deepEqual(p.speech.spoken, [], '화면의 음성 없음');
+  assert.match(p.els['diag-msg'].textContent, /알림음을 냈습니다/);
+});
+
+test('앱 모드 B4: [음성 테스트]는 가명 문장을 네이티브 speak로 한 번 읽게 한다', () => {
+  const p = openApp({ appInfo: FIX.appInfo.nativeAllGranted });
+  p.els['diag-btn'].fire('click');
+  p.els['diag-voice-btn'].fire('click');
+  const calls = p.bridge.of('speak');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].args[0], TEST_SPEECH_ID);
+  assert.match(calls[0].args[1], /가명 학생/);
+  assert.equal(calls[0].args[2], 1);
+  assert.equal(p.audio.oscillators.length, 0);
+  assert.deepEqual(p.speech.spoken, []);
+  assert.match(p.els['diag-msg'].textContent, /읽는 중/);
+});
+
+test('앱 모드 B4: 테스트를 읽는 중에 닫으면 멈추고, 읽지 않았으면 stopSpeech를 부르지 않는다', () => {
+  const p = openApp({ appInfo: FIX.appInfo.nativeAllGranted });
+  p.els['diag-btn'].fire('click');
+  p.els['diag-close-btn'].fire('click');
+  assert.equal(p.bridge.of('stopSpeech').length, 0, '진짜 호출의 소리를 건드리지 않는다');
+  p.els['diag-btn'].fire('click');
+  p.els['diag-voice-btn'].fire('click');
+  p.els['diag-close-btn'].fire('click');
+  assert.equal(p.bridge.of('stopSpeech').length, 1);
+});
+
+test('앱 모드 B4: 테스트 소리가 끝난 뒤 진짜 호출은 평소처럼 읽는다', () => {
+  const p = openApp({ appInfo: FIX.appInfo.nativeAllGranted });
+  p.els['diag-btn'].fire('click');
+  p.els['diag-sound-btn'].fire('click');
+  deliver(p, speechEv(TEST_SPEECH_ID, 'done'));
+  p.els['diag-close-btn'].fire('click');
+  deliver(p, pollEv([callOf(1)]));
+  const calls = p.bridge.of('speak');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].args[0], callOf(1).id);
 });
 
 test('앱 모드: getAppInfo의 허용되지 않은 항목·모양이 다른 값은 보이지 않는다 (토큰·이름 등)', () => {
