@@ -1,6 +1,7 @@
 package kr.chilpari.board.settings
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.File
@@ -71,6 +72,7 @@ object SettingsStores {
             AesGcmCipher(KeystoreKeyProvider()),
             FileBlobStore(File(dir, "connection.bin")),
             FileBlobStore(File(dir, "board.json")),
+            allowLocalCleartext = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0,
         )
     }
 }

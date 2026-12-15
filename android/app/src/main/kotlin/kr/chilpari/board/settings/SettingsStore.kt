@@ -21,6 +21,8 @@ class SettingsStore(
     private val cipher: SecretCipher,
     private val secretFile: BlobStore,
     private val plainFile: BlobStore,
+    /** debug 빌드만 true: 가짜 보드 서버의 로컬 http 코드를 받는다(`ConnectionCode`). release는 늘 false. */
+    private val allowLocalCleartext: Boolean = false,
 ) {
     private val lock = Any()
 
@@ -33,7 +35,7 @@ class SettingsStore(
         val newSecret: ByteArray? = if (code.isNullOrBlank()) {
             null
         } else {
-            when (val parsed = ConnectionCode.parse(code)) {
+            when (val parsed = ConnectionCode.parse(code, allowLocalCleartext)) {
                 is ConnectionCodeResult.Error -> return SaveResult.BadCode
                 is ConnectionCodeResult.Ok -> try {
                     cipher.encrypt(encodeSecret(parsed.serverUrl, parsed.token))
@@ -142,7 +144,7 @@ class SettingsStore(
 
     private fun decodeSecret(bytes: ByteArray): Pair<String, String>? = try {
         val o = JSONObject(String(bytes, Charsets.UTF_8))
-        val parsed = ConnectionCode.parse(o.optString("u") + "#" + o.optString("t"))
+        val parsed = ConnectionCode.parse(o.optString("u") + "#" + o.optString("t"), allowLocalCleartext)
         if (parsed is ConnectionCodeResult.Ok) parsed.serverUrl to parsed.token else null
     } catch (e: JSONException) {
         null
