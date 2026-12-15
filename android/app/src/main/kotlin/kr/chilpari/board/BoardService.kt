@@ -10,8 +10,8 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
-import kr.chilpari.board.bridge.AppInfo
-import kr.chilpari.board.bridge.AppInfoPort
+import kr.chilpari.board.appinfo.AndroidAppFacts
+import kr.chilpari.board.appinfo.AppInfoAssembler
 import kr.chilpari.board.bridge.BoardBridge
 import kr.chilpari.board.bridge.BridgeCore
 import kr.chilpari.board.bridge.DisplayGate
@@ -122,9 +122,7 @@ class BoardService : Service() {
             gate = gate,
             speech = sp,
             host = ref,
-            appInfo = AppInfoPort {
-                AppInfo(androidVersion = Build.VERSION.RELEASE, overlayPermission = android.provider.Settings.canDrawOverlays(this))
-            },
+            appInfo = AppInfoAssembler(AndroidAppFacts(this, { sp.voiceState() }, { ref.host?.mode?.wire })),
             settings = ScreenSettingsSource { store.readForScreen() },
             log = log,
         )

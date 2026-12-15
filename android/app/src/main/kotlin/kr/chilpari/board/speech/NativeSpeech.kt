@@ -168,6 +168,18 @@ class NativeSpeech(
         finish()
     }
 
+    /**
+     * B4 진단용 음성 상태. 엔진이 준비됐고 쓸 수 있는 한국어 음성이 있으면 `ok`, 음성이 없거나 엔진을 못 쓰면 `novoice`,
+     * 아직 엔진이 준비 중이면 null(알 수 없음). 문장·이름과 무관하다.
+     */
+    fun voiceState(): String? = synchronized(lock) {
+        when (engineState) {
+            EngineState.INIT -> null
+            EngineState.FAILED -> "novoice"
+            EngineState.READY -> if (pickVoice() == null) "novoice" else "ok"
+        }
+    }
+
     private fun noVoice() = emit("novoice")
 
     private fun pickVoice(): VoiceInfo? =

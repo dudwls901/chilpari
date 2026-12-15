@@ -39,7 +39,10 @@ interface HostPort {
     fun openSettings()
 }
 
-/** B4에 보일 값. 없는 항목은 null(응답에서 생략). 토큰·이름은 담을 자리가 없다. */
+/**
+ * B4에 보일 값. 없는 항목은 null(응답에서 생략). 토큰·이름·주소·메시지·장소는 담을 자리가 없다.
+ * [apiLevel]은 숫자 글자, [voiceState]는 `ok`/`novoice`, [hostMode]는 `overlay`/`activity`/`none`.
+ */
 data class AppInfo(
     val appVersion: String? = null,
     val androidVersion: String? = null,
@@ -47,6 +50,9 @@ data class AppInfo(
     val notificationPermission: Boolean? = null,
     val soundState: String? = null,
     val voiceState: String? = null,
+    val apiLevel: String? = null,
+    val batteryOptimizationExempt: Boolean? = null,
+    val hostMode: String? = null,
 )
 
 fun interface AppInfoPort {

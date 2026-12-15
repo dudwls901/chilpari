@@ -95,7 +95,7 @@ server/BoardPage.html   앱 모드 표지와 다리 어댑터가 더해진 같�
 | `speak(callId, text, repeat)` | 알림음 한 번 뒤 문장을 `repeat`번 읽는다(3-5). 읽던 것이 있으면 멈추고 새로 시작한다(화면은 새 호출 앞에서 `stopSpeech`를 따로 부르지 않는다). 문장은 화면의 `core/tts-text.js`가 호출 한 건에 한 번 만든다 |
 | `stopSpeech()` | 읽던 음성과 알림음을 멈춘다(터치로 닫을 때) |
 | `setCallVisible(visible)` | 호출 화면이 떴다/닫혔다. 서비스는 창 크기를 바꾼다 |
-| `getAppInfo()` | B4에 보일 값의 JSON 문자열. 화면은 `appVersion`, `androidVersion`, `overlayPermission`, `notificationPermission`(불리언), `soundState`, `voiceState`(짧은 영숫자 글자)만 읽고 모양이 다른 값과 다른 항목은 보이지 않는다. 토큰·이름 없음 |
+| `getAppInfo()` | B4에 보일 값의 JSON 문자열. 화면은 `appVersion`, `androidVersion`, `apiLevel`(짧은 영숫자 글자), `overlayPermission`, `batteryOptimizationExempt`, `notificationPermission`(불리언), `soundState`, `voiceState`(`ok`/`novoice`), `hostMode`(`overlay`/`activity`/`none`)만 읽고 모양이 다른 값과 다른 항목은 보이지 않는다. 값을 모르는 항목은 생략한다(`soundState`는 기기 음량을 알 수 없어 앱이 채우지 않는다). 토큰·주소·이름·메시지·장소 없음. 화면은 권한이 `false`인 항목마다 한 줄 안내와 [설정 화면 열기] 버튼(별도 권한 함수 없이 같은 `openSettings()`)을 보이고, 네이티브 설정 화면 안의 '권한 안내'가 허용 화면으로 보낸다 |
 | `openSettings()` | 네이티브 연결 설정(B1)을 연다 |
 
 `takeEvents()`의 사건(서비스 → 화면):

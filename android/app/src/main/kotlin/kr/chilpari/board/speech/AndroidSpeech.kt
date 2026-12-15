@@ -178,6 +178,9 @@ class AndroidSpeech private constructor(
     private val engine: AndroidTtsEngine,
     private val core: NativeSpeech,
 ) : SpeechPort by core {
+    /** B4용 음성 상태(`ok`/`novoice`, 준비 중이면 null). */
+    fun voiceState(): String? = core.voiceState()
+
     /** 서비스가 끝날 때 한 번. */
     fun shutdown() {
         core.stop()

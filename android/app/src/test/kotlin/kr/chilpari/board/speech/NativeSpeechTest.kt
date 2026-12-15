@@ -390,4 +390,31 @@ class NativeSpeechTest {
         t.clock.advance(t.toneWait)
         assertEquals(1, t.engine.spoken.size)
     }
+
+    // ---- B4 음성 상태 ----
+
+    @Test
+    fun voiceStateTable() {
+        data class Case(val title: String, val ready: Boolean?, val voices: List<VoiceInfo>, val expected: String?)
+        listOf(
+            Case("엔진 준비 중", null, listOf(KO_LOCAL), null),
+            Case("엔진 실패", false, listOf(KO_LOCAL), "novoice"),
+            Case("한국어 기기 음성 있음", true, listOf(KO_LOCAL), "ok"),
+            Case("네트워크 음성뿐", true, listOf(KO_NET), "novoice"),
+            Case("영어뿐", true, listOf(EN_LOCAL), "novoice"),
+            Case("음성 없음", true, emptyList(), "novoice"),
+        ).forEach { c ->
+            val t = SpeechRig.create(ready = c.ready, voices = c.voices)
+            assertEquals(c.title, c.expected, t.speech.voiceState())
+        }
+    }
+
+    @Test
+    fun voiceStateFollowsEngineReadyAndSendsNoEvent() {
+        val t = SpeechRig.create(ready = null, voices = listOf(KO_LOCAL))
+        assertEquals(null, t.speech.voiceState())
+        t.engine.ready(true)
+        assertEquals("ok", t.speech.voiceState())
+        assertTrue("상태를 묻는다고 사건이 생기지 않는다", t.events.isEmpty())
+    }
 }
