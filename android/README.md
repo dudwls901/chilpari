@@ -181,3 +181,11 @@ ANDROID_SERIAL=<adb devices에 나온 값> adb install -r app/build/outputs/apk/
 - `app/build.gradle.kts`는 Gradle 속성 `chilpariKeystoreFile`, `chilpariKeystorePassword`, `chilpariKeyAlias`, `chilpariKeyPassword`(환경변수 `ORG_GRADLE_PROJECT_*`)가 **모두 있을 때만** release에 서명하고, 모두 없으면 서명하지 않은 APK를 만든다. 일부만 있으면 빌드가 실패한다. 로컬·CI 디버그 빌드는 비밀이 필요 없다.
 - 서명 빌드와 점검은 `tools/android-release.sh`, 비밀 없는 일회용 키 시험은 `tools/android-release-selftest.sh`(CI가 실행). 절차는 `docs/android-release.md`.
 - 인터넷이 안 되는 곳에서 서명 없는 release를 확인하려면 lint 검사를 건너뛴다: `./gradlew --offline assembleRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease` (CI에서는 그대로 돈다).
+
+## 앱 화면 폴백과 B4 앱 값 (#66, #68)
+
+- **오버레이 권한이 없을 때**: `HostController`가 오버레이 대신 앱 화면(`MainActivity`)의 틀에 같은 WebView를 붙인다. 틀은 `host/ActivitySlot`(글루, 메인 스레드)이 `onResume`/`onPause`에 건네고, 글루 `ActivityWebViewPort`가 `ActivityPort`를 구현한다. 앞/뒤가 바뀔 때 서비스가 `MainThreadHost.refresh()`를 부른다. 판단은 모두 `HostController`(JVM 표 시험: `HostActivityFallbackTest`)에 있고 거짓 도달 금지 규칙은 3-4(`docs/spec-poc2.md`)에 적었다. 매니페스트에는 새 구성요소가 없다(`MainActivity`에 `configChanges`만 더해 회전에도 다시 만들지 않는다).
+- **연결 설정 열기**: 서비스가 백그라운드에서 화면을 여는 것이 막힐 수 있어 `host/SettingsOpenPlan`이 곧바로 열기·알림 중에서 고른다(`AndroidSettingsOpener`).
+- **B4 앱 값**: `appinfo/AppInfoAssembler`가 `AppFacts`(앱 버전·Android 버전·API 레벨·권한 세 가지·음성 상태·표시 방식)만 `AppInfo`로 옮긴다. 토큰·주소를 읽는 곳을 참조하지 않음을 소스 훑기 시험이 지킨다. 음성 상태는 `NativeSpeech.voiceState()`(엔진 준비와 한국어 기기 음성 유무).
+- **권한 안내**: `platform/PermissionGuide`(판단)·`PermissionGuidePresenter`(화면 규칙)·`AndroidPermissions`(글루). 연결 설정 화면 아래 '권한 안내'가 권한이 없는 항목에 한 줄 안내와 [설정 열기]를 보이고, 설정 화면이 없는 기종이면 그 사실을 보인다. 설정에서 돌아오면(`onResume`) 다시 읽는다.
+

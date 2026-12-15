@@ -24,6 +24,12 @@ import android.widget.TextView
 import java.util.concurrent.Executors
 import kr.chilpari.board.BoardService
 import kr.chilpari.board.R
+import kr.chilpari.board.host.AndroidSettingsOpener
+import kr.chilpari.board.platform.AndroidPermissions
+import kr.chilpari.board.platform.PermissionGuidePresenter
+import kr.chilpari.board.platform.PermissionGuideView
+import kr.chilpari.board.platform.PermissionKind
+import kr.chilpari.board.platform.PermissionRowState
 import kr.chilpari.board.net.HttpBoardTransport
 import kr.chilpari.board.settings.SaveResult
 import kr.chilpari.board.settings.ScreenSettings
@@ -75,6 +81,10 @@ class SettingsActivity : Activity(), SettingsView {
     private lateinit var testButton: Button
     private lateinit var saveButton: Button
     private var rendering = false
+    private lateinit var permissionPresenter: PermissionGuidePresenter
+    private val permissionRows = mutableMapOf<PermissionKind, PermissionRowViews>()
+
+    private class PermissionRowViews(val status: TextView, val guide: TextView, val button: Button)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -94,6 +104,47 @@ class SettingsActivity : Activity(), SettingsView {
             view = this,
         )
         presenter.start()
+        val permissions = AndroidPermissions(this)
+        permissionPresenter = PermissionGuidePresenter(
+            snapshot = { permissions.snapshot() },
+            open = { kind, snap -> permissions.open(this, kind, snap) },
+            view = object : PermissionGuideView {
+                override fun render(rows: List<PermissionRowState>) = renderPermissions(rows)
+            },
+        )
+        permissionPresenter.refresh()
+        AndroidSettingsOpener.cancelNotification(this) // '연결 설정 열기' 알림이 남아 있으면 지운다
+    }
+
+    /** 설정 화면에서 허용하고 돌아온 결과가 바로 보이게 다시 읽는다. */
+    override fun onResume() {
+        super.onResume()
+        if (::permissionPresenter.isInitialized) permissionPresenter.refresh()
+    }
+
+    private fun renderPermissions(rows: List<PermissionRowState>) {
+        for (row in rows) {
+            val v = permissionRows[row.kind] ?: continue
+            val (labelRes, guideRes) = permissionTexts(row.kind)
+            v.status.text = getString(
+                if (row.granted) R.string.permission_status_ok else R.string.permission_status_missing,
+                getString(labelRes),
+            )
+            v.status.setTextColor(if (row.granted) COLOR_OK else COLOR_ERROR)
+            v.guide.text = when {
+                row.granted -> ""
+                row.noScreen -> getString(R.string.permission_no_screen)
+                else -> getString(guideRes)
+            }
+            v.guide.visibility = if (row.granted) View.GONE else View.VISIBLE
+            v.button.visibility = if (row.showButton) View.VISIBLE else View.GONE
+        }
+    }
+
+    private fun permissionTexts(kind: PermissionKind): Pair<Int, Int> = when (kind) {
+        PermissionKind.OVERLAY -> R.string.permission_overlay to R.string.permission_overlay_guide
+        PermissionKind.BATTERY -> R.string.permission_battery to R.string.permission_battery_guide
+        PermissionKind.NOTIFICATION -> R.string.permission_notification to R.string.permission_notification_guide
     }
 
     override fun onDestroy() {
@@ -185,6 +236,18 @@ class SettingsActivity : Activity(), SettingsView {
 
         noticeText = label(0, TEXT_BODY).apply { setPadding(0, dp(16), 0, 0) }
         column.addView(noticeText)
+
+        column.addView(label(R.string.permission_title, TEXT_TITLE).apply { setPadding(0, dp(32), 0, dp(4)) })
+        for (kind in PermissionKind.entries) {
+            val status = label(0, TEXT_BODY)
+            val guide = label(0, TEXT_SMALL)
+            val open = button(R.string.permission_open) { permissionPresenter.onOpenClicked(kind) }
+            column.addView(status)
+            column.addView(guide)
+            column.addView(open, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_HEIGHT_DP)))
+            permissionRows[kind] = PermissionRowViews(status, guide, open)
+        }
+
         // U4 측정 화면(#72). 일부러 눌러야 열리는 작은 버튼이다.
         column.addView(button(R.string.settings_open_experiment) { startActivity(kr.chilpari.board.experiment.ExperimentActivity.intent(this)) })
         return ScrollView(this).apply {
@@ -236,6 +299,7 @@ class SettingsActivity : Activity(), SettingsView {
     companion object {
         private const val TEXT_TITLE = 32f
         private const val TEXT_BODY = 24f
+        private const val TEXT_SMALL = 20f
         private const val TEXT_INPUT = 28f
         private const val BUTTON_HEIGHT_DP = 72
         private const val COLOR_OK = 0xFF1B6E2D.toInt()

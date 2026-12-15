@@ -22,6 +22,8 @@
   },
   "appInfo": {
     "full": "{\"appVersion\":\"0.1.0\",\"androidVersion\":\"13\",\"overlayPermission\":true,\"notificationPermission\":false,\"soundState\":\"ok\",\"voiceState\":\"ok\"}",
+    "native": "{\"appVersion\":\"0.1.0\",\"androidVersion\":\"13\",\"apiLevel\":\"33\",\"overlayPermission\":false,\"batteryOptimizationExempt\":false,\"notificationPermission\":true,\"voiceState\":\"novoice\",\"hostMode\":\"activity\"}",
+    "nativeAllGranted": "{\"appVersion\":\"0.1.0\",\"androidVersion\":\"13\",\"apiLevel\":\"33\",\"overlayPermission\":true,\"batteryOptimizationExempt\":true,\"notificationPermission\":true,\"voiceState\":\"ok\",\"hostMode\":\"overlay\"}",
     "partial": "{\"appVersion\":\"0.1.0\"}",
     "empty": "{}"
   },

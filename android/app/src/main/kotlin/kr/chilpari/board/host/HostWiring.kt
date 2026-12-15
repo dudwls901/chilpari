@@ -19,20 +19,33 @@ fun interface MainPoster {
  * 모든 호출을 메인 스레드로 넘기고, 게이트 답([DisplayGate.confirmDrawn]의 `result`)은 컨트롤러가 메인에서 준다.
  */
 class MainThreadHost(private val controller: HostController, private val poster: MainPoster) : HostPort, DisplayGate {
-    override fun setCallVisible(visible: Boolean) = poster.post { controller.setCallVisible(visible) }
+    /** B4 '표시 방식'용 값. 컨트롤러는 메인 스레드 전용이라 메인에서 바뀔 때마다 이 값에 옮겨 두고 다른 스레드는 이것만 읽는다. */
+    @Volatile
+    var mode: HostMode = HostMode.NONE
+        private set
 
-    override fun openSettings() = poster.post { controller.openSettings() }
+    private fun onMain(task: () -> Unit) = poster.post {
+        task()
+        mode = controller.mode()
+    }
+
+    override fun setCallVisible(visible: Boolean) = onMain { controller.setCallVisible(visible) }
+
+    override fun openSettings() = onMain { controller.openSettings() }
 
     override fun confirmDrawn(callId: String, result: (Boolean) -> Unit) =
         poster.post { controller.confirmDrawn(callId, result) }
 
-    fun start() = poster.post { controller.start() }
+    fun start() = onMain { controller.start() }
 
-    fun stop() = poster.post { controller.stop() }
+    fun stop() = onMain { controller.stop() }
 
-    fun onCallArrived() = poster.post { controller.onCallArrived() }
+    /** 앱 화면이 앞으로 오거나 벗어났다, 또는 권한이 바뀌었을 수 있다. */
+    fun refresh() = onMain { controller.refresh() }
 
-    fun onRendererGone() = poster.post { controller.onRendererGone() }
+    fun onCallArrived() = onMain { controller.onCallArrived() }
+
+    fun onRendererGone() = onMain { controller.onRendererGone() }
 }
 
 /** 폴러가 새 호출을 받았다고 알리면 호스트에 알린다(화면에 못 띄울 때의 소리·알림용). 호출 내용은 지나가지 않는다. */

@@ -55,6 +55,7 @@
   #diag-report { width: 100%; height: 42vh; font: inherit; font-size: 2.2vw; background: #0b1220; color: #e8eefc; border: 1px solid #3b4a6b; border-radius: 10px; padding: 12px; resize: none; }
   #diag-msg { min-height: 1.6em; font-size: 2vw; color: #9fb0d6; margin-top: 1vh; }
   #diag-app { font-size: 2vw; color: #9fb0d6; white-space: pre-line; margin-top: 1vh; }
+  #diag-guide { font-size: 2vw; color: #ffd29a; white-space: pre-line; margin-top: 1vh; }
   #gear { position: fixed; right: 16px; bottom: 16px; font-size: 28px; padding: 8px 14px; background: transparent; border-color: #3b4a6b; }
 </style>
 </head>
@@ -117,6 +118,8 @@
     <button id="diag-close-btn" type="button" class="secondary">닫기</button>
   </div>
   <div id="diag-app" hidden></div>
+  <div id="diag-guide" hidden></div>
+  <div><button id="diag-settings-btn" type="button" hidden>설정 화면 열기</button></div>
   <div id="diag-msg" role="status"></div>
 </main>
 
@@ -363,8 +366,15 @@
 
   // 앱이 알려 주는 값(B4에만 보인다). 정해 둔 항목만, 모양이 맞는 값만 보이고 값이 없는 항목은 숨긴다. 진단 리포트에는 더하지 않는다.
   var APP_INFO_FIELDS = [
-    ['appVersion', '앱 버전'], ['androidVersion', 'Android'], ['overlayPermission', '다른 앱 위에 표시 권한'],
-    ['notificationPermission', '알림 권한'], ['soundState', '소리'], ['voiceState', '음성']
+    ['appVersion', '앱 버전'], ['androidVersion', 'Android'], ['apiLevel', 'API 레벨'], ['overlayPermission', '다른 앱 위에 표시 권한'],
+    ['batteryOptimizationExempt', '배터리 최적화 제외'], ['notificationPermission', '알림 권한'], ['soundState', '소리'],
+    ['voiceState', '음성'], ['hostMode', '표시 방식']
+  ];
+  // 권한이 없을 때(값이 false일 때만) 무엇을 하면 되는지 한 줄. 허용은 사람이 앱의 설정 화면에서 누른다.
+  var APP_INFO_GUIDE = [
+    ['overlayPermission', '다른 앱 위에 표시를 허용하면 다른 앱을 쓰는 중에도 호출이 뜹니다. 허용하지 않으면 이 앱이 앞에 있을 때만 뜨고 아니면 알림음만 납니다.'],
+    ['batteryOptimizationExempt', '배터리 최적화에서 제외하면 오래 켜 두어도 호출 수신이 멈추지 않습니다.'],
+    ['notificationPermission', '알림을 허용하면 호출을 화면에 띄우지 못할 때 알림과 알림음이 나옵니다.']
   ];
   function renderAppInfo() {
     var info = bridgeJson(bridgeCall('getAppInfo'));
@@ -380,17 +390,39 @@
     appInfoText = lines.join('\n');
     $('diag-app').textContent = appInfoText;
     $('diag-app').hidden = lines.length === 0;
+    var guide = [];
+    if (info && typeof info === 'object') {
+      APP_INFO_GUIDE.forEach(function (g) { if (info[g[0]] === false) guide.push(g[1]); });
+    }
+    $('diag-guide').textContent = guide.join('\n');
+    $('diag-guide').hidden = guide.length === 0;
+    $('diag-settings-btn').hidden = guide.length === 0; // 설정 화면(네이티브)이 권한 안내와 버튼을 가지고 있다
   }
   function diagMessage(text) { $('diag-msg').textContent = text; }
 
   $('diag-btn').addEventListener('click', function () { diagMessage(''); showScreen('diag'); renderDiag(); });
-  $('diag-close-btn').addEventListener('click', function () { if (!appMode) stopSpeech(); showScreen('standby'); });
+  // 앱 모드의 소리·음성 테스트는 네이티브가 낸다(알림음 한 번 뒤 문장). 화면의 소리는 따로 내지 않아 이중 소리가 없다.
+  var APP_TEST_ID = 'ffffffffffffffffffffffffffffffff';
+  function appSpeechTest(text, message) {
+    speechCallId = APP_TEST_ID;
+    speaking = true; speakStartedAt = Date.now();
+    bridgeCall('speak', APP_TEST_ID, text, 1);
+    diagMessage(message);
+    renderDiag();
+  }
+  $('diag-settings-btn').addEventListener('click', function () { bridgeCall('openSettings'); });
+  $('diag-close-btn').addEventListener('click', function () {
+    if (!appMode || speechCallId === APP_TEST_ID) stopSpeech(); // 앱 모드에서는 테스트를 읽는 중일 때만 멈춘다(진짜 호출의 소리는 건드리지 않는다)
+    showScreen('standby');
+  });
   $('diag-sound-btn').addEventListener('click', function () {
+    if (appMode) { appSpeechTest('소리 테스트입니다.', '알림음을 냈습니다. 들리지 않으면 기기 음량과 음소거를 확인하세요.'); return; }
     if (!soundOn) startSound(); else beep(null); // 처음 누르는 것이 소리를 켜는 사람 동작이다
     diagMessage(audioCtx ? '알림음을 냈습니다. 들리지 않으면 기기 음량과 음소거를 확인하세요.' : '이 브라우저는 알림음을 낼 수 없습니다.');
     renderDiag();
   });
   $('diag-voice-btn').addEventListener('click', function () {
+    if (appMode) { appSpeechTest('음성 테스트입니다. 가명 학생, 과학실로 오세요.', '음성을 읽는 중입니다. 들리지 않으면 기기 음량과 음성 설정을 확인하세요.'); return; }
     if (!soundOn) startSound();
     refreshVoice();
     var sy = synth();
@@ -705,8 +737,6 @@
   if (appMode) {
     // B1 입력 폼과 localStorage는 쓰지 않는다. 학년·반은 다리에서 받는다.
     $('sound-btn').hidden = true;
-    $('diag-sound-btn').hidden = true;
-    $('diag-voice-btn').hidden = true;
     settings = readAppSettings();
     if (settings) startStandby(); else showScreen('app-setup');
     setInterval(pullEvents, PULL_INTERVAL_MS);

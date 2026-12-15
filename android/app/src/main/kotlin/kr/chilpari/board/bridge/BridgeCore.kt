@@ -104,16 +104,19 @@ class BridgeCore(
         guarded("setCallVisible") { host.setCallVisible(visible) }
     }
 
-    /** B4에 보일 값(JSON 문자열). 정해 둔 6개 항목만, 모양이 맞는 값만 싣는다. 없으면 `{}`. */
+    /** B4에 보일 값(JSON 문자열). 정해 둔 9개 항목만, 모양이 맞는 값만 싣는다. 없으면 `{}`. */
     fun getAppInfo(): String {
         val info = guarded("getAppInfo") { appInfo.info() } ?: return "{}"
         val o = JSONObject()
         info.appVersion?.takeIf(::validInfoText)?.let { o.put("appVersion", it) }
         info.androidVersion?.takeIf(::validInfoText)?.let { o.put("androidVersion", it) }
+        info.apiLevel?.takeIf(::validInfoText)?.let { o.put("apiLevel", it) }
         info.overlayPermission?.let { o.put("overlayPermission", it) }
+        info.batteryOptimizationExempt?.let { o.put("batteryOptimizationExempt", it) }
         info.notificationPermission?.let { o.put("notificationPermission", it) }
         info.soundState?.takeIf(::validInfoText)?.let { o.put("soundState", it) }
         info.voiceState?.takeIf(::validInfoText)?.let { o.put("voiceState", it) }
+        info.hostMode?.takeIf(::validInfoText)?.let { o.put("hostMode", it) }
         return o.toString()
     }
 
