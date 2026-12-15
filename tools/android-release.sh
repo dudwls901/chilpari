@@ -49,9 +49,13 @@ if [ ! -f "$apk_src" ]; then
 fi
 
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-tools_dir="$(ls -d "$sdk"/build-tools/*/ 2>/dev/null | sort -V | tail -n 1 || true)"
-if [ -z "$tools_dir" ] || [ ! -x "${tools_dir}apksigner" ]; then
-  echo "apksigner 를 찾지 못했다(ANDROID_HOME 확인)" >&2
+# 가장 새 build-tools 중 apksigner 와 aapt2 가 모두 있는 폴더를 고른다(미리보기 버전에 없을 수도 있다).
+tools_dir=""
+for d in $(ls -d "$sdk"/build-tools/*/ 2>/dev/null | sort -V -r); do
+  if [ -x "${d}apksigner" ] && [ -x "${d}aapt2" ]; then tools_dir="$d"; break; fi
+done
+if [ -z "$tools_dir" ]; then
+  echo "apksigner 와 aapt2 가 있는 build-tools 를 찾지 못했다(ANDROID_HOME=${sdk:-없음})" >&2
   exit 1
 fi
 
@@ -61,10 +65,19 @@ apk="$out/chilpari-board-v${version_name}.apk"
 cp "$apk_src" "$apk"
 
 # 서명 검증과 지문(인증서 지문은 공개 값이라 요약에 써도 된다).
-"${tools_dir}apksigner" verify --print-certs "$apk" > "$work/certs.txt"
-fingerprint="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$work/certs.txt" | tr 'A-F' 'a-f')"
+LC_ALL=C "${tools_dir}apksigner" verify --print-certs "$apk" > "$work/certs.txt"
+# apksigner 출력 글자는 버전마다 달라서 Node 파서로 읽고, 못 읽으면 keytool 로 인증서를 읽는다.
+fingerprint="$(node "$root/tools/cert-fingerprint.mjs" < "$work/certs.txt" || true)"
 if [ -z "$fingerprint" ]; then
-  echo "서명 지문을 읽지 못했다" >&2
+  LC_ALL=C keytool -printcert -jarfile "$apk" > "$work/keytool.txt" 2>&1 || true
+  fingerprint="$(node "$root/tools/cert-fingerprint.mjs" < "$work/keytool.txt" || true)"
+fi
+if [ -z "$fingerprint" ]; then
+  # 인증서 정보뿐이라 비밀이 없다. 무슨 일이 있었는지 로그에서 볼 수 있게 그대로 보여 준다.
+  echo "서명 지문을 읽지 못했다. apksigner 출력:" >&2
+  cat "$work/certs.txt" >&2
+  echo "keytool 출력:" >&2
+  cat "$work/keytool.txt" >&2 2>/dev/null || true
   exit 1
 fi
 if [ -n "${EXPECTED_CERT_SHA256:-}" ]; then
