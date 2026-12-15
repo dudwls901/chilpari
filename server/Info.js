@@ -1,0 +1,197 @@
+// U1 서버: NEIS 급식·학사일정을 가져와 보드 대기 화면에 준다 (이슈 #92).
+//
+// 규칙
+// - NEIS 키는 Script Properties(NEIS_API_KEY)에만 둔다. 로그·시트·응답·안내창 어디에도 쓰지 않는다.
+//   NEIS 요청 주소에 키가 들어 있어서, 요청이 실패해도 예외 문구는 로그에 남기지 않는다(고정 문구만).
+// - 학교 코드(NEIS_OFFICE_CODE, NEIS_SCHOOL_CODE)도 Script Properties에 둔다. 저장소에는 없다.
+// - 학교 Apps Script가 NEIS를 직접 부른다. 개발자 쪽 서버나 외부 서비스로는 아무것도 가지 않는다.
+// - 보드가 받는 것은 오늘의 급식 글자와 학사일정 제목뿐이다. 학생 정보는 다루지 않는다.
+// - 호출과 상관없다: 이 함수가 실패해도 boardPoll·boardReport에는 영향이 없고, 보드는 이 부분을 조용히 숨긴다.
+// - 부하: 결과를 6시간 캐시에 두어 보드가 몇 대여도 NEIS는 하루에 몇 번만 부른다. 실패하면 5분 동안 다시 부르지 않고
+//   마지막 성공값(Script Properties의 NEIS_LAST_GOOD)을 쓴다.
+
+const NEIS_KEY_PROP = 'NEIS_API_KEY';
+const NEIS_OFFICE_PROP = 'NEIS_OFFICE_CODE';
+const NEIS_SCHOOL_PROP = 'NEIS_SCHOOL_CODE';
+const NEIS_LAST_GOOD_PROP = 'NEIS_LAST_GOOD';
+const NEIS_CACHE_KEY = 'NEIS_INFO';
+const NEIS_FAIL_KEY = 'NEIS_FAIL';
+const NEIS_CACHE_SEC = 21600; // 6시간 (CacheService 최대값)
+const NEIS_FAIL_SEC = 300; // 실패 뒤 5분은 다시 부르지 않는다
+const NEIS_LAST_GOOD_MEAL_DAYS = 0; // 급식은 같은 날 값만 쓴다
+const NEIS_LAST_GOOD_SCHEDULE_DAYS = 3; // 학사일정은 며칠 지난 값도 D-day를 다시 계산해 쓸 수 있다
+
+function neisConfig_() {
+  const props = PropertiesService.getScriptProperties();
+  const cfg = { key: props.getProperty(NEIS_KEY_PROP), office: props.getProperty(NEIS_OFFICE_PROP), school: props.getProperty(NEIS_SCHOOL_PROP) };
+  if (!neis_.isNeisKey(cfg.key) || !neis_.isOfficeCode(cfg.office) || !neis_.isSchoolCode(cfg.school)) return null;
+  return cfg;
+}
+
+// 보드가 부른다. 응답: { ok: true, configured: false } 또는 { ok: true, configured: true, info } 또는 { ok: false, error }
+// info에는 키·학교 코드·오류 문구가 없다 (core/neis.js buildInfo). 못 가져온 부분은 status 'error'로 와서 보드가 숨긴다.
+function boardInfo(token) {
+  try {
+    const auth = checkBoardToken_(token);
+    if (!auth.ok) return { ok: false, error: auth.error };
+    const cfg = neisConfig_();
+    if (cfg === null) return { ok: true, configured: false };
+    const today = neis_.ymdKst(Date.parse(nowIso_()));
+    return { ok: true, configured: true, info: neisInfoFor_(cfg, today) };
+  } catch (e) {
+    console.error('boardInfo 실패'); // 예외 문구는 남기지 않는다
+    return { ok: false, error: 'server_error' };
+  }
+}
+
+function neisInfoFor_(cfg, today) {
+  const cache = CacheService.getScriptCache();
+  const hit = neisCacheGet_(cache, today);
+  if (hit !== null) return hit;
+
+  // 캐시가 비는 순간 보드 여러 대가 동시에 NEIS를 부르지 않도록 한 대만 가져온다. 잠금을 못 얻으면 마지막 성공값을 쓴다.
+  const lock = LockService.getScriptLock();
+  let locked = false;
+  try {
+    lock.waitLock(5000);
+    locked = true;
+  } catch (e) {
+    return neisFallback_(today);
+  }
+  try {
+    const again = neisCacheGet_(cache, today);
+    if (again !== null) return again;
+    if (neisSafe_(() => cache.get(NEIS_FAIL_KEY)) !== null) return neisFallback_(today);
+
+    const meal = neisFetchParsed_(neis_.buildMealUrl(cfg, today), neis_.parseMealResponse);
+    const schedule = neisFetchParsed_(neis_.buildScheduleUrl(cfg, today, neis_.addDaysYmd(today, neis_.UPCOMING_DAYS)), neis_.parseScheduleResponse);
+    const last = neisReadLastGood_();
+    if (meal.status !== 'error') last.meal = { ymd: today, data: meal };
+    if (schedule.status !== 'error') last.schedule = { ymd: today, data: schedule };
+    if (meal.status !== 'error' || schedule.status !== 'error') neisSafe_(() => PropertiesService.getScriptProperties().setProperty(NEIS_LAST_GOOD_PROP, JSON.stringify(last)));
+
+    if (meal.status === 'error' || schedule.status === 'error') {
+      // 일시 오류: 짧게 쉬고, 못 가져온 부분은 마지막 성공값으로 채운다. 이 결과는 캐시에 넣지 않는다(5분 뒤 다시 시도).
+      neisSafe_(() => cache.put(NEIS_FAIL_KEY, '1', NEIS_FAIL_SEC));
+      return neis_.buildInfo(today, neis_.usablePart(last.meal, today, NEIS_LAST_GOOD_MEAL_DAYS) || meal, neis_.usablePart(last.schedule, today, NEIS_LAST_GOOD_SCHEDULE_DAYS) || schedule);
+    }
+    const info = neis_.buildInfo(today, meal, schedule);
+    neisSafe_(() => cache.put(NEIS_CACHE_KEY, JSON.stringify(info), NEIS_CACHE_SEC));
+    return info;
+  } finally {
+    if (locked) lock.releaseLock();
+  }
+}
+
+function neisCacheGet_(cache, today) {
+  const raw = neisSafe_(() => cache.get(NEIS_CACHE_KEY));
+  if (raw === null || raw === undefined) return null;
+  try {
+    const info = JSON.parse(raw);
+    return info && info.ymd === today ? info : null; // 날짜가 바뀌면 다시 가져온다
+  } catch (e) {
+    return null;
+  }
+}
+
+function neisFallback_(today) {
+  const last = neisReadLastGood_();
+  return neis_.buildInfo(today, neis_.usablePart(last.meal, today, NEIS_LAST_GOOD_MEAL_DAYS), neis_.usablePart(last.schedule, today, NEIS_LAST_GOOD_SCHEDULE_DAYS));
+}
+
+function neisReadLastGood_() {
+  const raw = neisSafe_(() => PropertiesService.getScriptProperties().getProperty(NEIS_LAST_GOOD_PROP));
+  try {
+    const last = raw ? JSON.parse(raw) : null;
+    return last && typeof last === 'object' ? last : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+// URL에 키가 들어 있으므로 예외 문구를 쓰지 않는다. 가져오지 못하면 { status: 'error' }.
+function neisFetchParsed_(url, parse) {
+  try {
+    const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: false });
+    if (res.getResponseCode() !== 200) return parse(null);
+    return parse(JSON.parse(res.getContentText()));
+  } catch (e) {
+    return parse(null);
+  }
+}
+
+// 캐시·속성 접근 실패는 흡수한다 (null 반환)
+function neisSafe_(fn) {
+  try {
+    const v = fn();
+    return v === undefined ? null : v;
+  } catch (e) {
+    return null;
+  }
+}
+
+// ---- 시트 메뉴 (편집자만) ----
+
+function neisPrompt_(ui, title, message) {
+  const r = ui.prompt(title, message, ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return null;
+  return String(r.getResponseText()).trim();
+}
+
+function menuNeisSetup() {
+  const ui = SpreadsheetApp.getUi();
+  try {
+    assertEditor_();
+    const props = PropertiesService.getScriptProperties();
+    const office = neisPrompt_(ui, 'NEIS 설정 1/3: 교육청 코드', '시도교육청 코드를 입력하세요. 영문 1자와 숫자 2자입니다 (예: B10). 현재 값: ' + (props.getProperty(NEIS_OFFICE_PROP) || '없음'));
+    if (office === null) return;
+    if (!neis_.isOfficeCode(office)) {
+      ui.alert('저장하지 않았습니다', '교육청 코드의 모양이 맞지 않습니다. 영문 대문자 1자와 숫자 2자입니다.', ui.ButtonSet.OK);
+      return;
+    }
+    const school = neisPrompt_(ui, 'NEIS 설정 2/3: 학교 코드', '표준학교코드를 입력하세요. 숫자 7자리입니다. 현재 값: ' + (props.getProperty(NEIS_SCHOOL_PROP) || '없음'));
+    if (school === null) return;
+    if (!neis_.isSchoolCode(school)) {
+      ui.alert('저장하지 않았습니다', '학교 코드의 모양이 맞지 않습니다. 숫자 7자리입니다.', ui.ButtonSet.OK);
+      return;
+    }
+    const hasKey = !!props.getProperty(NEIS_KEY_PROP);
+    const key = neisPrompt_(ui, 'NEIS 설정 3/3: 인증키', 'NEIS 교육정보 개방 포털에서 직접 발급받은 인증키를 입력하세요.' + (hasKey ? ' (이미 저장돼 있습니다. 비워 두면 그대로 둡니다.)' : ''));
+    if (key === null) return;
+    if (key === '' && !hasKey) {
+      ui.alert('저장하지 않았습니다', '인증키가 필요합니다.', ui.ButtonSet.OK);
+      return;
+    }
+    if (key !== '' && !neis_.isNeisKey(key)) {
+      ui.alert('저장하지 않았습니다', '인증키의 모양이 맞지 않습니다. 입력한 값은 안내창에 다시 보여 주지 않습니다.', ui.ButtonSet.OK);
+      return;
+    }
+    props.setProperty(NEIS_OFFICE_PROP, office);
+    props.setProperty(NEIS_SCHOOL_PROP, school);
+    if (key !== '') props.setProperty(NEIS_KEY_PROP, key);
+    neisClearCache_();
+    ui.alert('NEIS 설정을 저장했습니다', '보드 대기 화면에 오늘 급식과 학사일정이 나옵니다 (최대 몇 분 걸릴 수 있습니다). 인증키는 이 스크립트의 속성에만 있고 다시 보여 주지 않습니다.', ui.ButtonSet.OK);
+  } catch (e) {
+    ui.alert('NEIS 설정을 저장하지 못했습니다', String(e && e.message ? e.message : e), ui.ButtonSet.OK);
+  }
+}
+
+function menuNeisClear() {
+  const ui = SpreadsheetApp.getUi();
+  try {
+    assertEditor_();
+    if (ui.alert('NEIS 설정을 지울까요?', '인증키와 학교 코드를 지웁니다. 보드 대기 화면에서 급식·학사일정이 사라집니다.', ui.ButtonSet.YES_NO) !== ui.Button.YES) return;
+    const props = PropertiesService.getScriptProperties();
+    for (const k of [NEIS_KEY_PROP, NEIS_OFFICE_PROP, NEIS_SCHOOL_PROP, NEIS_LAST_GOOD_PROP]) props.deleteProperty(k);
+    neisClearCache_();
+    ui.alert('NEIS 설정을 지웠습니다', '', ui.ButtonSet.OK);
+  } catch (e) {
+    ui.alert('NEIS 설정을 지우지 못했습니다', String(e && e.message ? e.message : e), ui.ButtonSet.OK);
+  }
+}
+
+function neisClearCache_() {
+  const cache = CacheService.getScriptCache();
+  neisSafe_(() => cache.remove(NEIS_CACHE_KEY));
+  neisSafe_(() => cache.remove(NEIS_FAIL_KEY));
+}
