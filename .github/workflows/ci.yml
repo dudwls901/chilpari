@@ -36,6 +36,12 @@ jobs:
       - name: 디버그 APK 빌드와 JVM 시험 (비밀 없음)
         working-directory: android
         run: ./gradlew assembleDebug testDebugUnitTest
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # 진짜 키 없이 서명 경로를 시험한다: 일회용 keystore를 만들어 릴리스와 같은 스크립트로 서명·검증한다(#70).
+      - name: 일회용 키로 릴리스 서명 경로 시험 (비밀 없음)
+        run: tools/android-release-selftest.sh
 
   secrets-scan:
     name: 비밀 정보 스캔 (gitleaks)
