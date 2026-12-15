@@ -185,6 +185,8 @@ class SettingsActivity : Activity(), SettingsView {
 
         noticeText = label(0, TEXT_BODY).apply { setPadding(0, dp(16), 0, 0) }
         column.addView(noticeText)
+        // U4 측정 화면(#72). 일부러 눌러야 열리는 작은 버튼이다.
+        column.addView(button(R.string.settings_open_experiment) { startActivity(kr.chilpari.board.experiment.ExperimentActivity.intent(this)) })
         return ScrollView(this).apply {
             isFillViewport = true
             addView(column)

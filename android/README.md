@@ -136,6 +136,17 @@ U4 측정 도구의 기록기다(`docs/spec-poc2.md` 4-1). 실험 중 보드에�
 - **권한**: `ACCESS_NETWORK_STATE`(main, 승인 화면 없음)와 `PACKAGE_USAGE_STATS`(debug 매니페스트에만. 사용 통계 접근. 사람이 설정에서 허용해야 하고, 에뮬레이터는 `adb shell appops set kr.chilpari.board GET_USAGE_STATS allow`로 준다).
 - **기기에서만 확인되는 것**(`needs-device-test`, 이 작업에서는 하지 않았다): 화면 켜짐/꺼짐·와이파이 끄기·다른 앱 전환이 실제로 해당 사건으로 기록되는지(에뮬레이터), 사용 통계 권한 부여 전후의 앞 앱 사건, 앱 전용 폴더 경로와 `adb pull`, 클립보드 복사, 입력 소스 사건이 실제 보드에서 올라오는지.
 
+## 5개 조건 실험 모드 (`kr.chilpari.board.experiment`, #72)
+
+U4 측정 도구의 실험 화면과 결과 표다(`docs/spec-poc2.md` 4-2). 규칙은 Android 클래스 없는 Kotlin이고 JVM에서 시험한다.
+
+- **release에서 조건을 정하는 길**: 연결 설정 화면 맨 아래의 [측정 도구 (실험용)] 버튼 → `ExperimentActivity`(main 매니페스트, `exported=false`, intent-filter 없음). 외부에서 부를 수 있는 입구는 새로 만들지 않았다(debug 빌드의 adb 입구는 그대로). 화면에서 [실험 모드 켜기] → 조건 버튼(1~5) → 조건마다 할 일이 한 줄씩 나온다 → [이 조건 끝내기].
+- **켜기 전에는 기록하지 않는다**: 모드를 켜기만 해서는 기록하지 않고(문이 닫혀 있다), 조건을 고르는 순간 `condition_set`과 함께 기록이 시작된다. 모드를 끄거나 조건을 끝내면 `condition_clear` 뒤로는 다시 아무것도 남지 않는다. 조건은 `condition.txt`에 남으므로 조건 4(재부팅)에서 프로세스가 죽어도 이어지고 화면을 다시 열면 같은 상태로 보인다(`ExperimentController`).
+- **결과 표**: `ResultTable.render(별칭, log.records())`가 조건 1~5 구역을 가진 마크다운을 만든다. 자동 칸(수신, 화면 부착, 음성 시작/끝·합성 지연, 보고 순서, 조건별 사실: ② 앞 앱, ③ 입력 신호, ④ 부팅→서비스 시작·첫 폴링·수신, ⑤ 끊김·복구·복구 뒤 수신)은 계산하고, 사람만 아는 칸(소리 들림, 화면에 보임, 교사 화면 칩, ②의 오버레이 권한)은 항상 빈칸이다. 기록에 없는 자동 칸은 '-', 한 번도 시작하지 않은 조건의 칸은 빈칸이다. 호출을 보낸 시각은 보드가 모르므로 '수신까지 걸린 시간'은 표에 없다. 입력은 `SignalRecord`와 `BoardAlias`뿐이라 이름·문장·토큰·주소가 들어올 길이 없다.
+- **기기 별칭**: `BoardAlias.forSdk(Build.VERSION.SDK_INT)`로 'A11 보드'·'A13 보드'를 만든다(모델명·일련번호를 읽지 않는다). 모르는 버전이면 별칭 없이 자리표시 문구가 나온다.
+- **내보내기**: [결과 표 복사](클립보드), [결과 표를 파일로 저장](로그 폴더의 `result-table.md`, `adb pull`용). 서버로 보내지 않는다. 빈 템플릿은 `docs/poc2-results.md`이고 `ResultTable.template()`과 같아야 한다(시험이 비교한다. 형식을 바꾸면 이 파일을 다시 만든다).
+- **한계**: 앞 앱(②)과 입력 신호(③)는 release에서 사건이 만들어지지 않아 '-'이다(앞 앱 확인은 debug 한정, 입력 감지는 만드는 쪽이 아직 없다). 실제 보드·에뮬레이터에서 조건을 일으키는 시나리오 스크립트와 화면 동작은 `needs-device-test`다.
+
 ## 음성 점검 도구 (`kr.chilpari.board.voicecheck`)
 
 U4의 음성 점검(`docs/spec-poc2.md` 4-3, 이슈 #73)이다. 규칙은 Android 클래스 없는 Kotlin이고 JVM에서 가짜 엔진·가짜 시계로 시험한다(Robolectric은 쓰지 않는다). 화면은 **debug 빌드에만** 있다(`VoiceCheckActivity`, `src/debug`. main 매니페스트·소스에 없고 `VoiceCheckReachabilityTest`가 글자로 지킨다).
