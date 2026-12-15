@@ -35,6 +35,11 @@
             android:name="kr.chilpari.board.debug.DebugSignalReceiver"
             android:exported="true" />
 
+        <!-- #73: U4 음성 점검 화면. debug 빌드에만 있다(adb로 열려고 exported). main 매니페스트에는 없다. -->
+        <activity
+            android:name="kr.chilpari.board.debug.VoiceCheckActivity"
+            android:exported="true" />
+
         <!-- adb 시나리오(tools/android-service-scenario.sh)에서 서비스를 시작하려고 debug 빌드에서만 exported.
              main 매니페스트는 exported=false이고 ManifestTest가 지킨다. -->
         <service

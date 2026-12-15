@@ -1,0 +1,115 @@
+{
+ "generatedFrom": "core/tts-text.js buildSpeech",
+ "cases": [
+  {
+   "id": "heavy-1",
+   "kind": "heavy",
+   "type": "STUDENT",
+   "number": 3,
+   "name": "숲현혁",
+   "place": "과학실",
+   "grade": 1,
+   "klass": 2,
+   "expected": "숲현혁 학생, 과학실로 오세요."
+  },
+  {
+   "id": "heavy-2",
+   "kind": "heavy",
+   "type": "STUDENT",
+   "number": 14,
+   "name": "꽃윤찬",
+   "place": "음악실",
+   "grade": 1,
+   "klass": 2,
+   "expected": "꽃윤찬 학생, 음악실로 오세요."
+  },
+  {
+   "id": "nofinal-1",
+   "kind": "nofinal",
+   "type": "STUDENT",
+   "number": 5,
+   "name": "해서우",
+   "place": "도서관",
+   "grade": 1,
+   "klass": 2,
+   "expected": "해서우 학생, 도서관으로 오세요."
+  },
+  {
+   "id": "nofinal-2",
+   "kind": "nofinal",
+   "type": "STUDENT",
+   "number": 9,
+   "name": "벼하우",
+   "place": "교무실",
+   "grade": 1,
+   "klass": 2,
+   "expected": "벼하우 학생, 교무실로 오세요."
+  },
+  {
+   "id": "unusual-1",
+   "kind": "unusual",
+   "type": "STUDENT",
+   "number": 21,
+   "name": "숲흙값",
+   "place": "상담실",
+   "grade": 1,
+   "klass": 2,
+   "expected": "숲흙값 학생, 상담실로 오세요."
+  },
+  {
+   "id": "unusual-2",
+   "kind": "unusual",
+   "type": "STUDENT",
+   "number": 22,
+   "name": "들닭",
+   "place": "보건실",
+   "grade": 1,
+   "klass": 2,
+   "expected": "들닭 학생, 보건실로 오세요."
+  },
+  {
+   "id": "unusual-3",
+   "kind": "unusual",
+   "type": "STUDENT",
+   "number": 23,
+   "name": "별봄하늘",
+   "place": "행정실",
+   "grade": 1,
+   "klass": 2,
+   "expected": "별봄하늘 학생, 행정실로 오세요."
+  },
+  {
+   "id": "class-1",
+   "kind": "class",
+   "type": "CLASS",
+   "number": null,
+   "name": "",
+   "place": "강당",
+   "grade": 2,
+   "klass": 7,
+   "expected": "2학년 7반, 강당으로 오세요."
+  },
+  {
+   "id": "longplace-1",
+   "kind": "longplace",
+   "type": "STUDENT",
+   "number": 4,
+   "name": "봄하준",
+   "place": "본관 3층 복도 끝 첫째 작은 상담실 옆 회의실",
+   "grade": 3,
+   "klass": 1,
+   "expected": "봄하준 학생, 본관 3층 복도 끝 첫째 작은 상담실 옆 회의실로 오세요."
+  },
+  {
+   "id": "number-1",
+   "kind": "number",
+   "type": "STUDENT",
+   "number": 7,
+   "name": "",
+   "place": "",
+   "grade": 1,
+   "klass": 2,
+   "expected": "7번 학생."
+  }
+ ]
+}
