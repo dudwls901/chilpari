@@ -168,6 +168,11 @@ export const SCENARIOS = [
     name: 'bad_token (서비스가 스스로 멈추고 되살아남을 반복하지 않는다)',
     async run(ctx, t) {
       await ctx.setup({ connect: false });
+      // API 31+는 앱이 뒤에 있으면 서비스를 시작할 수 없다(START_REFUSED). 앱 화면을 앞으로 올린 뒤 코드를 저장한다.
+      if (ctx.api >= 31) {
+        ctx.adb.sh('am', 'start', '-n', `${PKG}/.MainActivity`);
+        await sleep(1500);
+      }
       const wrong = 'a'.repeat(64);
       t.check('서버 토큰과 다른 코드를 저장한다', wrong !== FAKE_TOKEN);
       const out = ctx.adb.sh('am', 'broadcast', '-n', `${PKG}/.debug.DebugConnectionReceiver`, '-a', 'kr.chilpari.board.debug.SET_CONNECTION', '--es', 'code', ctx.code(wrong), '--ei', 'grade', '1', '--ei', 'class', '1').stdout;
