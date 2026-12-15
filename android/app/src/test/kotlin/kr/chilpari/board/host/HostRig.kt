@@ -1,0 +1,90 @@
+package kr.chilpari.board.host
+
+import kr.chilpari.board.net.BoardLog
+
+class FakeWindow : WindowPort {
+    val journal = mutableListOf<String>()
+    var attachOk = true
+    var attachThrows = false
+    var attached = false
+    val visualCallbacks = mutableListOf<() -> Unit>()
+
+    override fun attach(spec: WindowSpec): Boolean {
+        journal.add("attach ${spec.width}x${spec.height} touch=${spec.touchable}")
+        if (attachThrows) throw IllegalStateException("bad token")
+        attached = attachOk
+        return attachOk
+    }
+
+    override fun resize(spec: WindowSpec) {
+        journal.add("resize ${spec.width}x${spec.height} touch=${spec.touchable}")
+    }
+
+    override fun detach() {
+        journal.add("detach")
+        attached = false
+    }
+
+    override fun rebuildWebView() {
+        journal.add("rebuild")
+    }
+
+    override fun requestVisualState(onDrawn: () -> Unit) {
+        journal.add("vsc")
+        visualCallbacks.add(onDrawn)
+    }
+}
+
+class FakeScheduler : Scheduler {
+    class Job(val at: Long, val task: () -> Unit, var cancelled: Boolean = false)
+
+    var now = 0L
+    val jobs = mutableListOf<Job>()
+
+    override fun postDelayed(millis: Long, task: () -> Unit): () -> Unit {
+        val j = Job(now + millis, task)
+        jobs.add(j)
+        return { j.cancelled = true }
+    }
+
+    fun advance(ms: Long) {
+        now += ms
+        jobs.filter { !it.cancelled && it.at <= now }.sortedBy { it.at }.forEach {
+            it.cancelled = true
+            it.task()
+        }
+    }
+}
+
+class HostRig(permission: Boolean = true, screenOn: Boolean = true) {
+    val window = FakeWindow()
+    var permission = permission
+    var screenOn = screenOn
+    val scheduler = FakeScheduler()
+    var alerts = 0
+    val logs = mutableListOf<String>()
+    val host = HostController(
+        window,
+        { this.permission },
+        { this.screenOn },
+        scheduler,
+        { alerts += 1 },
+        BoardLog { logs.add(it) },
+    )
+
+    /** 호출이 뜬 상태로 만든다(창 붙임 + 전체). */
+    fun shown(): HostRig {
+        host.start()
+        host.setCallVisible(true)
+        return this
+    }
+
+    /** 확인을 요청하고 결과를 모은다. */
+    fun confirm(id: String = "c1"): MutableList<Boolean> {
+        val out = mutableListOf<Boolean>()
+        host.confirmDrawn(id) { out.add(it) }
+        return out
+    }
+
+    fun drawCallback(index: Int = 0) = window.visualCallbacks[index]()
+}

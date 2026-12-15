@@ -1,0 +1,199 @@
+package kr.chilpari.board.host
+
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.graphics.PixelFormat
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import android.view.ContextThemeWrapper
+import android.view.Gravity
+import android.view.WindowManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import kr.chilpari.board.bridge.BoardBridge
+import kr.chilpari.board.net.BoardLog
+
+/**
+ * [WindowPort]의 Android 구현(얇은 글루). 결정은 [HostController]에 있고 JVM 시험이 있다. 기기에서 확인할 것은
+ * PR 본문 '직접 확인할 것'에 있다. 모든 함수는 메인 스레드에서 부른다.
+ *
+ * - WebView는 [boardUrl](연결 코드 서버 주소 + `?page=board`)만 연다. 다른 주소는 [NavigationPolicy]로 막는다.
+ * - 열린 JavaScript 다리는 [bridge] 하나(이름 [BoardBridge.NAME])뿐이다. 파일·콘텐츠 접근은 끈다.
+ */
+class OverlayWebViewHost(
+    private val context: Context,
+    private val bridge: BoardBridge,
+    private val boardUrl: String,
+    allowLocalCleartext: Boolean,
+    private val scheduler: Scheduler,
+    private val log: BoardLog,
+) : WindowPort {
+    private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val policy = NavigationPolicy(boardUrl, allowLocalCleartext)
+    private val retry = LoadRetry(scheduler) { webView?.loadUrl(boardUrl) }
+    private var webView: WebView? = null
+    private var attached = false
+    private var vsId = 0L
+
+    /** 렌더러 종료를 알릴 곳. [HostController.onRendererGone]을 건다. */
+    var onRendererGone: () -> Unit = {}
+
+    override fun attach(spec: WindowSpec): Boolean {
+        val wv = webView ?: createWebView()
+        return try {
+            if (attached) wm.updateViewLayout(wv, params(spec)) else wm.addView(wv, params(spec))
+            attached = true
+            true
+        } catch (e: Exception) {
+            // 오버레이 권한이 없으면 BadTokenException(스파이크 #84). 호출 내용은 로그에 없다.
+            log.log("overlay attach failed kind=${e.javaClass.simpleName}")
+            attached = false
+            false
+        }
+    }
+
+    override fun resize(spec: WindowSpec) {
+        val wv = webView ?: return
+        if (!attached) return
+        try {
+            wm.updateViewLayout(wv, params(spec))
+        } catch (e: Exception) {
+            log.log("overlay resize failed kind=${e.javaClass.simpleName}")
+        }
+    }
+
+    override fun detach() {
+        val wv = webView ?: return
+        if (attached) {
+            try { wm.removeView(wv) } catch (_: Exception) {}
+            attached = false
+        }
+        retry.onLoaded()
+        wv.destroy()
+        webView = null
+    }
+
+    override fun rebuildWebView() {
+        val wasAttached = attached
+        val old = webView
+        if (old != null) {
+            if (wasAttached) try { wm.removeView(old) } catch (_: Exception) {}
+            attached = false
+            old.destroy()
+        }
+        webView = null
+        // 창은 컨트롤러가 attach로 다시 붙인다(새 WebView를 만들어 같은 주소를 로드).
+        if (wasAttached) attach(WindowSpec.of(WindowSize.SMALL))
+    }
+
+    override fun requestVisualState(onDrawn: () -> Unit) {
+        val wv = webView ?: return
+        if (!attached) return
+        val id = ++vsId
+        wv.postVisualStateCallback(id, object : WebView.VisualStateCallback() {
+            override fun onComplete(requestId: Long) = onDrawn()
+        })
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+    private fun createWebView(): WebView {
+        val wv = WebView(ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault))
+        val s = wv.settings
+        s.javaScriptEnabled = true
+        s.allowFileAccess = false
+        s.allowContentAccess = false
+        s.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        s.setSupportMultipleWindows(false)
+        s.javaScriptCanOpenWindowsAutomatically = false
+        s.mediaPlaybackRequiresUserGesture = true
+        wv.addJavascriptInterface(bridge, BoardBridge.NAME)
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                !policy.allows(request.url.toString())
+
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                if (policy.allows(request.url.toString())) null else blocked()
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                // 오류 페이지도 onPageFinished가 오므로 성공 판정은 onReceivedError가 없을 때만이다.
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame) {
+                    log.log("board load failed code=${error.errorCode}")
+                    retry.onLoadFailed()
+                }
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                onRendererGone()
+                return true
+            }
+        }
+        webView = wv
+        wv.loadUrl(boardUrl)
+        return wv
+    }
+
+    private fun blocked() = WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), "".byteInputStream())
+
+    private fun params(spec: WindowSpec): WindowManager.LayoutParams {
+        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        if (!spec.touchable) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        val lp = WindowManager.LayoutParams(
+            spec.width, spec.height, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, flags, PixelFormat.TRANSLUCENT,
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        return lp
+    }
+}
+
+class AndroidOverlayPermission(private val context: Context) : OverlayPermission {
+    override fun granted(): Boolean = Settings.canDrawOverlays(context)
+}
+
+class AndroidScreenState(context: Context) : ScreenState {
+    private val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    override fun isOn(): Boolean = pm.isInteractive
+}
+
+class MainScheduler : Scheduler {
+    private val main = Handler(Looper.getMainLooper())
+    override fun postDelayed(millis: Long, task: () -> Unit): () -> Unit {
+        val r = Runnable { task() }
+        main.postDelayed(r, millis)
+        return { main.removeCallbacks(r) }
+    }
+}
+
+/** 화면에 못 띄울 때의 알림 한 건과 알림음. 호출 내용·이름은 담지 않는다. */
+class SoundOnlyNotifier(private val context: Context) : FallbackNotifier {
+    override fun alertSoundOnly() {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, context.getString(kr.chilpari.board.R.string.host_fallback_channel), NotificationManager.IMPORTANCE_HIGH))
+        val n = android.app.Notification.Builder(context, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(context.getString(kr.chilpari.board.R.string.host_fallback_title))
+            .setAutoCancel(true)
+            .build()
+        nm.notify(NOTIFICATION_ID, n)
+    }
+
+    private companion object {
+        const val CHANNEL = "call_fallback"
+        const val NOTIFICATION_ID = 7802
+    }
+}
+
+/** 오버레이 권한 설정 화면으로 가는 주소(앱 이름 기준). 사람이 허용 버튼을 누른다. */
+fun overlaySettingsUri(packageName: String): Uri = Uri.parse("package:$packageName")
