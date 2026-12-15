@@ -165,6 +165,24 @@ U4의 음성 점검(`docs/spec-poc2.md` 4-3, 이슈 #73)이다. 규칙은 Androi
 
 이 Mac에는 `cmdline-tools`가 없어 `avdmanager`·`sdkmanager`를 쓸 수 없다. AVD를 새로 만들거나 시스템 이미지를 받는 일은 사람이 Android Studio의 SDK Manager에서 한다. 이미 있는 AVD는 `emulator -avd <이름>`으로 켤 수 있다.
 
+## 기기·에뮬레이터 스모크 (#57)
+
+`tools/android/emu-smoke.sh`가 디버그 APK를 설치하고 앱이 뜨는지만 본다(시나리오는 이 위에 쌓인다: `tools/android/lib.sh`). 에뮬레이터를 헤드리스로 켜고(`-no-window -no-audio -no-snapshot`) `adb wait-for-device`와 `sys.boot_completed`를 기다린 뒤 설치, 실행, `uiautomator dump`로 첫 화면 글자(기본 `연결 설정`) 확인, `logcat`에 `FATAL EXCEPTION`·ANR이 없음을 확인한다. 아무것도 내려받거나 설치하지 않는다. `adb`·에뮬레이터·AVD가 없으면 무엇을 설치해야 하는지 알리고 종료 코드 2로 끝난다.
+
+```bash
+cd android && ./gradlew assembleDebug && cd ..          # 먼저 APK
+tools/android/emu-smoke.sh                               # 기본: Pixel_4_API_30(Android 11), Pixel_6_Pro_API_33(Android 13) 차례로
+tools/android/emu-smoke.sh --device Pixel_6_Pro_API_33:33 --boot-timeout 420
+tools/android/emu-smoke.sh --dry-run                     # 기기에 아무것도 하지 않고 계획만
+```
+
+- **대상**: `--device`는 여러 번 쓸 수 있다. AVD 이름(뒤에 `:API`를 붙이면 실제 API가 같은지도 확인), `running`(이미 켜진 에뮬레이터 하나, CI), `phone`.
+- **안전 규칙**: 모든 adb 호출은 `adbx`(`lib.sh`)를 거쳐 `-s <일련번호>`가 붙고, 에뮬레이터 대상은 `emulator-숫자`만 허용한다(다른 기기가 연결돼 있어도 거기에는 아무 명령도 가지 않는다). 이미 켜져 있는 같은 AVD는 그대로 쓰고 끄지 않는다. 우리가 켠 에뮬레이터만 PID로 끈다(먼저 `emu kill`, 그다음 `kill`).
+- **결과**: `build/emu-smoke/summary.md`(대상, API, 통과 여부)와 대상별 폴더(`smoke.txt`, `ui.xml`, `first-screen.png`, `logcat.txt`, `emulator.log`). 종료 코드: 0 통과, 1 확인 실패, 2 사용법·환경 오류, 3 부팅 실패. 앱 데이터는 끝에 지운다(`--uninstall`이면 앱도).
+- **폰(`--device phone`)은 사용자의 개인 기기다.** 사용자의 허락을 받은 뒤 `ANDROID_SERIAL=<값> tools/android/emu-smoke.sh --device phone --confirm-phone`으로만 돈다(`--confirm-phone`이 없으면 폰에 아무 명령도 보내지 않는다). 캡처와 `uiautomator dump`는 우리 앱이 앞에 있을 때만 하고(아니면 실패로 알린다), 전체 `logcat`은 저장하지 않으며(우리 앱 프로세스와 우리 앱의 충돌 기록만), 시험이 준 알림 권한은 끝에 되돌리고, 기기의 임시 파일을 지운다. 잠금·알림 같은 폰의 사용자 설정은 바꾸지 않는다. 일련번호·모델명은 출력과 파일에 남지 않는다(결과표에는 `Android 15 폰`처럼만 적는다). **이 저장소의 작업에서는 폰 모드를 돌리지 않았다**(사용자의 허락이 필요하다).
+- **시험**: `tools/android/emu-smoke.test.mjs`(`npm test`)가 인자·안내 문구·기기 방패·켜고 끄는 규칙을 가짜 adb·에뮬레이터(`fake-adb-kit.mjs`)로 확인한다. 실제 부팅은 이 Mac과 CI의 실행 결과다.
+- **CI**: `.github/workflows/android-emulator.yml`(수동 실행과 `android/**`·`tools/android/**` 변경 시). x86_64 이미지와 KVM으로 API 30·33에서 `--device running`을 돌리고 `build/emu-smoke`를 아티팩트로 올린다. 외부 액션은 커밋 SHA로 고정했고 비밀을 쓰지 않으며 필수 검사가 아니다(느리고 흔들릴 수 있어서). 시스템 이미지는 CI 러너가 내려받는다(이 저장소의 스크립트가 받는 것이 아니다).
+
 ## 기기 선택
 
 `adb devices`로 한 대만 연결돼 있으면 `adb` 명령이 그 기기를 그대로 쓴다. 여러 대면 환경 변수로 고른다.
