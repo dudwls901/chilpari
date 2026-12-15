@@ -1,13 +1,14 @@
 // 저장소 위생 검사: 추적 중인 파일에 개인정보·비밀이 될 만한 파일이 섞였는지 확인한다.
 // 사용: node tools/check-repo-hygiene.mjs   (CI와 로컬 모두에서 사용)
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 // samples/ 밖에서는 커밋하면 안 되는 문서·명단 형식
 const DATA_EXTENSIONS = ['.xlsx', '.xls', '.xlsm', '.ods', '.csv', '.tsv', '.hwp', '.hwpx'];
 // 어디서든 커밋하면 안 되는 파일
 const SECRET_BASENAMES = ['.clasprc.json', '.clasp.json', 'local.properties', 'keystore.properties', 'google-services.json'];
-const SECRET_EXTENSIONS = ['.pem', '.key', '.jks', '.keystore'];
+const SECRET_EXTENSIONS = ['.pem', '.key', '.jks', '.keystore', '.p12', '.pfx', '.p8'];
 // 빌드 산출물(서명된 APK·AAB에는 키가 묻어 있을 수 있고 저장소에 둘 이유가 없다)
 const BUILD_EXTENSIONS = ['.apk', '.aab'];
 // 어디서든 커밋하면 안 되는 폴더
@@ -48,10 +49,43 @@ export function findViolations(paths) {
   return violations;
 }
 
+// 파일 안의 글자 검사(#70): 서명 키·비밀번호 같은 값이 코드·문서·워크플로우에 박혀 있으면 막는다.
+// 규칙은 조립해서 만들어 이 파일 자신은 걸리지 않는다. 문서의 자리표시자(<...>, ${...}, $변수)는 통과한다.
+const PEM_PRIVATE = new RegExp('-----BEGIN ' + '[A-Z ]*' + 'PRIVATE KEY-----');
+const PASSWORD_LITERAL = /(?:storePassword|keyPassword|CHILPARI_[A-Z_]*PASSWORD)\s*[=:]\s*["']?[A-Za-z0-9+/]{6,}(?![A-Za-z0-9+/.(])/;
+const BASE64_BLOB = /[A-Za-z0-9+/]{200,}={0,2}/;
+
+export function findContentViolations(files) {
+  const violations = [];
+  for (const { path, text } of files) {
+    const p = path.replace(/\\/g, '/');
+    if (PEM_PRIVATE.test(text)) violations.push({ path: p, reason: '개인 키(PEM) 내용이 들어 있다' });
+    else if (PASSWORD_LITERAL.test(text)) violations.push({ path: p, reason: '서명 비밀번호로 보이는 값이 글자로 박혀 있다' });
+    else if (BASE64_BLOB.test(text)) violations.push({ path: p, reason: '긴 base64 덩어리(keystore일 수 있음)가 들어 있다' });
+  }
+  return violations;
+}
+
+function readTextFiles(paths) {
+  const files = [];
+  for (const path of paths) {
+    if (/\.(jar|png|jpg|jpeg|gif|webp|ico|zip|apk|aab|ttf|otf|woff2?|mp3|wav|ogg)$/i.test(path)) continue;
+    let buf;
+    try {
+      buf = readFileSync(path);
+    } catch {
+      continue;
+    }
+    if (buf.includes(0)) continue;
+    files.push({ path, text: buf.toString('utf8') });
+  }
+  return files;
+}
+
 function main() {
   const out = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' });
   const paths = out.split('\0').filter(Boolean);
-  const violations = findViolations(paths);
+  const violations = [...findViolations(paths), ...findContentViolations(readTextFiles(paths))];
   if (violations.length === 0) {
     console.log(`위생 검사 통과 (${paths.length}개 파일)`);
     return;

@@ -7,6 +7,9 @@ orgjson = "20240303"
 compileSdk = "35"
 minSdk = "30"
 targetSdk = "35"
+# 앱 버전은 여기 한 곳에서만 정한다. 릴리스마다 versionCode를 올리고, 태그는 v<versionName>이어야 한다.
+versionCode = "1"
+versionName = "0.1.0"
 
 [libraries]
 junit = { module = "junit:junit", version.ref = "junit" }

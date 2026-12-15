@@ -19,3 +19,4 @@
   - 상한(넘는 값은 거부): 보드 30대, 초당 15건, 전체 30분, 2만 건, 실서버 폴링 간격 1초 이상. 출력에는 집계 숫자와 짧은 오류 코드만 있고 주소·토큰·호출 내용은 없다.
 - `android-service-scenario.sh`: 포그라운드 서비스(#63) 기기 시나리오(adb). 서비스 유형·락·알림 채널·죽은 뒤 되살아남·알림 권한 거부 중 유지를 `dumpsys`로 확인한다. `ANDROID_SERIAL`로 기기를 고르고(일련번호는 저장소에 쓰지 않음), 사람이 기기에서 직접 돌린다(CI 아님, `needs-device-test`). 기본은 연결 설정 없는 시나리오만 보고 `HAS_CONNECTION=1`이면 전체를 본다
 - `android-boot-scenario.sh`: 부팅·앱 업데이트 뒤 서비스 재시작(#64) 기기 시나리오(adb). 에뮬레이터 전용(`ANDROID_SERIAL=emulator-*`, 개인 폰 제외). `adb reboot` 뒤 연결 코드 없음(서비스·알림 없음)과 있음(사람 손 없이 서비스가 살아 있음, 첫 폴링까지 시간)을 본다. 사람이 직접 돌린다(CI 아님, `needs-device-test`)
+- `android-release.sh`, `android-release-selftest.sh`, `check-release-apk.mjs`: 서명된 릴리스 APK 빌드·점검과 일회용 키 시험(#70, `docs/android-release.md`)

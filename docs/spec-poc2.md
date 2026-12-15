@@ -182,7 +182,7 @@ Kotlin으로 쓰는 순수 로직은 **통신과 보고 쪽 작은 부분뿐**�
 ### 3-10. 배포·서명·업데이트 [제안]
 
 - 스토어 없음(결정). APK를 직접 설치한다(USB 저장장치나 `adb install -r`).
-- **디버그 빌드는 비밀 없이** CI에서 만든다(PR마다). **릴리스 서명은 GitHub Secrets**(keystore 파일을 base64로, 비밀번호 2개)를 쓰는 별도 작업에서만 한다. 그 작업은 `workflow_dispatch`와 태그에서만 돌고, `release` 환경에 사용자 승인을 요구한다. 포크·PR 이벤트에는 Secrets가 주어지지 않는다. keystore 만들기와 Secrets 등록은 사람이 한 번 하며 절차는 `docs/android-release.md`에 적는다(이슈 #70).
+- **디버그 빌드는 비밀 없이** CI에서 만든다(PR마다). **릴리스 서명은 GitHub Secrets**(keystore 파일을 base64로, 비밀번호 2개, 키 별칭: Secrets 4개)를 쓰는 별도 작업에서만 한다. 그 작업은 `workflow_dispatch`와 태그에서만 돌고, `release` 환경에 사용자 승인을 요구한다. 포크·PR 이벤트에는 Secrets가 주어지지 않는다. keystore 만들기와 Secrets 등록은 사람이 한 번 하며 절차는 `docs/android-release.md`에 적는다(이슈 #70).
 - **keystore를 잃으면** 같은 서명으로 업데이트할 수 없고, 보드의 앱을 지우고 다시 설치해야 한다(저장된 연결 코드도 사라진다). 백업 위치는 사용자가 정한다.
 - 업데이트: 같은 서명 + `versionCode` 증가 → `adb install -r` 또는 새 APK를 열어 설치. 앱 전용 저장소는 유지된다. `MY_PACKAGE_REPLACED`를 받아 서비스를 다시 시작한다. 자동 업데이트는 PoC 밖이다(`decisions.md` '앱 배포').
 - release 점검 단계가 매니페스트·설정을 검사한다: `allowBackup=false`, 평문 HTTP 없음, debug 입구 없음.

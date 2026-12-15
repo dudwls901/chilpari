@@ -163,3 +163,10 @@ ANDROID_SERIAL=<adb devices에 나온 값> adb install -r app/build/outputs/apk/
 ```
 
 일련번호와 모델명은 저장소에 쓰지 않는다(이슈, PR, 문서 포함).
+
+## 릴리스 서명 (#70)
+
+- 버전은 `gradle/libs.versions.toml`의 `versionCode`·`versionName` 한 곳에서만 정한다.
+- `app/build.gradle.kts`는 Gradle 속성 `chilpariKeystoreFile`, `chilpariKeystorePassword`, `chilpariKeyAlias`, `chilpariKeyPassword`(환경변수 `ORG_GRADLE_PROJECT_*`)가 **모두 있을 때만** release에 서명하고, 모두 없으면 서명하지 않은 APK를 만든다. 일부만 있으면 빌드가 실패한다. 로컬·CI 디버그 빌드는 비밀이 필요 없다.
+- 서명 빌드와 점검은 `tools/android-release.sh`, 비밀 없는 일회용 키 시험은 `tools/android-release-selftest.sh`(CI가 실행). 절차는 `docs/android-release.md`.
+- 인터넷이 안 되는 곳에서 서명 없는 release를 확인하려면 lint 검사를 건너뛴다: `./gradlew --offline assembleRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease` (CI에서는 그대로 돈다).
