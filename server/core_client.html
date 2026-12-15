@@ -631,6 +631,203 @@ function buildReport(diag, env) {
 return { MAX_SAMPLES, createDiag, recordPoll, recordCall, responseStats, buildReport };
 })();
 
+const neis_ = (() => {
+// NEIS 교육정보 Open API의 급식·학사일정 응답을 읽고 보드에 보낼 모양으로 줄이는 순수 함수 (이슈 #92).
+// 네트워크와 키 저장은 server/Info.js가 하고, 여기는 문자열·JSON만 다룬다.
+//
+// 규칙
+// - 학생 정보는 다루지 않는다. 보드에 가는 것은 급식 메뉴 글자와 학사일정 제목뿐이다.
+// - 키는 URL을 만들 때만 쓰고, 이 파일의 어떤 반환값·오류에도 넣지 않는다.
+// - 응답 필드 (공개 Open API 문서 기준)
+//   급식 mealServiceDietInfo: MMEAL_SC_NM(조식/중식/석식), DDISH_NM(메뉴, <br/>로 구분, 끝에 알레르기 번호 괄호), CAL_INFO(칼로리 글자)
+//   학사일정 SchoolSchedule: AA_YMD(날짜 YYYYMMDD), EVENT_NM(행사명)
+//   정상 INFO-000, 데이터 없음 INFO-200, 그 밖의 코드(ERROR-xxx, INFO-300 등)는 오류로 본다.
+
+const NEIS_BASE = 'https://open.neis.go.kr/hub/';
+const MAX_DISHES = 20;
+const MAX_TEXT = 40;
+const MAX_EVENTS = 40;
+const UPCOMING_DAYS = 30;
+const MAX_UPCOMING = 3;
+
+const ALLERGENS = Object.freeze({
+  1: '난류', 2: '우유', 3: '메밀', 4: '땅콩', 5: '대두', 6: '밀', 7: '고등어', 8: '게', 9: '새우', 10: '돼지고기',
+  11: '복숭아', 12: '토마토', 13: '아황산류', 14: '호두', 15: '닭고기', 16: '쇠고기', 17: '오징어', 18: '조개류', 19: '잣',
+});
+
+const isOfficeCode = (s) => typeof s === 'string' && /^[A-Z]\d{2}$/.test(s);
+const isSchoolCode = (s) => typeof s === 'string' && /^\d{7}$/.test(s);
+const isNeisKey = (s) => typeof s === 'string' && /^[A-Za-z0-9]{16,64}$/.test(s);
+
+// ---------- 날짜 (한국 시간 기준 YYYYMMDD) ----------
+const fmtYmd = (d) => `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
+
+function ymdKst(ms) {
+  return fmtYmd(new Date(ms + 9 * 3600 * 1000));
+}
+
+const ymdToDay = (ymd) => Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8)) / 86400000;
+const isYmd = (s) => typeof s === 'string' && /^\d{8}$/.test(s);
+
+function addDaysYmd(ymd, n) {
+  return fmtYmd(new Date((ymdToDay(ymd) + n) * 86400000));
+}
+
+const daysBetween = (fromYmd, toYmd) => ymdToDay(toYmd) - ymdToDay(fromYmd);
+
+// ---------- 요청 주소 (키가 들어가므로 만든 곳 밖으로 내보내지 않는다) ----------
+function query(params) {
+  return Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+}
+
+function buildMealUrl(cfg, ymd) {
+  return `${NEIS_BASE}mealServiceDietInfo?${query({ KEY: cfg.key, Type: 'json', pIndex: 1, pSize: 10, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, MLSV_YMD: ymd })}`;
+}
+
+function buildScheduleUrl(cfg, fromYmd, toYmd) {
+  return `${NEIS_BASE}SchoolSchedule?${query({ KEY: cfg.key, Type: 'json', pIndex: 1, pSize: 100, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, AA_FROM_YMD: fromYmd, AA_TO_YMD: toYmd })}`;
+}
+
+// ---------- 응답 읽기 ----------
+// { status: 'ok' | 'empty' | 'error', rows }  (empty = 데이터 없음, error = 오류. 둘은 다르게 다룬다)
+function unwrap(json, rootName) {
+  if (json === null || typeof json !== 'object' || Array.isArray(json)) return { status: 'error', rows: [] };
+  const result = json.RESULT;
+  if (result && typeof result === 'object' && !Array.isArray(json[rootName])) {
+    return { status: result.CODE === 'INFO-200' ? 'empty' : 'error', rows: [] };
+  }
+  const root = json[rootName];
+  if (!Array.isArray(root)) return { status: 'error', rows: [] };
+  let code = null;
+  let rows = null;
+  for (const part of root) {
+    if (part && Array.isArray(part.head)) {
+      for (const h of part.head) if (h && h.RESULT && typeof h.RESULT.CODE === 'string') code = h.RESULT.CODE;
+    }
+    if (part && Array.isArray(part.row)) rows = part.row;
+  }
+  if (code === 'INFO-200') return { status: 'empty', rows: [] };
+  if (code !== 'INFO-000' || rows === null) return { status: 'error', rows: [] };
+  return { status: 'ok', rows: rows.filter((r) => r && typeof r === 'object') };
+}
+
+const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
+
+// "된장국 (5.6.13)" → { name: '된장국', allergens: [5, 6, 13] }
+function parseDish(text) {
+  const m = String(text ?? '').match(/\s*\((\d{1,2}(?:\.\d{1,2})*)\)\s*$/);
+  const allergens = m ? [...new Set(m[1].split('.').map(Number).filter((n) => n >= 1 && n <= 19))].sort((a, b) => a - b) : [];
+  const name = clean(m ? String(text).slice(0, m.index) : text);
+  return { name, allergens };
+}
+
+function parseMealResponse(json) {
+  const u = unwrap(json, 'mealServiceDietInfo');
+  if (u.status !== 'ok') return { status: u.status, items: [] };
+  const items = [];
+  for (const row of u.rows) {
+    const dishes = String(row.DDISH_NM ?? '').split(/<br\s*\/?>/i).map(parseDish).filter((d) => d.name !== '').slice(0, MAX_DISHES);
+    if (dishes.length === 0) continue;
+    const kcal = parseFloat(String(row.CAL_INFO ?? ''));
+    items.push({ type: clean(row.MMEAL_SC_NM) || '급식', dishes, kcal: Number.isFinite(kcal) && kcal > 0 ? Math.round(kcal) : null });
+  }
+  return items.length === 0 ? { status: 'empty', items: [] } : { status: 'ok', items };
+}
+
+function parseScheduleResponse(json) {
+  const u = unwrap(json, 'SchoolSchedule');
+  if (u.status !== 'ok') return { status: u.status, events: [] };
+  const seen = new Set();
+  const events = [];
+  for (const row of u.rows) {
+    const ymd = String(row.AA_YMD ?? '');
+    const title = clean(row.EVENT_NM);
+    if (!isYmd(ymd) || title === '' || seen.has(ymd + title)) continue;
+    seen.add(ymd + title);
+    events.push({ ymd, title });
+  }
+  events.sort((a, b) => (a.ymd < b.ymd ? -1 : a.ymd > b.ymd ? 1 : 0));
+  return events.length === 0 ? { status: 'empty', events: [] } : { status: 'ok', events: events.slice(0, MAX_EVENTS) };
+}
+
+// 오늘 일정과 앞으로 UPCOMING_DAYS일 안의 가까운 일정(D-day)
+function summarizeEvents(events, todayYmd) {
+  const today = [];
+  const upcoming = [];
+  for (const e of events) {
+    const d = daysBetween(todayYmd, e.ymd);
+    if (d === 0) today.push(e.title);
+    else if (d > 0 && d <= UPCOMING_DAYS && upcoming.length < MAX_UPCOMING) upcoming.push({ title: e.title, dday: d });
+  }
+  return { today, upcoming };
+}
+
+// ---------- 마지막 성공값 ----------
+// part: { ymd, data } (가져온 날과 읽은 결과). 지금 쓸 수 있으면 data, 아니면 null.
+function usablePart(part, todayYmd, maxAgeDays) {
+  if (!part || typeof part !== 'object' || !isYmd(part.ymd) || !part.data || typeof part.data !== 'object') return null;
+  const age = daysBetween(part.ymd, todayYmd);
+  return age >= 0 && age <= maxAgeDays ? part.data : null;
+}
+
+// 보드에 보낼 값. meal: parseMealResponse 결과 또는 null(못 가져옴), schedule: parseScheduleResponse 결과 또는 null.
+// 못 가져온 부분은 status 'error'로 보내고, 보드는 그 부분을 조용히 숨긴다.
+function buildInfo(todayYmd, meal, schedule) {
+  const m = meal && meal.status !== 'error' ? meal : { status: 'error', items: [] };
+  const s = schedule && schedule.status !== 'error' ? schedule : { status: 'error', events: [] };
+  return {
+    ymd: todayYmd,
+    meals: { status: m.status, items: m.status === 'ok' ? m.items : [] },
+    events: { status: s.status, ...(s.status === 'ok' ? summarizeEvents(s.events, todayYmd) : { today: [], upcoming: [] }) },
+  };
+}
+
+// ---------- 보드 표시용 글자 ----------
+const formatDday = (n) => (n === 0 ? 'D-day' : `D-${n}`);
+
+function allergenNames(numbers) {
+  return numbers.filter((n) => ALLERGENS[n]).map((n) => `${ALLERGENS[n]}(${n})`).join(', ');
+}
+
+// 급식 한 끼를 보드에 보일 글자로: { title, dishes: '쌀밥, 된장국', allergy: '난류(1), ...' }
+function mealText(item) {
+  const all = [...new Set(item.dishes.flatMap((d) => d.allergens))].sort((a, b) => a - b);
+  return {
+    title: item.kcal === null ? item.type : `${item.type} ${item.kcal}kcal`,
+    dishes: item.dishes.map((d) => d.name).join(', '),
+    allergy: all.length === 0 ? '' : allergenNames(all),
+  };
+}
+
+// 보드가 받은 info의 모양을 확인하고 그릴 줄 목록을 만든다. 모양이 틀리면 빈 배열(아무것도 안 그린다).
+function infoLines(info) {
+  const lines = [];
+  if (!info || typeof info !== 'object') return lines;
+  const meals = info.meals;
+  if (meals && meals.status === 'ok' && Array.isArray(meals.items)) {
+    for (const item of meals.items) {
+      if (!item || !Array.isArray(item.dishes) || item.dishes.length === 0) continue;
+      const dishes = item.dishes.map((d) => ({ name: String(d && d.name), allergens: Array.isArray(d && d.allergens) ? d.allergens.filter(Number.isInteger) : [] }));
+      const t = mealText({ type: String(item.type), kcal: Number.isFinite(item.kcal) ? item.kcal : null, dishes });
+      lines.push({ kind: 'meal-title', text: t.title }, { kind: 'meal', text: t.dishes });
+      if (t.allergy) lines.push({ kind: 'allergy', text: '알레르기: ' + t.allergy });
+    }
+  } else if (meals && meals.status === 'empty') {
+    lines.push({ kind: 'none', text: '오늘 급식 정보가 없습니다' });
+  }
+  const ev = info.events;
+  if (ev && ev.status === 'ok') {
+    for (const t of Array.isArray(ev.today) ? ev.today : []) lines.push({ kind: 'event', text: `오늘: ${String(t)}` });
+    for (const u of Array.isArray(ev.upcoming) ? ev.upcoming : []) {
+      if (u && Number.isInteger(u.dday)) lines.push({ kind: 'event', text: `${formatDday(u.dday)} ${String(u.title)}` });
+    }
+  }
+  return lines;
+}
+
+return { UPCOMING_DAYS, MAX_UPCOMING, ALLERGENS, isOfficeCode, isSchoolCode, isNeisKey, ymdKst, addDaysYmd, daysBetween, buildMealUrl, buildScheduleUrl, parseDish, parseMealResponse, parseScheduleResponse, summarizeEvents, usablePart, buildInfo, formatDday, allergenNames, mealText, infoLines };
+})();
+
 const rosterParse_ = (() => {
 // 명단 등록 창의 붙여넣기 파서와 교체 계획 (이슈 #16, docs/spec-poc1.md 8장). 환경에 의존하지 않는다.
 //

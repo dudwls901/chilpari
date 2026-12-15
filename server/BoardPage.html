@@ -6,7 +6,7 @@
 <!--
   U3 웹 보드: B1 연결 설정, B2 대기 화면, B3 호출 화면 (이슈 #21, #22).
   규칙
-  - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run(boardPoll, boardReport)뿐이다.
+  - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run(boardPoll, boardReport, boardInfo)뿐이다. boardInfo(급식·학사일정, 이슈 #92)는 꾸밈일 뿐이라 실패해도 아무것도 보이지 않는다.
   - 연결 코드는 주소 표시줄·콘솔·화면에 남기지 않는다. 입력은 가려서 받고, 저장한 뒤에는 입력칸을 비운다.
   - 논리는 core/board-ui.js(아래 core_client)에 있고, 여기는 화면을 그리고 이어 주기만 한다.
   - 앱 모드(이슈 #85): window.ChilpariBoardBridge가 있으면 앱(WebView) 안이다. 이때 화면은 자기 폴링·보고·소리·토큰 처리를 모두 끄고
@@ -34,6 +34,11 @@
   #date { font-size: 4vw; margin-top: 2vh; color: #9fb0d6; }
   #class-name { font-size: 7vw; margin-top: 4vh; }
   #status { font-size: 3vw; margin-top: 4vh; }
+  #info { width: min(1100px, 92vw); margin-top: 3vh; font-size: 2.2vw; line-height: 1.45; color: #cdd8f3; }
+  #info .meal-title { color: #ffd166; font-weight: 700; margin-top: 0.6vh; }
+  #info .allergy { font-size: 1.6vw; color: #9fb0d6; }
+  #info .event { color: #6ee7a0; }
+  #info .none { color: #9fb0d6; }
   #note { font-size: 2.2vw; margin-top: 1vh; color: #ff8a8a; min-height: 1.4em; }
   #call { background: #0b1220; cursor: pointer; justify-content: space-between; padding: 4vh 4vw; }
   #call-title { font-size: min(18vw, 30vh); font-weight: 800; line-height: 1.05; word-break: keep-all; }
@@ -93,6 +98,7 @@
   <div id="clock">--:--</div>
   <div id="date"></div>
   <div id="class-name"></div>
+  <div id="info" hidden></div>
   <div id="status"></div>
   <div id="note"></div>
   <button id="sound-btn" type="button">시작하기 (소리 켜기)</button>
@@ -289,6 +295,7 @@
       $('status').className = s.connected ? 'good' : 'bad';
     }
     if (!$('diag').hidden) renderDiag();
+    refreshInfoIfDue();
   }
 
   function loadShownSeq() {
@@ -298,6 +305,52 @@
   function saveShownSeq(seq) {
     if (appMode) { bridgeCall('saveShownSeq', seq); return; }
     try { localStorage.setItem(SHOWN_KEY, boardUi_.serializeShown(settings.grade, settings.class, seq)); } catch (e) { /* 저장하지 못해도 호출 표시는 계속한다 */ }
+  }
+
+
+  // ---- 급식·학사일정 (이슈 #92): 꾸밈 정보다. 못 받으면 조용히 숨기고, 호출 폴링에는 영향이 없다 ----
+  var INFO_REFRESH_MS = 30 * 60 * 1000;
+  var infoLoadedAt = 0;
+  var infoRun = 0;
+  function renderInfo(info) {
+    var box = $('info');
+    try {
+      var lines = neis_.infoLines(info);
+      box.textContent = '';
+      lines.forEach(function (l) {
+        var div = document.createElement('div');
+        div.className = l.kind;
+        div.textContent = l.text;
+        box.appendChild(div);
+      });
+      box.hidden = lines.length === 0;
+    } catch (e) {
+      box.hidden = true; // 그리지 못하면 숨긴다 (호출에는 영향이 없다)
+    }
+  }
+  function loadInfo(run) {
+    if (run !== infoRun || appMode || !settings) return;
+    infoLoadedAt = Date.now();
+    try {
+      google.script.run
+        .withSuccessHandler(function (result) {
+          if (run !== infoRun) return;
+          if (result && result.ok === true && result.configured === true) renderInfo(result.info); else renderInfo(null);
+        })
+        .withFailureHandler(function () { /* 실패하면 지금 보이는 것을 그대로 둔다 */ })
+        .boardInfo(settings.token);
+    } catch (e) { /* 꾸밈 정보라 무시한다 */ }
+  }
+  function startInfo() {
+    infoRun++;
+    renderInfo(null);
+    if (appMode) return; // 앱 모드에는 연결 코드가 오지 않는다
+    var run = infoRun;
+    loadInfo(run);
+  }
+  // 시계가 1초마다 부르는 tickClock이 30분이 지났는지만 본다 (타이머를 더 만들지 않는다)
+  function refreshInfoIfDue() {
+    if (!appMode && settings && infoLoadedAt > 0 && !$('standby').hidden && Date.now() - infoLoadedAt >= INFO_REFRESH_MS) loadInfo(infoRun);
   }
 
   // ---- B4 진단 ----
@@ -378,6 +431,7 @@
     setNote('');
     tickClock();
     pollRun++;
+    startInfo();
     if (appMode) { bridgeCall('pageReady', queue.lastShownSeq); return; } // 폴링은 서비스가 한다. 사건은 pullEvents가 당겨 온다
     poll(pollRun);
   }
