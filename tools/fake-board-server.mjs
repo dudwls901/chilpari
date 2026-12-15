@@ -53,6 +53,8 @@ export function wrapInIframe(html, title = '칠팔이 보드') {
 
 const sha256Hex = (text) => createHash('sha256').update(text).digest('hex');
 const idPrefix = (id) => (typeof id === 'string' ? id.slice(0, 8).replace(/[^\w-]/g, '?') : '?');
+// 같은 첫 8자를 쓰는 호출(가짜 서버의 순번 ID)을 시험이 구분하려고 마지막 8자도 기록한다(관리 경로로만 읽힌다, 콘솔에는 찍지 않는다)
+const idTail = (id) => (typeof id === 'string' ? id.slice(-8).replace(/[^\w-]/g, '?') : '?');
 const safeWord = (v) => (typeof v === 'string' && /^[A-Za-z_]{1,24}$/.test(v) ? v : '?'); // 로그에는 짧은 영문 글자만
 const json = (res, status, obj) => {
   const text = JSON.stringify(obj);
@@ -150,7 +152,7 @@ export function createFakeBoardServer(options = {}) {
     try { parsed = JSON.parse(contents); } catch (e) { parsed = null; }
     const action = parsed && typeof parsed === 'object' ? parsed.action : undefined;
     const isReport = action === 'boardReport';
-    const entry = isReport ? { n: state.reports.length + 1, at: new Date(nowMs()).toISOString(), wallMs: Date.now(), id: idPrefix(parsed.callId), stage: safeWord(parsed.stage), displayState: safeWord(parsed.displayState), outcome: '' } : null;
+    const entry = isReport ? { n: state.reports.length + 1, at: new Date(nowMs()).toISOString(), wallMs: Date.now(), id: idPrefix(parsed.callId), tail: idTail(parsed.callId), stage: safeWord(parsed.stage), displayState: safeWord(parsed.displayState), outcome: '' } : null;
     if (entry) state.reports.push(entry);
 
     await wait(state.delayMs);

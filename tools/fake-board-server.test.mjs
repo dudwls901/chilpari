@@ -88,6 +88,7 @@ test('계약: 보고는 RECEIVED 다음 DISPLAYED로 올라가고 순서가 기�
   const { reports } = await t.getAdmin('/reports');
   assert.deepEqual(reports.map((r) => [r.n, r.id, r.stage, r.outcome.split(':')[0]]), [[1, call.id.slice(0, 8), 'RECEIVED', 'ok'], [2, call.id.slice(0, 8), 'DISPLAYED', 'ok']]);
   assert.ok(reports[0].wallMs <= reports[1].wallMs);
+  assert.deepEqual(reports.map((r) => r.tail), [call.id.slice(-8), call.id.slice(-8)], '같은 첫 8자를 쓰는 호출을 구분할 마지막 8자');
   assert.ok(!JSON.stringify(reports).includes(call.id), '호출 ID는 앞 8자만 기록한다');
   assert.ok(!JSON.stringify(reports).includes(FAKE_TOKEN));
 }));
