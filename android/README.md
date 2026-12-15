@@ -183,6 +183,25 @@ tools/android/emu-smoke.sh --dry-run                     # 기기에 아무것�
 - **시험**: `tools/android/emu-smoke.test.mjs`(`npm test`)가 인자·안내 문구·기기 방패·켜고 끄는 규칙을 가짜 adb·에뮬레이터(`fake-adb-kit.mjs`)로 확인한다. 실제 부팅은 이 Mac과 CI의 실행 결과다.
 - **CI**: `.github/workflows/android-emulator.yml`(수동 실행과 `android/**`·`tools/android/**` 변경 시). x86_64 이미지와 KVM으로 API 30·33에서 `--device running`을 돌리고 `build/emu-smoke`를 아티팩트로 올린다. 외부 액션은 커밋 SHA로 고정했고 비밀을 쓰지 않으며 필수 검사가 아니다(느리고 흔들릴 수 있어서). 시스템 이미지는 CI 러너가 내려받는다(이 저장소의 스크립트가 받는 것이 아니다).
 
+## 기기·에뮬레이터 시나리오 스위트 (#69)
+
+`tools/android/scenarios/run.sh`가 가짜 보드 서버(이 Mac의 루프백, 포트는 실행 때 정해짐)와 연결된 기기로 사람이 하던 확인을 10개 시나리오로 돌린다. 합격은 가짜 서버의 보고 기록(`/admin/reports`)과 호출 화면의 글자(WebView 원격 점검)로 `scenarios/judge.mjs`가 정한다: `DISPLAYED`가 화면 확인 없이 기록됨, 같은 호출·단계의 보고가 성공 뒤에 또 있음, 만료 호출의 보고·표시, 자동 닫힘·터치 뒤의 보고, 화면이 꺼진 동안의 `DISPLAYED`는 실패다.
+
+```bash
+cd android && ./gradlew assembleDebug && cd ..                 # debug APK(가짜 TTS 엔진·원격 점검이 debug에만 있다)
+tools/android/scenarios/run.sh                                  # Android 11 -> 13 에뮬레이터 차례로, 시나리오 전부
+tools/android/scenarios/run.sh --device Pixel_4_API_30 --only 1,2,9
+tools/android/scenarios/run.sh --dry-run                        # 계획만
+```
+
+- **CI**: `.github/workflows/android-scenarios.yml`(수동 실행과 매일 밤). 에뮬레이터 API 30·33에서 `run.sh --device running`을 돌리고 `build/scenarios`를 올린다. 필수 검사가 아니고 비밀이 없으며 GitHub에서는 아직 한 번도 돌려 보지 못했다.
+- **시나리오**: 1 호출 전 과정(자동 닫힘·터치 뒤 보고 없음) / 2 다른 앱이 앞에 있을 때(오버레이 권한 있음·없음, 앱 화면이 앞) / 3 서비스 죽음과 되살아남(`am kill`은 포그라운드 서비스를 못 죽임을 확인, 앱 프로세스 종료는 debug 전용 입구 `DebugKillReceiver`로: `am crash`는 렌더러만 죽이고 `run-as kill`은 권한 거부), 같은 호출이 다시 뜨지 않음 / 4 네트워크 복구(끊긴 동안 만료된 호출은 안 뜸, 만료 전 호출은 뜸) / 5 알림 권한 거부(Android 13 이상) / 6 `bad_token` / 7 화면 꺼짐·켜짐과 Doze 강제 / 8 렌더러 종료 복구(`Page.crash`) / 9 소리 이중 발생 없음(가짜 TTS 엔진이 받은 문장 횟수 = `ALERT_REPEAT`) / 10 `adb reboot`(에뮬레이터만, 폰 제외).
+- **순서**: (허락받은) 폰 -> 이미 켜진 에뮬레이터(`running`) -> Android 11 -> Android 13. 결과표에는 `Android 15 폰`, `A11 에뮬레이터`, `A13 에뮬레이터`로만 적는다(일련번호·모델명 없음). 폰은 `ANDROID_SERIAL=<값> tools/android/scenarios/run.sh --device phone --confirm-phone`으로만 돌고(사용자의 허락이 있을 때), 폰 화면 캡처는 우리 앱이 앞에 있을 때만, 다른 앱 시나리오는 설정 앱 대신 홈 화면을 쓴다. 폰에서 바꾼 TTS 기본 엔진·권한은 끝에 되돌리고 앱을 지운다.
+- **결과**: `build/scenario-report/report.md`(시나리오 x 대상 표와 확인별 상세), 대상별 `result.json`, 실패한 시나리오의 `logcat.txt`·`reports.json`·`screen.png`(가명 데이터만 나온다).
+- **debug 입구**(release에는 없다): 가짜 TTS 엔진(`FakeTtsService`, 문장은 길이만 세고 버림), WebView 원격 점검(`FLAG_DEBUGGABLE`일 때만), 가짜 서버의 로컬 `http` 연결 코드 저장(같은 플래그, 로컬 호스트 3개만). 시험: `ConnectionCodeLocalCleartextTest`, `FakeTtsTest`.
+- **시험**: `tools/android/scenarios/scenarios.test.mjs`(`npm test`)가 adb 방패, 판정 표, 실행 계획·기기 선택, 결과표를 확인한다. 실제 실행 결과는 PR 본문의 표를 본다.
+- **한계**: 에뮬레이터는 `-no-audio`라 소리는 문장 횟수로만 본다. 호출 화면 캡처는 에뮬레이터(swiftshader)에서 WebView 내용이 비어 보일 수 있어서 글자는 DOM으로 확인한다. 실제 소리·HDMI·보드 펌웨어의 프로세스 정리·부팅 자동 시작은 보드에서 사람이 본다(`needs-device-test`).
+
 ## 기기 선택
 
 `adb devices`로 한 대만 연결돼 있으면 `adb` 명령이 그 기기를 그대로 쓴다. 여러 대면 환경 변수로 고른다.

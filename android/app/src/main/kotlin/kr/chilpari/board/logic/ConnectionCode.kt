@@ -1,8 +1,11 @@
 package kr.chilpari.board.logic
 
+import kr.chilpari.board.net.EndpointRules
+
 /**
  * 연결 코드 = 서버 주소 + '#' + 토큰(소문자 16진수 64자). 원본: core/token.js.
- * 평문 http는 받지 않는다. 시험용 완화가 필요하면 debug 소스 집합에 따로 둔다(이 파일에는 두지 않는다).
+ * 평문 http는 받지 않는다. 단 debug 빌드가 `allowLocalCleartext`를 켠 경우에만(기본 꺼짐) 로컬 호스트(`EndpointRules`의
+ * 목록: localhost, 127.0.0.1, 10.0.2.2)의 `http://`를 받는다. 가짜 보드 서버 시험용이다(release는 켜지 않는다).
  */
 sealed interface ConnectionCodeResult {
     data class Ok(val serverUrl: String, val token: String) : ConnectionCodeResult
@@ -26,13 +29,19 @@ object ConnectionCode {
     private fun isHttpsUrl(s: String): Boolean =
         s.length > "https://".length && s.startsWith("https://") && s.none { it == '#' || isSpace(it) }
 
-    fun parse(code: String?): ConnectionCodeResult {
+    private fun isLocalHttpUrl(s: String): Boolean {
+        if (!s.startsWith("http://") || s.any { it == '#' || isSpace(it) }) return false
+        val url = try { java.net.URL(s) } catch (e: java.net.MalformedURLException) { return false }
+        return EndpointRules.isAllowedEndpoint(url, allowLocalCleartext = true)
+    }
+
+    fun parse(code: String?, allowLocalCleartext: Boolean = false): ConnectionCodeResult {
         val text = (code ?: "").trim(::isSpace)
         val at = text.lastIndexOf('#')
         if (at < 0) return ConnectionCodeResult.Error(ERROR_BAD_CODE)
         val serverUrl = text.substring(0, at)
         val token = text.substring(at + 1)
-        if (!isHttpsUrl(serverUrl) || !isToken(token)) return ConnectionCodeResult.Error(ERROR_BAD_CODE)
+        if (!(isHttpsUrl(serverUrl) || (allowLocalCleartext && isLocalHttpUrl(serverUrl))) || !isToken(token)) return ConnectionCodeResult.Error(ERROR_BAD_CODE)
         return ConnectionCodeResult.Ok(serverUrl, token)
     }
 
