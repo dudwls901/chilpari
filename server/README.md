@@ -2,7 +2,7 @@
 
 학교 관리자의 구글 계정에서 도는 Apps Script 웹앱과 구글 시트(학생, 호출 두 탭). 학생 정보는 여기에만 있다.
 
-- 화면에서 부를 수 있는 함수 6개: `listClasses`, `listStudents`, `sendCall`, `getCallStatuses`, `boardPoll`, `boardReport`
+- 화면에서 부를 수 있는 함수 6개: `listClasses`, `listStudents`, `sendCall`, `getCallStatuses`, `boardPoll`, `boardReport` (이슈 #92 [제안]: 보드용 `boardInfo`가 하나 더 있다, docs/decisions.md)
 - 명단 등록 창(붙여넣기, xlsx/csv 올리기), 가명 명단 만들기, 연결 코드 만들기 메뉴
 - 배포: `clasp push` (사용자 Mac에서, 테스트 계정으로). `.clasp.json`은 커밋하지 않고 `.clasp.json.example`만 둔다
 - 실제 학교의 값(NEIS 키, 보드 토큰)은 Script Properties에만 둔다
@@ -16,6 +16,7 @@
 | `Setup.js` | 관리 메뉴 `칠팔이 > 초기화`: 학생·호출 시트와 머리글을 만든다. 편집자만 실행 |
 | `Calls.js` | 화면에서 부르는 서버 함수 `sendCall`(호출 보내기). 잠금 안에서 순번을 정하고 한 줄을 쓴다 |
 | `Classes.js` | 화면에서 부르는 서버 함수 `listClasses`(학급 목록), `listStudents`(한 학급의 학생 목록). 읽기만 한다 |
+| `Info.js` | 보드용 `boardInfo`(오늘 급식·학사일정, NEIS)와 메뉴 `NEIS 급식·일정 설정`·`NEIS 설정 지우기`. 키·학교 코드는 Script Properties에만 둔다 |
 | `Token.js` | 관리 메뉴 `칠팔이 > 연결 코드 만들기`와 보드 요청의 토큰 검사 `checkBoardToken_`. 해시만 Script Properties에 저장 |
 | `BoardPage.html` | 웹 보드 화면(B1 연결 설정, B2 대기, B3 호출). `Code.js`의 `doGet`이 `?page=board`로 내려 준다 |
 | `TeacherPage.html` | 교사용 웹 화면(T1 호출 화면: 이름 기억, 학급·학생 선택, 호출 보내기, 최근 호출 / T2: 상태 상세, 다시 호출, 오류 배너). `doGet`이 `?page=teacher`로 내려 준다. 부르는 서버 함수는 `listClasses`, `listStudents`, `sendCall`, `getCallStatuses` 네 개뿐 |

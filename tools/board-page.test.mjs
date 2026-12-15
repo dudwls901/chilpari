@@ -44,9 +44,9 @@ test('외부 주소·외부 자원·네트워크 API를 쓰지 않는다 (절대
   }
 });
 
-test('서버와의 통신은 boardPoll과 boardReport뿐이다', () => {
-  const names = new Set([...PAGE_SCRIPT.matchAll(/google\.script\.run[\s\S]*?\.(boardPoll|boardReport|sendCall|listClasses|listStudents|getCallStatuses)\(/g)].map((m) => m[1]));
-  assert.deepEqual([...names].sort(), ['boardPoll', 'boardReport']);
+test('서버와의 통신은 boardPoll, boardReport, boardInfo뿐이다', () => {
+  const names = new Set([...PAGE_SCRIPT.matchAll(/google\.script\.run[\s\S]*?\.(boardPoll|boardReport|boardInfo|sendCall|listClasses|listStudents|getCallStatuses)\(/g)].map((m) => m[1]));
+  assert.deepEqual([...names].sort(), ['boardInfo', 'boardPoll', 'boardReport']);
 });
 
 test('연결 코드·토큰을 콘솔·주소·화면 글자에 남기지 않는다', () => {
@@ -72,7 +72,11 @@ function makeDom() {
       hidden: /(^|\s)hidden(\s|$)/.test(attrs),
       disabled: /(^|\s)disabled(\s|$)/.test(attrs),
       value: (attrs.match(/value="([^"]*)"/) || [])[1] ?? '',
-      textContent: '',
+      _text: '',
+      get textContent() { return this._text; },
+      set textContent(v) { this._text = v; if (v === '') this.children = []; },
+      children: [],
+      appendChild(c) { this.children.push(c); },
       className: '',
       style: {},
       listeners: {},
@@ -96,6 +100,7 @@ function openPage({ stored = null, storageFails = false, shown = null, clock = {
   if (stored) storage['chilpari.board'] = stored;
   if (shown) storage['chilpari.board.shown'] = shown;
   const pending = []; // boardPoll: { args, ok(result), fail() }
+  const infos = []; // boardInfo: { args, ok(result), fail() }
   const reports = []; // boardReport: { args, ok(result), fail() }
   // 시험이 시계를 직접 움직일 수 있게 Date를 바꿔 끼운다
   class FakeDate extends Date {
@@ -130,6 +135,7 @@ function openPage({ stored = null, storageFails = false, shown = null, clock = {
         withFailureHandler(failFn) {
           return {
             boardPoll: (...args) => pending.push({ args, ok: okFn, fail: failFn }),
+            boardInfo: (...args) => infos.push({ args, ok: okFn, fail: failFn }),
             // 보고를 보내는 순간 화면이 어떤 모습이었는지도 남긴다 (그린 뒤에 보고하는지 확인용)
             boardReport: (...args) => reports.push({ args, ok: okFn, fail: failFn, screen: { callHidden: els.call.hidden, title: els['call-title'].textContent } }),
           };
@@ -141,7 +147,7 @@ function openPage({ stored = null, storageFails = false, shown = null, clock = {
     AudioContext: FakeAudioContext,
     speechSynthesis: speech.synth,
     SpeechSynthesisUtterance: FakeUtterance,
-    document: { getElementById: (id) => els[id] },
+    document: { getElementById: (id) => els[id], createElement: () => ({ className: '', textContent: '' }) },
     localStorage: {
       getItem: (k) => (k in storage ? storage[k] : null),
       setItem: (k, v) => { if (storageFails) throw new Error('quota'); storage[k] = v; },
@@ -156,7 +162,7 @@ function openPage({ stored = null, storageFails = false, shown = null, clock = {
   vm.createContext(sandbox);
   vm.runInContext(scripts[0], sandbox);
   vm.runInContext(PAGE_SCRIPT, sandbox);
-  return { els, storage, pending, reports, timers, sandbox, clock, audio, speech, runAccess, bridge };
+  return { els, storage, pending, infos, reports, timers, sandbox, clock, audio, speech, runAccess, bridge };
 }
 const saved = (grade = 2, klass = 5) => JSON.stringify({ v: 1, token: TOKEN, grade, class: klass });
 
@@ -1308,4 +1314,67 @@ test('웹 모드: window는 있어도 다리가 없으면 지금과 똑같이 �
   assert.equal(p.els['sound-btn'].hidden, false);
   assert.equal(p.els['diag-sound-btn'].hidden, false);
   assert.equal(p.els['diag-app'].hidden, true);
+});
+
+// ---------- 급식·학사일정 (이슈 #92) ----------
+const INFO_OK = {
+  ok: true, configured: true,
+  info: {
+    ymd: '20261210',
+    meals: { status: 'ok', items: [{ type: '중식', kcal: 640, dishes: [{ name: '쌀밥', allergens: [] }, { name: '된장국', allergens: [5, 6] }] }] },
+    events: { status: 'ok', today: ['가명 행사'], upcoming: [{ title: '가명 방학식', dday: 12 }] },
+  },
+};
+const infoTexts = (p) => p.els.info.children.map((c) => c.textContent);
+
+test('대기 화면이 열리면 토큰으로 boardInfo를 부르고, 받은 급식·일정을 보인다', () => {
+  const p = openPage({ stored: saved(2, 5) });
+  assert.equal(p.infos.length, 1);
+  assert.deepEqual(p.infos[0].args, [TOKEN]);
+  assert.equal(p.els.info.hidden, true, '받기 전에는 보이지 않는다');
+  p.infos[0].ok(INFO_OK);
+  assert.equal(p.els.info.hidden, false);
+  assert.deepEqual(infoTexts(p), ['중식 640kcal', '쌀밥, 된장국', '알레르기: 대두(5), 밀(6)', '오늘: 가명 행사', 'D-12 가명 방학식']);
+});
+
+test('boardInfo가 실패하거나 설정이 없거나 오류 응답이면 아무것도 보이지 않고 호출 폴링은 그대로다', () => {
+  for (const reply of [{ ok: true, configured: false }, { ok: false, error: 'server_error' }, null, { ok: true, configured: true, info: { meals: { status: 'error', items: [] }, events: { status: 'error', today: [], upcoming: [] } } }, { ok: true, configured: true, info: 'x' }]) {
+    const p = openPage({ stored: saved() });
+    p.infos[0].ok(reply);
+    assert.equal(p.els.info.hidden, true);
+    assert.equal(p.els.note.textContent, '', '학생에게 오류를 보이지 않는다');
+    assert.equal(p.pending.length, 1);
+  }
+  const p = openPage({ stored: saved() });
+  p.infos[0].fail();
+  assert.equal(p.els.info.hidden, true);
+  assert.equal(p.els.note.textContent, '');
+});
+
+test('급식 정보가 없는 날(데이터 없음)은 안내 한 줄만 보이고 오류와 구분된다', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok({ ok: true, configured: true, info: { meals: { status: 'empty', items: [] }, events: { status: 'error', today: [], upcoming: [] } } });
+  assert.deepEqual(infoTexts(p), ['오늘 급식 정보가 없습니다']);
+});
+
+test('급식 글자는 글자로만 넣는다 (태그가 와도 화면 구조가 되지 않는다)', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok({ ok: true, configured: true, info: { meals: { status: 'ok', items: [{ type: '중식', kcal: null, dishes: [{ name: '<b>x</b>', allergens: [] }] }] }, events: { status: 'error', today: [], upcoming: [] } } });
+  assert.deepEqual(infoTexts(p), ['중식', '<b>x</b>']);
+});
+
+test('앱 모드에서는 boardInfo를 부르지 않는다 (연결 코드가 화면에 오지 않는다)', () => {
+  const i = PAGE_SCRIPT.indexOf('function startInfo');
+  assert.match(PAGE_SCRIPT.slice(i, i + 300), /if \(appMode\) return/);
+});
+
+test('급식·일정은 30분마다 다시 받는다 (타이머를 더 만들지 않고 시계가 확인한다)', () => {
+  const p = openPage({ stored: saved() });
+  assert.equal(p.infos.length, 1);
+  p.clock.now += 29 * 60 * 1000;
+  p.timers.find((t) => t.kind === 'interval' && t.ms === 1000).fn();
+  assert.equal(p.infos.length, 1);
+  p.clock.now += 2 * 60 * 1000;
+  p.timers.find((t) => t.kind === 'interval' && t.ms === 1000).fn();
+  assert.equal(p.infos.length, 2);
 });

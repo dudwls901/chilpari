@@ -61,7 +61,7 @@ export function fakeSheet(name, { header = null, rows = 1000, hasContent = false
 }
 
 // answers: { prompts: [{ button: 'OK'|'CANCEL', text }], alerts: ['YES'|'NO'] } 를 앞에서부터 하나씩 쓴다
-export function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, sheets = [], answers = {}, uuids = [], lockTimeout = false, cacheFails = false, cacheInit = {}, props = {}, initialTriggers = [], triggerFails = false, serverUrl = 'https://script.google.com/macros/s/EXAMPLE/exec' } = {}) {
+export function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, sheets = [], answers = {}, uuids = [], lockTimeout = false, cacheFails = false, cacheInit = {}, props = {}, initialTriggers = [], triggerFails = false, fetchHandler = () => { throw new Error('네트워크 없음 (시험용)'); }, serverUrl = 'https://script.google.com/macros/s/EXAMPLE/exec' } = {}) {
   const alerts = [];
   const prompts = [];
   const menus = [];
@@ -98,6 +98,7 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   };
   // 잠금과 캐시, UUID: 일어난 일은 events에 순서대로 남는다
   const events = [];
+  const fetched = [];
   const cache = { ...cacheInit };
   const triggers = [...initialTriggers];
   const uuidQueue = [...uuids];
@@ -111,7 +112,15 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
       computeDigest: (alg, text) => [...createHash('sha256').update(text).digest()].map((b) => (b > 127 ? b - 256 : b)), // 구글처럼 부호 있는 바이트
       sleep: () => {},
       getUuid: () => uuidQueue.shift() ?? `00000000-0000-4000-8000-${String(++uuidCount).padStart(12, '0')}` },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; } }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; }, deleteProperty: (k) => { delete props[k]; } }) },
+    // 외부 요청: fetchHandler(url)이 { code, body } 를 주거나 던진다. 요청한 주소는 fetched에 쌓인다 (기본은 던진다 = 네트워크 없음)
+    UrlFetchApp: {
+      fetch: (url) => {
+        fetched.push(url);
+        const r = fetchHandler(url);
+        return { getResponseCode: () => r.code, getContentText: () => (typeof r.body === 'string' ? r.body : JSON.stringify(r.body)) };
+      },
+    },
     // 트리거: triggers에 만든 것이 쌓인다. 시험이 미리 넣어 둘 수 있다 ({ handler, type, hours })
     ScriptApp: {
       getService: () => ({ getUrl: () => serverUrl }),
@@ -137,6 +146,7 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
       getScriptCache: () => ({
         put(k, v) { if (cacheFails) throw new Error('캐시 오류 (시험용)'); cache[k] = v; },
         get(k) { if (cacheFails) throw new Error('캐시 오류 (시험용)'); return cache[k] ?? null; },
+        remove(k) { delete cache[k]; },
       }),
     },
     console: { error: (m) => events.push('error: ' + m) },
@@ -156,5 +166,5 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   // Apps Script처럼 server/ 안의 .js를 모두 불러온다 (core_generated.js가 먼저 오도록 정렬)
   const files = readdirSync(SERVER_DIR).filter((f) => f.endsWith('.js')).sort((a, b) => (a === 'core_generated.js' ? -1 : b === 'core_generated.js' ? 1 : a.localeCompare(b)));
   for (const f of files) vm.runInContext(readFileSync(new URL(f, SERVER_DIR), 'utf8'), sandbox, { filename: f });
-  return { sandbox, ss, list, alerts, prompts, menus, dialogs, events, cache, props, triggers, run: (code) => vm.runInContext(code, sandbox) };
+  return { sandbox, ss, list, alerts, prompts, menus, dialogs, events, cache, props, triggers, fetched, run: (code) => vm.runInContext(code, sandbox) };
 }
