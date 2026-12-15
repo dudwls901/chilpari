@@ -10,6 +10,11 @@ Signer #1 certificate SHA-256 digest: ${HEX}
 Signer #1 certificate SHA-1 digest: 0123456789012345678901234567890123456789
 Signer #1 certificate MD5 digest: 01234567890123456789012345678901
 `;
+const apksignerV2 = `V2 Signer: certificate DN: CN=chilpari selftest
+V2 Signer: certificate SHA-256 digest: ${HEX}
+V2 Signer: certificate SHA-1 digest: 05954835c81d8de97eecc717ef9a1841f4133b39
+V2 Signer: certificate MD5 digest: d204da3509e934f81d029a51be03abdb
+`;
 const apksignerRange = `Signer (minSdkVersion=24, maxSdkVersion=32) certificate DN: CN=x
 Signer (minSdkVersion=24, maxSdkVersion=32) certificate SHA-256 digest: ${HEX}
 Signer (minSdkVersion=33, maxSdkVersion=2147483647) certificate SHA-256 digest: ${HEX}
@@ -17,6 +22,7 @@ Signer (minSdkVersion=33, maxSdkVersion=2147483647) certificate SHA-256 digest: 
 
 const cases = [
   ['구버전 Signer #1', apksignerOld],
+  ['서명 방식 접두 V2 Signer:', apksignerV2],
   ['버전 범위 Signer (minSdkVersion=..)', apksignerRange],
   ['윈도 줄바꿈', apksignerOld.replace(/\n/g, '\r\n')],
   ['대문자 16진수', apksignerOld.replace(HEX, HEX.toUpperCase())],

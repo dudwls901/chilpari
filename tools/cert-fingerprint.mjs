@@ -12,10 +12,11 @@ function normalize(raw) {
 }
 
 // apksigner verify --print-certs 출력. 버전에 따라 "Signer #1 certificate SHA-256 digest:" 또는
-// "Signer (minSdkVersion=24, maxSdkVersion=32) certificate SHA-256 digest:" 로 나온다.
+// "Signer (minSdkVersion=24, maxSdkVersion=32) certificate SHA-256 digest:" 로 나오고,
+// 서명 방식 접두가 붙은 "V2 Signer: certificate SHA-256 digest:" 형태도 있다(CI 실행기에서 확인).
 export function parseApksignerCerts(text) {
   for (const line of text.split(/\r?\n/)) {
-    const m = line.match(/^\s*Signer\b[^:]*?\bcertificate\s+SHA-?256\s+digest\s*:\s*(.+?)\s*$/i);
+    const m = line.match(/^\s*(?:V\d+\s+)?Signer\b[^\r\n]*?\bcertificate\s+SHA-?256\s+digest\s*:\s*(.+?)\s*$/i);
     if (m) {
       const hex = normalize(m[1]);
       if (hex) return hex;
