@@ -7,12 +7,17 @@
 // - 응답 필드 (공개 Open API 문서 기준)
 //   급식 mealServiceDietInfo: MMEAL_SC_NM(조식/중식/석식), DDISH_NM(메뉴, <br/>로 구분, 끝에 알레르기 번호 괄호), CAL_INFO(칼로리 글자)
 //   학사일정 SchoolSchedule: AA_YMD(날짜 YYYYMMDD), EVENT_NM(행사명)
-//   정상 INFO-000, 데이터 없음 INFO-200, 그 밖의 코드(ERROR-xxx, INFO-300 등)는 오류로 본다.
+//   정상 INFO-000, 데이터 없음 INFO-200, 그 밖의 코드(ERROR-xxx, INFO-300 등)는 오류로 본다. 인증키 오류는 ERROR-290.
+//   학교기본정보 schoolInfo: ATPT_OFCDC_SC_CODE(교육청 코드), ATPT_OFCDC_SC_NM(교육청 이름), SD_SCHUL_CODE(학교 코드),
+//   SCHUL_NM(학교명), SCHUL_KND_SC_NM(학교급), ORG_RDNMA(도로명주소). 학교 이름 검색은 부분 일치이고 head의 list_total_count가 전체 개수다.
 
 const NEIS_BASE = 'https://open.neis.go.kr/hub/';
 const MAX_DISHES = 20;
 const MAX_TEXT = 40;
 const MAX_EVENTS = 40;
+export const MAX_SCHOOL_CANDIDATES = 10; // 학교 검색에서 한 번에 보여 주는 최대 후보 수 (이보다 많으면 더 구체적으로 입력하게 한다)
+export const MAX_SCHOOL_QUERY = 30;
+const MAX_ADDRESS_WORDS = 3;
 export const UPCOMING_DAYS = 30;
 export const MAX_UPCOMING = 3;
 
@@ -54,27 +59,42 @@ export function buildScheduleUrl(cfg, fromYmd, toYmd) {
   return `${NEIS_BASE}SchoolSchedule?${query({ KEY: cfg.key, Type: 'json', pIndex: 1, pSize: 100, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, AA_FROM_YMD: fromYmd, AA_TO_YMD: toYmd })}`;
 }
 
+// 학교 이름으로 학교 코드를 찾는 요청 (이슈 #92). 후보가 MAX_SCHOOL_CANDIDATES보다 많은지는 응답의 전체 개수로 안다.
+export function buildSchoolSearchUrl(key, schoolName) {
+  return `${NEIS_BASE}schoolInfo?${query({ KEY: key, Type: 'json', pIndex: 1, pSize: MAX_SCHOOL_CANDIDATES, SCHUL_NM: schoolName })}`;
+}
+
+// 입력한 학교 이름을 정리한다 (제어문자 제거, 공백 정리, 길이 제한). 비어 있으면 ''.
+export function normalizeSchoolQuery(text) {
+  return String(text ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_SCHOOL_QUERY).trim();
+}
+
 // ---------- 응답 읽기 ----------
 // { status: 'ok' | 'empty' | 'error', rows }  (empty = 데이터 없음, error = 오류. 둘은 다르게 다룬다)
 function unwrap(json, rootName) {
-  if (json === null || typeof json !== 'object' || Array.isArray(json)) return { status: 'error', rows: [] };
+  if (json === null || typeof json !== 'object' || Array.isArray(json)) return { status: 'error', rows: [], code: null, total: 0 };
   const result = json.RESULT;
   if (result && typeof result === 'object' && !Array.isArray(json[rootName])) {
-    return { status: result.CODE === 'INFO-200' ? 'empty' : 'error', rows: [] };
+    const c = typeof result.CODE === 'string' ? result.CODE : null;
+    return { status: c === 'INFO-200' ? 'empty' : 'error', rows: [], code: c, total: 0 };
   }
   const root = json[rootName];
-  if (!Array.isArray(root)) return { status: 'error', rows: [] };
+  if (!Array.isArray(root)) return { status: 'error', rows: [], code: null, total: 0 };
   let code = null;
   let rows = null;
+  let total = 0;
   for (const part of root) {
     if (part && Array.isArray(part.head)) {
-      for (const h of part.head) if (h && h.RESULT && typeof h.RESULT.CODE === 'string') code = h.RESULT.CODE;
+      for (const h of part.head) {
+        if (h && h.RESULT && typeof h.RESULT.CODE === 'string') code = h.RESULT.CODE;
+        if (h && Number.isInteger(h.list_total_count)) total = h.list_total_count;
+      }
     }
     if (part && Array.isArray(part.row)) rows = part.row;
   }
-  if (code === 'INFO-200') return { status: 'empty', rows: [] };
-  if (code !== 'INFO-000' || rows === null) return { status: 'error', rows: [] };
-  return { status: 'ok', rows: rows.filter((r) => r && typeof r === 'object') };
+  if (code === 'INFO-200') return { status: 'empty', rows: [], code, total: 0 };
+  if (code !== 'INFO-000' || rows === null) return { status: 'error', rows: [], code, total };
+  return { status: 'ok', rows: rows.filter((r) => r && typeof r === 'object'), code, total };
 }
 
 const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
@@ -115,6 +135,58 @@ export function parseScheduleResponse(json) {
   events.sort((a, b) => (a.ymd < b.ymd ? -1 : a.ymd > b.ymd ? 1 : 0));
   return events.length === 0 ? { status: 'empty', events: [] } : { status: 'ok', events: events.slice(0, MAX_EVENTS) };
 }
+
+// ---------- 학교 찾기 ----------
+// 결과: { status, schools, total }
+//   status: 'ok' | 'empty'(검색 결과 없음) | 'bad_key'(인증키 오류) | 'too_many'(후보가 너무 많음, schools는 비운다) | 'error'
+//   schools: [{ office, officeName, school, name, kind, address }]  (교육청 코드·학교 코드는 모양이 맞는 것만)
+export function parseSchoolResponse(json) {
+  const u = unwrap(json, 'schoolInfo');
+  if (u.code === 'ERROR-290') return { status: 'bad_key', schools: [], total: 0 };
+  if (u.status !== 'ok') return { status: u.status, schools: [], total: 0 };
+  const schools = [];
+  for (const row of u.rows) {
+    const office = String(row.ATPT_OFCDC_SC_CODE ?? '');
+    const school = String(row.SD_SCHUL_CODE ?? '');
+    const name = clean(row.SCHUL_NM);
+    if (!isOfficeCode(office) || !isSchoolCode(school) || name === '') continue;
+    schools.push({ office, officeName: clean(row.ATPT_OFCDC_SC_NM), school, name, kind: clean(row.SCHUL_KND_SC_NM), address: addressHead(row.ORG_RDNMA) });
+  }
+  const total = Math.max(u.total, schools.length);
+  if (total > MAX_SCHOOL_CANDIDATES) return { status: 'too_many', schools: [], total };
+  return schools.length === 0 ? { status: 'empty', schools: [], total: 0 } : { status: 'ok', schools, total };
+}
+
+// 도로명주소의 앞부분(시·구·길 정도). 상세 번지는 후보를 가리는 데 필요 없으므로 버린다.
+function addressHead(text) {
+  return clean(text).split(' ').slice(0, MAX_ADDRESS_WORDS).join(' ');
+}
+
+// 후보 한 줄: "1. 가나다초등학교 (초등학교) / 가상교육청 / 가상시 나구 다로"
+export function schoolCandidateLine(school, index) {
+  const parts = [school.kind ? `${school.name} (${school.kind})` : school.name, school.officeName, school.address].filter((x) => x !== '');
+  return `${index + 1}. ${parts.join(' / ')}`;
+}
+
+export const schoolCandidateText = (schools) => schools.map(schoolCandidateLine).join('\n');
+
+// 후보 번호 입력 읽기: '2', ' 2 ', '2번'만 받는다. 범위 밖이거나 그 밖의 글자면 null, 맞으면 0부터 시작하는 위치.
+export function parseSchoolChoice(text, count) {
+  const m = String(text ?? '').trim().match(/^(\d{1,2})\s*번?$/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n >= 1 && n <= count ? n - 1 : null;
+}
+
+// 학교 찾기 실패 안내문 (고정 문구. 요청 주소와 키는 어디에도 들어가지 않는다)
+export const SCHOOL_SEARCH_NOTICE = Object.freeze({
+  empty_query: { title: '학교 이름을 입력하세요', message: '학교 이름이 비어 있습니다. 이름의 일부만 입력해도 됩니다 (예: 가나다초).' },
+  empty: { title: '찾은 학교가 없습니다', message: '입력한 이름으로 찾은 학교가 없습니다. 이름의 일부만 입력하거나 띄어쓰기를 바꿔 다시 시도해 보세요.' },
+  too_many: { title: '학교가 너무 많습니다', message: `검색된 학교가 ${MAX_SCHOOL_CANDIDATES}곳을 넘습니다. 학교 이름을 더 구체적으로 입력해 다시 시도해 주세요 (예: 지역 이름까지 붙여서).` },
+  bad_key: { title: '인증키를 확인해 주세요', message: '인증키가 올바르지 않다고 나옵니다. 메뉴 `NEIS 설정 지우기`로 지운 뒤, NEIS 교육정보 개방 포털의 인증키를 다시 입력해 주세요.' },
+  error: { title: '학교를 찾지 못했습니다', message: 'NEIS에서 학교 정보를 가져오지 못했습니다. 잠시 뒤 다시 시도해 주세요. 계속 안 되면 인터넷 연결과 인증키를 확인해 주세요.' },
+  bad_choice: { title: '저장하지 않았습니다', message: '번호를 잘못 입력했습니다. 목록에 있는 번호 하나만 입력해 주세요. 처음부터 다시 시도해 주세요.' },
+});
 
 // 오늘 일정과 앞으로 UPCOMING_DAYS일 안의 가까운 일정(D-day)
 export function summarizeEvents(events, todayYmd) {

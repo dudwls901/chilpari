@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   isOfficeCode, isSchoolCode, isNeisKey, ymdKst, addDaysYmd, daysBetween, buildMealUrl, buildScheduleUrl, parseDish,
   parseMealResponse, parseScheduleResponse, summarizeEvents, usablePart, buildInfo, formatDday, mealText, infoLines,
+  buildSchoolSearchUrl, normalizeSchoolQuery, parseSchoolResponse, schoolCandidateLine, schoolCandidateText, parseSchoolChoice,
+  SCHOOL_SEARCH_NOTICE, MAX_SCHOOL_CANDIDATES,
 } from './neis.js';
 
 // 시험용 값. 실제 키·학교 코드가 아니다.
@@ -180,4 +182,80 @@ test('보드가 그릴 줄: 정상, 없음, 오류(그리지 않음), 이상한 
   for (const bad of [null, undefined, 'x', 3, [], {}, { meals: 'x', events: 5 }, { meals: { status: 'ok', items: 'x' } }, { meals: { status: 'ok', items: [null, { dishes: 'x' }, { dishes: [] }] } }, { events: { status: 'ok', today: 'x', upcoming: [null, { dday: 'x' }] } }]) {
     assert.deepEqual(infoLines(bad), [], JSON.stringify(bad));
   }
+});
+
+// ---------- 학교 찾기 ----------
+// 가짜 학교 자료 (실제 학교·코드가 아니다)
+const srow = (o = {}) => ({ ATPT_OFCDC_SC_CODE: 'X99', ATPT_OFCDC_SC_NM: '가상교육청', SD_SCHUL_CODE: '7000001', SCHUL_NM: '가나다초등학교', SCHUL_KND_SC_NM: '초등학교', ORG_RDNMA: '가상시 나구 다로 12 (라동)', ...o });
+const schools = (rows, total = rows.length, code = 'INFO-000') => ({ schoolInfo: [{ head: [{ list_total_count: total }, { RESULT: { CODE: code, MESSAGE: '시험용' } }] }, { row: rows }] });
+
+test('학교 검색 주소: 이름은 인코딩하고 pSize는 최대 후보 수, 키는 주소에만 들어간다', () => {
+  const url = buildSchoolSearchUrl(FAKE_KEY, '가나다 초등학교&x=1');
+  assert.ok(url.startsWith('https://open.neis.go.kr/hub/schoolInfo?'));
+  const q = new URL(url).searchParams;
+  assert.equal(q.get('Type'), 'json');
+  assert.equal(q.get('KEY'), FAKE_KEY);
+  assert.equal(q.get('SCHUL_NM'), '가나다 초등학교&x=1', '&는 값으로 남고 다른 변수를 만들지 않는다');
+  assert.equal(q.get('pSize'), String(MAX_SCHOOL_CANDIDATES));
+  assert.equal(q.get('x'), null);
+  assert.equal(MAX_SCHOOL_CANDIDATES, 10);
+});
+
+test('학교 이름 입력 정리: 공백·제어문자·길이', () => {
+  const cases = [['  가나다 \t 초등학교 ', '가나다 초등학교'], ['', ''], ['   ', ''], [null, ''], [undefined, ''], ['가\n나', '가 나'], ['가'.repeat(50), '가'.repeat(30)]];
+  for (const [input, want] of cases) assert.equal(normalizeSchoolQuery(input), want, JSON.stringify(input));
+});
+
+test('학교 응답 읽기: 표', () => {
+  const ok2 = schools([srow(), srow({ ATPT_OFCDC_SC_CODE: 'Y88', ATPT_OFCDC_SC_NM: '다른교육청', SD_SCHUL_CODE: '7000002', ORG_RDNMA: '다른시 가구 나로 3' })]);
+  const manyRows = Array.from({ length: 10 }, (_, i) => srow({ SD_SCHUL_CODE: String(7000100 + i) }));
+  const cases = [
+    ['정상 2곳', ok2, 'ok', 2],
+    ['정상 1곳', schools([srow()]), 'ok', 1],
+    ['정확히 10곳은 보여 준다', schools(manyRows, 10), 'ok', 10],
+    ['전체가 10곳을 넘으면 too_many', schools(manyRows, 11), 'too_many', 0],
+    ['전체가 많으면 행이 적어도 too_many', schools([srow()], 57), 'too_many', 0],
+    ['결과 없음(최상위 INFO-200)', { RESULT: { CODE: 'INFO-200', MESSAGE: '해당하는 데이터가 없습니다.' } }, 'empty', 0],
+    ['결과 없음(head INFO-200)', schools([], 0, 'INFO-200'), 'empty', 0],
+    ['인증키 오류(최상위 ERROR-290)', { RESULT: { CODE: 'ERROR-290', MESSAGE: '인증키가 유효하지 않습니다.' } }, 'bad_key', 0],
+    ['인증키 오류(head)', schools([srow()], 1, 'ERROR-290'), 'bad_key', 0],
+    ['다른 오류 코드', { RESULT: { CODE: 'ERROR-500', MESSAGE: '서버 오류' } }, 'error', 0],
+    ['INFO-300 등', schools([srow()], 1, 'INFO-300'), 'error', 0],
+    ['모양이 다른 응답', { other: 1 }, 'error', 0],
+    ['null', null, 'error', 0],
+    ['문자열', 'x', 'error', 0],
+    ['배열', [], 'error', 0],
+    ['행이 없는 정상 코드', { schoolInfo: [head('INFO-000')] }, 'error', 0],
+    ['모든 행의 코드 모양이 틀리면 empty', schools([srow({ SD_SCHUL_CODE: 'abc' }), srow({ ATPT_OFCDC_SC_CODE: 'zz' }), srow({ SCHUL_NM: '' })]), 'empty', 0],
+  ];
+  for (const [name, json, status, n] of cases) {
+    const r = parseSchoolResponse(json);
+    assert.equal(r.status, status, name);
+    assert.equal(r.schools.length, n, name);
+  }
+});
+
+test('학교 응답 읽기: 필드 대응, 이상한 행은 건너뜀, 글자 정리', () => {
+  const r = parseSchoolResponse(schools([srow(), srow({ SD_SCHUL_CODE: 'bad' }), null, srow({ SCHUL_NM: '<b>라마바 중학교</b>', SD_SCHUL_CODE: '7000009' })], 4));
+  assert.deepEqual(r.schools[0], { office: 'X99', officeName: '가상교육청', school: '7000001', name: '가나다초등학교', kind: '초등학교', address: '가상시 나구 다로' });
+  assert.equal(r.schools.length, 2);
+  assert.ok(!r.schools[1].name.includes('<'));
+});
+
+test('후보 문구와 번호 읽기', () => {
+  const [a, b] = parseSchoolResponse(schools([srow(), srow({ SCHUL_KND_SC_NM: '', ATPT_OFCDC_SC_NM: '', ORG_RDNMA: '' })], 2)).schools;
+  assert.equal(schoolCandidateLine(a, 0), '1. 가나다초등학교 (초등학교) / 가상교육청 / 가상시 나구 다로');
+  assert.equal(schoolCandidateLine(b, 1), '2. 가나다초등학교', '빈 칸은 구분자 없이 뺀다');
+  assert.equal(schoolCandidateText([a, a]).split('\n').length, 2);
+  const choices = [['1', 0], [' 3 ', 2], ['2번', 1], ['3 번', 2], ['4', null], ['0', null], ['', null], ['abc', null], ['1.5', null], ['-1', null], ['1,2', null], [null, null], ['01', 0]];
+  for (const [input, want] of choices) assert.equal(parseSchoolChoice(input, 3), want, JSON.stringify(input));
+});
+
+test('안내 문구: 모든 경우가 제목과 문구를 갖고 키·주소 모양이 없다', () => {
+  for (const k of ['empty_query', 'empty', 'too_many', 'bad_key', 'error', 'bad_choice']) {
+    const n = SCHOOL_SEARCH_NOTICE[k];
+    assert.ok(n && n.title && n.message, k);
+    assert.ok(!/https?:|KEY=/.test(n.message), k);
+  }
+  assert.match(SCHOOL_SEARCH_NOTICE.too_many.message, /구체적/);
 });
