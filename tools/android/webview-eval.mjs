@@ -1,0 +1,87 @@
+// 앱의 WebView 화면에서 자바스크립트 식을 한 번 평가해 결과를 출력한다 (이슈 #69, 시나리오 ①의 "화면의 가명 글자 확인").
+// debug 빌드는 WebView 원격 점검이 켜져 있다(OverlayWebViewHost의 webDebugging). release는 꺼져 있어 이 길이 없다.
+// 이 도구는 adb forward로 열린 로컬 포트(루프백)에만 붙는다. 학생 정보는 화면에 있는 가명 글자뿐이다.
+//
+// 사용: node tools/android/webview-eval.mjs --port <forward한 로컬 포트> [--expr <식>] [--timeout-ms 5000]
+//   --method <CDP 명령>  식 대신 이 명령을 보낸다(예: Page.crash, 렌더러 종료 시험용)
+//   --expr 기본값: 화면에 보이는 main 구획과 호출 화면의 글자를 JSON으로 돌려주는 식(CALL_PROBE)
+// 종료 코드: 0 성공(결과는 표준 출력의 JSON 한 줄), 2 사용법 오류, 3 연결·평가 실패
+import { argv, exit, stdout, stderr } from 'node:process';
+import { fileURLToPath } from 'node:url';
+
+// 화면에 보이는 구획의 id와 호출 화면 글자. 숨겨진([hidden]) 것은 빼고, 글자는 화면에 렌더된 것(innerText)만 쓴다.
+export const CALL_PROBE = `(() => {
+  const visible = [...document.querySelectorAll('main')].filter((m) => !m.hidden && getComputedStyle(m).display !== 'none').map((m) => m.id);
+  const text = (id) => { const e = document.getElementById(id); return e && !e.closest('[hidden]') ? e.innerText : ''; };
+  return JSON.stringify({ visible, title: text('call-title'), place: text('call-place'), message: text('call-message'), standby: text('class-name') });
+})()`;
+
+// /proc/net/unix 글에서 WebView 점검 소켓 이름들을 찾는다(앱 프로세스마다 pid가 붙는다).
+export function findDevtoolsSockets(procNetUnix) {
+  const names = [];
+  for (const line of String(procNetUnix).split('\n')) {
+    const m = line.match(/@(webview_devtools_remote_(\d+))\s*$/);
+    if (m) names.push({ name: m[1], pid: Number(m[2]) });
+  }
+  return names;
+}
+
+// 앱 프로세스의 pid와 맞는 소켓을 고른다. pid를 모르면 하나뿐일 때만 돌려준다.
+export function pickSocket(sockets, pid) {
+  if (pid) return sockets.find((s) => s.pid === Number(pid)) ?? null;
+  return sockets.length === 1 ? sockets[0] : null;
+}
+
+export function parseArgs(args) {
+  const out = { port: null, expr: CALL_PROBE, timeoutMs: 5000, method: null };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--port') out.port = Number(args[++i]);
+    else if (a === '--expr') out.expr = args[++i];
+    else if (a === '--timeout-ms') out.timeoutMs = Number(args[++i]);
+    else if (a === '--method') out.method = args[++i];
+    else return { error: `알 수 없는 인자: ${a}` };
+  }
+  if (!Number.isInteger(out.port) || out.port < 1024 || out.port > 65535) return { error: '--port는 1024~65535 숫자여야 한다' };
+  if (typeof out.expr !== 'string' || out.expr === '') return { error: '--expr가 비었다' };
+  if (!Number.isInteger(out.timeoutMs) || out.timeoutMs < 500 || out.timeoutMs > 60000) return { error: '--timeout-ms는 500~60000이어야 한다' };
+  return out;
+}
+
+// method를 주면 식 평가 대신 그 CDP 명령을 보낸다. `Page.crash`처럼 응답 없이 연결이 끊기는 명령은 연결이 닫히면 성공이다.
+export async function evaluate({ port, expr, timeoutMs, method, params }) {
+  const list = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(timeoutMs) })).json();
+  const page = list.find((p) => p.type === 'page' && p.webSocketDebuggerUrl);
+  if (!page) throw new Error('page_not_found');
+  const wsUrl = new URL(page.webSocketDebuggerUrl);
+  if (wsUrl.hostname !== '127.0.0.1' && wsUrl.hostname !== 'localhost') wsUrl.hostname = '127.0.0.1'; // 루프백으로만
+  wsUrl.port = String(port);
+  return await new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl.toString());
+    const timer = setTimeout(() => { try { ws.close(); } catch (e) { /* 이미 닫힘 */ } reject(new Error('timeout')); }, timeoutMs);
+    ws.onopen = () => ws.send(JSON.stringify(method ? { id: 1, method, params: params ?? {} } : { id: 1, method: 'Runtime.evaluate', params: { expression: expr, returnByValue: true } }));
+    ws.onerror = () => { clearTimeout(timer); if (method) resolve(null); else reject(new Error('ws_error')); };
+    ws.onclose = () => { if (method) { clearTimeout(timer); resolve(null); } };
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.id !== 1) return;
+      clearTimeout(timer);
+      ws.close();
+      if (msg.error || msg.result?.exceptionDetails) reject(new Error('eval_error'));
+      else resolve(method ? (msg.result ?? null) : msg.result?.result?.value);
+    };
+  });
+}
+
+if (fileURLToPath(import.meta.url) === argv[1]) {
+  const opts = parseArgs(argv.slice(2));
+  if (opts.error) { stderr.write(opts.error + '\n'); exit(2); }
+  try {
+    const value = await evaluate(opts);
+    stdout.write((typeof value === 'string' ? value : JSON.stringify(value)) + '\n');
+    exit(0);
+  } catch (e) {
+    stderr.write(`평가 실패: ${e.message}\n`);
+    exit(3);
+  }
+}
