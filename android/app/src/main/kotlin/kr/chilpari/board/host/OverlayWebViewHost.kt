@@ -39,6 +39,8 @@ class OverlayWebViewHost(
     allowLocalCleartext: Boolean,
     private val scheduler: Scheduler,
     private val log: BoardLog,
+    /** debug 빌드만 true: WebView 원격 점검을 켠다(기기 시나리오가 화면의 글자를 읽는 길, #69). release는 늘 false. */
+    private val webDebugging: Boolean = false,
 ) : WindowPort {
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val policy = NavigationPolicy(boardUrl, allowLocalCleartext)
@@ -157,6 +159,7 @@ class OverlayWebViewHost(
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     private fun createWebView(): WebView {
+        if (webDebugging) WebView.setWebContentsDebuggingEnabled(true)
         val wv = WebView(ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault))
         val s = wv.settings
         s.javaScriptEnabled = true

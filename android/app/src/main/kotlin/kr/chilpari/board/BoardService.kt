@@ -127,7 +127,7 @@ class BoardService : Service() {
             log = log,
         )
         ref.core = core
-        val overlay = OverlayWebViewHost(this, BoardBridge(core), boardUrl, debuggable, scheduler, log)
+        val overlay = OverlayWebViewHost(this, BoardBridge(core), boardUrl, debuggable, scheduler, log, webDebugging = debuggable)
         window[0] = overlay
         val controller = HostController(
             window = overlay,
