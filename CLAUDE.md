@@ -54,14 +54,15 @@
 |---|---|
 | 설계 문서, 코드, 단위 테스트, PR 작성 | Claude |
 | CI(`npm test`, 위생 검사, gitleaks) | GitHub Actions 자동 |
-| 리뷰와 병합 | 사용자 |
+| feature → develop 병합(CI 통과한 PR) | Claude (merge commit). 사용자가 승인한 방식. `needs-device-test` 항목은 모아서 사용자에게 알린다 |
+| develop → main 병합, force-push, 임시 공개 배포 | 사용자 (먼저 묻는다) |
 | 구글 로그인·승인 클릭, 실제 보드 확인 | 사용자 (절차는 Claude가 적어 준다) |
 | `clasp push/deploy`, Android 빌드·adb | 사용자 Mac에서 Claude Code가 실행 (로그인은 사용자) |
 
 ## 현재 단계와 다음 할 일
 
 - 현재: PoC-1 구현 중. 기술 명세(`docs/spec-poc1.md`)와 이슈 분해(PoC-1 이슈 #5~#25)는 끝났다. 끝난 것: #5(Apps Script 골격, core 복사 스크립트), #6(core 순수 로직), #7(시트 초기화 메뉴), #8(가명 명단 메뉴), #10(`sendCall`), #11(연결 코드·토큰 검사), #12(`boardPoll`), #13(`boardReport`), #21(웹 보드 B1·B2), #22(호출 화면 B3), #23(소리·음성), 동시 호출 순번 결함 수정(#37), 호출 시트가 비워져 순번이 뒤로 갈 때 보드가 다시 받는 수정(#39), #9(`listClasses`·`listStudents`), #14(`getCallStatuses`), #24(진단 화면 B4), #15(정리 작업), #16·#17(명단 등록 창: 붙여넣기·파일 올리기), #18~#20(교사용 웹). PoC-1 구현은 모두 끝났고 사람이 하는 통합 확인(#25)이 남았다(절차와 결과 표: `docs/poc1-check.md`).
-- 다음: #25(통합 확인) → 결과에 따라 PoC-2(WebView + 포그라운드 서비스 앱 껍데기, U4 측정 도구; 구조는 `docs/spec-poc2.md` 3장, 폴링은 서비스 한 곳, 첫 이슈는 스파이크 #84) 진행 여부 결정. PoC-2 기술 명세 [제안]은 `docs/spec-poc2.md`, 이슈 #52~#81(마일스톤 PoC-2). 웹 보드는 폰 등에서 다른 화면을 켜 두면 폴링이 멈추는 한계가 있다(docs/decisions.md). 서버 쪽 `sendCall`·`boardPoll`·`boardReport`(#10~#13)는 끝났다. 이슈 목록과 선행 관계는 GitHub 이슈(마일스톤 PoC-1)에 있다.
+- 다음: PoC-2 진행 중. 앱 구조는 [결정] WebView + 포그라운드 서비스, 폴러는 Kotlin 서비스 한 곳(`docs/spec-poc2.md`). 병합된 것: 앱 골격(#52), 계약 픽스처, Kotlin 로직·전송·설정 저장소·폴러·서비스·부팅 시작·네이티브 음성·다리·설정 화면, 웹 보드 앱 모드, 신호 기록기, 음성 점검 도구, 서명 릴리스 워크플로우(#70, 키·Secrets는 사용자 몫: `docs/android-release.md`), 웹뷰 호스트(#66, 서비스 연결까지; 권한 없을 때 Activity 대체는 미구현), 스파이크 #84(에뮬레이터 API 30·33과 실기기 폰에서 1×1 오버레이 상시 부착 구조가 됨. 결과: `docs/spike-84-result.md`). 남은 것: #68, #69, #72, #57, 보드 실기기 확인, NEIS 급식·학사일정(#92)→NEIS 시간표(#93). 컴시간 연동은 하지 않는다(#94 닫음). #25(통합 확인)와 보드 실측은 사용자 몫으로 남아 있다.
 - 개발 환경: Node 22(nvm)와 clasp 3.x가 이 Mac에 설치돼 있고 테스트용 구글 계정으로 `clasp login` 했다. `.clasp.json`(테스트 시트에 연결된 스크립트)은 gitignore라 저장소에 없다. `clasp create`는 `server/appsscript.json`의 시간대를 덮어쓰므로 push 전에 `Asia/Seoul`로 되돌린다.
 - 보드(1·3학년): 아하 Hybrid_8600, Android 13, APK 직접 설치 가능. 플레이스토어는 쓰지 않는다(보드에 로그인 필요). 2학년 보드: 탐투스, Android 11, RAM 8GB. 최소 Android 11(API 30)로 한 APK를 만든다. 보드의 MAC 주소·Wi-Fi 이름·비밀번호는 저장소에 쓰지 않는다.
 - 사용자에게 아직 확인받지 못한 것: 자동 닫힘 기본값 20초가 수업에서 적절한지, 보드 토큰(학교 공통 1개 + 연결 코드), PoC에 TTS 포함, 녹음 기능의 녹음·재생 위치, 보드 모델명·Android 버전·TTS 설정 유무.
