@@ -138,41 +138,67 @@ function neisPrompt_(ui, title, message) {
   return String(r.getResponseText()).trim();
 }
 
+// 학교 이름으로 NEIS 학교기본정보를 찾는다. 요청 주소에 키가 들어 있으므로 예외 문구는 쓰지 않는다(실패는 { status: 'error' }).
+function neisSearchSchools_(key, schoolName) {
+  try {
+    const res = UrlFetchApp.fetch(neis_.buildSchoolSearchUrl(key, schoolName), { muteHttpExceptions: true, followRedirects: false });
+    if (res.getResponseCode() !== 200) return neis_.parseSchoolResponse(null);
+    return neis_.parseSchoolResponse(JSON.parse(res.getContentText()));
+  } catch (e) {
+    return neis_.parseSchoolResponse(null);
+  }
+}
+
+function neisNotice_(ui, kind) {
+  const n = neis_.SCHOOL_SEARCH_NOTICE[kind];
+  ui.alert(n.title, n.message, ui.ButtonSet.OK);
+}
+
+// 흐름: 인증키(저장돼 있으면 건너뜀) -> 학교 이름 -> NEIS에서 후보 조회 -> 번호 선택 -> 코드 저장.
+// 교육청 코드·학교 코드는 사람이 찾아 넣지 않고 NEIS가 준 값만 저장한다. 끝까지 가기 전에는 아무것도 저장하지 않는다.
 function menuNeisSetup() {
   const ui = SpreadsheetApp.getUi();
   try {
     assertEditor_();
     const props = PropertiesService.getScriptProperties();
-    const office = neisPrompt_(ui, 'NEIS 설정 1/3: 교육청 코드', '시도교육청 코드를 입력하세요. 영문 1자와 숫자 2자입니다 (예: B10). 현재 값: ' + (props.getProperty(NEIS_OFFICE_PROP) || '없음'));
-    if (office === null) return;
-    if (!neis_.isOfficeCode(office)) {
-      ui.alert('저장하지 않았습니다', '교육청 코드의 모양이 맞지 않습니다. 영문 대문자 1자와 숫자 2자입니다.', ui.ButtonSet.OK);
+    const savedKey = props.getProperty(NEIS_KEY_PROP);
+    let key = savedKey;
+    if (!key) {
+      key = neisPrompt_(ui, 'NEIS 설정 1/3: 인증키', 'NEIS 교육정보 개방 포털에서 직접 발급받은 인증키를 입력하세요. 입력한 키는 이 스크립트의 속성에만 저장되고 다시 보여 주지 않습니다.');
+      if (key === null) return;
+      if (!neis_.isNeisKey(key)) {
+        ui.alert('저장하지 않았습니다', key === '' ? '인증키가 필요합니다.' : '인증키의 모양이 맞지 않습니다. 입력한 값은 안내창에 다시 보여 주지 않습니다.', ui.ButtonSet.OK);
+        return;
+      }
+    }
+    const typed = neisPrompt_(ui, 'NEIS 설정 2/3: 학교 이름', '학교 이름을 입력하세요. 이름의 일부만 입력해도 됩니다 (예: 가나다초). 다음 단계에서 찾은 학교 목록을 보여 드립니다.');
+    if (typed === null) return;
+    const name = neis_.normalizeSchoolQuery(typed);
+    if (name === '') {
+      neisNotice_(ui, 'empty_query');
       return;
     }
-    const school = neisPrompt_(ui, 'NEIS 설정 2/3: 학교 코드', '표준학교코드를 입력하세요. 숫자 7자리입니다. 현재 값: ' + (props.getProperty(NEIS_SCHOOL_PROP) || '없음'));
-    if (school === null) return;
-    if (!neis_.isSchoolCode(school)) {
-      ui.alert('저장하지 않았습니다', '학교 코드의 모양이 맞지 않습니다. 숫자 7자리입니다.', ui.ButtonSet.OK);
+    const found = neisSearchSchools_(key, name);
+    if (found.status !== 'ok') {
+      neisNotice_(ui, found.status);
       return;
     }
-    const hasKey = !!props.getProperty(NEIS_KEY_PROP);
-    const key = neisPrompt_(ui, 'NEIS 설정 3/3: 인증키', 'NEIS 교육정보 개방 포털에서 직접 발급받은 인증키를 입력하세요.' + (hasKey ? ' (이미 저장돼 있습니다. 비워 두면 그대로 둡니다.)' : ''));
-    if (key === null) return;
-    if (key === '' && !hasKey) {
-      ui.alert('저장하지 않았습니다', '인증키가 필요합니다.', ui.ButtonSet.OK);
+    const pick = neisPrompt_(ui, 'NEIS 설정 3/3: 학교 선택', '찾은 학교입니다. 설정할 학교의 번호를 입력하세요. 이름이 같은 학교가 다른 지역에 있을 수 있으니 교육청과 주소를 확인하세요.\n\n' + neis_.schoolCandidateText(found.schools));
+    if (pick === null) return;
+    const index = neis_.parseSchoolChoice(pick, found.schools.length);
+    if (index === null) {
+      neisNotice_(ui, 'bad_choice');
       return;
     }
-    if (key !== '' && !neis_.isNeisKey(key)) {
-      ui.alert('저장하지 않았습니다', '인증키의 모양이 맞지 않습니다. 입력한 값은 안내창에 다시 보여 주지 않습니다.', ui.ButtonSet.OK);
-      return;
-    }
-    props.setProperty(NEIS_OFFICE_PROP, office);
-    props.setProperty(NEIS_SCHOOL_PROP, school);
-    if (key !== '') props.setProperty(NEIS_KEY_PROP, key);
+    const chosen = found.schools[index];
+    if (!savedKey) props.setProperty(NEIS_KEY_PROP, key);
+    props.setProperty(NEIS_OFFICE_PROP, chosen.office);
+    props.setProperty(NEIS_SCHOOL_PROP, chosen.school);
     neisClearCache_();
-    ui.alert('NEIS 설정을 저장했습니다', '보드 대기 화면에 오늘 급식과 학사일정이 나옵니다 (최대 몇 분 걸릴 수 있습니다). 인증키는 이 스크립트의 속성에만 있고 다시 보여 주지 않습니다.', ui.ButtonSet.OK);
+    ui.alert('NEIS 설정을 저장했습니다', chosen.name + ' (' + chosen.officeName + ')로 저장했습니다. 보드 대기 화면에 오늘 급식과 학사일정이 나옵니다 (최대 몇 분 걸릴 수 있습니다). 인증키는 이 스크립트의 속성에만 있고 다시 보여 주지 않습니다.', ui.ButtonSet.OK);
   } catch (e) {
-    ui.alert('NEIS 설정을 저장하지 못했습니다', String(e && e.message ? e.message : e), ui.ButtonSet.OK);
+    // 요청 주소(키 포함)가 예외 문구에 있을 수 있어 고정 문구만 보인다
+    ui.alert('NEIS 설정을 저장하지 못했습니다', e && e.code === 'forbidden' ? String(e.message) : '알 수 없는 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.', ui.ButtonSet.OK);
   }
 }
 

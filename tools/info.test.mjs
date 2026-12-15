@@ -17,17 +17,19 @@ const head = (code) => ({ head: [{ list_total_count: 1 }, { RESULT: { CODE: code
 const MEAL_OK = { mealServiceDietInfo: [head('INFO-000'), { row: [{ MMEAL_SC_NM: '중식', DDISH_NM: '가명밥<br/>시험국 (5.6)', CAL_INFO: '600.0 Kcal' }] }] };
 const SCHED_OK = { SchoolSchedule: [head('INFO-000'), { row: [{ AA_YMD: TODAY, EVENT_NM: '가명 행사' }, { AA_YMD: '20261222', EVENT_NM: '가명 방학식' }] }] };
 const NO_DATA = { RESULT: { CODE: 'INFO-200', MESSAGE: '없음' } };
+const SROW = (o = {}) => ({ ATPT_OFCDC_SC_CODE: OFFICE, ATPT_OFCDC_SC_NM: '가상교육청', SD_SCHUL_CODE: SCHOOL, SCHUL_NM: '가나다초등학교', SCHUL_KND_SC_NM: '초등학교', ORG_RDNMA: '가상시 나구 다로 12', ...o });
+const SCHOOLS = (rows, total = rows.length) => ({ schoolInfo: [{ head: [{ list_total_count: total }, { RESULT: { CODE: 'INFO-000', MESSAGE: '시험용' } }] }, { row: rows }] });
 const KEY_ERR = { RESULT: { CODE: 'ERROR-290', MESSAGE: '인증키가 유효하지 않습니다.' } };
 
 // responses: { meal, schedule } 각각 객체, { code, body }, 또는 'throw'
 function env({ configured = true, responses = {}, now = NOW, ...opts } = {}) {
-  const r = { meal: MEAL_OK, schedule: SCHED_OK, ...responses };
+  const r = { meal: MEAL_OK, schedule: SCHED_OK, school: SCHOOLS([SROW()]), ...responses };
   const props = { BOARD_TOKEN_HASH: HASH, ...(configured ? { NEIS_API_KEY: KEY, NEIS_OFFICE_CODE: OFFICE, NEIS_SCHOOL_CODE: SCHOOL } : {}), ...(opts.props ?? {}) };
   const t = setup({
     ...opts,
     props,
     fetchHandler: (url) => {
-      const which = url.includes('mealServiceDietInfo') ? 'meal' : 'schedule';
+      const which = url.includes('mealServiceDietInfo') ? 'meal' : url.includes('schoolInfo') ? 'school' : 'schedule';
       const x = t.responses[which];
       if (x === 'throw') throw new Error('실패 ' + url); // 진짜 예외는 요청 주소(키 포함)를 담을 수 있다
       return x && x.code !== undefined ? x : { code: 200, body: x };
@@ -202,47 +204,115 @@ test('boardInfo는 시트(학생·호출)를 건드리지 않는다', () => {
 // ---- 시트 메뉴 ----
 const answers = (...texts) => ({ prompts: texts.map((text) => (text === null ? { button: 'CANCEL', text: '' } : { button: 'OK', text })) });
 
-test('설정 메뉴: 교육청·학교 코드·키를 Script Properties에 저장하고 안내창에는 키를 보이지 않는다', () => {
-  const t = open({ configured: false, answers: answers(OFFICE, SCHOOL, KEY) });
+const schoolFetches = (t) => t.fetched.filter((u) => u.includes('schoolInfo'));
+const others = [SROW({ ATPT_OFCDC_SC_CODE: 'Y88', ATPT_OFCDC_SC_NM: '다른교육청', SD_SCHUL_CODE: '7000002', ORG_RDNMA: '다른시 가구 나로 3' })];
+const neisProps = (t) => Object.keys(t.props).filter((k) => k.startsWith('NEIS_'));
+
+test('설정 메뉴: 키, 학교 이름, 번호를 받아 NEIS가 준 코드를 저장하고 안내창에는 키를 보이지 않는다', () => {
+  const t = open({ configured: false, answers: answers(KEY, '가나다', '1') });
   t.run('menuNeisSetup()');
   assert.equal(t.props.NEIS_OFFICE_CODE, OFFICE);
   assert.equal(t.props.NEIS_SCHOOL_CODE, SCHOOL);
   assert.equal(t.props.NEIS_API_KEY, KEY);
   assert.equal(t.prompts.length, 3);
   assert.equal(t.alerts.at(-1).title, 'NEIS 설정을 저장했습니다');
+  assert.match(t.alerts.at(-1).msg, /가나다초등학교/);
+  const q = new URL(schoolFetches(t)[0]).searchParams;
+  assert.equal(q.get('SCHUL_NM'), '가나다');
+  assert.equal(q.get('pSize'), '10');
   for (const text of [JSON.stringify(t.alerts), JSON.stringify(t.prompts), JSON.stringify(t.events)]) assert.ok(!text.includes(KEY));
   assert.equal(t.info().configured, true, '저장 뒤 바로 쓸 수 있다');
 });
 
-test('설정 메뉴: 이미 키가 있으면 키를 비워 두어 그대로 둘 수 있다, 코드를 바꾸면 캐시를 비운다', () => {
-  const t = open({ answers: answers('B10', '1111111', '') });
+test('설정 메뉴: 후보가 하나여도 번호 확인을 받고, 목록에 학교급·교육청·주소 앞부분이 보인다', () => {
+  const t = open({ configured: false, answers: answers(KEY, '가나다', '1') });
+  t.run('menuNeisSetup()');
+  assert.equal(t.prompts.length, 3, '하나뿐이어도 사용자가 확인한다');
+  assert.match(t.prompts[2].msg, /1\. 가나다초등학교 \(초등학교\) \/ 가상교육청 \/ 가상시 나구 다로/);
+  const none = open({ configured: false, answers: answers(KEY, '가나다', null) });
+  none.run('menuNeisSetup()');
+  assert.deepEqual(neisProps(none), [], '번호 입력을 취소하면 키도 저장하지 않는다');
+});
+
+test('설정 메뉴: 후보가 여러 곳이면 고른 번호의 코드를 저장한다 (같은 이름의 다른 지역 구분)', () => {
+  const t = open({ configured: false, responses: { school: SCHOOLS([SROW(), ...others]) }, answers: answers(KEY, '가나다', '2번') });
+  t.run('menuNeisSetup()');
+  assert.match(t.prompts[2].msg, /2\. 가나다초등학교 \(초등학교\) \/ 다른교육청 \/ 다른시 가구 나로/);
+  assert.equal(t.props.NEIS_OFFICE_CODE, 'Y88');
+  assert.equal(t.props.NEIS_SCHOOL_CODE, '7000002');
+});
+
+test('설정 메뉴: 이미 키가 있으면 키를 묻지 않고, 코드를 바꾸면 캐시를 비운다', () => {
+  const t = open({ responses: { school: SCHOOLS([SROW(), ...others]) }, answers: answers('가나다', '2') });
   t.info();
   assert.ok(t.cache.NEIS_INFO);
   t.run('menuNeisSetup()');
+  assert.equal(t.prompts.length, 2, '키 입력창이 없다');
+  assert.ok(!/인증키/.test(t.prompts[0].title + t.prompts[0].msg), '이미 저장된 키는 묻지 않는다');
   assert.equal(t.props.NEIS_API_KEY, KEY);
-  assert.equal(t.props.NEIS_OFFICE_CODE, 'B10');
-  assert.equal(t.props.NEIS_SCHOOL_CODE, '1111111');
+  assert.equal(t.props.NEIS_OFFICE_CODE, 'Y88');
+  assert.equal(t.props.NEIS_SCHOOL_CODE, '7000002');
   assert.equal(t.cache.NEIS_INFO, undefined);
   assert.ok(!JSON.stringify(t.prompts).includes(KEY), '현재 키를 입력창에 보여 주지 않는다');
+  assert.ok(schoolFetches(t)[0].includes(KEY), '저장된 키로 조회한다');
 });
 
-test('설정 메뉴: 모양이 틀린 값, 취소, 키 없음은 아무것도 저장하지 않는다', () => {
-  const cases = [answers('b10', SCHOOL, KEY), answers(OFFICE, '123', KEY), answers(OFFICE, SCHOOL, '짧음'), answers(OFFICE, SCHOOL, ''), answers(null), answers(OFFICE, null), answers(OFFICE, SCHOOL, null)];
-  for (const a of cases) {
+test('설정 메뉴: 입력이 틀리거나 취소하면 아무것도 저장하지 않는다', () => {
+  const cases = [
+    ['키 모양 틀림', answers('짧음')], ['키 비어 있음', answers('')], ['키 취소', answers(null)],
+    ['학교 이름 취소', answers(KEY, null)], ['학교 이름 비어 있음', answers(KEY, '   ')],
+    ['번호 범위 밖', answers(KEY, '가나다', '2')], ['번호 아님', answers(KEY, '가나다', '첫째')], ['번호 비어 있음', answers(KEY, '가나다', '')], ['번호 0', answers(KEY, '가나다', '0')],
+  ];
+  for (const [name, a] of cases) {
     const t = open({ configured: false, answers: a });
     t.run('menuNeisSetup()');
-    assert.deepEqual(Object.keys(t.props).filter((k) => k.startsWith('NEIS_')), [], JSON.stringify(a));
+    assert.deepEqual(neisProps(t), [], name);
+    assert.ok(!JSON.stringify(t.alerts).includes('짧음'), name + ': 틀린 키도 안내창에 되풀이하지 않는다');
   }
-  const t = open({ configured: false, answers: answers(OFFICE, SCHOOL, '짧음') });
+  const empty = open({ configured: false, answers: answers(KEY, '   ') });
+  empty.run('menuNeisSetup()');
+  assert.equal(schoolFetches(empty).length, 0, '이름이 비면 NEIS를 부르지 않는다');
+  assert.equal(empty.alerts.at(-1).title, '학교 이름을 입력하세요');
+});
+
+test('설정 메뉴: 결과 없음·후보 너무 많음·인증키 오류·오류는 각각 안내하고 저장하지 않는다', () => {
+  const many = SCHOOLS(Array.from({ length: 10 }, (_, i) => SROW({ SD_SCHUL_CODE: String(7000100 + i) })), 23);
+  const cases = [
+    ['결과 없음', NO_DATA, '찾은 학교가 없습니다'],
+    ['너무 많음', many, '학교가 너무 많습니다'],
+    ['인증키 오류', KEY_ERR, '인증키를 확인해 주세요'],
+    ['서버 오류 응답', { RESULT: { CODE: 'ERROR-500', MESSAGE: 'x' } }, '학교를 찾지 못했습니다'],
+    ['HTTP 오류', { code: 500, body: 'x' }, '학교를 찾지 못했습니다'],
+    ['모양이 다른 응답', { x: 1 }, '학교를 찾지 못했습니다'],
+    ['예외', 'throw', '학교를 찾지 못했습니다'],
+  ];
+  for (const [name, school, title] of cases) {
+    const t = open({ configured: false, responses: { school }, answers: answers(KEY, '가나다') });
+    t.run('menuNeisSetup()');
+    assert.equal(t.alerts.at(-1).title, title, name);
+    assert.equal(t.prompts.length, 2, name + ': 번호 입력창으로 가지 않는다');
+    assert.deepEqual(neisProps(t), [], name);
+    for (const text of [JSON.stringify(t.alerts), JSON.stringify(t.prompts), JSON.stringify(t.events)]) {
+      assert.ok(!text.includes(KEY), name + ': 키가 새지 않는다');
+      assert.ok(!text.includes('open.neis.go.kr'), name + ': 요청 주소가 새지 않는다');
+    }
+  }
+});
+
+test('설정 메뉴: 저장된 키가 틀려도 키를 보이지 않고 지우고 다시 하라고 안내한다', () => {
+  const t = open({ responses: { school: KEY_ERR }, answers: answers('가나다') });
   t.run('menuNeisSetup()');
-  assert.ok(!JSON.stringify(t.alerts).includes('짧음'), '틀린 키도 안내창에 되풀이하지 않는다');
+  assert.match(t.alerts.at(-1).msg, /NEIS 설정 지우기/);
+  assert.equal(t.props.NEIS_OFFICE_CODE, OFFICE, '기존 설정은 그대로');
+  assert.ok(!JSON.stringify(t.alerts).includes(KEY));
 });
 
 test('설정 메뉴: 편집자가 아니면 거부하고 아무것도 저장하지 않는다', () => {
-  const t = open({ configured: false, email: 'other@example.com', answers: answers(OFFICE, SCHOOL, KEY) });
+  const t = open({ configured: false, email: 'other@example.com', answers: answers(KEY, '가나다', '1') });
   t.run('menuNeisSetup()');
   assert.equal(t.props.NEIS_API_KEY, undefined);
   assert.equal(t.prompts.length, 0);
+  assert.equal(schoolFetches(t).length, 0);
   assert.match(t.alerts[0].msg, /편집자/);
 });
 
