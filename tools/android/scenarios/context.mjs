@@ -171,7 +171,7 @@ export async function createContext({ adb, apk, log = () => {} }) {
     adb.sh('dumpsys', 'deviceidle', 'unforce');
     adb.sh('am', 'force-stop', PKG);
     adb.sh('pm', 'clear', PKG);
-    useFakeTts();
+    if (kind !== 'phone') useFakeTts(); // 폰에서는 시스템 TTS 설정을 바꾸지 않는다
     adb.sh('appops', 'set', PKG, 'SYSTEM_ALERT_WINDOW', overlay);
     if (api >= 33) adb.sh('pm', notifications === 'grant' ? 'grant' : 'revoke', PKG, 'android.permission.POST_NOTIFICATIONS');
     adb.run(['logcat', '-c']);
