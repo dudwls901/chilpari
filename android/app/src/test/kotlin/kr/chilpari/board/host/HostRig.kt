@@ -35,6 +35,47 @@ class FakeWindow : WindowPort {
     }
 }
 
+class FakeActivity : ActivityPort {
+    val journal = mutableListOf<String>()
+    var front = false
+    var attachOk = true
+    var attached = false
+    val visualCallbacks = mutableListOf<() -> Unit>()
+
+    override fun inFront(): Boolean = front
+
+    override fun attach(): Boolean {
+        journal.add("attach")
+        attached = attachOk
+        return attachOk
+    }
+
+    override fun detach() {
+        journal.add("detach")
+        attached = false
+    }
+
+    override fun requestVisualState(onDrawn: () -> Unit) {
+        journal.add("vsc")
+        visualCallbacks.add(onDrawn)
+    }
+}
+
+class FakeOpener : SettingsOpener {
+    val journal = mutableListOf<String>()
+    var allowed = true
+
+    override fun startDirect() {
+        journal.add("direct")
+    }
+
+    override fun postNotification() {
+        journal.add("notify")
+    }
+
+    override fun notificationsAllowed(): Boolean = allowed
+}
+
 class FakeScheduler : Scheduler {
     class Job(val at: Long, val task: () -> Unit, var cancelled: Boolean = false)
 
@@ -58,6 +99,8 @@ class FakeScheduler : Scheduler {
 
 class HostRig(permission: Boolean = true, screenOn: Boolean = true) {
     val window = FakeWindow()
+    val activity = FakeActivity()
+    val opener = FakeOpener()
     var permission = permission
     var screenOn = screenOn
     val scheduler = FakeScheduler()
@@ -70,6 +113,8 @@ class HostRig(permission: Boolean = true, screenOn: Boolean = true) {
         scheduler,
         { alerts += 1 },
         BoardLog { logs.add(it) },
+        activity,
+        opener,
     )
 
     /** 호출이 뜬 상태로 만든다(창 붙임 + 전체). */
@@ -87,4 +132,15 @@ class HostRig(permission: Boolean = true, screenOn: Boolean = true) {
     }
 
     fun drawCallback(index: Int = 0) = window.visualCallbacks[index]()
+
+    fun activityDrawCallback(index: Int = 0) = activity.visualCallbacks[index]()
+
+    /** 오버레이 권한이 없고 앱 화면이 앞에 있어 앱 화면에 호출이 뜬 상태. */
+    fun shownInActivity(): HostRig {
+        permission = false
+        activity.front = true
+        host.start()
+        host.setCallVisible(true)
+        return this
+    }
 }

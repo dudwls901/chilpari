@@ -24,6 +24,7 @@ import android.widget.TextView
 import java.util.concurrent.Executors
 import kr.chilpari.board.BoardService
 import kr.chilpari.board.R
+import kr.chilpari.board.host.AndroidSettingsOpener
 import kr.chilpari.board.net.HttpBoardTransport
 import kr.chilpari.board.settings.SaveResult
 import kr.chilpari.board.settings.ScreenSettings
@@ -94,6 +95,7 @@ class SettingsActivity : Activity(), SettingsView {
             view = this,
         )
         presenter.start()
+        AndroidSettingsOpener.cancelNotification(this) // '연결 설정 열기' 알림이 남아 있으면 지운다
     }
 
     override fun onDestroy() {

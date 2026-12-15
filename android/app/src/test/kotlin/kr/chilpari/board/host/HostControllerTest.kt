@@ -252,11 +252,9 @@ class HostControllerTest {
     }
 
     @Test
-    fun openSettingsForwards() {
-        val r = HostRig()
-        var n = 0
-        r.host.onOpenSettings { n += 1 }
+    fun openSettingsGoesThroughThePlan() {
+        val r = HostRig().shown() // 오버레이 창이 전체 크기로 보인다
         r.host.openSettings()
-        assertEquals(1, n)
+        assertEquals(listOf("direct", "notify"), r.opener.journal)
     }
 }

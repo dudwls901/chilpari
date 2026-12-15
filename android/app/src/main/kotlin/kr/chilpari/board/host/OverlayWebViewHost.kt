@@ -12,6 +12,8 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.view.ContextThemeWrapper
 import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
@@ -43,6 +45,9 @@ class OverlayWebViewHost(
     private val retry = LoadRetry(scheduler) { webView?.loadUrl(boardUrl) }
     private var webView: WebView? = null
     private var attached = false
+
+    /** 오버레이 권한이 없을 때 WebView를 붙여 둔 앱 화면의 틀(없으면 null). 오버레이와 겹치지 않는다. */
+    private var hosting: ViewGroup? = null
     private var vsId = 0L
 
     /** 보드 화면이 떴다(`pageReady`). 로드 재시도를 처음으로 되돌린다. 메인 스레드에서 부른다. */
@@ -81,6 +86,7 @@ class OverlayWebViewHost(
             try { wm.removeView(wv) } catch (_: Exception) {}
             attached = false
         }
+        removeFromContainer(wv)
         retry.onLoaded()
         wv.destroy()
         webView = null
@@ -88,15 +94,56 @@ class OverlayWebViewHost(
 
     override fun rebuildWebView() {
         val wasAttached = attached
+        val container = hosting
         val old = webView
         if (old != null) {
             if (wasAttached) try { wm.removeView(old) } catch (_: Exception) {}
+            removeFromContainer(old)
             attached = false
             old.destroy()
         }
         webView = null
-        // 창은 컨트롤러가 attach로 다시 붙인다(새 WebView를 만들어 같은 주소를 로드).
+        // 창은 컨트롤러가 attach로 다시 붙인다(새 WebView를 만들어 같은 주소를 로드). 앱 화면에 있었다면 거기에 다시 붙인다.
         if (wasAttached) attach(WindowSpec.of(WindowSize.SMALL))
+        else if (container != null) attachInto(container)
+    }
+
+    /** 앱 화면의 [container]에 WebView를 붙인다(이미 다른 틀에 있으면 옮긴다). 오버레이 창에 붙어 있으면 하지 않는다. */
+    fun attachInto(container: ViewGroup): Boolean {
+        if (attached) return false
+        return try {
+            val wv = webView ?: createWebView()
+            if (hosting !== container) {
+                removeFromContainer(wv)
+                container.addView(wv, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                hosting = container
+            }
+            true
+        } catch (e: Exception) {
+            log.log("activity attach failed kind=${e.javaClass.simpleName}")
+            hosting = null
+            false
+        }
+    }
+
+    /** 앱 화면에서 WebView를 뗀다(WebView는 살려 둔다). */
+    fun detachFromContainer() {
+        webView?.let { removeFromContainer(it) }
+    }
+
+    /** 앱 화면에 붙은 WebView에 그려짐 확인을 요청한다. 붙어 있지 않으면 부르지 않는다. */
+    fun requestVisualStateInContainer(onDrawn: () -> Unit) {
+        val wv = webView ?: return
+        if (hosting == null || wv.parent !== hosting) return
+        val id = ++vsId
+        wv.postVisualStateCallback(id, object : WebView.VisualStateCallback() {
+            override fun onComplete(requestId: Long) = onDrawn()
+        })
+    }
+
+    private fun removeFromContainer(wv: WebView) {
+        (wv.parent as? ViewGroup)?.let { if (it === hosting) it.removeView(wv) }
+        hosting = null
     }
 
     override fun requestVisualState(onDrawn: () -> Unit) {

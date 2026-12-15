@@ -16,7 +16,10 @@ import kr.chilpari.board.bridge.BoardBridge
 import kr.chilpari.board.bridge.BridgeCore
 import kr.chilpari.board.bridge.DisplayGate
 import kr.chilpari.board.bridge.ScreenSettingsSource
+import kr.chilpari.board.host.ActivitySlot
+import kr.chilpari.board.host.ActivityWebViewPort
 import kr.chilpari.board.host.AndroidOverlayPermission
+import kr.chilpari.board.host.AndroidSettingsOpener
 import kr.chilpari.board.host.AndroidScreenState
 import kr.chilpari.board.host.BoardHostParts
 import kr.chilpari.board.host.HostController
@@ -128,14 +131,22 @@ class BoardService : Service() {
         ref.core = core
         val overlay = OverlayWebViewHost(this, BoardBridge(core), boardUrl, debuggable, scheduler, log)
         window[0] = overlay
-        val controller = HostController(overlay, AndroidOverlayPermission(this), AndroidScreenState(this), scheduler, SoundOnlyNotifier(this), log)
-        controller.onOpenSettings {
-            startActivity(kr.chilpari.board.ui.SettingsActivity.intent(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
+        val controller = HostController(
+            window = overlay,
+            permission = AndroidOverlayPermission(this),
+            screen = AndroidScreenState(this),
+            scheduler = scheduler,
+            fallback = SoundOnlyNotifier(this),
+            log = log,
+            activity = ActivityWebViewPort(overlay),
+            opener = AndroidSettingsOpener(this, log),
+        )
         val host = MainThreadHost(controller, poster)
         ref.host = host
         overlay.onRendererGone = { host.onRendererGone() }
         host.start()
+        // 오버레이 권한이 없을 때 앱 화면이 앞에 오면 호출 화면을 거기에 붙인다(앞/뒤가 바뀔 때마다 알림을 받는다).
+        ActivitySlot.setListener { host.refresh() }
         return BoardHostParts(host, sp)
     }
 
@@ -151,6 +162,7 @@ class BoardService : Service() {
         SignalHub.sink(this).record(SignalEvent.ServiceStop)
         controller?.onDestroy()
         controller = null
+        ActivitySlot.setListener(null)
         host?.stop()
         host = null
         speech?.shutdown()
