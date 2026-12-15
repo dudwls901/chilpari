@@ -89,7 +89,7 @@ class VoiceCheckReportTest {
         val rows = CheckSentences.all().map { row(it.id, RowStatus.OK, NetPhase.ONLINE) }
         val text = VoiceCheckReport.render(inv, rows)
         for (c in CheckSentences.all()) assertFalse(text.contains(c.text))
-        val fx = kr.chilpari.board.logic.ContractFixtures.cases(kr.chilpari.board.logic.ContractFixtures.load("voice-check-sentences"), "cases")
+        val fx = SentenceFixture.cases()
         for (c in fx) {
             val n = c["name"] as String
             if (n.isNotEmpty()) assertFalse(n, text.contains(n))

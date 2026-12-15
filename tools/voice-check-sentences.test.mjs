@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildSpeech } from '../core/tts-text.js';
 
-const fixture = JSON.parse(readFileSync(new URL('../android/app/src/test/resources/contract/voice-check-sentences.json', import.meta.url), 'utf8'));
+const fixture = JSON.parse(readFileSync(new URL('../android/app/src/test/resources/voicecheck/voice-check-sentences.json', import.meta.url), 'utf8'));
 
 test('픽스처의 모든 사례가 buildSpeech와 같다', () => {
   assert.ok(fixture.cases.length >= 8);

@@ -1,7 +1,6 @@
 package kr.chilpari.board.voicecheck
 
 import java.io.File
-import kr.chilpari.board.logic.ContractFixtures
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -22,13 +21,12 @@ class CheckSentencesTest {
     }
 
     private fun names(): Map<String, String> {
-        val fx = ContractFixtures.load("voice-check-sentences")
-        return ContractFixtures.cases(fx, "cases").associate { (it["id"] as String) to (it["name"] as String) }
+        return SentenceFixture.cases().associate { (it["id"] as String) to (it["name"] as String) }
     }
 
     @Test
     fun everySentenceEqualsTheSentenceJsBuildsFromTheSameInput() {
-        val fx = ContractFixtures.cases(ContractFixtures.load("voice-check-sentences"), "cases")
+        val fx = SentenceFixture.cases()
         assertEquals(fx.map { it["id"] }, cases.map { it.id })
         for (c in fx) {
             val mine = cases.first { it.id == c["id"] }

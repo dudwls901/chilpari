@@ -136,6 +136,17 @@ U4 측정 도구의 기록기다(`docs/spec-poc2.md` 4-1). 실험 중 보드에�
 - **권한**: `ACCESS_NETWORK_STATE`(main, 승인 화면 없음)와 `PACKAGE_USAGE_STATS`(debug 매니페스트에만. 사용 통계 접근. 사람이 설정에서 허용해야 하고, 에뮬레이터는 `adb shell appops set kr.chilpari.board GET_USAGE_STATS allow`로 준다).
 - **기기에서만 확인되는 것**(`needs-device-test`, 이 작업에서는 하지 않았다): 화면 켜짐/꺼짐·와이파이 끄기·다른 앱 전환이 실제로 해당 사건으로 기록되는지(에뮬레이터), 사용 통계 권한 부여 전후의 앞 앱 사건, 앱 전용 폴더 경로와 `adb pull`, 클립보드 복사, 입력 소스 사건이 실제 보드에서 올라오는지.
 
+## 음성 점검 도구 (`kr.chilpari.board.voicecheck`)
+
+U4의 음성 점검(`docs/spec-poc2.md` 4-3, 이슈 #73)이다. 규칙은 Android 클래스 없는 Kotlin이고 JVM에서 가짜 엔진·가짜 시계로 시험한다(Robolectric은 쓰지 않는다). 화면은 **debug 빌드에만** 있다(`VoiceCheckActivity`, `src/debug`. main 매니페스트·소스에 없고 `VoiceCheckReachabilityTest`가 글자로 지킨다).
+
+- **목록**: `InventoryLoader`가 엔진을 하나씩 조회하고(엔진이 8초 안에 답하지 않으면 초기화 실패로 적고 다음으로), `VoiceInventory`가 엔진 패키지, 기본 엔진 여부, 한국어 음성의 로캘·`isNetworkConnectionRequired`·설치 여부·품질·지연 등급, '읽기에 씀' 표시를 표로 만든다.
+- **시험 문장**(`CheckSentences`): 받침 많은 이름, 받침 없는 이름, 낯선 이름(2·4글자, 겹받침), 반 전체, 긴 장소, 번호만. 이름은 `core/pseudonym.js`의 가명 성 글자로 시작하는 가명뿐이다. 문장 규칙은 `core/tts-text.js`와 같고, JS가 만든 픽스처 `voicecheck/voice-check-sentences.json`을 `tools/voice-check-sentences.test.mjs`(JS)와 Kotlin 시험이 각각 대조한다.
+- **읽기 측정**(`VoiceCheckRunner`): 읽는 음성은 `VoiceSelector`가 고른 것(한국어·기기 안·설치됨)뿐이라 네트워크 음성은 목록에는 보여도 읽지 않는다. 문장마다 N번 읽어 `speak()`~시작 지연과 시작~끝 길이를 재고, 문장을 넘길 때와 끝날 때의 연결 상태로 `online`/`offline`/`mixed`를 줄에 적는다. 끈 뒤 비교(`OfflineComparison`)는 `offline` 줄만 센다. 네트워크가 정말 꺼져 있었는지와 소리·발음은 사람이 확인한다(안내 문구 `OfflineGuide`).
+- **기록과 내보내기**: 지연은 신호 기록기의 허용 형식(`tts_start/done/error`, 시험용 가짜 호출 ID `c0`+번호의 앞 8자)으로만 `SignalHub.sink`에 보내므로 측정 조건이 정해져 있을 때만 파일에 남는다. 결과 표(`VoiceCheckReport`)는 문장 번호(`heavy-1` 등)·엔진 패키지·허용된 모양의 음성 이름·숫자·상태 코드만 담고, 문장 글자와 이름은 들어올 길이 없다. 복사는 클립보드뿐이다(서버·파일 없음).
+- **열기**: `adb shell am start -n kr.chilpari.board/.debug.VoiceCheckActivity` → 목록 → (엔진 바꾸기) → 읽기 → 결과 복사.
+- **기기에서만 확인되는 것**(`needs-device-test`): 실제 엔진 목록·`Voice` 등급 값, 실제 발음·음량, 네트워크를 끊은 실제 재생, 보드의 한국어 음성 유무.
+
 ## 시험 기기 순서
 
 1. 연결된 실제 폰(`adb`). 첫 번째 자동 시험 기기다.

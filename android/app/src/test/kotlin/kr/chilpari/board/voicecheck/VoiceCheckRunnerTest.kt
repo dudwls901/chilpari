@@ -158,6 +158,7 @@ class VoiceCheckRunnerTest {
         r.engine.done(0) // 두 번 와도
         r.engine.error(0) // 늦은 오류도
         assertEquals(2, r.engine.spoken.size)
+        assertNull("둘째 문장이 아직 읽히는 중이다", r.outcome)
         r.engine.start(1)
         r.engine.done(1)
         assertEquals(2, r.outcome!!.rows.size)
