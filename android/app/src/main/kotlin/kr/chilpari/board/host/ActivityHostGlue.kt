@@ -18,18 +18,32 @@ import kr.chilpari.board.ui.SettingsActivity
 object ActivitySlot {
     private var container: ViewGroup? = null
     private var listener: (() -> Unit)? = null
+    private val readiness = ActivityReadiness()
 
     /** 지금 앞에서 보이는 틀. 앞이 아니면 null. */
     fun container(): ViewGroup? = container
 
     fun onResumed(c: ViewGroup) {
         container = c
+        readiness.onResume()
         listener?.invoke()
     }
 
     fun onPaused(c: ViewGroup) {
         if (container === c) container = null
+        readiness.onPause()
         listener?.invoke()
+    }
+
+    /**
+     * 틀이 창에 붙고 보이게 된 뒤에 부른다(#122). 앱을 처음 띄운 직후의 `onResume`에서는 틀이 아직 창에 붙기 전이라
+     * [ActivityWebViewPort.inFront]가 거짓이고, 그때 한 번 돈 `reconcile`은 다시 돌지 않는다. 붙은 뒤에 한 번 더 알린다.
+     * 틀의 상태(보임·창 가시성)가 자리 잡도록 한 번 미룬다. 미루는 사이 앱이 뒤로 갔으면 알리지 않는다.
+     */
+    fun onWindowReady(c: ViewGroup) {
+        c.post {
+            if (container === c && readiness.onWindowReady()) listener?.invoke()
+        }
     }
 
     /** 서비스가 시작될 때 건다. 이미 앞에 있는 화면이 있으면 곧바로 알린다. 서비스가 끝나면 null로 푼다. */
@@ -37,6 +51,21 @@ object ActivitySlot {
         listener = l
         if (l != null && container != null) l()
     }
+}
+
+/**
+ * 앱 화면이 앞에 있는 동안 '창이 준비됨' 알림을 서비스에 한 번 더 줄지 정한다(Android 클래스 없음, JVM 시험).
+ * 앞에 있을 때(resume 뒤, pause 전)만 알린다. 앞이 아니면 알려도 호스트가 할 일이 없다.
+ */
+class ActivityReadiness {
+    private var resumed = false
+
+    fun onResume() { resumed = true }
+
+    fun onPause() { resumed = false }
+
+    /** 창이 준비됐다. 서비스에 알려야 하면 true. */
+    fun onWindowReady(): Boolean = resumed
 }
 
 /**

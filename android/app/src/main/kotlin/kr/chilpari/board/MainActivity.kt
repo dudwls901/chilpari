@@ -2,6 +2,7 @@ package kr.chilpari.board
 
 import android.app.Activity
 import android.os.Bundle
+import android.view.View
 import android.widget.FrameLayout
 import kr.chilpari.board.host.ActivitySlot
 import kr.chilpari.board.platform.NotificationPermissionPrompt
@@ -21,6 +22,12 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         frame = FrameLayout(this)
         setContentView(frame)
+        // 처음 띄운 직후의 onResume에서는 틀이 아직 창에 붙기 전이다. 붙은 뒤에 서비스에 한 번 더 알린다(#122).
+        frame.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = ActivitySlot.onWindowReady(frame)
+
+            override fun onViewDetachedFromWindow(v: View) {}
+        })
         // Android 13 이상: 알림 권한 요청(거부해도 서비스는 돈다). 화면이 다시 만들어질 때(회전 등)는 다시 묻지 않는다.
         if (savedInstanceState == null) NotificationPermissionPrompt.requestIfNeeded(this)
         if (savedInstanceState == null && SettingsStores.create(applicationContext).readForPoller() !is PollerSettingsResult.Ok) {
@@ -31,6 +38,11 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         ActivitySlot.onResumed(frame)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) ActivitySlot.onWindowReady(frame)
     }
 
     override fun onPause() {
