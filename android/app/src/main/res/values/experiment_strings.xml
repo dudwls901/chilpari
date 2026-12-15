@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_open_experiment">측정 도구 (실험용)</string>
+
+    <string name="experiment_title">측정 도구 (실험용)</string>
+    <string name="experiment_intro">5개 조건 실험을 할 때만 쓰는 화면입니다. 실험 모드를 켜고 조건을 고르기 전에는 아무것도 기록하지 않습니다. 기록에는 학생 이름이나 호출 내용이 들어가지 않고, 서버로 보내지 않습니다.</string>
+    <string name="experiment_mode_off_state">실험 모드: 꺼짐 (기록하지 않음)</string>
+    <string name="experiment_mode_on_state">실험 모드: 켜짐 (조건을 고르면 기록을 시작합니다)</string>
+    <string name="experiment_recording_state">기록 중: 조건 %1$d. %2$s</string>
+    <string name="experiment_turn_on">실험 모드 켜기</string>
+    <string name="experiment_turn_off">실험 모드 끄기</string>
+    <string name="experiment_finish">이 조건 끝내기</string>
+    <string name="experiment_copy_table">결과 표 복사</string>
+    <string name="experiment_save_table">결과 표를 파일로 저장</string>
+    <string name="experiment_condition_button">조건 %1$d. %2$s</string>
+    <string name="experiment_steps_title">하는 일</string>
+    <string name="experiment_copied">결과 표를 복사했습니다(%1$d자).</string>
+    <string name="experiment_saved">결과 표를 앱 전용 폴더에 저장했습니다. adb로 가져갈 수 있습니다.</string>
+    <string name="experiment_export_failed">결과 표를 만들지 못했습니다.</string>
+</resources>
