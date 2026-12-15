@@ -10,7 +10,28 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import kr.chilpari.board.bridge.AppInfo
+import kr.chilpari.board.bridge.AppInfoPort
+import kr.chilpari.board.bridge.BoardBridge
+import kr.chilpari.board.bridge.BridgeCore
+import kr.chilpari.board.bridge.DisplayGate
+import kr.chilpari.board.bridge.ScreenSettingsSource
+import kr.chilpari.board.host.AndroidOverlayPermission
+import kr.chilpari.board.host.AndroidScreenState
+import kr.chilpari.board.host.BoardHostParts
+import kr.chilpari.board.host.HostController
+import kr.chilpari.board.host.HostObserver
+import kr.chilpari.board.host.LivePollerPort
+import kr.chilpari.board.host.MainPoster
+import kr.chilpari.board.host.MainScheduler
+import kr.chilpari.board.host.MainThreadHost
+import kr.chilpari.board.host.OverlayWebViewHost
+import kr.chilpari.board.host.PageReadyTap
+import kr.chilpari.board.host.SoundOnlyNotifier
 import kr.chilpari.board.net.BoardLog
+import kr.chilpari.board.settings.PollerSettingsResult
+import kr.chilpari.board.speech.AndroidSpeech
+import kr.chilpari.board.speech.SpeechEvents
 import kr.chilpari.board.platform.AndroidLocks
 import kr.chilpari.board.platform.ForegroundNotification
 import kr.chilpari.board.platform.PlatformPolicy
@@ -41,6 +62,8 @@ import kr.chilpari.board.signal.SystemSignalWatchers
 class BoardService : Service() {
     private var controller: ServiceController? = null
     private var watchers: SystemSignalWatchers? = null
+    private var host: MainThreadHost? = null
+    private var speech: AndroidSpeech? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -54,9 +77,13 @@ class BoardService : Service() {
         val signals = SignalHub.sink(this)
         signals.record(SignalEvent.ServiceStart)
         watchers = SystemSignalWatchers(this, signals, SignalHub.gate(this), foregroundAllowed = debuggable).also { it.start() }
+        val hostParts = buildHost(store, log, main, debuggable)
+        host = hostParts?.host
+        speech = hostParts?.speech
+        val observer = SignalPollerObserver(signals).let { base -> host?.let { HostObserver(it, base) } ?: base }
         controller = ServiceController(
             settings = PollerSettingsSource { store.readForPoller() },
-            factory = DefaultPollerFactory(store, PollerClock { System.currentTimeMillis() }, log, allowLocalCleartext = debuggable, observer = SignalPollerObserver(signals)),
+            factory = DefaultPollerFactory(store, PollerClock { System.currentTimeMillis() }, log, allowLocalCleartext = debuggable, observer = observer),
             locks = ServiceLocks(AndroidLocks.cpuLock(this), AndroidLocks.wifiLock(this, policy.wifiLockKind()), log),
             foreground = ForegroundNotification(this, policy, log),
             shell = ServiceShell {
@@ -74,6 +101,44 @@ class BoardService : Service() {
         )
     }
 
+    /**
+     * 오버레이 호스트와 다리를 만든다(spec-poc2 3-2, 3-3). 연결 코드가 없거나 주소가 허용되지 않으면 만들지 않는다
+     * (서비스는 곧 멈춘다). 서로 물려 있는 객체는 [BoardHostParts]의 참조로 잇는다. 모든 호스트 호출은 메인 스레드로 넘어간다.
+     */
+    private fun buildHost(store: kr.chilpari.board.settings.SettingsStore, log: BoardLog, main: Handler, debuggable: Boolean): BoardHostParts? {
+        val serverUrl = (store.readForPoller() as? PollerSettingsResult.Ok)?.settings?.serverUrl ?: return null
+        val boardUrl = BoardHostParts.boardUrl(serverUrl, debuggable) ?: return null
+        val poster = MainPoster { task -> main.post(task) }
+        val scheduler = MainScheduler()
+        val ref = BoardHostParts.Ref()
+        val sp = AndroidSpeech.create(this, SpeechEvents { id, st -> ref.core?.onSpeechEvent(id, st) }, log)
+        val window = arrayOfNulls<OverlayWebViewHost>(1)
+        val gate = DisplayGate { id, r -> ref.host?.confirmDrawn(id, r) ?: r(false) }
+        val core = BridgeCore(
+            poller = PageReadyTap(poster, { window[0]?.pageLoaded() }, LivePollerPort { PollerHostHolder.host.poller() }),
+            gate = gate,
+            speech = sp,
+            host = ref,
+            appInfo = AppInfoPort {
+                AppInfo(androidVersion = Build.VERSION.RELEASE, overlayPermission = android.provider.Settings.canDrawOverlays(this))
+            },
+            settings = ScreenSettingsSource { store.readForScreen() },
+            log = log,
+        )
+        ref.core = core
+        val overlay = OverlayWebViewHost(this, BoardBridge(core), boardUrl, debuggable, scheduler, log)
+        window[0] = overlay
+        val controller = HostController(overlay, AndroidOverlayPermission(this), AndroidScreenState(this), scheduler, SoundOnlyNotifier(this), log)
+        controller.onOpenSettings {
+            startActivity(kr.chilpari.board.ui.SettingsActivity.intent(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        val host = MainThreadHost(controller, poster)
+        ref.host = host
+        overlay.onRendererGone = { host.onRendererGone() }
+        host.start()
+        return BoardHostParts(host, sp)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // intent가 null이면 시스템이 죽은 서비스를 되살린 것이다(START_STICKY).
         controller?.onStartCommand(restart = intent == null)
@@ -86,6 +151,10 @@ class BoardService : Service() {
         SignalHub.sink(this).record(SignalEvent.ServiceStop)
         controller?.onDestroy()
         controller = null
+        host?.stop()
+        host = null
+        speech?.shutdown()
+        speech = null
         super.onDestroy()
     }
 

@@ -45,6 +45,9 @@ class OverlayWebViewHost(
     private var attached = false
     private var vsId = 0L
 
+    /** 보드 화면이 떴다(`pageReady`). 로드 재시도를 처음으로 되돌린다. 메인 스레드에서 부른다. */
+    fun pageLoaded() = retry.onLoaded()
+
     /** 렌더러 종료를 알릴 곳. [HostController.onRendererGone]을 건다. */
     var onRendererGone: () -> Unit = {}
 
