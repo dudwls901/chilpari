@@ -30,6 +30,11 @@
             android:name="kr.chilpari.board.debug.DebugConnectionReceiver"
             android:exported="true" />
 
+        <!-- #69: 기기 시나리오 ③이 앱 프로세스를 죽이는 입구. debug 빌드에만 있다. -->
+        <receiver
+            android:name="kr.chilpari.board.debug.DebugKillReceiver"
+            android:exported="true" />
+
         <!-- #71: 신호 기록기의 조건 표시·요약 내보내기를 adb로 부르는 입구. debug 빌드에만 있다. -->
         <receiver
             android:name="kr.chilpari.board.debug.DebugSignalReceiver"
