@@ -211,6 +211,15 @@ test('부팅이 시간 안에 안 끝나면 3으로 실패하고 로그 경로�
   assert.equal(alive(kit.pid()), false);
 });
 
+test('에뮬레이터가 켜지자마자 죽으면 시간 초과를 기다리지 않고 바로 3으로 실패한다', () => {
+  const kit = makeKit();
+  const t0 = Date.now();
+  const r = run(kit, ['--device', 'Pixel_4_API_30', '--boot-timeout', '120'], { FAKE_EMU_DIES: '1' });
+  assert.equal(r.code, 3, r.out);
+  assert.match(r.out, /에뮬레이터가 부팅 중 종료됨/);
+  assert.ok(Date.now() - t0 < 20000, '120초를 기다리지 않았다');
+});
+
 test('--uninstall이면 앱을 지우고 아니면 데이터만 지운다', () => {
   const a = makeKit();
   run(a, ['--device', 'Pixel_4_API_30']);

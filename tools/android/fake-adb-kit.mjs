@@ -18,7 +18,11 @@ case "$cmd" in
     [ -n "\${FAKE_RUNNING_SERIAL:-}" ] && printf '%s\\tdevice\\n' "$FAKE_RUNNING_SERIAL"
     [ -n "\${FAKE_PHONE:-}" ] && printf '%s\\tdevice\\n' "$FAKE_PHONE"
     exit 0 ;;
-  wait-for-device) [ "\${FAKE_NEVER_BOOT:-0}" = 1 ] && exec sleep 600; exit 0 ;;
+  wait-for-device)
+    [ "\${FAKE_NEVER_BOOT:-0}" = 1 ] && exec sleep 600
+    # 기기가 목록에 있어야 끝난다(켜지지 못한 에뮬레이터면 끝없이 막힌다. 실제 adb와 같다)
+    if [ "$S" = "\${FAKE_RUNNING_SERIAL:-none}" ] || [ "$S" = "\${FAKE_PHONE:-none}" ] || { [ -f "$FAKE_DIR/port" ] && [ "$S" = "emulator-$(cat "$FAKE_DIR/port")" ]; }; then exit 0; fi
+    exec sleep 600 ;;
   install) echo Success; exit 0 ;;
   uninstall) echo Success; exit 0 ;;
   logcat)
@@ -59,6 +63,7 @@ exit 0
 const FAKE_EMULATOR = `#!/usr/bin/env bash
 if [ "\${1:-}" = "-list-avds" ]; then printf 'Pixel_4_API_30\\nPixel_6_Pro_API_33\\n'; exit 0; fi
 echo "$*" >> "$FAKE_DIR/emulator.log"
+[ "\${FAKE_EMU_DIES:-0}" = 1 ] && { echo "AVD가 이미 사용 중이다" >&2; exit 1; }
 port=""
 while [ $# -gt 0 ]; do
   if [ "$1" = "-port" ]; then port="$2"; fi

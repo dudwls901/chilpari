@@ -130,7 +130,13 @@ chil_emu_start() {
 # chil_wait_boot <초>: wait-for-device와 sys.boot_completed. 에뮬레이터가 먼저 죽으면 3, 시간 초과면 124
 chil_wait_boot() {
   local limit="$1" t=0
-  chil_with_timeout "$limit" adbx wait-for-device >/dev/null 2>&1 || return 124
+  # wait-for-device는 끝없이 막힐 수 있어서 짧게 끊어 부르며, 그 사이에 에뮬레이터가 죽었는지 본다(켜지 못한 AVD가 시간 초과까지 붙잡지 않게)
+  while true; do
+    if [ "$CHIL_EMU_STARTED" = 1 ] && [ -n "$CHIL_EMU_PID" ] && ! kill -0 "$CHIL_EMU_PID" 2>/dev/null; then return 3; fi
+    chil_with_timeout 4 adbx wait-for-device >/dev/null 2>&1 && break
+    t=$((t + 4))
+    [ "$t" -ge "$limit" ] && return 124
+  done
   while [ "$t" -lt "$limit" ]; do
     if [ "$CHIL_EMU_STARTED" = 1 ] && [ -n "$CHIL_EMU_PID" ] && ! kill -0 "$CHIL_EMU_PID" 2>/dev/null; then return 3; fi
     [ "$(adbsh getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
