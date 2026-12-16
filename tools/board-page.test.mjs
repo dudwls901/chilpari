@@ -1682,13 +1682,15 @@ test('시간표: 이번 주 새로고침(30분)은 이번 주만 부르고, 주�
   p.clock.now += 31 * 60 * 1000; tickNow(p);
   assert.equal(p.infos.length, 3);
   assert.deepEqual(p.infos[2].args, [TOKEN, 2, 5, 0], '새로고침은 이번 주');
+  p.infos[2].ok(withTimetable(TT_OK)); // 같은 주면 받아 둔 다음 주를 지우지 않는다
   p.els['tt-next'].fire('click'); // 받아 둔 다음 주는 바로 보이고 다시 받는다
   assert.equal(ttCells(p)[0][0], '다음음악');
+  assert.equal(p.infos.length, 4);
   p.infos[3].ok(nextReply(TT_NEXT));
   p.els['tt-this'].fire('click');
   // 새 주로 넘어간 응답: 주 시작이 바뀌면 이전 다음 주는 버린다
-  const rolled = { ...TT_NEXT, weekOffset: 0 };
-  p.infos[2].ok(withTimetable(rolled, '20261214'));
+  p.clock.now += 31 * 60 * 1000; tickNow(p);
+  p.infos[4].ok(withTimetable({ ...TT_NEXT, weekOffset: 0 }, '20261214'));
   assert.equal(p.els['tt-week'].textContent, '이번 주 12/14~12/18');
   assert.deepEqual(ttMarks(p), ['today', 'future', 'future', 'future', 'future']);
   p.els['tt-next'].fire('click');
