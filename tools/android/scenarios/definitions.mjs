@@ -1,4 +1,4 @@
-// 기기 시나리오 10개 (이슈 #69, docs/spec-poc2.md 5-2·5-3). 각 시나리오는 (ctx, t)를 받아 `t.check(이름, 통과 여부, 설명)`로 확인을 쌓는다.
+// 기기 시나리오 11개 (이슈 #69, docs/spec-poc2.md 5-2·5-3). 각 시나리오는 (ctx, t)를 받아 `t.check(이름, 통과 여부, 설명)`로 확인을 쌓는다.
 // 합격은 가짜 서버의 보고 기록과 화면(WebView 글자) 관찰로 `judge.mjs`가 정한다.
 // 에뮬레이터는 소리가 안 나므로(-no-audio) 소리는 가짜 TTS 엔진이 받은 문장 횟수로만 본다. 실제 소리·HDMI·보드 펌웨어는 보드에서 사람이 본다.
 import { CONFIG } from '../../../core/config.js';
@@ -19,6 +19,21 @@ async function expectFullDisplay(ctx, t, call, label) {
   const pr = await ctx.probe();
   t.check(`${label}: 화면에 호출 글자(가명)가 보인다`, !!seen, pr ? `보이는 구획 ${JSON.stringify(pr.visible)}, 제목 '${pr.title}'` : '화면 점검 실패');
   return { received, displayed };
+}
+
+// 대기 화면의 급식·일정 구획이 보일 때까지(가짜 서버가 준 가짜 글자). 보이면 { standbyVisible, infoVisible, infoText, bodyText }.
+const waitInfoShown = (ctx, ms = 45000) => ctx.until(async () => { const p = await ctx.probeInfo(); return p && p.infoVisible && p.infoText ? p : null; }, ms, 700);
+
+// 토큰이 로그(앱 태그와 전체 logcat)·화면 글자·보고 기록·가짜 서버 로그 어디에도 없다. 전체 값과 앞 24자 둘 다 찾는다.
+async function expectNoTokenAnywhere(ctx, t, label) {
+  const parts = [FAKE_TOKEN, FAKE_TOKEN.slice(0, 24)];
+  const has = (text) => parts.some((p) => String(text).includes(p));
+  const pr = await ctx.probeInfo();
+  t.check(`${label}: 토큰이 앱 로그에 없다`, !has(ctx.logcat()));
+  t.check(`${label}: 토큰이 기기 전체 logcat에 없다`, !has(ctx.adb.run(['logcat', '-d']).stdout));
+  t.check(`${label}: 토큰이 화면 글자에 없다`, !!pr && !has(pr.bodyText), pr ? '' : '화면 점검 실패');
+  t.check(`${label}: 토큰이 서버 보고 기록에 없다`, !has(JSON.stringify(await ctx.reports())));
+  t.check(`${label}: 토큰이 가짜 서버 로그에 없다`, !has(ctx.serverLog.join('\n')));
 }
 
 export const SCENARIOS = [
@@ -311,6 +326,45 @@ export const SCENARIOS = [
       const a = await ctx.seed(2, 'after-boot');
       await expectFullDisplay(ctx, t, a, '재부팅 뒤 호출');
       await t.judge();
+    },
+  },
+  {
+    id: 11,
+    name: '앱 모드 대기 화면에 급식·일정이 뜬다 (호출이 오면 호출 화면이 우선, NEIS 설정이 없으면 급식만 숨는다)',
+    async run(ctx, t) {
+      // (a) 설정 있음: 대기 중에 가짜 급식·일정 글자가 보이고, 호출이 오면 호출 화면이 우선한다
+      await ctx.setup({ neis: { configured: true } });
+      const shown = await waitInfoShown(ctx);
+      t.check('대기 화면에 급식·일정 구획이 보인다', !!shown);
+      const text = shown?.infoText ?? '';
+      t.check('급식 글자(가짜)가 보인다', /가짜밥/.test(text) && /가짜국/.test(text), text.replace(/\s+/g, ' ').slice(0, 80));
+      t.check('알레르기 안내가 보인다', /알레르기/.test(text));
+      t.check('학사일정(가짜)이 보인다: 오늘 일정과 D-5', /오늘: 가짜 체험학습/.test(text) && /D-5 가짜 방학식/.test(text));
+      t.check('화면이 boardInfo를 서버에 불렀다', (await ctx.infoCount()) >= 1);
+      const a = await ctx.seed(2, 'with-info');
+      await expectFullDisplay(ctx, t, a, '급식이 떠 있는 중 호출 A');
+      const during = await ctx.probeInfo();
+      t.check('호출이 오면 호출 화면이 우선한다(대기 화면의 급식은 안 보인다)', !!during && !during.standbyVisible && !during.infoVisible && !/가짜밥/.test(during.infoText));
+      const closing = await ctx.untilHidden(a, AUTO_CLOSE_MS + 15000);
+      t.check(`호출 A가 자동으로 닫힌다(${CONFIG.AUTO_CLOSE_SEC}초)`, closing.closed);
+      a.closedAtMs = closing.lastVisible ?? Date.now();
+      const back = await waitInfoShown(ctx, 15000);
+      t.check('호출이 닫히면 대기 화면의 급식·일정이 다시 보인다', !!back);
+      await sleep(4000);
+      await expectNoTokenAnywhere(ctx, t, '급식이 있는 구간');
+      await t.judge('급식 있음 구간');
+      // (b) 서버에 NEIS 설정이 없다(configured:false): 급식·일정은 숨고 호출은 정상이다
+      await ctx.setup({ neis: { configured: false } });
+      t.check('(b) 화면이 boardInfo를 불렀다', !!(await ctx.until(async () => (await ctx.infoCount()) >= 1, 30000, 700)));
+      await sleep(1500);
+      const idle = await ctx.probeInfo();
+      t.check('(b) 대기 화면이다', !!idle && idle.standbyVisible);
+      t.check('(b) 급식·일정 구획이 숨겨져 있다', !!idle && !idle.infoVisible && idle.infoText === '');
+      t.check('(b) 급식·일정 글자가 화면 어디에도 없다', !!idle && !/가짜밥|가짜 체험학습|가짜 방학식/.test(idle.bodyText));
+      const b = await ctx.seed(3, 'no-info');
+      await expectFullDisplay(ctx, t, b, '급식이 없을 때 호출 B');
+      await expectNoTokenAnywhere(ctx, t, '급식이 없는 구간');
+      await t.judge('급식 없음 구간');
     },
   },
 ];
