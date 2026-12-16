@@ -6,7 +6,7 @@
 <!--
   U3 웹 보드: B1 연결 설정, B2 대기 화면, B3 호출 화면 (이슈 #21, #22).
   규칙
-  - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run(boardPoll, boardReport, boardInfo)뿐이다. boardInfo(급식·학사일정, 이슈 #92)는 꾸밈일 뿐이라 실패해도 아무것도 보이지 않는다.
+  - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run(boardPoll, boardReport, boardInfo)뿐이다. boardInfo(급식·학사일정·시간표, 이슈 #92·#93)는 꾸밈일 뿐이라 실패해도 아무것도 보이지 않는다.
   - 연결 코드는 주소 표시줄·콘솔·화면에 남기지 않는다. 입력은 가려서 받고, 저장한 뒤에는 입력칸을 비운다.
   - 논리는 core/board-ui.js(아래 core_client)에 있고, 여기는 화면을 그리고 이어 주기만 한다.
   - 앱 모드(이슈 #85): window.ChilpariBoardBridge가 있으면 앱(WebView) 안이다. 이때 화면은 자기 폴링·보고·소리·토큰 처리를 모두 끄고
@@ -39,6 +39,9 @@
   #info .allergy { font-size: 1.6vw; color: #9fb0d6; }
   #info .event { color: #6ee7a0; }
   #info .none { color: #9fb0d6; }
+  #info .tt-title { color: #9fb0d6; font-size: 1.6vw; margin-top: 1.2vh; }
+  #info .tt { color: #9fb0d6; font-size: 1.6vw; }
+  #info .tt-note { color: #7d8db0; font-size: 1.2vw; }
   #note { font-size: 2.2vw; margin-top: 1vh; color: #ff8a8a; min-height: 1.4em; }
   #call { background: #0b1220; cursor: pointer; justify-content: space-between; padding: 4vh 4vw; }
   #call-title { font-size: min(18vw, 30vh); font-weight: 800; line-height: 1.05; word-break: keep-all; }
@@ -311,13 +314,15 @@
   }
 
 
-  // ---- 급식·학사일정 (이슈 #92): 꾸밈 정보다. 못 받으면 조용히 숨기고, 호출 폴링에는 영향이 없다 ----
+  // ---- 급식·학사일정·시간표 (이슈 #92·#93): 꾸밈 정보다. 못 받으면 조용히 숨기고, 호출 폴링에는 영향이 없다 ----
   var INFO_REFRESH_MS = 30 * 60 * 1000;
   var infoLoadedAt = 0;
   var infoRun = 0;
+  var timetableStatus = null; // 진단 화면용: 마지막으로 받은 시간표 상태 { status, code } (받지 못했으면 null)
   function renderInfo(info) {
     var box = $('info');
     try {
+      timetableStatus = neis_.timetableState(info);
       var lines = neis_.infoLines(info);
       box.textContent = '';
       lines.forEach(function (l) {
@@ -328,6 +333,7 @@
       });
       box.hidden = lines.length === 0;
     } catch (e) {
+      timetableStatus = null;
       box.hidden = true; // 그리지 못하면 숨긴다 (호출에는 영향이 없다)
     }
   }
@@ -349,7 +355,7 @@
           if (result && result.ok === true && result.configured === true) renderInfo(result.info); else renderInfo(null);
         })
         .withFailureHandler(function () { /* 실패하면 지금 보이는 것을 그대로 둔다 */ })
-        .boardInfo(token);
+        .boardInfo(token, Number(settings.grade), Number(settings['class']));
     } catch (e) { /* 꾸밈 정보라 무시한다 */ }
   }
   function startInfo() {
@@ -367,7 +373,7 @@
   function diagReport() {
     var s = settings || {};
     var conn = boardUi_.connectionState({ lastOkAt: lastOkAt, failures: failures, now: Date.now() });
-    return diag_.buildReport(diag, { now: Date.now(), grade: s.grade, klass: s.class, connected: conn.connected, failures: failures, soundOn: appMode ? true : soundOn, hasSynth: appMode ? true : !!synth(), voiceLang: appMode ? (appVoiceOk ? 'ko-KR' : null) : (voice ? voice.lang : null) });
+    return diag_.buildReport(diag, { now: Date.now(), grade: s.grade, klass: s.class, connected: conn.connected, failures: failures, soundOn: appMode ? true : soundOn, hasSynth: appMode ? true : !!synth(), voiceLang: appMode ? (appVoiceOk ? 'ko-KR' : null) : (voice ? voice.lang : null), timetable: timetableStatus });
   }
   function renderDiag() { $('diag-report').value = diagReport(); if (appMode) renderAppInfo(); }
 
