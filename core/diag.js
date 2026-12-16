@@ -38,7 +38,20 @@ export function responseStats(diag) {
   return { count: s.length, avg: s.reduce((a, b) => a + b, 0) / s.length, max: Math.max(...s) };
 }
 
-// env: { now(ms), grade, klass, connected(bool), failures, soundOn, hasSynth, voiceLang(없으면 null) } — 이 항목만 읽는다
+// env: { now(ms), grade, klass, connected(bool), failures, soundOn, hasSynth, voiceLang(없으면 null), info(infoOutcome 결과, 없으면 확인 전) } — 이 항목만 읽는다
+const PART_TEXT = { ok: '있음', empty: '자료 없음', error: '오류' };
+// 급식·학사일정 한 줄 (이슈 #92). state: core/neis.js infoOutcome의 결과 (없으면 아직 확인 전). 토큰·키·학교 정보는 받지도 쓰지도 않는다.
+export function infoDiagText(state) {
+  const kind = state && typeof state === 'object' ? state.kind : null;
+  if (kind === 'shown') return '표시 중';
+  if (kind === 'not_configured') return '서버에 NEIS 설정 없음 (시트 메뉴 `NEIS 급식·일정 설정`)';
+  if (kind === 'server_error') return `서버가 오류 응답 (${safeError(state.code)})`;
+  if (kind === 'network') return '요청 실패 (통신)';
+  if (kind === 'no_token') return '토큰 없음 (연결 코드를 확인)';
+  if (kind === 'empty') return `받았으나 오늘 표시할 내용 없음 (급식 ${PART_TEXT[state.meals] ?? '?'}, 일정 ${PART_TEXT[state.events] ?? '?'})`;
+  return '아직 확인 전';
+}
+
 export function buildReport(diag, env) {
   const stats = responseStats(diag);
   const lines = [
@@ -54,6 +67,7 @@ export function buildReport(diag, env) {
     `소리: ${env.soundOn ? '켜짐' : '꺼짐 ([시작하기]를 누르기 전)'}`,
     `음성 엔진: ${env.hasSynth ? '있음' : '없음'}`,
     `한국어 기기 음성: ${env.voiceLang ? `있음 (${/^[A-Za-z_-]{2,12}$/.test(env.voiceLang) ? env.voiceLang : '?'})` : '없음 (알림음만 낸다)'}`,
+    `급식·일정: ${infoDiagText(env.info)}`,
   ];
   return lines.join('\n');
 }

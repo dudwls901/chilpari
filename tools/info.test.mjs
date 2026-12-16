@@ -335,9 +335,90 @@ test('지우기 메뉴도 편집자만', () => {
 
 test('도우미는 밑줄로 끝나 화면에서 부를 수 없고, 공개 함수는 boardInfo와 메뉴 함수뿐이다', () => {
   const t = open();
-  const added = ['boardInfo', 'menuNeisSetup', 'menuNeisClear'];
+  const added = ['boardInfo', 'menuNeisSetup', 'menuNeisStatus', 'menuNeisClear'];
   for (const g of Object.keys(t.sandbox).filter((k) => typeof t.sandbox[k] === 'function' && /^(neis|boardInfo|menuNeis)/.test(k))) {
     assert.ok(added.includes(g) || g.endsWith('_'), g);
   }
   for (const h of ['neisConfig_', 'neisInfoFor_', 'neisFetchParsed_', 'neisClearCache_']) assert.equal(t.run(`typeof ${h}`), 'function');
+});
+
+// ---------- 상태 확인 메뉴 (이슈 #92) ----------
+const statusAlert = (t) => t.alerts.at(-1);
+
+test('상태 확인: 설정이 맞고 NEIS가 정상이면 급식과 일정을 한 번씩만 요청하고 정상으로 보인다', () => {
+  const t = open();
+  t.run('menuNeisStatus()');
+  assert.equal(statusAlert(t).title, 'NEIS 상태');
+  assert.match(statusAlert(t).msg, /급식 요청: 정상/);
+  assert.match(statusAlert(t).msg, /학사일정 요청: 정상/);
+  assert.equal(t.fetched.length, 2);
+  assert.equal(mealFetches(t), 1);
+});
+
+test('상태 확인: 키 거부, 한도, 통신 오류, 권한 없음, 데이터 없음을 가려 보인다 (표)', () => {
+  const rows = [
+    ['키 거부', { meal: KEY_ERR, schedule: KEY_ERR }, /급식 요청: 키 거부됨.*ERROR-290/],
+    ['요청 한도', { meal: { RESULT: { CODE: 'ERROR-337', MESSAGE: '시험용' } } }, /급식 요청: 요청 한도 초과/],
+    ['HTTP 500', { meal: { code: 500, body: {} } }, /급식 요청: 통신 오류/],
+    ['통신 예외', { meal: 'throw' }, /급식 요청: 통신 오류/],
+    ['데이터 없음', { meal: NO_DATA }, /급식 요청: 데이터 없음/],
+  ];
+  for (const [name, responses, re] of rows) {
+    const t = open({ responses });
+    t.run('menuNeisStatus()');
+    assert.match(statusAlert(t).msg, re, name);
+  }
+});
+
+test('상태 확인: 구글 외부 요청 권한이 없을 때를 알려 준다', () => {
+  const t = open();
+  t.sandbox.UrlFetchApp.fetch = () => { throw new Error('You do not have permission to call UrlFetchApp.fetch'); };
+  t.run('menuNeisStatus()');
+  assert.match(statusAlert(t).msg, /구글 외부 요청 권한 없음/);
+});
+
+test('상태 확인: 설정이 없으면 NEIS를 부르지 않고 없음으로 보인다', () => {
+  const t = open({ configured: false });
+  t.run('menuNeisStatus()');
+  assert.equal(t.fetched.length, 0);
+  assert.match(statusAlert(t).msg, /인증키: 없음/);
+  assert.match(statusAlert(t).msg, /NEIS 요청: 하지 않음/);
+});
+
+test('상태 확인: 값은 저장돼 있어도 모양이 틀리면 부르지 않고, 값 자체는 보이지 않는다', () => {
+  const t = open({ props: { NEIS_OFFICE_CODE: 'bad' } });
+  t.run('menuNeisStatus()');
+  assert.equal(t.fetched.length, 0);
+  assert.match(statusAlert(t).msg, /교육청 코드: 저장됨 \(모양이 맞지 않음\)/);
+  assert.ok(!statusAlert(t).msg.includes('bad'));
+});
+
+test('상태 확인: 캐시와 쉬는 중과 마지막 성공값을 보이고, 그것들을 바꾸지 않는다', () => {
+  const t = open();
+  t.info(); // 캐시가 채워진다
+  const before = JSON.stringify([t.cache, t.props]);
+  t.run('menuNeisStatus()');
+  assert.match(statusAlert(t).msg, /캐시에 있음/);
+  assert.match(statusAlert(t).msg, /마지막 성공값: 급식 있음, 학사일정 있음/);
+  assert.equal(JSON.stringify([t.cache, t.props]), before);
+  const f = open({ responses: { meal: 'throw' } });
+  f.info(); // 실패해서 쉬는 중이 된다
+  f.run('menuNeisStatus()');
+  assert.match(statusAlert(f).msg, /쉬는 중\(5분\): 예/);
+});
+
+test('상태 확인: 키·코드·요청 주소·예외 문구가 안내창과 로그 어디에도 나오지 않는다', () => {
+  for (const responses of [{}, { meal: 'throw', schedule: 'throw' }, { meal: KEY_ERR, schedule: KEY_ERR }]) {
+    const t = open({ responses });
+    t.run('menuNeisStatus()');
+    const all = JSON.stringify([t.alerts, t.prompts, t.events]);
+    for (const secret of [KEY, OFFICE, SCHOOL, 'KEY=', 'open.neis.go.kr', '실패 https']) assert.ok(!all.includes(secret), secret);
+  }
+});
+
+test('상태 확인: 편집자만 실행하고, 아니면 NEIS를 부르지 않는다', () => {
+  const t = open({ email: 'other@example.com' });
+  t.run('menuNeisStatus()');
+  assert.equal(t.fetched.length, 0);
+  assert.match(statusAlert(t).msg, /편집자/);
 });

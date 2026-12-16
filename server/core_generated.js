@@ -1014,7 +1014,20 @@ function responseStats(diag) {
   return { count: s.length, avg: s.reduce((a, b) => a + b, 0) / s.length, max: Math.max(...s) };
 }
 
-// env: { now(ms), grade, klass, connected(bool), failures, soundOn, hasSynth, voiceLang(없으면 null) } — 이 항목만 읽는다
+// env: { now(ms), grade, klass, connected(bool), failures, soundOn, hasSynth, voiceLang(없으면 null), info(infoOutcome 결과, 없으면 확인 전) } — 이 항목만 읽는다
+const PART_TEXT = { ok: '있음', empty: '자료 없음', error: '오류' };
+// 급식·학사일정 한 줄 (이슈 #92). state: core/neis.js infoOutcome의 결과 (없으면 아직 확인 전). 토큰·키·학교 정보는 받지도 쓰지도 않는다.
+function infoDiagText(state) {
+  const kind = state && typeof state === 'object' ? state.kind : null;
+  if (kind === 'shown') return '표시 중';
+  if (kind === 'not_configured') return '서버에 NEIS 설정 없음 (시트 메뉴 `NEIS 급식·일정 설정`)';
+  if (kind === 'server_error') return `서버가 오류 응답 (${safeError(state.code)})`;
+  if (kind === 'network') return '요청 실패 (통신)';
+  if (kind === 'no_token') return '토큰 없음 (연결 코드를 확인)';
+  if (kind === 'empty') return `받았으나 오늘 표시할 내용 없음 (급식 ${PART_TEXT[state.meals] ?? '?'}, 일정 ${PART_TEXT[state.events] ?? '?'})`;
+  return '아직 확인 전';
+}
+
 function buildReport(diag, env) {
   const stats = responseStats(diag);
   const lines = [
@@ -1030,11 +1043,12 @@ function buildReport(diag, env) {
     `소리: ${env.soundOn ? '켜짐' : '꺼짐 ([시작하기]를 누르기 전)'}`,
     `음성 엔진: ${env.hasSynth ? '있음' : '없음'}`,
     `한국어 기기 음성: ${env.voiceLang ? `있음 (${/^[A-Za-z_-]{2,12}$/.test(env.voiceLang) ? env.voiceLang : '?'})` : '없음 (알림음만 낸다)'}`,
+    `급식·일정: ${infoDiagText(env.info)}`,
   ];
   return lines.join('\n');
 }
 
-return { MAX_SAMPLES, createDiag, recordPoll, recordCall, responseStats, buildReport };
+return { MAX_SAMPLES, createDiag, recordPoll, recordCall, responseStats, infoDiagText, buildReport };
 })();
 
 const neis_ = (() => {
@@ -1303,7 +1317,87 @@ function infoLines(info) {
   return lines;
 }
 
-return { MAX_SCHOOL_CANDIDATES, MAX_SCHOOL_QUERY, UPCOMING_DAYS, MAX_UPCOMING, ALLERGENS, isOfficeCode, isSchoolCode, isNeisKey, ymdKst, addDaysYmd, daysBetween, buildMealUrl, buildScheduleUrl, buildSchoolSearchUrl, normalizeSchoolQuery, parseDish, parseMealResponse, parseScheduleResponse, parseSchoolResponse, schoolCandidateLine, schoolCandidateText, parseSchoolChoice, SCHOOL_SEARCH_NOTICE, summarizeEvents, usablePart, buildInfo, formatDday, allergenNames, mealText, infoLines };
+// ---------- 진단 (이슈 #92): 원인을 사람이 가려내게 한다. 고정 문구와 결과 종류만 돌려주고, 요청 주소·키·예외 문구는 어디에도 넣지 않는다 ----------
+
+// 보드 쪽: boardInfo 호출 결과를 한 가지 종류로 줄인다. 보드가 이 결과를 진단 줄에 쓴다.
+// input: { noToken: true } (앱 모드에서 토큰을 못 받음) | { failed: true } (통신 실패) | { result } (서버 응답)
+// 돌려주는 값: { kind: 'shown' | 'not_configured' | 'server_error' | 'network' | 'empty' | 'no_token', code?, meals?, events? }
+//   code: 서버가 준 오류 코드(영문 소문자·밑줄만, 아니면 'unknown'), meals·events: 'ok' | 'empty' | 'error' | '?'
+const safeCode = (e) => (typeof e === 'string' && /^[a-z_]{1,30}$/.test(e) ? e : 'unknown');
+const safePart = (p) => (p && (p.status === 'ok' || p.status === 'empty' || p.status === 'error') ? p.status : '?');
+
+function infoOutcome(input) {
+  if (input && input.noToken === true) return { kind: 'no_token' };
+  if (input && input.failed === true) return { kind: 'network' };
+  const result = input ? input.result : null;
+  if (!result || typeof result !== 'object') return { kind: 'server_error', code: 'unknown' };
+  if (result.ok !== true) return { kind: 'server_error', code: safeCode(result.error) };
+  if (result.configured !== true) return { kind: 'not_configured' };
+  if (infoLines(result.info).length > 0) return { kind: 'shown' };
+  const info = result.info && typeof result.info === 'object' ? result.info : {};
+  return { kind: 'empty', meals: safePart(info.meals), events: safePart(info.events) };
+}
+
+// 시트 메뉴 쪽: NEIS 요청 한 번의 결과를 종류로 줄인다.
+// raw: { thrown: 예외 문구 또는 null, http: 응답 코드 또는 null, json: 읽은 JSON 또는 undefined(읽지 못함) }
+// 예외 문구는 종류를 가르는 데만 쓰고 돌려주지 않는다. 돌려주는 값: { kind, code } (code는 NEIS 오류 코드 모양일 때만, 아니면 null)
+//   kind: 'ok' | 'empty' | 'bad_key' | 'limit' | 'error' | 'network' | 'permission'
+const PERMISSION_WORDS = /permission|authoriz|scope|not allowed|권한|승인|허용/i;
+const KEY_CODES = new Set(['ERROR-290', 'INFO-100', 'INFO-300']); // 인증키가 맞지 않거나 사용이 제한됨
+const LIMIT_CODES = new Set(['ERROR-337']); // 일별 요청 한도 초과
+
+function probeStatus(raw, rootName) {
+  if (!raw || typeof raw !== 'object') return { kind: 'network', code: null };
+  if (raw.thrown !== null && raw.thrown !== undefined) return { kind: PERMISSION_WORDS.test(String(raw.thrown)) ? 'permission' : 'network', code: null };
+  if (raw.http === 429) return { kind: 'limit', code: null };
+  if (raw.http !== 200 || raw.json === undefined) return { kind: 'network', code: null };
+  const u = unwrap(raw.json, rootName);
+  const code = typeof u.code === 'string' && /^(INFO|ERROR)-\d{3}$/.test(u.code) ? u.code : null;
+  if (u.status === 'ok') return { kind: 'ok', code };
+  if (u.status === 'empty') return { kind: 'empty', code };
+  if (KEY_CODES.has(code)) return { kind: 'bad_key', code };
+  if (LIMIT_CODES.has(code)) return { kind: 'limit', code };
+  return { kind: 'error', code };
+}
+
+const PROBE_TEXT = Object.freeze({
+  ok: '정상',
+  empty: '데이터 없음 (오늘 해당 자료가 없거나, 학교가 아직 입력하지 않았습니다)',
+  bad_key: '키 거부됨 (인증키가 맞지 않거나 사용이 제한됨)',
+  limit: '요청 한도 초과',
+  error: 'NEIS가 오류로 답함',
+  network: '통신 오류 (NEIS에 닿지 못했거나 답을 읽지 못함)',
+  permission: '구글 외부 요청 권한 없음 (스크립트 승인 화면에서 외부 서비스 연결을 허용해야 함)',
+});
+
+const shapeText = (saved, shapeOk) => (!saved ? '없음' : shapeOk ? '저장됨 (모양 맞음)' : '저장됨 (모양이 맞지 않음)');
+const probeText = (p) => (p ? `${PROBE_TEXT[p.kind] ?? PROBE_TEXT.network}${p.code ? ` [${p.code}]` : ''}` : '요청하지 않음');
+
+// s: { keySaved, keyShapeOk, officeSaved, officeShapeOk, schoolSaved, schoolShapeOk, meal, schedule(probeStatus 결과 또는 null),
+//      cacheHit, cooling, lastGoodMeal, lastGoodSchedule }  모두 불리언 또는 null이다. 값 자체(키·코드)는 받지 않는다.
+function neisStatusText(s) {
+  const yesNo = (b) => (b ? '있음' : '없음');
+  const lines = [
+    `인증키: ${shapeText(s.keySaved, s.keyShapeOk)}`,
+    `교육청 코드: ${shapeText(s.officeSaved, s.officeShapeOk)}`,
+    `학교 코드: ${shapeText(s.schoolSaved, s.schoolShapeOk)}`,
+  ];
+  const ready = s.keySaved && s.keyShapeOk && s.officeSaved && s.officeShapeOk && s.schoolSaved && s.schoolShapeOk;
+  if (!ready) lines.push('NEIS 요청: 하지 않음 (인증키와 학교 설정이 모두 맞게 저장돼야 합니다. 메뉴 `NEIS 급식·일정 설정`을 실행하세요)');
+  lines.push(`급식 요청: ${probeText(s.meal)}`, `학사일정 요청: ${probeText(s.schedule)}`);
+  lines.push(
+    `캐시: 오늘 값이 ${s.cacheHit ? '캐시에 있음 (보드는 이 값을 씀)' : '캐시에 없음'}`,
+    `실패 뒤 쉬는 중(5분): ${s.cooling ? '예 (이 동안 보드는 마지막 성공값을 씀)' : '아니오'}`,
+    `마지막 성공값: 급식 ${yesNo(s.lastGoodMeal)}, 학사일정 ${yesNo(s.lastGoodSchedule)}`,
+  );
+  const kinds = [s.meal, s.schedule].filter(Boolean).map((p) => p.kind);
+  if (ready && kinds.length === 2 && kinds.every((k) => k === 'ok' || k === 'empty')) {
+    lines.push('', '서버 쪽은 정상입니다. 보드에 안 나오면 보드를 새 웹앱 주소와 연결 코드로 다시 연결했는지, 보드 진단 화면의 `급식·일정` 줄을 확인하세요.');
+  }
+  return lines.join('\n');
+}
+
+return { MAX_SCHOOL_CANDIDATES, MAX_SCHOOL_QUERY, UPCOMING_DAYS, MAX_UPCOMING, ALLERGENS, isOfficeCode, isSchoolCode, isNeisKey, ymdKst, addDaysYmd, daysBetween, buildMealUrl, buildScheduleUrl, buildSchoolSearchUrl, normalizeSchoolQuery, parseDish, parseMealResponse, parseScheduleResponse, parseSchoolResponse, schoolCandidateLine, schoolCandidateText, parseSchoolChoice, SCHOOL_SEARCH_NOTICE, summarizeEvents, usablePart, buildInfo, formatDday, allergenNames, mealText, infoLines, infoOutcome, probeStatus, neisStatusText };
 })();
 
 const permission_ = (() => {
