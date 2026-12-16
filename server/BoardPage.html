@@ -30,19 +30,49 @@
   .row > div { flex: 1; }
   #message { min-height: 2.4em; margin-top: 12px; font-size: 20px; }
   .good { color: #6ee7a0; } .bad { color: #ff8a8a; }
-  #clock { font-size: min(26vw, 40vh); font-weight: 700; line-height: 1; letter-spacing: 0.02em; }
-  #date { font-size: 4vw; margin-top: 2vh; color: #9fb0d6; }
-  #class-name { font-size: 7vw; margin-top: 4vh; }
-  #status { font-size: 3vw; margin-top: 4vh; }
-  #info { width: min(1100px, 92vw); margin-top: 3vh; font-size: 2.2vw; line-height: 1.45; color: #cdd8f3; }
+  /* 대기 화면(B2): 한 화면에 시계·시간표·급식·학사일정·공지를 모두 담는다 (이슈 #138). 큰 화면은 2열, 작은 화면은 위아래로 쌓는다. */
+  #standby { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-content: start; justify-content: stretch; align-items: start; gap: 2vh 2vw; padding: 2vh 2vw 12vh; text-align: left; }
+  #standby > * { min-width: 0; }
+  #top { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 3vw; }
+  #clock { font-size: min(11vw, 18vh); font-weight: 700; line-height: 1.05; letter-spacing: 0.02em; }
+  #date { font-size: clamp(18px, 2.6vw, 60px); color: #9fb0d6; }
+  #class-name { font-size: clamp(20px, 3.4vw, 80px); }
+  #timetable { grid-column: 1; }
+  #side { grid-column: 2; }
+  #notices { grid-column: 1 / -1; }
+  #bottom { grid-column: 1 / -1; text-align: center; }
+  #status { font-size: clamp(14px, 1.6vw, 36px); }
+  #info { font-size: clamp(16px, 1.9vw, 44px); line-height: 1.45; color: #cdd8f3; }
   #info .meal-title { color: #ffd166; font-weight: 700; margin-top: 0.6vh; }
-  #info .allergy { font-size: 1.6vw; color: #9fb0d6; }
+  #info .allergy { font-size: 0.8em; color: #9fb0d6; }
   #info .event { color: #6ee7a0; }
   #info .none { color: #9fb0d6; }
-  #info .tt-title { color: #9fb0d6; font-size: 1.6vw; margin-top: 1.2vh; }
-  #info .tt { color: #9fb0d6; font-size: 1.6vw; }
-  #info .tt-note { color: #7d8db0; font-size: 1.2vw; }
-  #note { font-size: 2.2vw; margin-top: 1vh; color: #ff8a8a; min-height: 1.4em; }
+  #tt-head { display: flex; flex-wrap: wrap; align-items: center; gap: 1vh 1.2vw; margin-bottom: 1vh; }
+  #tt-week { font-size: clamp(18px, 2.2vw, 50px); font-weight: 700; color: #ffd166; margin-right: auto; }
+  #tt-head button { margin: 0; min-height: 64px; min-width: 128px; font-size: clamp(18px, 2vw, 44px); background: #17213a; border-color: #3b4a6b; }
+  #tt-head button.active { background: #2b5cff; border-color: #2b5cff; }
+  #tt-table table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  #tt-table th, #tt-table td { border: 1px solid #2a3858; padding: 0.8vh 0.4vw; text-align: center; font-size: clamp(14px, 1.9vw, 44px); line-height: 1.25; word-break: keep-all; overflow-wrap: anywhere; color: #e8eefc; }
+  #tt-table th { background: #121b31; font-weight: 700; }
+  #tt-table th.period { width: 3.2em; color: #9fb0d6; }
+  #tt-table .tt-md { font-size: 0.65em; font-weight: 400; color: #9fb0d6; }
+  #tt-table .past { opacity: 0.4; }
+  #tt-table th.today, #tt-table td.today { background: #1f3f8f; color: #fff; border-color: #ffd166; font-weight: 700; }
+  #tt-table th.today .tt-md { color: #ffe9a8; }
+  #tt-msg { font-size: clamp(16px, 1.9vw, 44px); color: #9fb0d6; padding: 2vh 0; }
+  #tt-note { font-size: clamp(12px, 1.2vw, 28px); color: #7d8db0; margin-top: 0.8vh; }
+  @media (max-width: 900px) {
+    #standby { grid-template-columns: minmax(0, 1fr); }
+    #timetable, #side { grid-column: 1; }
+    #clock { font-size: min(22vw, 16vh); }
+    #date { font-size: clamp(16px, 4vw, 40px); }
+    #class-name { font-size: clamp(18px, 5vw, 48px); }
+    #info { font-size: clamp(14px, 3.6vw, 32px); }
+    #tt-table th, #tt-table td { font-size: clamp(11px, 3vw, 28px); }
+    #tt-head button { min-height: 56px; min-width: 96px; font-size: clamp(16px, 4vw, 28px); }
+    #tt-week { font-size: clamp(16px, 4vw, 30px); }
+  }
+  #note { font-size: clamp(14px, 1.8vw, 40px); margin-top: 1vh; color: #ff8a8a; min-height: 1.4em; }
   #call { background: #0b1220; cursor: pointer; justify-content: space-between; padding: 4vh 4vw; }
   #call-title { font-size: min(18vw, 30vh); font-weight: 800; line-height: 1.05; word-break: keep-all; }
   #call-place { font-size: 7vw; color: #ffd166; margin-top: 2vh; }
@@ -50,8 +80,8 @@
   #call-bar { width: 100%; height: 3vh; background: #17213a; border-radius: 2vh; overflow: hidden; margin-top: 4vh; }
   #call-bar-fill { height: 100%; width: 100%; background: #6ee7a0; }
   #call-waiting { font-size: 3vw; color: #9fb0d6; margin-top: 1vh; min-height: 1.4em; }
-  #sound-btn { font-size: 3vw; padding: 1.4vh 3vw; margin-top: 3vh; }
-  #sound-note { font-size: 2vw; margin-top: 1vh; color: #9fb0d6; min-height: 1.4em; }
+  #sound-btn { font-size: clamp(16px, 2.2vw, 48px); padding: 1.2vh 2.4vw; margin-top: 2vh; }
+  #sound-note { font-size: clamp(14px, 1.6vw, 36px); margin-top: 1vh; color: #9fb0d6; min-height: 1.4em; }
   #diag-btn { position: fixed; left: 16px; bottom: 16px; font-size: 20px; padding: 8px 14px; background: transparent; border-color: #3b4a6b; }
   #diag { align-items: stretch; text-align: left; padding: 3vh 4vw; }
   #diag h1 { font-size: 4vw; margin: 0 0 1vh; }
@@ -99,14 +129,31 @@
 </main>
 
 <main id="standby" hidden>
-  <div id="clock">--:--</div>
-  <div id="date"></div>
-  <div id="class-name"></div>
-  <div id="info" hidden></div>
-  <div id="status"></div>
-  <div id="note"></div>
-  <button id="sound-btn" type="button">시작하기 (소리 켜기)</button>
-  <div id="sound-note"></div>
+  <div id="top">
+    <div id="clock">--:--</div>
+    <div id="date"></div>
+    <div id="class-name"></div>
+  </div>
+  <section id="timetable" hidden>
+    <div id="tt-head">
+      <div id="tt-week"></div>
+      <button id="tt-this" type="button">이번 주</button>
+      <button id="tt-next" type="button">다음 주</button>
+    </div>
+    <div id="tt-table"></div>
+    <div id="tt-msg" hidden></div>
+    <div id="tt-note"></div>
+  </section>
+  <div id="side">
+    <div id="info" hidden></div>
+  </div>
+  <section id="notices" hidden></section>
+  <div id="bottom">
+    <div id="status"></div>
+    <div id="note"></div>
+    <button id="sound-btn" type="button">시작하기 (소리 켜기)</button>
+    <div id="sound-note"></div>
+  </div>
   <button id="diag-btn" type="button" title="진단" aria-label="진단">진단</button>
   <button id="gear" type="button" title="설정" aria-label="설정">⚙️</button>
 </main>
@@ -301,6 +348,7 @@
       $('status').className = s.connected ? 'good' : 'bad';
     }
     if (!$('diag').hidden) renderDiag();
+    if (ttOffset === 1 && Date.now() - ttNextAt >= TT_RETURN_MS) showTimetableWeek(0); // 다음 주를 오래 보여 두지 않는다
     refreshInfoIfDue();
   }
 
@@ -314,16 +362,33 @@
   }
 
 
-  // ---- 급식·학사일정·시간표 (이슈 #92·#93): 꾸밈 정보다. 못 받으면 조용히 숨기고, 호출 폴링에는 영향이 없다 ----
+  // ---- 급식·학사일정·주간 시간표 (이슈 #92·#93·#138): 꾸밈 정보다. 못 받으면 조용히 숨기고, 호출 폴링에는 영향이 없다 ----
   var INFO_REFRESH_MS = 30 * 60 * 1000;
+  var TT_RETURN_MS = 60 * 1000; // 다음 주를 본 뒤 이 시간이 지나면 이번 주로 돌아온다
   var infoLoadedAt = 0;
   var infoRun = 0;
-  var timetableStatus = null; // 진단 화면용: 마지막으로 받은 시간표 상태 { status, code } (받지 못했으면 null)
+  var timetableStatus = null; // 진단 화면용: 이번 주 시간표의 마지막 상태 { status, code } (받지 못했으면 null)
   var infoState = null; // 진단 화면의 '급식·일정' 줄용: 마지막 boardInfo 결과의 종류만 둔다 (토큰·키·학교 정보는 두지 않는다)
+  var todayYmd = '';    // 서버가 알려 준 오늘(한국 시간). 오늘 열 강조는 기기 시계가 아니라 이 값으로 가른다
+  var ttOffset = 0;     // 지금 보는 주: 0 이번 주, 1 다음 주
+  var ttWeeks = [null, null]; // 주마다 마지막으로 받은 시간표 (buildTimetable 모양). 아직 못 받았으면 null
+  var ttBusy = false;   // 다음 주를 요청하는 중
+  var ttNextFailed = false;
+  var ttNextAt = 0;     // 다음 주를 마지막으로 누른(보기 시작한) 시각
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
   function renderInfo(info) {
     var box = $('info');
     try {
       timetableStatus = neis_.timetableState(info);
+      todayYmd = info && typeof info.ymd === 'string' && /^\d{8}$/.test(info.ymd) ? info.ymd : '';
+      var tt = info && info.timetable ? neis_.buildTimetable(info.timetable) : null;
+      if (tt && ttWeeks[0] && tt.weekStartYmd && ttWeeks[0].weekStartYmd && tt.weekStartYmd !== ttWeeks[0].weekStartYmd) ttWeeks[1] = null; // 주가 넘어갔으면 받아 둔 다음 주는 낡았다
+      ttWeeks[0] = tt;
       var lines = neis_.infoLines(info);
       box.textContent = '';
       lines.forEach(function (l) {
@@ -335,7 +400,59 @@
       box.hidden = lines.length === 0;
     } catch (e) {
       timetableStatus = null;
+      ttWeeks[0] = null;
       box.hidden = true; // 그리지 못하면 숨긴다 (호출에는 영향이 없다)
+    }
+    renderTimetable();
+  }
+
+  // 주간 시간표 구획. 이번 주를 못 받았거나(오류) 쓸 수 없으면(미지원·학급 모름) 구획째 숨긴다.
+  // 다음 주를 보는 중에는 받는 중·실패·내용 없음을 글로 알려 주고 버튼은 남긴다. 과목 글자는 textContent로만 넣는다.
+  function renderTimetable() {
+    var section = $('timetable');
+    try {
+      var base = ttWeeks[0];
+      var usable = base && (base.status === 'ok' || base.status === 'empty');
+      if (!usable || todayYmd === '') { section.hidden = true; return; }
+      section.hidden = false;
+      $('tt-week').textContent = neis_.weekRangeLabel(todayYmd, ttOffset);
+      $('tt-this').className = ttOffset === 0 ? 'active' : '';
+      $('tt-next').className = ttOffset === 1 ? 'active' : '';
+      var tt = ttWeeks[ttOffset];
+      var holder = $('tt-table');
+      holder.textContent = '';
+      var grid = tt ? neis_.timetableGrid(tt, todayYmd) : null;
+      var msg = '';
+      if (grid) {
+        var table = el('table');
+        var head = el('tr');
+        head.appendChild(el('th', 'period', ''));
+        grid.days.forEach(function (d) {
+          var th = el('th', d.mark);
+          th.appendChild(el('div', 'tt-dow', d.label));
+          th.appendChild(el('div', 'tt-md', d.md));
+          head.appendChild(th);
+        });
+        table.appendChild(head);
+        grid.rows.forEach(function (r) {
+          var tr = el('tr');
+          tr.appendChild(el('th', 'period', String(r.period)));
+          r.cells.forEach(function (c, i) { tr.appendChild(el('td', grid.days[i].mark, c)); });
+          table.appendChild(tr);
+        });
+        holder.appendChild(table);
+      } else if (ttOffset === 1 && !tt) {
+        msg = ttNextFailed ? '시간표를 불러오지 못했습니다. 잠시 뒤 다시 눌러 주세요.' : '시간표를 불러오는 중입니다.';
+      } else if (tt && tt.status === 'error') {
+        msg = '시간표를 불러오지 못했습니다.';
+      } else {
+        msg = '이 주의 시간표가 없습니다. 아직 올라오지 않았거나 쉬는 날일 수 있습니다.';
+      }
+      $('tt-msg').textContent = msg;
+      $('tt-msg').hidden = msg === '';
+      $('tt-note').textContent = grid ? neis_.timetableNote(tt) : '';
+    } catch (e) {
+      section.hidden = true; // 그리지 못하면 숨긴다 (호출에는 영향이 없다)
     }
   }
   // 앱 모드의 토큰은 부를 때마다 다리에서 받아 그 자리에서만 쓰고 어디에도 두지 않는다(변수·localStorage·진단·콘솔).
@@ -357,12 +474,44 @@
           if (result && result.ok === true && result.configured === true) renderInfo(result.info); else renderInfo(null);
         })
         .withFailureHandler(function () { if (run === infoRun) infoState = neis_.infoOutcome({ failed: true }); /* 지금 보이는 것은 그대로 둔다 */ })
-        .boardInfo(token, Number(settings.grade), Number(settings['class']));
+        .boardInfo(token, Number(settings.grade), Number(settings['class']), 0);
     } catch (e) { /* 꾸밈 정보라 무시한다 */ }
   }
+  // 다음 주 시간표: 사용자가 버튼을 눌렀을 때만 서버를 부른다 (이번 주 데이터는 위의 기존 주기로 새로고침한다). 진단 상태·급식 줄은 건드리지 않는다.
+  function loadNextWeek() {
+    if (ttBusy || !settings) return;
+    var token = appMode ? appInfoToken() : settings.token;
+    if (!token) { ttNextFailed = true; renderTimetable(); return; }
+    var run = infoRun;
+    ttBusy = true;
+    ttNextFailed = false;
+    var done = function (tt) {
+      ttBusy = false;
+      if (run !== infoRun) return;
+      if (tt) { ttWeeks[1] = tt; ttNextFailed = false; } else if (!ttWeeks[1]) ttNextFailed = true;
+      renderTimetable();
+    };
+    try {
+      google.script.run
+        .withSuccessHandler(function (result) {
+          var ok = result && result.ok === true && result.configured === true && result.info && result.info.timetable;
+          done(ok ? neis_.buildTimetable(result.info.timetable) : null);
+        })
+        .withFailureHandler(function () { done(null); })
+        .boardInfo(token, Number(settings.grade), Number(settings['class']), 1);
+    } catch (e) { ttBusy = false; }
+  }
+  function showTimetableWeek(offset) {
+    ttOffset = offset === 1 ? 1 : 0;
+    if (ttOffset === 1) { ttNextAt = Date.now(); loadNextWeek(); }
+    renderTimetable();
+  }
+  $('tt-this').addEventListener('click', function () { showTimetableWeek(0); });
+  $('tt-next').addEventListener('click', function () { showTimetableWeek(1); });
   function startInfo() {
     infoRun++;
     infoState = null;
+    ttOffset = 0; ttWeeks = [null, null]; ttBusy = false; ttNextFailed = false;
     renderInfo(null);
     var run = infoRun;
     loadInfo(run);
