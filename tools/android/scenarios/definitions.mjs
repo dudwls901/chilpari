@@ -30,7 +30,9 @@ async function expectNoTokenAnywhere(ctx, t, label) {
   const has = (text) => parts.some((p) => String(text).includes(p));
   const pr = await ctx.probeInfo();
   t.check(`${label}: 토큰이 앱 로그에 없다`, !has(ctx.logcat()));
-  t.check(`${label}: 토큰이 기기 전체 logcat에 없다`, !has(ctx.adb.run(['logcat', '-d']).stdout));
+  // adbd가 시험 도구의 adb 명령줄(디버그 연결 입구에 넣는 가짜 토큰)을 로그에 남기는 기기가 있다(폰). 앱이 낸 로그가 아니므로 adbd 줄은 뺀다.
+  const deviceLog = ctx.adb.run(['logcat', '-d', '-v', 'threadtime']).stdout.split('\n').filter((l) => !/^\S+\s+\S+\s+\d+\s+\d+\s+\w\s+adbd\s*:/.test(l)).join('\n');
+  t.check(`${label}: 토큰이 기기 전체 logcat에 없다(adbd 줄 제외)`, !has(deviceLog));
   t.check(`${label}: 토큰이 화면 글자에 없다`, !!pr && !has(pr.bodyText), pr ? '' : '화면 점검 실패');
   t.check(`${label}: 토큰이 서버 보고 기록에 없다`, !has(JSON.stringify(await ctx.reports())));
   t.check(`${label}: 토큰이 가짜 서버 로그에 없다`, !has(ctx.serverLog.join('\n')));
