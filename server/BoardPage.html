@@ -419,6 +419,9 @@
       if (!usable || todayYmd === '') { section.hidden = true; return; }
       section.hidden = false;
       $('tt-week').textContent = neis_.weekRangeLabel(todayYmd, ttOffset);
+      var weekend = neis_.isWeekendYmd(todayYmd); // 주말은 기본 주(다음 주) 하나만 보여 주므로 주 버튼을 숨긴다
+      $('tt-this').hidden = weekend;
+      $('tt-next').hidden = weekend;
       $('tt-this').className = ttOffset === 0 ? 'active' : '';
       $('tt-next').className = ttOffset === 1 ? 'active' : '';
       var tt = ttWeeks[ttOffset];

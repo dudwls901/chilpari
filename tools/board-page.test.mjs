@@ -1538,6 +1538,28 @@ test('시간표: 오늘은 서버 날짜 기준이다 (기기 시계가 달라�
   assert.equal(none.els.timetable.hidden, true, '서버 날짜가 없으면 오늘을 몰라 시간표를 그리지 않는다');
 });
 
+test('시간표: 토·일은 기본 주가 다음 주라 그 주를 보이고 주 버튼은 숨긴다. 평일은 버튼이 있다 (경계 표, #138)', () => {
+  const weekTt = { ...TT_NEXT, weekOffset: 0 }; // 서버가 주말에 돌려주는 모양: 다음 주 월~금, weekOffset 0
+  for (const [ymd, weekend, label] of [['20261211', false, '이번 주 12/7~12/11'], ['20261212', true, '다음 주 12/14~12/18'], ['20261213', true, '다음 주 12/14~12/18'], ['20261214', false, '이번 주 12/14~12/18']]) {
+    const p = openPage({ stored: saved() });
+    p.infos[0].ok(withTimetable(ymd === '20261211' ? TT_OK : weekTt, ymd));
+    assert.equal(p.els['tt-week'].textContent, label, ymd);
+    assert.equal(p.els['tt-this'].hidden, weekend, ymd);
+    assert.equal(p.els['tt-next'].hidden, weekend, ymd);
+    assert.ok(ttGrid(p), ymd);
+    if (weekend) assert.deepEqual(ttMarks(p), ['plain', 'plain', 'plain', 'plain', 'plain'], '주말에는 오늘 강조 없음');
+  }
+  // 주말 밤 → 월요일 0시: 새 정보를 받으면 버튼이 돌아온다
+  const roll = openPage({ stored: saved() });
+  roll.infos[0].ok(withTimetable(weekTt, '20261213'));
+  assert.equal(roll.els['tt-next'].hidden, true);
+  roll.clock.now += 31 * 60 * 1000;
+  tickNow(roll);
+  roll.infos[1].ok(withTimetable(weekTt, '20261214'));
+  assert.equal(roll.els['tt-next'].hidden, false);
+  assert.equal(roll.els['tt-this'].hidden, false);
+});
+
 test('시간표: 급식·일정이 없어도 시간표만 보인다. 이번 주 시간표를 쓸 수 없으면(오류·미지원·학급 모름·설정 없음) 구획째 숨긴다', () => {
   const only = openPage({ stored: saved() });
   only.infos[0].ok({ ok: true, configured: true, info: { ymd: '20261210', meals: { status: 'error', items: [] }, events: { status: 'error', today: [], upcoming: [] }, timetable: TT_OK } });

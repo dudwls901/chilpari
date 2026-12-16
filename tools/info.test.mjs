@@ -334,12 +334,28 @@ test('시간표: 응답 행이 한 쪽을 넘으면 다음 쪽을 받아 합치�
   assert.equal(ttOf(t3.info(TOKEN, 2, 3)).status, 'error');
 });
 
-test('시간표: 주말에도 이번 주(지난 월~금)를 가져온다 (오늘 강조는 보드가 하지 않는다)', () => {
-  const t = open({ ...KIND_PROPS('초등학교'), now: '2026-12-12T01:00:00.000Z' }); // 토요일
-  const tt = ttOf(t.info(TOKEN, 2, 3));
-  assert.equal(tt.status, 'ok');
-  assert.equal(tt.weekStartYmd, WEEK0);
-  assert.equal(ttFetches(t), 1);
+test('시간표: 기본 주는 평일 이번 주, 토·일 다음 주 (KST 경계 표, #138)', () => {
+  // [now(UTC), 요청 weekOffset, 기대 월요일, 기대 weekOffset]
+  const rows = [
+    ['2026-12-11T14:59:00.000Z', 0, WEEK0, 0], // 금요일 23:59 KST
+    ['2026-12-11T14:59:00.000Z', 1, WEEK1, 1], // 금요일 밤에도 다음 주 버튼은 다음 주
+    ['2026-12-11T15:00:00.000Z', 0, WEEK1, 0], // 토요일 00:00 KST: 다음 주가 기본
+    ['2026-12-11T15:00:00.000Z', 1, WEEK1, 0], // 주말은 offset 1도 같은 기본 주
+    ['2026-12-12T01:00:00.000Z', 0, WEEK1, 0], // 토요일 낮
+    ['2026-12-13T14:59:00.000Z', 0, WEEK1, 0], // 일요일 23:59 KST
+    ['2026-12-13T14:59:00.000Z', 1, WEEK1, 0],
+    ['2026-12-13T15:00:00.000Z', 0, WEEK1, 0], // 월요일 00:00 KST: 이제 이번 주(=같은 주)
+    ['2026-12-13T15:00:00.000Z', 1, '20261221', 1],
+  ];
+  for (const [now, offset, monday, wantOffset] of rows) {
+    const t = open({ ...KIND_PROPS('초등학교'), now, responses: { timetable: TT_FOR_WEEK } });
+    const tt = ttOf(t.info(TOKEN, 2, 3, offset));
+    assert.equal(tt.status, 'ok', `${now}/${offset}`);
+    assert.equal(tt.weekStartYmd, monday, `${now}/${offset}`);
+    assert.equal(tt.weekOffset, wantOffset, `${now}/${offset}`);
+    assert.equal(new URL(t.fetched.find((u) => u.includes('Timetable'))).searchParams.get('ALL_TI_FROM_YMD'), monday, `${now}/${offset}`);
+    assert.equal(ttFetches(t), 1, `${now}/${offset}`);
+  }
 });
 
 test('시간표: 데이터 없음(INFO-200)은 empty이고 캐시한다. 오류와 구분된다', () => {
