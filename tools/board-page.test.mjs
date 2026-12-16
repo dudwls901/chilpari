@@ -1610,3 +1610,95 @@ test('진단 줄을 더해도 boardInfo가 실패한 호출 폴링과 화면은 
   assert.equal(p.pending.length, 1);
   assert.equal(p.els.note.textContent, '');
 });
+
+// ---------- 공지 (이슈 #139): boardInfo 응답의 notices를 대기 화면 공지 구획에 글자로만 그린다 ----------
+const noticeTexts = (p) => p.els.notices.children.map((c) => c.textContent);
+const NOTICE_REPLY = { ok: true, configured: false, notices: [{ text: '가명 공지 하나' }, { text: '가명 공지 둘' }] };
+
+test('공지: 받기 전에는 구획이 숨어 있고, 받으면 글자로 보인다 (NEIS 설정이 없어도)', () => {
+  const p = openPage({ stored: saved(2, 5) });
+  assert.equal(p.els.notices.hidden, true);
+  p.infos[0].ok(NOTICE_REPLY);
+  assert.equal(p.els.notices.hidden, false);
+  assert.deepEqual(noticeTexts(p), ['가명 공지 하나', '가명 공지 둘']);
+  assert.equal(p.els.info.hidden, true, '급식 구획은 따로 숨는다');
+});
+
+test('공지: 급식·일정과 함께 와도 둘 다 보인다', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok({ ...INFO_OK, notices: [{ text: '가명 공지' }] });
+  assert.equal(p.els.info.hidden, false);
+  assert.deepEqual(noticeTexts(p), ['가명 공지']);
+});
+
+test('공지: 글자로만 그린다 (꺾쇠 글자가 그대로 보이고 innerHTML을 쓰지 않는다)', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok({ ok: true, configured: false, notices: [{ text: '<img src=x onerror=alert(1)>' }] });
+  assert.deepEqual(noticeTexts(p), ['<img src=x onerror=alert(1)>']);
+  assert.equal(p.els.notices.innerHTML, undefined);
+  assert.ok(!/innerHTML|insertAdjacentHTML/.test(PAGE_SCRIPT));
+});
+
+test('공지: 없거나 모양이 틀리면 구획이 숨고 호출 폴링에는 영향이 없다 (표 기반)', () => {
+  const table = [
+    ['notices 없음', { ok: true, configured: false }],
+    ['빈 목록', { ok: true, configured: false, notices: [] }],
+    ['배열이 아님', { ok: true, configured: false, notices: 'x' }],
+    ['글자가 아닌 항목', { ok: true, configured: false, notices: [{ text: 5 }, null, {}, { text: '' }] }],
+    ['오류 응답', { ok: false, error: 'server_error', notices: [{ text: '가명' }] }],
+    ['null', null],
+  ];
+  for (const [name, reply] of table) {
+    const p = openPage({ stored: saved() });
+    p.infos[0].ok(reply);
+    assert.equal(p.els.notices.hidden, true, name);
+    assert.equal(p.els.notices.children.length, 0, name);
+    assert.equal(p.pending.length, 1, `${name}: 폴링은 그대로`);
+  }
+});
+
+test('공지: 많이 와도 3개까지만 그린다', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok({ ok: true, configured: false, notices: ['a', 'b', 'c', 'd', 'e'].map((text) => ({ text })) });
+  assert.deepEqual(noticeTexts(p), ['a', 'b', 'c']);
+});
+
+test('공지: 다시 받으면 새 내용으로 바뀌고, 공지가 사라지면 구획이 숨는다', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok(NOTICE_REPLY);
+  p.clock.now += 31 * 60 * 1000;
+  vm.runInContext('tickClock()', p.sandbox);
+  assert.equal(p.infos.length, 2);
+  p.infos[1].ok({ ok: true, configured: false, notices: [{ text: '새 공지' }] });
+  assert.deepEqual(noticeTexts(p), ['새 공지']);
+  p.clock.now += 31 * 60 * 1000;
+  vm.runInContext('tickClock()', p.sandbox);
+  p.infos[2].ok({ ok: true, configured: false });
+  assert.equal(p.els.notices.hidden, true);
+  assert.equal(p.els.notices.children.length, 0);
+});
+
+test('공지: 통신이 실패하면 지금 보이는 공지는 그대로 둔다', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok(NOTICE_REPLY);
+  p.clock.now += 31 * 60 * 1000;
+  vm.runInContext('tickClock()', p.sandbox);
+  p.infos[1].fail();
+  assert.deepEqual(noticeTexts(p), ['가명 공지 하나', '가명 공지 둘']);
+});
+
+test('공지: 공지 구획은 대기 화면 안에 있어서 호출 화면이 뜨면 함께 가려진다', () => {
+  assert.match(PAGE, /<main id="standby" hidden>[\s\S]*<section id="notices" hidden><\/section>[\s\S]*<\/main>/);
+  const standby = PAGE.match(/<main id="standby" hidden>([\s\S]*?)<\/main>/)[1];
+  assert.ok(standby.includes('id="notices"'));
+});
+
+test('공지: 앱 모드에서도 같다 (토큰이 없으면 숨긴다)', () => {
+  const p = openApp({ infoToken: APP_TOKEN });
+  p.infos[0].ok(NOTICE_REPLY);
+  assert.deepEqual(noticeTexts(p), ['가명 공지 하나', '가명 공지 둘']);
+  assert.equal(p.pending.length, 0, '앱 모드는 호출 폴링을 하지 않는다');
+  const q = openApp({ infoToken: null });
+  assert.equal(q.els.notices.hidden, true);
+  assert.equal(q.infos.length, 0);
+});
