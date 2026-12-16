@@ -110,6 +110,24 @@ test('음성 언어 코드가 이상하면 물음표로 바꾼다 (이름이 든
   assert.match(buildReport(createDiag(), { ...ENV, voiceLang: '별하율 음성' }), /있음 \(\?\)/);
 });
 
+test('리포트: 시간표 상태 한 줄 (env.timetable이 있을 때만)', () => {
+  assert.ok(!buildReport(createDiag(), ENV).includes('시간표'), '값을 안 주면 줄이 없다');
+  for (const [t, want] of [
+    [{ status: 'ok', code: null }, '표시 중'],
+    [{ status: 'none', code: null }, '설정 없음 (학년·반 확인 불가)'],
+    [{ status: 'unsupported', code: null }, '학교급 미지원'],
+    [{ status: 'empty', code: null }, '내용 없음 (주말·데이터 없음)'],
+    [{ status: 'error', code: 'ERROR-336' }, '오류 (ERROR-336)'],
+    [{ status: 'error', code: null }, '오류'],
+    [{ status: 'error', code: '별하율 ERROR' }, '오류'],
+    [null, '확인 못 함 (NEIS 설정이 없거나 아직 받지 못함)'],
+    [{ status: 'weird' }, '확인 못 함 (NEIS 설정이 없거나 아직 받지 못함)'],
+  ]) {
+    const r = buildReport(createDiag(), { ...ENV, timetable: t });
+    assert.ok(r.split('\n').includes(`시간표: ${want}`), `${JSON.stringify(t)} -> ${want}`);
+  }
+});
+
 test('급식·일정 줄: 상태 종류마다 정해진 문구만 나온다 (표)', () => {
   const rows = [
     [undefined, '아직 확인 전'],

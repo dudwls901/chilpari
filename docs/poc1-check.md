@@ -28,7 +28,7 @@
 웹앱에서 `google.script.run`으로 부를 수 있는 함수는 이름이 밑줄로 끝나지 않는 전역 함수다. 지금 코드 기준:
 
 - 화면용 7개(`boardInfo`는 2026-12-15 결정으로 추가): `listClasses`, `listStudents`, `sendCall`, `getCallStatuses`, `boardPoll`(토큰), `boardReport`(토큰)
-- 화면용 추가 1개(이슈 #92 [제안]): `boardInfo`(토큰, 급식·학사일정)
+- 화면용 추가 1개(이슈 #92 [제안]): `boardInfo`(토큰[, 학년, 반], 급식·학사일정·시간표)
 - 웹앱 진입점: `doGet`, `doPost` (`doPost`는 JSON 본문의 `boardPoll`·`boardReport`만 받고 나머지 action은 `bad_request`, 명세 5-3b)
 - 시간 트리거 진입점: `cleanupCalls` (권한 검사 없음, 같은 일을 되풀이해도 결과가 같은 정리 작업)
 - 관리 함수(편집자만, 아니면 `forbidden`): `menuInit`, `menuPseudonymRoster`, `menuConnectionCode`, `menuRosterDialog`, `rosterPreview`, `rosterRegister`, `menuNeisSetup`, `menuNeisStatus`, `menuNeisClear`

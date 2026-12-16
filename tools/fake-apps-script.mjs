@@ -112,7 +112,7 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
       computeDigest: (alg, text) => [...createHash('sha256').update(text).digest()].map((b) => (b > 127 ? b - 256 : b)), // 구글처럼 부호 있는 바이트
       sleep: () => {},
       getUuid: () => uuidQueue.shift() ?? `00000000-0000-4000-8000-${String(++uuidCount).padStart(12, '0')}` },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; }, deleteProperty: (k) => { delete props[k]; } }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; }, deleteProperty: (k) => { delete props[k]; }, getKeys: () => Object.keys(props) }) },
     // 외부 요청: fetchHandler(url)이 { code, body } 를 주거나 던진다. 요청한 주소는 fetched에 쌓인다 (기본은 던진다 = 네트워크 없음)
     UrlFetchApp: {
       fetch: (url) => {

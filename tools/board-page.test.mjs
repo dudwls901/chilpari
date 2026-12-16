@@ -1332,7 +1332,7 @@ const infoTexts = (p) => p.els.info.children.map((c) => c.textContent);
 test('대기 화면이 열리면 토큰으로 boardInfo를 부르고, 받은 급식·일정을 보인다', () => {
   const p = openPage({ stored: saved(2, 5) });
   assert.equal(p.infos.length, 1);
-  assert.deepEqual(p.infos[0].args, [TOKEN]);
+  assert.deepEqual(p.infos[0].args, [TOKEN, 2, 5]);
   assert.equal(p.els.info.hidden, true, '받기 전에는 보이지 않는다');
   p.infos[0].ok(INFO_OK);
   assert.equal(p.els.info.hidden, false);
@@ -1373,7 +1373,7 @@ test('앱 모드: 대기 화면이 열리면 getInfoToken으로 받은 토큰으
   const p = openApp({ infoToken: APP_TOKEN });
   assert.equal(p.bridge.of('getInfoToken').length, 1);
   assert.equal(p.infos.length, 1);
-  assert.deepEqual(p.infos[0].args, [APP_TOKEN]);
+  assert.deepEqual(p.infos[0].args, [APP_TOKEN, 1, 1]);
   assert.equal(p.els.info.hidden, true, '받기 전에는 보이지 않는다');
   p.infos[0].ok(INFO_OK);
   assert.deepEqual(infoTexts(p), ['중식 640kcal', '쌀밥, 된장국', '알레르기: 대두(5), 밀(6)', '오늘: 가명 행사', 'D-12 가명 방학식']);
@@ -1427,7 +1427,7 @@ test('앱 모드: 30분마다 토큰을 다시 받아 boardInfo를 부르고, �
   p.bridge.infoToken = changed;
   p.clock.now += 2 * 60 * 1000; tick();
   assert.equal(p.infos.length, 2);
-  assert.deepEqual(p.infos[1].args, [changed], '바뀐 토큰을 쓴다');
+  assert.deepEqual(p.infos[1].args, [changed, 1, 1], '바뀐 토큰을 쓴다');
   p.infos[1].ok(INFO_OK);
   assert.equal(p.els.info.hidden, false);
   p.bridge.infoToken = null; // 연결 코드가 지워졌다
@@ -1466,7 +1466,7 @@ test('앱 모드: getInfoToken이 예외를 던져도 화면은 계속 돈다', 
 
 test('웹 모드: getInfoToken을 부르지 않고 저장된 토큰으로 boardInfo를 부른다 (이전과 같다)', () => {
   const p = openPage({ stored: saved(2, 5) });
-  assert.deepEqual(p.infos.map((i) => i.args), [[TOKEN]]);
+  assert.deepEqual(p.infos.map((i) => i.args), [[TOKEN, 2, 5]]);
   assert.ok(!('ChilpariBoardBridge' in p.sandbox.window));
 });
 
@@ -1479,6 +1479,76 @@ test('급식·일정은 30분마다 다시 받는다 (타이머를 더 만들지
   p.clock.now += 2 * 60 * 1000;
   p.timers.find((t) => t.kind === 'interval' && t.ms === 1000).fn();
   assert.equal(p.infos.length, 2);
+});
+
+// ---------- 시간표 (이슈 #93) ----------
+const withTimetable = (timetable) => ({ ok: true, configured: true, info: { ...INFO_OK.info, timetable } });
+const TT_OK = { status: 'ok', periods: [{ period: 1, subject: '가명국어' }, { period: 2, subject: '가명수학' }], updatedYmd: '20261210', updatedHm: '10:05' };
+const diagReportOf = (p) => { openDiag(p); return p.els['diag-report'].value; };
+
+test('시간표: 급식·일정 아래에 교시와 출처·갱신 시각·안내 문구를 작게 보인다', () => {
+  const p = openPage({ stored: saved(2, 5) });
+  p.infos[0].ok(withTimetable(TT_OK));
+  assert.deepEqual(infoTexts(p), ['중식 640kcal', '쌀밥, 된장국', '알레르기: 대두(5), 밀(6)', '오늘: 가명 행사', 'D-12 가명 방학식', '오늘 시간표', '1교시 가명국어 · 2교시 가명수학', 'NEIS 시간표 · 갱신 10:05 · 실제와 다를 수 있음']);
+  assert.deepEqual(p.els.info.children.slice(-3).map((c) => c.className), ['tt-title', 'tt', 'tt-note']);
+});
+
+test('시간표: 급식·일정이 없어도 시간표만 보이고, 시간표 상태가 ok가 아니면 시간표만 숨긴다', () => {
+  const only = openPage({ stored: saved() });
+  only.infos[0].ok({ ok: true, configured: true, info: { meals: { status: 'error', items: [] }, events: { status: 'error', today: [], upcoming: [] }, timetable: TT_OK } });
+  assert.equal(only.els.info.hidden, false);
+  assert.equal(infoTexts(only)[0], '오늘 시간표');
+  for (const status of ['empty', 'error', 'unsupported', 'none']) {
+    const p = openPage({ stored: saved() });
+    p.infos[0].ok(withTimetable({ status, periods: [], code: 'ERROR-336' }));
+    assert.deepEqual(infoTexts(p), ['중식 640kcal', '쌀밥, 된장국', '알레르기: 대두(5), 밀(6)', '오늘: 가명 행사', 'D-12 가명 방학식'], status);
+    assert.ok(!everyText(p).includes('NEIS 시간표'), status);
+  }
+});
+
+test('시간표: 과목 글자는 글자로만 넣는다 (태그가 와도 화면 구조가 되지 않는다)', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok(withTimetable({ status: 'ok', periods: [{ period: 1, subject: '<img src=x onerror=1>' }] }));
+  assert.equal(infoTexts(p)[6], '1교시 img src=x onerror=1', '꺾쇠는 지우고 글자로만 넣는다');
+});
+
+test('시간표: boardInfo에는 설정의 학년·반이 간다 (웹 모드와 앱 모드)', () => {
+  assert.deepEqual(openPage({ stored: saved(3, 11) }).infos[0].args, [TOKEN, 3, 11]);
+  const app = openApp({ settings: JSON.stringify({ grade: 2, class: 7 }), infoToken: APP_TOKEN });
+  assert.deepEqual(app.infos[0].args, [APP_TOKEN, 2, 7]);
+});
+
+test('시간표: 앱 모드에서도 같은 화면이고 호출이 뜨면 대기 화면째 가려진다', () => {
+  const p = openApp({ infoToken: APP_TOKEN });
+  p.infos[0].ok(withTimetable(TT_OK));
+  assert.equal(infoTexts(p).at(-1), 'NEIS 시간표 · 갱신 10:05 · 실제와 다를 수 있음');
+  deliver(p, ev('pollOk'));
+  assert.equal(p.els.standby.hidden, true);
+  assert.equal(p.els.call.hidden, false);
+});
+
+test('시간표: 진단 화면에 상태 한 줄이 나온다 (표시 중/설정 없음/학교급 미지원/오류 코드/내용 없음/확인 못 함)', () => {
+  const cases = [
+    [withTimetable(TT_OK), '표시 중'],
+    [withTimetable({ status: 'none', periods: [] }), '설정 없음 (학년·반 확인 불가)'],
+    [withTimetable({ status: 'unsupported', periods: [] }), '학교급 미지원'],
+    [withTimetable({ status: 'error', periods: [], code: 'ERROR-336' }), '오류 (ERROR-336)'],
+    [withTimetable({ status: 'empty', periods: [] }), '내용 없음 (주말·데이터 없음)'],
+    [{ ok: true, configured: false }, '확인 못 함 (NEIS 설정이 없거나 아직 받지 못함)'],
+  ];
+  for (const [reply, want] of cases) {
+    const p = openPage({ stored: saved() });
+    p.infos[0].ok(reply);
+    assert.ok(diagReportOf(p).split('\n').includes(`시간표: ${want}`), want);
+  }
+  const before = openPage({ stored: saved() });
+  assert.ok(diagReportOf(before).split('\n').includes('시간표: 확인 못 함 (NEIS 설정이 없거나 아직 받지 못함)'), '받기 전');
+});
+
+test('시간표: 진단 보고서에는 시간표 내용(과목)이 들어가지 않는다', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok(withTimetable(TT_OK));
+  assert.ok(!diagReportOf(p).includes('가명국어'));
 });
 
 // ---------- 진단 화면의 '급식·일정' 줄 (이슈 #92) ----------

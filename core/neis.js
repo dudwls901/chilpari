@@ -10,6 +10,10 @@
 //   정상 INFO-000, 데이터 없음 INFO-200, 그 밖의 코드(ERROR-xxx, INFO-300 등)는 오류로 본다. 인증키 오류는 ERROR-290.
 //   학교기본정보 schoolInfo: ATPT_OFCDC_SC_CODE(교육청 코드), ATPT_OFCDC_SC_NM(교육청 이름), SD_SCHUL_CODE(학교 코드),
 //   SCHUL_NM(학교명), SCHUL_KND_SC_NM(학교급), ORG_RDNMA(도로명주소). 학교 이름 검색은 부분 일치이고 head의 list_total_count가 전체 개수다.
+//   시간표 (이슈 #93): 학교급마다 주소가 다르다. 초 elsTimetable, 중 misTimetable, 고 hisTimetable, 특수 spsTimetable.
+//   요청 인자는 ATPT_OFCDC_SC_CODE, SD_SCHUL_CODE, ALL_TI_YMD, GRADE, CLASS_NM. 행에서 읽는 열은 CLASS_NM, PERIO(교시), ITRT_CNTNT(과목)뿐이다.
+//   중·고는 키 없이 실제 응답으로 모양을 확인했다(중: 열 DGHT_CRSE_SC_NM..ITRT_CNTNT, 고: 거기에 ORD_SC_NM·DDDEP_NM·CLRM_NM이 더 있고
+//   학과·계열이 다르면 같은 학급 이름의 행이 여러 개일 수 있다). 초(elsTimetable)와 특수(spsTimetable)는 같은 열 이름을 쓸 것으로 보지만 행 응답은 확인하지 못했다(미확인).
 
 const NEIS_BASE = 'https://open.neis.go.kr/hub/';
 const MAX_DISHES = 20;
@@ -19,6 +23,12 @@ export const MAX_SCHOOL_CANDIDATES = 10; // 학교 검색에서 한 번에 보�
 export const MAX_SCHOOL_QUERY = 30;
 const MAX_ADDRESS_WORDS = 3;
 export const UPCOMING_DAYS = 30;
+export const MAX_PERIODS = 12; // 시간표에서 받는 교시 수 상한 (PERIO가 1~12인 행만)
+const MAX_SUBJECT = 20;
+const MAX_SUBJECTS_PER_PERIOD = 3; // 고등학교에서 같은 교시에 행이 여러 개일 때 이어 붙이는 최대 개수
+export const MAX_GRADE = 6;
+export const MAX_CLASS = 99;
+export const TIMETABLE_ENDPOINTS = Object.freeze({ 초등학교: 'elsTimetable', 중학교: 'misTimetable', 고등학교: 'hisTimetable', 특수학교: 'spsTimetable' });
 export const MAX_UPCOMING = 3;
 
 export const ALLERGENS = Object.freeze({
@@ -46,6 +56,20 @@ export function addDaysYmd(ymd, n) {
 
 export const daysBetween = (fromYmd, toYmd) => ymdToDay(toYmd) - ymdToDay(fromYmd);
 
+export const isGradeClass = (grade, klass) => Number.isInteger(grade) && grade >= 1 && grade <= MAX_GRADE && Number.isInteger(klass) && klass >= 1 && klass <= MAX_CLASS;
+
+// 한국 시간 HH:MM
+export function hmKst(ms) {
+  const d = new Date(ms + 9 * 3600 * 1000);
+  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+}
+
+// 토·일이면 true (학교 시간표가 없는 날이라 NEIS를 부르지 않는다)
+export function isWeekendYmd(ymd) {
+  const dow = (ymdToDay(ymd) + 4) % 7; // 1970-01-01은 목요일: 0=일 ... 6=토
+  return dow === 0 || dow === 6;
+}
+
 // ---------- 요청 주소 (키가 들어가므로 만든 곳 밖으로 내보내지 않는다) ----------
 function query(params) {
   return Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
@@ -57,6 +81,21 @@ export function buildMealUrl(cfg, ymd) {
 
 export function buildScheduleUrl(cfg, fromYmd, toYmd) {
   return `${NEIS_BASE}SchoolSchedule?${query({ KEY: cfg.key, Type: 'json', pIndex: 1, pSize: 100, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, AA_FROM_YMD: fromYmd, AA_TO_YMD: toYmd })}`;
+}
+
+// 학교급 글자(SCHUL_KND_SC_NM)에 맞는 시간표 주소 이름. 지원하지 않는 학교급이면 null.
+export const timetableEndpoint = (kind) => (typeof kind === 'string' && Object.hasOwn(TIMETABLE_ENDPOINTS, kind) ? TIMETABLE_ENDPOINTS[kind] : null);
+
+// 학급 시간표 요청. 학년·반이 틀렸거나 지원하지 않는 학교급이면 null (요청을 만들지 않는다).
+export function buildTimetableUrl(cfg, kind, ymd, grade, klass) {
+  const endpoint = timetableEndpoint(kind);
+  if (endpoint === null || !isGradeClass(grade, klass) || !isYmd(ymd)) return null;
+  return `${NEIS_BASE}${endpoint}?${query({ KEY: cfg.key, Type: 'json', pIndex: 1, pSize: 100, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, ALL_TI_YMD: ymd, GRADE: grade, CLASS_NM: klass })}`;
+}
+
+// 이미 고른 학교의 학교급을 다시 알아내는 요청 (설정에 학교급이 없을 때 한 번)
+export function buildSchoolKindUrl(cfg) {
+  return `${NEIS_BASE}schoolInfo?${query({ KEY: cfg.key, Type: 'json', pIndex: 1, pSize: 5, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school })}`;
 }
 
 // 학교 이름으로 학교 코드를 찾는 요청 (이슈 #92). 후보가 MAX_SCHOOL_CANDIDATES보다 많은지는 응답의 전체 개수로 안다.
@@ -136,6 +175,36 @@ export function parseScheduleResponse(json) {
   return events.length === 0 ? { status: 'empty', events: [] } : { status: 'ok', events: events.slice(0, MAX_EVENTS) };
 }
 
+// 시간표: { status: 'ok'|'empty'|'error', periods: [{ period, subject }], code? }. code는 NEIS 결과 코드(INFO-xxx/ERROR-xxx 모양만).
+// 같은 교시 행이 여러 개(고등학교의 학과·계열)면 서로 다른 과목을 ' / '로 잇는다.
+const safeNeisCode = (c) => (typeof c === 'string' && /^(INFO|ERROR)-\d{3}$/.test(c) ? c : undefined);
+const subjectText = (s) => clean(s).slice(0, MAX_SUBJECT).trim();
+
+export function parseTimetableResponse(json, kind) {
+  const endpoint = timetableEndpoint(kind);
+  if (endpoint === null) return { status: 'error', periods: [] };
+  const u = unwrap(json, endpoint);
+  const code = safeNeisCode(u.code);
+  if (u.status !== 'ok') return u.status === 'error' && code ? { status: 'error', periods: [], code } : { status: u.status, periods: [] };
+  const byPeriod = new Map();
+  for (const row of u.rows) {
+    const period = Number(String(row.PERIO ?? '').trim());
+    const subject = subjectText(row.ITRT_CNTNT);
+    if (!Number.isInteger(period) || period < 1 || period > MAX_PERIODS || subject === '') continue;
+    const list = byPeriod.get(period) ?? [];
+    if (!list.includes(subject) && list.length < MAX_SUBJECTS_PER_PERIOD) list.push(subject);
+    byPeriod.set(period, list);
+  }
+  const periods = [...byPeriod.entries()].sort((a, b) => a[0] - b[0]).map(([period, list]) => ({ period, subject: list.join(' / ') }));
+  return periods.length === 0 ? { status: 'empty', periods: [] } : { status: 'ok', periods };
+}
+
+// 학교기본정보 응답에서 학교급 글자를 읽는다. 못 읽으면 null.
+export function parseSchoolKind(json) {
+  const found = parseSchoolResponse(json);
+  return found.status === 'ok' && found.schools.length > 0 && found.schools[0].kind !== '' ? found.schools[0].kind : null;
+}
+
 // ---------- 학교 찾기 ----------
 // 결과: { status, schools, total }
 //   status: 'ok' | 'empty'(검색 결과 없음) | 'bad_key'(인증키 오류) | 'too_many'(후보가 너무 많음, schools는 비운다) | 'error'
@@ -210,14 +279,50 @@ export function usablePart(part, todayYmd, maxAgeDays) {
 
 // 보드에 보낼 값. meal: parseMealResponse 결과 또는 null(못 가져옴), schedule: parseScheduleResponse 결과 또는 null.
 // 못 가져온 부분은 status 'error'로 보내고, 보드는 그 부분을 조용히 숨긴다.
-export function buildInfo(todayYmd, meal, schedule) {
+// timetable(선택): buildTimetable의 결과. 없으면 status 'none'(학급을 모름)으로 보낸다.
+export function buildInfo(todayYmd, meal, schedule, timetable) {
   const m = meal && meal.status !== 'error' ? meal : { status: 'error', items: [] };
   const s = schedule && schedule.status !== 'error' ? schedule : { status: 'error', events: [] };
   return {
     ymd: todayYmd,
     meals: { status: m.status, items: m.status === 'ok' ? m.items : [] },
     events: { status: s.status, ...(s.status === 'ok' ? summarizeEvents(s.events, todayYmd) : { today: [], upcoming: [] }) },
+    timetable: buildTimetable(timetable),
   };
+}
+
+export const TIMETABLE_STATUSES = Object.freeze(['ok', 'empty', 'error', 'unsupported', 'none']);
+
+// 시간표를 보드에 보낼 모양으로 줄인다: { status, periods, updatedYmd?, updatedHm?, code? }
+// status: ok(표시) / empty(내용 없음·주말) / error(가져오지 못함) / unsupported(학교급 미지원) / none(학급을 모름)
+export function buildTimetable(t) {
+  if (!t || typeof t !== 'object' || !TIMETABLE_STATUSES.includes(t.status)) return { status: 'none', periods: [] };
+  const periods = t.status === 'ok' && Array.isArray(t.periods) ? t.periods.filter((p) => p && Number.isInteger(p.period) && p.period >= 1 && p.period <= MAX_PERIODS && typeof p.subject === 'string' && p.subject !== '').slice(0, MAX_PERIODS) : [];
+  const status = t.status === 'ok' && periods.length === 0 ? 'empty' : t.status;
+  const out = { status, periods: periods.map((p) => ({ period: p.period, subject: subjectText(p.subject) })) };
+  if (status === 'ok') {
+    if (isYmd(t.updatedYmd)) out.updatedYmd = t.updatedYmd;
+    if (typeof t.updatedHm === 'string' && /^\d{2}:\d{2}$/.test(t.updatedHm)) out.updatedHm = t.updatedHm;
+  }
+  const code = safeNeisCode(t.code);
+  if (status === 'error' && code) out.code = code;
+  return out;
+}
+
+// 진단 화면에 보일 시간표 상태 (info가 없거나 모양이 틀리면 null)
+export function timetableState(info) {
+  const t = info && typeof info === 'object' ? info.timetable : null;
+  if (!t || typeof t !== 'object' || !TIMETABLE_STATUSES.includes(t.status)) return null;
+  const b = buildTimetable(t);
+  return { status: b.status, code: b.code ?? null };
+}
+
+// 시간표 아래 한 줄: "NEIS 시간표 · 갱신 09:30 · 실제와 다를 수 있음"
+export function timetableNote(t) {
+  const parts = ['NEIS 시간표'];
+  if (typeof t.updatedHm === 'string' && /^\d{2}:\d{2}$/.test(t.updatedHm)) parts.push(`갱신 ${t.updatedHm}`);
+  parts.push('실제와 다를 수 있음');
+  return parts.join(' · ');
 }
 
 // ---------- 보드 표시용 글자 ----------
@@ -259,6 +364,10 @@ export function infoLines(info) {
     for (const u of Array.isArray(ev.upcoming) ? ev.upcoming : []) {
       if (u && Number.isInteger(u.dday)) lines.push({ kind: 'event', text: `${formatDday(u.dday)} ${String(u.title)}` });
     }
+  }
+  const tt = info.timetable ? buildTimetable(info.timetable) : null;
+  if (tt && tt.status === 'ok') {
+    lines.push({ kind: 'tt-title', text: '오늘 시간표' }, { kind: 'tt', text: tt.periods.map((p) => `${p.period}교시 ${p.subject}`).join(' · ') }, { kind: 'tt-note', text: timetableNote(tt) });
   }
   return lines;
 }

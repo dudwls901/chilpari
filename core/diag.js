@@ -38,7 +38,20 @@ export function responseStats(diag) {
   return { count: s.length, avg: s.reduce((a, b) => a + b, 0) / s.length, max: Math.max(...s) };
 }
 
-// env: { now(ms), grade, klass, connected(bool), failures, soundOn, hasSynth, voiceLang(없으면 null), info(infoOutcome 결과, 없으면 확인 전) } — 이 항목만 읽는다
+// 시간표 상태 한 줄 (이슈 #93). t: { status, code } 또는 null(아직 받지 못했거나 NEIS 설정이 없다)
+export function timetableLabel(t) {
+  if (!t || typeof t !== 'object') return '확인 못 함 (NEIS 설정이 없거나 아직 받지 못함)';
+  switch (t.status) {
+    case 'ok': return '표시 중';
+    case 'empty': return '내용 없음 (주말·데이터 없음)';
+    case 'unsupported': return '학교급 미지원';
+    case 'none': return '설정 없음 (학년·반 확인 불가)';
+    case 'error': return `오류${typeof t.code === 'string' && /^(INFO|ERROR)-\d{3}$/.test(t.code) ? ` (${t.code})` : ''}`;
+    default: return '확인 못 함 (NEIS 설정이 없거나 아직 받지 못함)';
+  }
+}
+
+// env: { now(ms), grade, klass, connected(bool), failures, soundOn, hasSynth, voiceLang(없으면 null), info(infoOutcome 결과, 없으면 확인 전), timetable(선택) } — 이 항목만 읽는다
 const PART_TEXT = { ok: '있음', empty: '자료 없음', error: '오류' };
 // 급식·학사일정 한 줄 (이슈 #92). state: core/neis.js infoOutcome의 결과 (없으면 아직 확인 전). 토큰·키·학교 정보는 받지도 쓰지도 않는다.
 export function infoDiagText(state) {
@@ -69,5 +82,6 @@ export function buildReport(diag, env) {
     `한국어 기기 음성: ${env.voiceLang ? `있음 (${/^[A-Za-z_-]{2,12}$/.test(env.voiceLang) ? env.voiceLang : '?'})` : '없음 (알림음만 낸다)'}`,
     `급식·일정: ${infoDiagText(env.info)}`,
   ];
+  if ('timetable' in env) lines.push(`시간표: ${timetableLabel(env.timetable)}`);
   return lines.join('\n');
 }
