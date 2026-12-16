@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createDiag, recordPoll, recordCall, responseStats, buildReport, MAX_SAMPLES } from './diag.js';
+import { infoDiagText, createDiag, recordPoll, recordCall, responseStats, buildReport, MAX_SAMPLES } from './diag.js';
 
 const AT = new Date(2026, 11, 14, 10, 50, 12).getTime(); // 기기 시간대의 10:50:12
 const ENV = { now: AT, grade: 1, klass: 2, connected: true, failures: 0, soundOn: true, hasSynth: true, voiceLang: 'ko-KR' };
@@ -78,6 +78,7 @@ test('리포트: 정상 상태', () => {
     '소리: 켜짐',
     '음성 엔진: 있음',
     '한국어 기기 음성: 있음 (ko-KR)',
+    '급식·일정: 아직 확인 전',
   ].join('\n'));
 });
 
@@ -125,4 +126,28 @@ test('리포트: 시간표 상태 한 줄 (env.timetable이 있을 때만)', () 
     const r = buildReport(createDiag(), { ...ENV, timetable: t });
     assert.ok(r.split('\n').includes(`시간표: ${want}`), `${JSON.stringify(t)} -> ${want}`);
   }
+});
+
+test('급식·일정 줄: 상태 종류마다 정해진 문구만 나온다 (표)', () => {
+  const rows = [
+    [undefined, '아직 확인 전'],
+    [null, '아직 확인 전'],
+    [{ kind: 'weird' }, '아직 확인 전'],
+    [{ kind: 'shown' }, '표시 중'],
+    [{ kind: 'not_configured' }, '서버에 NEIS 설정 없음 (시트 메뉴 `NEIS 급식·일정 설정`)'],
+    [{ kind: 'server_error', code: 'bad_token' }, '서버가 오류 응답 (bad_token)'],
+    [{ kind: 'server_error', code: `x ${TOKEN}` }, '서버가 오류 응답 (unknown)'],
+    [{ kind: 'server_error' }, '서버가 오류 응답 (unknown)'],
+    [{ kind: 'network' }, '요청 실패 (통신)'],
+    [{ kind: 'no_token' }, '토큰 없음 (연결 코드를 확인)'],
+    [{ kind: 'empty', meals: 'empty', events: 'error' }, '받았으나 오늘 표시할 내용 없음 (급식 자료 없음, 일정 오류)'],
+    [{ kind: 'empty', meals: TOKEN, events: undefined }, '받았으나 오늘 표시할 내용 없음 (급식 ?, 일정 ?)'],
+  ];
+  for (const [state, want] of rows) assert.equal(infoDiagText(state), want, JSON.stringify(state));
+});
+
+test('리포트: 급식·일정 줄이 마지막에 붙고 토큰은 들어가지 않는다', () => {
+  const r = buildReport(createDiag(), { ...ENV, info: { kind: 'server_error', code: 'bad_token', token: TOKEN } });
+  assert.equal(r.split('\n').at(-1), '급식·일정: 서버가 오류 응답 (bad_token)');
+  assert.ok(!r.includes(TOKEN));
 });

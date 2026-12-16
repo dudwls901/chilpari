@@ -314,6 +314,61 @@ function menuNeisClear() {
   }
 }
 
+// 메뉴 `NEIS 상태 확인`: 설정이 맞는지, NEIS가 지금 답하는지, 보드가 쓸 값이 있는지를 한 번에 본다 (이슈 #92).
+// 키·학교 코드의 값, 요청 주소, 예외 문구는 안내창에도 로그에도 쓰지 않는다. 종류와 고정 문구만 쓴다.
+// 읽기만 한다: 캐시·마지막 성공값·쉬는 중 표시를 바꾸지 않는다. NEIS 요청은 급식 1번, 학사일정 1번이다.
+function menuNeisStatus() {
+  const ui = SpreadsheetApp.getUi();
+  try {
+    assertEditor_();
+    const props = PropertiesService.getScriptProperties();
+    const key = props.getProperty(NEIS_KEY_PROP);
+    const office = props.getProperty(NEIS_OFFICE_PROP);
+    const school = props.getProperty(NEIS_SCHOOL_PROP);
+    const today = neis_.ymdKst(Date.parse(nowIso_()));
+    const cache = CacheService.getScriptCache();
+    const last = neisReadLastGood_();
+    const s = {
+      keySaved: !!key, keyShapeOk: neis_.isNeisKey(key),
+      officeSaved: !!office, officeShapeOk: neis_.isOfficeCode(office),
+      schoolSaved: !!school, schoolShapeOk: neis_.isSchoolCode(school),
+      meal: null, schedule: null,
+      cacheHit: neisCacheGet_(cache, today) !== null,
+      cooling: neisSafe_(() => cache.get(NEIS_FAIL_KEY)) !== null,
+      lastGoodMeal: neis_.usablePart(last.meal, today, NEIS_LAST_GOOD_MEAL_DAYS) !== null,
+      lastGoodSchedule: neis_.usablePart(last.schedule, today, NEIS_LAST_GOOD_SCHEDULE_DAYS) !== null,
+    };
+    if (neisConfig_() !== null) {
+      const cfg = { key: key, office: office, school: school };
+      s.meal = neisProbe_(neis_.buildMealUrl(cfg, today), 'mealServiceDietInfo');
+      s.schedule = neisProbe_(neis_.buildScheduleUrl(cfg, today, neis_.addDaysYmd(today, neis_.UPCOMING_DAYS)), 'SchoolSchedule');
+    }
+    ui.alert('NEIS 상태', neis_.neisStatusText(s), ui.ButtonSet.OK);
+  } catch (e) {
+    // 요청 주소(키 포함)가 예외 문구에 있을 수 있어 고정 문구만 보인다
+    ui.alert('NEIS 상태를 확인하지 못했습니다', e && e.code === 'forbidden' ? String(e.message) : '알 수 없는 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.', ui.ButtonSet.OK);
+  }
+}
+
+// NEIS에 한 번 요청해 결과의 종류만 돌려준다. 예외 문구는 core가 종류를 가르는 데만 쓰고 어디에도 남기지 않는다.
+function neisProbe_(url, rootName) {
+  try {
+    const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: false });
+    const http = res.getResponseCode();
+    let json;
+    if (http === 200) {
+      try {
+        json = JSON.parse(res.getContentText());
+      } catch (e) {
+        json = undefined;
+      }
+    }
+    return neis_.probeStatus({ thrown: null, http: http, json: json }, rootName);
+  } catch (e) {
+    return neis_.probeStatus({ thrown: String(e && e.message ? e.message : e), http: null }, rootName);
+  }
+}
+
 function neisClearCache_() {
   const cache = CacheService.getScriptCache();
   neisSafe_(() => cache.remove(NEIS_CACHE_KEY));

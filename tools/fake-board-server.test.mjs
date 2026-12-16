@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
-import { createFakeBoardServer, FAKE_TOKEN, isLoopbackAddress, isLoopbackHost, wrapInIframe } from './fake-board-server.mjs';
+import { createFakeBoardServer, FAKE_TOKEN, RUN_SHIM, fakeMealResponse, fakeScheduleResponse, isLoopbackAddress, isLoopbackHost, withRunShim, wrapInIframe } from './fake-board-server.mjs';
 import { setup } from './fake-apps-script.mjs';
 
 async function start(options = {}) {
@@ -352,3 +352,113 @@ test('명령줄: --port 0으로 켜면 안내를 내고 요청을 받는다', as
     await exited;
   }
 });
+
+// ---------- 급식·학사일정(boardInfo, 이슈 #131) ----------
+const gas = (t, token = FAKE_TOKEN, fn = 'boardInfo') => t.post('/gas/call', { fn, args: [token] });
+const info = async (t, token) => (await (await gas(t, token)).json()).value;
+
+test('가짜 NEIS 응답은 실제 NEIS 응답 모양이다(성공 head·row, 결과 없음은 최상위 RESULT)', () => {
+  const meal = fakeMealResponse('20261210');
+  assert.equal(meal.mealServiceDietInfo[0].head[1].RESULT.CODE, 'INFO-000');
+  const row = meal.mealServiceDietInfo[1].row[0];
+  assert.deepEqual(Object.keys(row).sort(), ['CAL_INFO', 'DDISH_NM', 'MLSV_YMD', 'MMEAL_SC_NM']);
+  assert.match(row.DDISH_NM, /^가짜밥<br\/>가짜국 \(5\.6\)<br\/>/);
+  const sched = fakeScheduleResponse('20261210');
+  assert.equal(sched.SchoolSchedule[1].row[1].AA_YMD, '20261215');
+  assert.deepEqual(fakeMealResponse('20261210', 'empty'), { RESULT: { CODE: 'INFO-200', MESSAGE: '해당하는 데이터가 없습니다.' } });
+  assert.equal(fakeScheduleResponse('20261210', 'empty').RESULT.CODE, 'INFO-200');
+  assert.ok(!JSON.stringify([meal, sched]).match(/학교|초등|중학/), '실제 학교 이름이 없다');
+});
+
+test('runShim을 켜지 않으면 화면에 google.script.run 대역이 없고 /gas/call은 거부한다', () => withServer({}, async (t) => {
+  assert.ok(!(await (await fetch(t.base + '/exec?page=board')).text()).includes('/gas/call'));
+  assert.equal((await gas(t)).status, 400);
+}));
+
+test('runShim: 보드 화면에만 대역이 들어가고 다른 화면·글자 응답은 그대로다', () => withServer({ runShim: true }, async (t) => {
+  const board = await (await fetch(t.base + '/exec?page=board')).text();
+  assert.equal(board.split('/gas/call').length, 2);
+  assert.ok(board.indexOf('/gas/call') < board.indexOf('id="standby"'), '화면 스크립트보다 앞에 있다');
+  assert.ok(!(await (await fetch(t.base + '/exec?page=teacher')).text()).includes('/gas/call'));
+  const wrapped = await (await fetch(t.base + '/exec?page=board&wrap=iframe')).text();
+  assert.ok(wrapped.includes('/gas/call'), 'iframe 안쪽 화면에도 있다');
+  assert.ok(withRunShim('<body>x</body>').startsWith('<script>'), 'head가 없으면 앞에 붙인다');
+}));
+
+test('대역 스크립트: boardInfo만 있고, 성공·실패 처리기를 부른다', () => withServer({ runShim: true }, async (t) => {
+  await t.admin('/neis', { configured: true });
+  const win = {};
+  const fetchFromPage = (path, init) => fetch(t.base + path, init); // 화면의 상대 주소 -> 가짜 서버
+  new Function('window', 'fetch', RUN_SHIM.replace(/^<script>|<\/script>$/g, ''))(win, fetchFromPage);
+  const run = win.google.script.run;
+  assert.equal(typeof run.boardPoll, 'undefined');
+  const ok = await new Promise((resolve, reject) => run.withSuccessHandler(resolve).withFailureHandler(reject).boardInfo(FAKE_TOKEN));
+  assert.equal(ok.configured, true);
+  const bad = await new Promise((resolve) => run.withSuccessHandler(() => resolve('success')).withFailureHandler(() => resolve('failure')).boardInfo(5));
+  assert.equal(bad, 'success', '서버가 bad_token으로 답해도 성공 처리기가 받는다(실제 Apps Script와 같다)');
+}));
+
+test('boardInfo: 기본은 NEIS 설정 없음, 토큰이 틀리면 bad_token', () => withServer({ runShim: true }, async (t) => {
+  assert.deepEqual(await info(t), { ok: true, configured: false });
+  assert.deepEqual(await info(t, 'x'.repeat(64)), { ok: false, error: 'bad_token' });
+  assert.deepEqual(await info(t, null), { ok: false, error: 'bad_token' });
+}));
+
+test('boardInfo: 설정을 켜면 실제 Info.js가 가짜 급식·일정을 읽어 준다', () => withServer({ runShim: true }, async (t) => {
+  assert.equal((await t.admin('/neis', { configured: true })).ok, true);
+  const v = await info(t);
+  assert.equal(v.ok, true);
+  assert.equal(v.configured, true);
+  const today = v.info.ymd;
+  assert.match(today, /^\d{8}$/);
+  assert.deepEqual(v.info.meals.items[0].dishes.map((d) => d.name), ['가짜밥', '가짜국', '가짜반찬', '가짜과일']);
+  assert.deepEqual(v.info.meals.items[0].dishes[1].allergens, [5, 6]);
+  assert.equal(v.info.meals.items[0].kcal, 651);
+  assert.deepEqual(v.info.events.today, ['가짜 체험학습']);
+  assert.deepEqual(v.info.events.upcoming, [{ title: '가짜 방학식', dday: 5 }]);
+  const st = await t.getAdmin('/state');
+  assert.equal(st.infoCount, 1);
+  assert.deepEqual(st.neis, { configured: true, meal: 'ok', schedule: 'ok' });
+}));
+
+test('boardInfo: 서버 시계를 옮기면 가짜 응답의 오늘도 따라간다', () => withServer({ runShim: true }, async (t) => {
+  await t.admin('/clock', { setIso: '2026-12-10T01:00:00Z', freeze: true });
+  await t.admin('/neis', { configured: true });
+  const v = await info(t);
+  assert.equal(v.info.ymd, '20261210');
+  assert.deepEqual(v.info.events.upcoming, [{ title: '가짜 방학식', dday: 5 }]);
+}));
+
+test('boardInfo: 설정을 껐다 켜면 캐시를 지우고 바로 따라간다, 결과 없음·오류도 낼 수 있다', () => withServer({ runShim: true }, async (t) => {
+  await t.admin('/neis', { configured: true });
+  assert.equal((await info(t)).configured, true);
+  await t.admin('/neis', { configured: false });
+  assert.deepEqual(await info(t), { ok: true, configured: false });
+  await t.admin('/neis', { configured: true, meal: 'empty', schedule: 'error' });
+  const v = await info(t);
+  assert.equal(v.info.meals.status, 'empty');
+  assert.equal(v.info.events.status, 'error');
+  await t.admin('/reset');
+  assert.deepEqual(await info(t), { ok: true, configured: false }, '초기화하면 설정 없음으로 돌아간다');
+  assert.equal((await t.getAdmin('/state')).infoCount, 1, '초기화는 센 횟수도 지운다');
+}));
+
+test('관리 경로 /neis: 잘못된 값은 거부한다', () => withServer({ runShim: true }, async (t) => {
+  for (const body of [{ configured: 'yes' }, { meal: 'bad' }, { schedule: 3 }]) assert.equal((await t.admin('/neis', body)).error, 'bad_request');
+  assert.deepEqual((await t.getAdmin('/state')).neis, { configured: false, meal: 'ok', schedule: 'ok' });
+}));
+
+test('/gas/call: boardInfo가 아닌 함수와 모양이 틀린 본문은 거부한다', () => withServer({ runShim: true }, async (t) => {
+  for (const fn of ['boardPoll', 'sendCall', 'neisInfoFor_', 'constructor']) assert.equal((await gas(t, FAKE_TOKEN, fn)).status, 400);
+  assert.equal((await t.post('/gas/call', 'not json')).status, 400);
+  assert.equal((await t.post('/gas/call', { fn: 'boardInfo', args: 'x' })).status, 400);
+  assert.equal((await fetch(t.base + '/gas/call')).status, 404);
+}));
+
+test('로그: boardInfo 호출에도 토큰·가짜 NEIS 키가 없다', () => withServer({ runShim: true }, async (t) => {
+  await t.admin('/neis', { configured: true });
+  await info(t); await info(t, 'y'.repeat(64));
+  const all = t.lines.join('\n');
+  assert.ok(all.includes('boardInfo -> configured') && all.includes('error:bad_token'));
+  assert.ok(!all.includes(FAKE_TOKEN) && !all.includes('FAKEKEY'));
+}));

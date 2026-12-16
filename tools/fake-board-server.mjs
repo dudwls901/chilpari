@@ -3,9 +3,10 @@
 // 안드로이드 앱(에뮬레이터·폰)과 부하 시뮬레이터가 여기에 붙어 doPost 계약과 실패 상황을 시험한다.
 // 개발 컴퓨터에서만 돈다. 구글·학교 정보는 쓰지 않고, 명단과 토큰은 가명·가짜 값이다.
 //
-// 사용: node tools/fake-board-server.mjs --port 8787 [--redirect] [--host 127.0.0.1]
+// 사용: node tools/fake-board-server.mjs --port 8787 [--redirect] [--run-shim] [--host 127.0.0.1]
 //   POST /exec                  doPost와 같은 JSON 계약 (--redirect면 302 뒤 /macros/echo에서 JSON)
 //   GET  /exec[?page=board]     doGet과 같은 결과. 보드 화면은 &wrap=iframe이면 srcdoc iframe으로 한 번 감싼다
+//   POST /gas/call              (runShim 옵션을 켰을 때만) 화면의 google.script.run 대역이 부르는 길. boardInfo만 실제 server/Info.js로 돌린다
 //   /admin/*                    제어용 관리 경로 (루프백에서 온 요청만)
 //
 // 규칙: 토큰·호출 본문은 콘솔에 찍지 않는다 (호출 ID 앞 8자와 단계만).
@@ -14,6 +15,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { fakeSheet, plain, setup } from './fake-apps-script.mjs';
 import { generateRoster } from '../core/pseudonym.js';
+import { addDaysYmd, ymdKst } from '../core/neis.js';
 import { FAKE_TOKEN, FAKE_URL } from './make-board-fixtures.mjs';
 
 export { FAKE_TOKEN };
@@ -25,6 +27,29 @@ const BODY_LIMIT = 1024 * 1024; // 이보다 큰 본문은 읽지 않는다 (doP
 const ADMIN_BODY_LIMIT = 8 * 1024;
 const ECHO_KEEP = 200; // 302 뒤에 가져갈 응답을 기억하는 개수
 export const INJECT_KINDS = Object.freeze(['busy', 'server_error', 'html', 'drop', 'hang']);
+export const NEIS_PARTS = Object.freeze(['ok', 'empty', 'error']);
+// 급식·학사일정(boardInfo)용 가짜 NEIS 설정. 실제 키·학교 코드가 아니다(모양만 맞다).
+const FAKE_NEIS = Object.freeze({ NEIS_API_KEY: 'FAKEKEY0123456789abcdef', NEIS_OFFICE_CODE: 'X99', NEIS_SCHOOL_CODE: '7654321' });
+const NEIS_HEAD = (code) => ({ head: [{ list_total_count: 1 }, { RESULT: { CODE: code, MESSAGE: '시험용 가짜 응답' } }] });
+
+// 실제 NEIS 응답 모양의 가짜 급식. today: YYYYMMDD
+export function fakeMealResponse(today, part = 'ok') {
+  if (part === 'empty') return { RESULT: { CODE: 'INFO-200', MESSAGE: '해당하는 데이터가 없습니다.' } };
+  if (part === 'error') return { RESULT: { CODE: 'ERROR-500', MESSAGE: '시험용 서버 오류' } };
+  return { mealServiceDietInfo: [NEIS_HEAD('INFO-000'), { row: [{ MMEAL_SC_NM: '중식', MLSV_YMD: today, DDISH_NM: '가짜밥<br/>가짜국 (5.6)<br/>가짜반찬 (1.2.13)<br/>가짜과일', CAL_INFO: '650.5 Kcal' }] }] };
+}
+
+// 실제 NEIS 응답 모양의 가짜 학사일정: 오늘 하나, 5일 뒤 하나
+export function fakeScheduleResponse(today, part = 'ok') {
+  if (part === 'empty') return { RESULT: { CODE: 'INFO-200', MESSAGE: '해당하는 데이터가 없습니다.' } };
+  if (part === 'error') return { RESULT: { CODE: 'ERROR-500', MESSAGE: '시험용 서버 오류' } };
+  return { SchoolSchedule: [NEIS_HEAD('INFO-000'), { row: [{ AA_YMD: today, EVENT_NM: '가짜 체험학습' }, { AA_YMD: addDaysYmd(today, 5), EVENT_NM: '가짜 방학식' }] }] };
+}
+
+// 보드 화면의 google.script.run 대역(이 서버가 내보내는 화면에만 넣는다). 부를 수 있는 것은 boardInfo뿐이고, 같은 출처의 /gas/call로 간다.
+export const RUN_SHIM = `<script>(function(){var mk=function(ok,fail){var run={withSuccessHandler:function(f){return mk(f,fail)},withFailureHandler:function(f){return mk(ok,f)},boardInfo:function(){var a=[].slice.call(arguments);fetch('/gas/call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fn:'boardInfo',args:a})}).then(function(r){return r.json()}).then(function(j){if(j&&j.ok===true){if(ok)ok(j.value)}else if(fail){fail(new Error('server_error'))}}).catch(function(){if(fail)fail(new Error('network'))})}};return run};window.google={script:{run:mk(null,null)}}})();</script>`;
+export const withRunShim = (html) => (/<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + RUN_SHIM) : RUN_SHIM + html);
+
 const HTML_ERROR_PAGE = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>오류</title></head><body>오류가 발생했습니다. (시험용 가짜 오류 화면)</body></html>';
 
 // ---------- 순수한 도우미 (시험이 직접 부른다) ----------
@@ -69,6 +94,7 @@ export function createFakeBoardServer(options = {}) {
   const token = options.token ?? FAKE_TOKEN;
   const log = options.log ?? ((line) => console.log(line));
   const initialRedirect = options.redirect === true;
+  const runShim = options.runShim === true;
 
   let env;
   let state;
@@ -77,7 +103,7 @@ export function createFakeBoardServer(options = {}) {
   const sockets = new Set();
 
   function freshState() {
-    return { redirect: initialRedirect, delayMs: 0, echoDelayMs: 0, injections: [], reports: [], pollCount: 0, clock: { offsetMs: 0, frozenMs: null }, echo: new Map() };
+    return { redirect: initialRedirect, delayMs: 0, echoDelayMs: 0, injections: [], reports: [], pollCount: 0, infoCount: 0, neis: { configured: false, meal: 'ok', schedule: 'ok' }, clock: { offsetMs: 0, frozenMs: null }, echo: new Map() };
   }
 
   function nowMs() {
@@ -88,7 +114,15 @@ export function createFakeBoardServer(options = {}) {
     const roster = generateRoster(ROSTER_OPTIONS).map((r) => [r.grade, r.class, r.number, r.name, 'Y']);
     const students = fakeSheet('학생', { header: STUDENT_HEADER, data: roster });
     const calls = fakeSheet('호출', { header: CALL_HEADER, data: [], stripQuote: true });
-    const t = setup({ sheets: [students, calls], props: { BOARD_TOKEN_HASH: sha256Hex(token) }, serverUrl: options.serverUrl ?? FAKE_URL });
+    const props = { BOARD_TOKEN_HASH: sha256Hex(token), ...(state.neis.configured ? FAKE_NEIS : {}) };
+    // NEIS 요청은 가짜로 답한다(네트워크 없음). 날짜는 서버 시계의 오늘이다.
+    const fetchHandler = (url) => {
+      const today = ymdKst(nowMs());
+      if (url.includes('mealServiceDietInfo')) return { code: 200, body: fakeMealResponse(today, state.neis.meal) };
+      if (url.includes('SchoolSchedule')) return { code: 200, body: fakeScheduleResponse(today, state.neis.schedule) };
+      return { code: 404, body: '' };
+    };
+    const t = setup({ sheets: [students, calls], props, fetchHandler, serverUrl: options.serverUrl ?? FAKE_URL });
     t.sandbox.__clockNow = () => nowMs(); // 서버 시계: 관리 경로로 옮길 수 있다
     t.run('nowIso_ = () => new Date(__clockNow()).toISOString()');
     t.roster = roster;
@@ -206,9 +240,23 @@ export function createFakeBoardServer(options = {}) {
       res.writeHead(200, { 'Content-Type': out.mime === 'JSON' ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8' });
       return res.end(out.getContent());
     }
-    const html = parameter.wrap === 'iframe' ? wrapInIframe(out.getContent(), out.title || undefined) : out.getContent();
+    const content = runShim && parameter.page === 'board' ? withRunShim(out.getContent()) : out.getContent();
+    const html = parameter.wrap === 'iframe' ? wrapInIframe(content, out.title || undefined) : content;
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(html);
+  }
+
+  // ---- /gas/call: google.script.run 대역 (runShim). boardInfo만 실제 server/Info.js로 돌린다. 토큰은 받아서 넘기기만 하고 어디에도 남기지 않는다 ----
+  async function handleGasCall(req, res) {
+    let parsed = null;
+    try { parsed = JSON.parse((await readBody(req, ADMIN_BODY_LIMIT)).toString('utf8')); } catch (e) { parsed = null; }
+    if (!runShim || !parsed || parsed.fn !== 'boardInfo' || !Array.isArray(parsed.args)) return json(res, 400, { ok: false, error: 'bad_request' });
+    await wait(state.delayMs);
+    state.infoCount++;
+    let value;
+    try { value = plain(env.run('(x) => boardInfo(x)')(parsed.args[0])); } catch (e) { value = { ok: false, error: 'server_error' }; }
+    log(`boardInfo -> ${value?.ok ? (value.configured ? 'configured' : 'not_configured') : 'error:' + safeWord(value?.error)}`);
+    return json(res, 200, { ok: true, value });
   }
 
   // ---- /admin ----
@@ -230,7 +278,7 @@ export function createFakeBoardServer(options = {}) {
 
     switch (route) {
       case 'GET /admin/state':
-        return json(res, 200, { ok: true, now: new Date(nowMs()).toISOString(), redirect: state.redirect, delayMs: state.delayMs, echoDelayMs: state.echoDelayMs, injections: state.injections.map((r) => ({ ...r })), reportCount: state.reports.length, pollCount: state.pollCount, classes: classSummary(env.roster) });
+        return json(res, 200, { ok: true, now: new Date(nowMs()).toISOString(), redirect: state.redirect, delayMs: state.delayMs, echoDelayMs: state.echoDelayMs, injections: state.injections.map((r) => ({ ...r })), reportCount: state.reports.length, pollCount: state.pollCount, infoCount: state.infoCount, neis: { ...state.neis }, classes: classSummary(env.roster) });
       case 'GET /admin/reports':
         return json(res, 200, { ok: true, reports: state.reports.map((r) => ({ ...r })) });
       case 'GET /admin/connection-code': // 앱에 붙여 넣을 가짜 연결 코드 (콘솔에는 찍지 않는다)
@@ -269,6 +317,15 @@ export function createFakeBoardServer(options = {}) {
         } else return bad();
         return json(res, 200, { ok: true, now: new Date(nowMs()).toISOString() });
       }
+      case 'POST /admin/neis': { // 가짜 NEIS 설정: configured(설정 있음/없음), meal·schedule('ok'|'empty'|'error')
+        if ((body.configured !== undefined && typeof body.configured !== 'boolean') || ['meal', 'schedule'].some((k) => body[k] !== undefined && !NEIS_PARTS.includes(body[k]))) return bad();
+        for (const k of ['configured', 'meal', 'schedule']) if (body[k] !== undefined) state.neis[k] = body[k];
+        const props = env.props;
+        for (const k of Object.keys(FAKE_NEIS)) { if (state.neis.configured) props[k] = FAKE_NEIS[k]; else delete props[k]; }
+        delete props.NEIS_LAST_GOOD;
+        env.run('neisClearCache_()'); // 실제 Info.js의 캐시 지우기
+        return json(res, 200, { ok: true, neis: { ...state.neis } });
+      }
       case 'POST /admin/mode': {
         if (typeof body.redirect !== 'boolean') return bad();
         state.redirect = body.redirect;
@@ -288,6 +345,7 @@ export function createFakeBoardServer(options = {}) {
       if (url.pathname.startsWith('/admin/')) return handleAdmin(req, res, url);
       if (url.pathname === '/exec' && req.method === 'POST') return handleExecPost(req, res);
       if (url.pathname === '/exec' && req.method === 'GET') return handleExecGet(req, res, url);
+      if (url.pathname === '/gas/call' && req.method === 'POST') return handleGasCall(req, res);
       if (url.pathname === '/macros/echo' && req.method === 'GET') return handleEcho(req, res, url);
       return json(res, 404, { ok: false, error: 'not_found' });
     };
@@ -324,7 +382,7 @@ function main() {
   const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
   const port = Number(opt('--port') ?? 8787);
   if (!Number.isInteger(port) || port < 0 || port > 65535) { console.error('--port는 0~65535 정수여야 합니다'); process.exit(1); }
-  const fake = createFakeBoardServer({ redirect: args.includes('--redirect'), host: opt('--host') });
+  const fake = createFakeBoardServer({ redirect: args.includes('--redirect'), host: opt('--host'), runShim: args.includes('--run-shim') });
   fake.listen(port).then((p) => {
     console.log(`가짜 보드 서버: http://127.0.0.1:${p}/exec (에뮬레이터는 http://10.0.2.2:${p}, 폰은 adb reverse tcp:${p} tcp:${p})`);
     console.log(args.includes('--redirect') ? 'POST는 302 뒤 JSON으로 응답한다 (--redirect)' : 'POST는 바로 JSON으로 응답한다');

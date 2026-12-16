@@ -4,7 +4,7 @@ import {
   isOfficeCode, isSchoolCode, isNeisKey, ymdKst, addDaysYmd, daysBetween, buildMealUrl, buildScheduleUrl, parseDish,
   parseMealResponse, parseScheduleResponse, summarizeEvents, usablePart, buildInfo, formatDday, mealText, infoLines,
   buildSchoolSearchUrl, normalizeSchoolQuery, parseSchoolResponse, schoolCandidateLine, schoolCandidateText, parseSchoolChoice,
-  SCHOOL_SEARCH_NOTICE, MAX_SCHOOL_CANDIDATES,
+  SCHOOL_SEARCH_NOTICE, MAX_SCHOOL_CANDIDATES, infoOutcome, probeStatus, neisStatusText,
   isGradeClass, hmKst, isWeekendYmd, timetableEndpoint, buildTimetableUrl, buildSchoolKindUrl, parseTimetableResponse, parseSchoolKind,
   buildTimetable, timetableState, timetableNote, MAX_PERIODS,
 } from './neis.js';
@@ -399,4 +399,77 @@ test('infoLines: 시간표는 ok일 때만 제목·교시·출처 줄을 그린�
 test('timetableNote: 출처와 안내 문구는 항상 들어간다', () => {
   assert.equal(timetableNote({ updatedHm: '09:30' }), 'NEIS 시간표 · 갱신 09:30 · 실제와 다를 수 있음');
   assert.equal(timetableNote({ updatedHm: '<b>' }), 'NEIS 시간표 · 실제와 다를 수 있음');
+});
+
+// ---------- 진단 (이슈 #92) ----------
+const SECRET_KEY = 'k'.repeat(10) + '0123456789abcdef'; // 시험용 값 (실제 키가 아니다)
+
+test('infoOutcome: boardInfo 결과를 종류로 줄인다 (표)', () => {
+  const okInfo = { ymd: '20261210', meals: { status: 'ok', items: [{ type: '중식', kcal: null, dishes: [{ name: '가명밥', allergens: [] }] }] }, events: { status: 'error', today: [], upcoming: [] } };
+  const errInfo = { meals: { status: 'error', items: [] }, events: { status: 'empty', today: [], upcoming: [] } };
+  const rows = [
+    ['토큰 없음(앱 모드)', { noToken: true }, { kind: 'no_token' }],
+    ['통신 실패', { failed: true }, { kind: 'network' }],
+    ['응답 없음', { result: null }, { kind: 'server_error', code: 'unknown' }],
+    ['글자 응답', { result: 'x' }, { kind: 'server_error', code: 'unknown' }],
+    ['오류 응답', { result: { ok: false, error: 'bad_token' } }, { kind: 'server_error', code: 'bad_token' }],
+    ['이상한 오류 문구는 unknown', { result: { ok: false, error: 'https://x?KEY=abc' } }, { kind: 'server_error', code: 'unknown' }],
+    ['설정 없음', { result: { ok: true, configured: false } }, { kind: 'not_configured' }],
+    ['표시할 줄이 있음', { result: { ok: true, configured: true, info: okInfo } }, { kind: 'shown' }],
+    ['급식 자료 없음 안내도 표시 중', { result: { ok: true, configured: true, info: { meals: { status: 'empty', items: [] }, events: { status: 'error' } } } }, { kind: 'shown' }],
+    ['받았으나 줄이 없음', { result: { ok: true, configured: true, info: errInfo } }, { kind: 'empty', meals: 'error', events: 'empty' }],
+    ['info가 이상함', { result: { ok: true, configured: true, info: 'x' } }, { kind: 'empty', meals: '?', events: '?' }],
+    ['입력 없음', undefined, { kind: 'server_error', code: 'unknown' }],
+  ];
+  for (const [name, input, want] of rows) assert.deepEqual(infoOutcome(input), want, name);
+});
+
+test('probeStatus: NEIS 요청 결과를 종류로 줄인다 (표)', () => {
+  const meal = (code, withRow = false) => ({ mealServiceDietInfo: [{ head: [{ list_total_count: 1 }, { RESULT: { CODE: code, MESSAGE: '시험용' } }] }, ...(withRow ? [{ row: [{ DDISH_NM: '가명밥' }] }] : [])] });
+  const top = (code) => ({ RESULT: { CODE: code, MESSAGE: '시험용' } });
+  const rows = [
+    ['정상', { thrown: null, http: 200, json: meal('INFO-000', true) }, { kind: 'ok', code: 'INFO-000' }],
+    ['데이터 없음', { thrown: null, http: 200, json: top('INFO-200') }, { kind: 'empty', code: 'INFO-200' }],
+    ['키 거부 ERROR-290', { thrown: null, http: 200, json: top('ERROR-290') }, { kind: 'bad_key', code: 'ERROR-290' }],
+    ['키 사용 제한 INFO-300', { thrown: null, http: 200, json: top('INFO-300') }, { kind: 'bad_key', code: 'INFO-300' }],
+    ['요청 한도 ERROR-337', { thrown: null, http: 200, json: top('ERROR-337') }, { kind: 'limit', code: 'ERROR-337' }],
+    ['HTTP 429', { thrown: null, http: 429, json: undefined }, { kind: 'limit', code: null }],
+    ['그 밖의 NEIS 오류', { thrown: null, http: 200, json: top('ERROR-500') }, { kind: 'error', code: 'ERROR-500' }],
+    ['코드 모양이 아니면 숨김', { thrown: null, http: 200, json: top('남의 글 KEY=abc') }, { kind: 'error', code: null }],
+    ['HTTP 500', { thrown: null, http: 500, json: undefined }, { kind: 'network', code: null }],
+    ['JSON 아님', { thrown: null, http: 200, json: undefined }, { kind: 'network', code: null }],
+    ['통신 예외', { thrown: 'DNS 실패 https://x?KEY=abc', http: null }, { kind: 'network', code: null }],
+    ['권한 예외(영문)', { thrown: 'You do not have permission to call UrlFetchApp.fetch', http: null }, { kind: 'permission', code: null }],
+    ['권한 예외(한글)', { thrown: 'UrlFetchApp.fetch을(를) 호출할 권한이 없습니다', http: null }, { kind: 'permission', code: null }],
+    ['입력 이상', null, { kind: 'network', code: null }],
+  ];
+  for (const [name, raw, want] of rows) assert.deepEqual(probeStatus(raw, 'mealServiceDietInfo'), want, name);
+});
+
+const READY = { keySaved: true, keyShapeOk: true, officeSaved: true, officeShapeOk: true, schoolSaved: true, schoolShapeOk: true, cacheHit: false, cooling: false, lastGoodMeal: false, lastGoodSchedule: false };
+const OK = { kind: 'ok', code: 'INFO-000' };
+
+test('neisStatusText: 설정·요청 결과·캐시를 보인다 (표)', () => {
+  const rows = [
+    ['모두 정상', { ...READY, meal: OK, schedule: OK, cacheHit: true }, [/인증키: 저장됨 \(모양 맞음\)/, /교육청 코드: 저장됨 \(모양 맞음\)/, /급식 요청: 정상/, /학사일정 요청: 정상/, /캐시에 있음/, /서버 쪽은 정상/]],
+    ['아무 설정 없음', { ...READY, keySaved: false, keyShapeOk: false, officeSaved: false, officeShapeOk: false, schoolSaved: false, schoolShapeOk: false, meal: null, schedule: null }, [/인증키: 없음/, /교육청 코드: 없음/, /학교 코드: 없음/, /NEIS 요청: 하지 않음/, /급식 요청: 요청하지 않음/]],
+    ['코드 모양이 틀림', { ...READY, officeShapeOk: false, meal: null, schedule: null }, [/교육청 코드: 저장됨 \(모양이 맞지 않음\)/, /NEIS 요청: 하지 않음/]],
+    ['키 거부', { ...READY, meal: { kind: 'bad_key', code: 'ERROR-290' }, schedule: { kind: 'bad_key', code: 'ERROR-290' } }, [/급식 요청: 키 거부됨.*\[ERROR-290\]/, /학사일정 요청: 키 거부됨/]],
+    ['한도와 통신', { ...READY, meal: { kind: 'limit', code: null }, schedule: { kind: 'network', code: null } }, [/급식 요청: 요청 한도 초과/, /학사일정 요청: 통신 오류/]],
+    ['권한 없음', { ...READY, meal: { kind: 'permission', code: null }, schedule: { kind: 'permission', code: null } }, [/구글 외부 요청 권한 없음/]],
+    ['데이터 없음', { ...READY, meal: { kind: 'empty', code: 'INFO-200' }, schedule: OK }, [/급식 요청: 데이터 없음.*\[INFO-200\]/]],
+    ['쉬는 중과 마지막 성공값', { ...READY, meal: OK, schedule: OK, cooling: true, lastGoodMeal: true }, [/쉬는 중\(5분\): 예/, /마지막 성공값: 급식 있음, 학사일정 없음/]],
+  ];
+  for (const [name, s, wants] of rows) {
+    const text = neisStatusText(s);
+    for (const re of wants) assert.match(text, re, name);
+  }
+  assert.ok(!/서버 쪽은 정상/.test(neisStatusText({ ...READY, meal: OK, schedule: { kind: 'network', code: null } })), '하나라도 실패하면 정상이라 하지 않는다');
+});
+
+test('neisStatusText: 키 값·주소 모양이 어떤 입력에서도 나오지 않는다', () => {
+  const url = `https://open.neis.go.kr/hub/x?KEY=${SECRET_KEY}`;
+  const probe = probeStatus({ thrown: `실패 ${url}`, http: null }, 'x');
+  const text = neisStatusText({ ...READY, key: SECRET_KEY, office: 'X99', school: '7654321', meal: probe, schedule: probe });
+  assert.ok(!text.includes(SECRET_KEY) && !text.includes('KEY=') && !/https?:/.test(text) && !text.includes('X99') && !text.includes('7654321'));
 });
