@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
-import { createFakeBoardServer, FAKE_TOKEN, RUN_SHIM, fakeMealResponse, fakeScheduleResponse, isLoopbackAddress, isLoopbackHost, withRunShim, wrapInIframe } from './fake-board-server.mjs';
+import { createFakeBoardServer, FAKE_TOKEN, FAKE_NEIS_KEY, RUN_SHIM, fakeMealResponse, fakeScheduleResponse, fakeTimetableResponse, fakeSchoolInfoResponse, fakeSubject, FAKE_PERIODS_PER_DAY, SCHOOL_KINDS, isLoopbackAddress, isLoopbackHost, withRunShim, wrapInIframe } from './fake-board-server.mjs';
 import { setup } from './fake-apps-script.mjs';
 
 async function start(options = {}) {
@@ -354,8 +354,8 @@ test('명령줄: --port 0으로 켜면 안내를 내고 요청을 받는다', as
 });
 
 // ---------- 급식·학사일정(boardInfo, 이슈 #131) ----------
-const gas = (t, token = FAKE_TOKEN, fn = 'boardInfo') => t.post('/gas/call', { fn, args: [token] });
-const info = async (t, token) => (await (await gas(t, token)).json()).value;
+const gas = (t, token = FAKE_TOKEN, fn = 'boardInfo', rest = []) => t.post('/gas/call', { fn, args: [token, ...rest] });
+const info = async (t, token, ...rest) => (await (await gas(t, token, 'boardInfo', rest)).json()).value;
 
 test('가짜 NEIS 응답은 실제 NEIS 응답 모양이다(성공 head·row, 결과 없음은 최상위 RESULT)', () => {
   const meal = fakeMealResponse('20261210');
@@ -418,7 +418,7 @@ test('boardInfo: 설정을 켜면 실제 Info.js가 가짜 급식·일정을 읽
   assert.deepEqual(v.info.events.upcoming, [{ title: '가짜 방학식', dday: 5 }]);
   const st = await t.getAdmin('/state');
   assert.equal(st.infoCount, 1);
-  assert.deepEqual(st.neis, { configured: true, meal: 'ok', schedule: 'ok' });
+  assert.deepEqual(st.neis, { configured: true, meal: 'ok', schedule: 'ok', timetable: 'ok', schoolKind: '중학교' });
 }));
 
 test('boardInfo: 서버 시계를 옮기면 가짜 응답의 오늘도 따라간다', () => withServer({ runShim: true }, async (t) => {
@@ -445,7 +445,7 @@ test('boardInfo: 설정을 껐다 켜면 캐시를 지우고 바로 따라간다
 
 test('관리 경로 /neis: 잘못된 값은 거부한다', () => withServer({ runShim: true }, async (t) => {
   for (const body of [{ configured: 'yes' }, { meal: 'bad' }, { schedule: 3 }]) assert.equal((await t.admin('/neis', body)).error, 'bad_request');
-  assert.deepEqual((await t.getAdmin('/state')).neis, { configured: false, meal: 'ok', schedule: 'ok' });
+  assert.deepEqual((await t.getAdmin('/state')).neis, { configured: false, meal: 'ok', schedule: 'ok', timetable: 'ok', schoolKind: '중학교' });
 }));
 
 test('/gas/call: boardInfo가 아닌 함수와 모양이 틀린 본문은 거부한다', () => withServer({ runShim: true }, async (t) => {
@@ -476,4 +476,113 @@ test('공지 번호: 공지가 없으면 폴링 응답에 noticeRev가 없고, �
   const b = (await t.poll()).noticeRev;
   assert.notEqual(b, a);
   assert.ok(!JSON.stringify(await t.poll()).includes('가명 공지'), '폴링 응답에 공지 글자는 없다');
+}));
+
+// ---------- 가짜 시간표·학교급 (이슈 #138) ----------
+const TT_URL = (endpoint, over = {}) => { const q = new URLSearchParams({ KEY: FAKE_NEIS_KEY, Type: 'json', pIndex: '1', pSize: '200', ATPT_OFCDC_SC_CODE: 'X99', SD_SCHUL_CODE: '7654321', ALL_TI_FROM_YMD: '20261214', ALL_TI_TO_YMD: '20261218', GRADE: '1', CLASS_NM: '2', ...over }); return `https://open.neis.go.kr/hub/${endpoint}?${q}`; };
+
+test('가짜 시간표는 실제 NEIS 응답 모양이다(head INFO-000 + row, 월~금, 결과 없음은 최상위 INFO-200)', () => {
+  const r = fakeTimetableResponse(TT_URL('misTimetable'));
+  assert.deepEqual(Object.keys(r), ['misTimetable']);
+  assert.equal(r.misTimetable[0].head[1].RESULT.CODE, 'INFO-000');
+  const rows = r.misTimetable[1].row;
+  assert.equal(r.misTimetable[0].head[0].list_total_count, rows.length);
+  assert.equal(rows.length, FAKE_PERIODS_PER_DAY.reduce((a, b) => a + b, 0));
+  assert.deepEqual(Object.keys(rows[0]).sort(), ['ALL_TI_YMD', 'ATPT_OFCDC_SC_CODE', 'AY', 'CLASS_NM', 'DGHT_CRSE_SC_NM', 'GRADE', 'ITRT_CNTNT', 'PERIO', 'SCHUL_NM', 'SD_SCHUL_CODE', 'SEM']);
+  assert.deepEqual([...new Set(rows.map((x) => x.ALL_TI_YMD))], ['20261214', '20261215', '20261216', '20261217', '20261218']);
+  assert.equal(rows.filter((x) => x.ALL_TI_YMD === '20261218').length, 4, '금요일은 4교시(빈 칸이 생긴다)');
+  assert.ok(rows.every((x) => x.GRADE === '1' && x.CLASS_NM === '2' && /^가짜/.test(x.ITRT_CNTNT)));
+  assert.equal(rows[0].ITRT_CNTNT, fakeSubject(1, 2, 0, 1));
+  assert.notEqual(fakeSubject(1, 1, 0, 1), fakeSubject(1, 2, 0, 1), '학급이 다르면 과목도 다르다');
+  for (const part of ['empty']) assert.deepEqual(fakeTimetableResponse(TT_URL('misTimetable'), '중학교', part), { RESULT: { CODE: 'INFO-200', MESSAGE: '해당하는 데이터가 없습니다.' } });
+  assert.equal(fakeTimetableResponse(TT_URL('misTimetable'), '중학교', 'error').RESULT.CODE, 'ERROR-500');
+  assert.equal(fakeTimetableResponse(TT_URL('misTimetable', { ALL_TI_FROM_YMD: '20261219', ALL_TI_TO_YMD: '20261220' })).RESULT.CODE, 'INFO-200', '주말만 있는 기간은 결과 없음');
+  const page2 = fakeTimetableResponse(TT_URL('misTimetable', { pSize: '10', pIndex: '2' }));
+  assert.equal(page2.misTimetable[1].row.length, 10, '쪽을 나눠 줄 수 있다');
+  assert.equal(page2.misTimetable[0].head[0].list_total_count, 24);
+});
+
+test('가짜 시간표: 학교급과 다른 주소는 결과 없음(실제 NEIS처럼)', () => {
+  for (const [kind, endpoint] of [['초등학교', 'elsTimetable'], ['중학교', 'misTimetable'], ['고등학교', 'hisTimetable'], ['특수학교', 'spsTimetable']]) {
+    assert.ok(fakeTimetableResponse(TT_URL(endpoint), kind)[endpoint], kind);
+    assert.equal(fakeTimetableResponse(TT_URL('misTimetable'), kind === '중학교' ? '고등학교' : kind).RESULT?.CODE, 'INFO-200');
+  }
+  assert.equal(fakeTimetableResponse(TT_URL('misTimetable'), '유치원').RESULT.CODE, 'INFO-200');
+});
+
+test('가짜 학교기본정보는 schoolInfo 모양이다', () => {
+  const r = fakeSchoolInfoResponse('고등학교');
+  assert.equal(r.schoolInfo[0].head[1].RESULT.CODE, 'INFO-000');
+  assert.equal(r.schoolInfo[1].row[0].SCHUL_KND_SC_NM, '고등학교');
+  assert.match(r.schoolInfo[1].row[0].SD_SCHUL_CODE, /^\d{7}$/);
+});
+
+test('boardInfo: 학급을 넘기면 실제 Info.js가 학교급을 조회하고 그 학급의 주간 시간표를 만든다', () => withServer({ runShim: true }, async (t) => {
+  await t.admin('/clock', { setIso: '2026-12-16T03:00:00Z', freeze: true }); // 수요일
+  await t.admin('/neis', { configured: true });
+  const v = await info(t, FAKE_TOKEN, 1, 2, 0);
+  assert.equal(v.ok, true);
+  const tt = v.info.timetable;
+  assert.equal(tt.status, 'ok');
+  assert.equal(tt.weekStartYmd, '20261214');
+  assert.equal(tt.days.length, 5);
+  assert.deepEqual(tt.days.map((d) => d.periods.length), FAKE_PERIODS_PER_DAY);
+  assert.equal(tt.days[2].periods[0].subject, fakeSubject(1, 2, 2, 1));
+  const st = await t.getAdmin('/state');
+  assert.deepEqual(st.neisFetch, { schoolInfo: 1, timetable: 1 }, '학교급 조회 한 번, 시간표 한 번(미리 저장된 학교급이 없었다)');
+  await info(t, FAKE_TOKEN, 1, 2, 0);
+  assert.deepEqual((await t.getAdmin('/state')).neisFetch, { schoolInfo: 1, timetable: 1 }, '캐시: 같은 학급·주는 다시 부르지 않는다');
+  const other = await info(t, FAKE_TOKEN, 3, 4, 0);
+  assert.equal(other.info.timetable.days[0].periods[0].subject, fakeSubject(3, 4, 0, 1));
+  assert.deepEqual((await t.getAdmin('/state')).neisFetch, { schoolInfo: 1, timetable: 2 }, '학급이 다르면 시간표만 새로 받고 학교급은 저장된 값을 쓴다');
+  const next = await info(t, FAKE_TOKEN, 1, 2, 1);
+  assert.equal(next.info.timetable.weekStartYmd, '20261221', '다음 주 요청');
+}));
+
+test('boardInfo: 주말은 다음 주가 기본이다(서버 시계를 토요일로)', () => withServer({ runShim: true }, async (t) => {
+  await t.admin('/clock', { setIso: '2026-12-19T03:00:00Z', freeze: true });
+  await t.admin('/neis', { configured: true });
+  const v = await info(t, FAKE_TOKEN, 1, 1, 0);
+  assert.equal(v.info.ymd, '20261219');
+  assert.equal(v.info.timetable.weekStartYmd, '20261221');
+}));
+
+test('boardInfo: 시간표 결과 없음·오류와 지원하지 않는 학교급은 시간표만 숨고 급식·일정은 그대로다', () => withServer({ runShim: true }, async (t) => {
+  await t.admin('/clock', { setIso: '2026-12-16T03:00:00Z', freeze: true });
+  await t.admin('/neis', { configured: true, timetable: 'empty' });
+  let v = await info(t, FAKE_TOKEN, 1, 1, 0);
+  assert.equal(v.info.timetable.status, 'empty');
+  assert.equal(v.info.meals.status, 'ok');
+  await t.admin('/neis', { timetable: 'error' });
+  v = await info(t, FAKE_TOKEN, 1, 1, 0);
+  assert.equal(v.info.timetable.status, 'error');
+  assert.equal(v.info.events.status, 'ok');
+  await t.admin('/neis', { timetable: 'ok', schoolKind: '유치원' });
+  v = await info(t, FAKE_TOKEN, 1, 1, 0);
+  assert.equal(v.info.timetable.status, 'unsupported');
+  await t.admin('/neis', { schoolKind: '고등학교' });
+  v = await info(t, FAKE_TOKEN, 1, 1, 0);
+  assert.equal(v.info.timetable.status, 'ok', '학교급을 바꾸면 저장된 학교급·캐시를 지우고 새 주소로 간다');
+}));
+
+test('관리 경로 /neis: 시간표·학교급의 잘못된 값은 거부하고, 모든 학교급 이름을 받는다', () => withServer({ runShim: true }, async (t) => {
+  for (const body of [{ timetable: 'bad' }, { timetable: 1 }, { schoolKind: '대학교' }, { schoolKind: 3 }]) assert.equal((await t.admin('/neis', body)).error, 'bad_request');
+  for (const kind of SCHOOL_KINDS) assert.equal((await t.admin('/neis', { schoolKind: kind })).ok, true);
+}));
+
+test('공지: 학급 대상 공지는 그 학급에게만, 학교 공통은 모두에게 간다 (boardInfo에 학급을 넘길 때)', () => withServer({ runShim: true }, async (t) => {
+  await t.admin('/notice', { action: 'add', text: '가짜 1-1 안내', grade: 1, class: 1 });
+  await t.admin('/notice', { action: 'add', text: '가짜 2-3 안내', grade: 2, class: 3 });
+  await t.admin('/notice', { action: 'add', text: '가짜 전교 안내' });
+  const texts = async (...a) => ((await info(t, FAKE_TOKEN, ...a)).notices ?? []).map((n) => n.text).sort();
+  assert.deepEqual(await texts(1, 1, 0), ['가짜 1-1 안내', '가짜 전교 안내']);
+  assert.deepEqual(await texts(2, 3, 0), ['가짜 2-3 안내', '가짜 전교 안내']);
+  assert.deepEqual(await texts(), ['가짜 전교 안내'], '학급을 안 넘기면 학교 공통만');
+}));
+
+test('로그·응답: 시간표·학교급 조회에도 토큰과 가짜 NEIS 키가 새지 않는다', () => withServer({ runShim: true }, async (t) => {
+  await t.admin('/neis', { configured: true });
+  const v = await info(t, FAKE_TOKEN, 1, 1, 0);
+  const all = t.lines.join('\n') + JSON.stringify(v);
+  assert.ok(!all.includes(FAKE_TOKEN) && !all.includes(FAKE_NEIS_KEY));
 }));

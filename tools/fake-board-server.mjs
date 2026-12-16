@@ -28,8 +28,12 @@ const ADMIN_BODY_LIMIT = 8 * 1024;
 const ECHO_KEEP = 200; // 302 뒤에 가져갈 응답을 기억하는 개수
 export const INJECT_KINDS = Object.freeze(['busy', 'server_error', 'html', 'drop', 'hang']);
 export const NEIS_PARTS = Object.freeze(['ok', 'empty', 'error']);
+// 가짜 학교의 학교급. 이 이름이 학교기본정보(schoolInfo)로 조회되고, 시간표 주소(학교급별)도 여기에 맞춰야 답한다. 유치원은 시간표를 지원하지 않는 학교급이다.
+export const SCHOOL_KINDS = Object.freeze(['초등학교', '중학교', '고등학교', '특수학교', '유치원']);
+const KIND_ENDPOINT = Object.freeze({ 초등학교: 'elsTimetable', 중학교: 'misTimetable', 고등학교: 'hisTimetable', 특수학교: 'spsTimetable' });
+export const FAKE_NEIS_KEY = 'FAKEKEY0123456789abcdef';
 // 급식·학사일정(boardInfo)용 가짜 NEIS 설정. 실제 키·학교 코드가 아니다(모양만 맞다).
-const FAKE_NEIS = Object.freeze({ NEIS_API_KEY: 'FAKEKEY0123456789abcdef', NEIS_OFFICE_CODE: 'X99', NEIS_SCHOOL_CODE: '7654321' });
+const FAKE_NEIS = Object.freeze({ NEIS_API_KEY: FAKE_NEIS_KEY, NEIS_OFFICE_CODE: 'X99', NEIS_SCHOOL_CODE: '7654321' });
 const NEIS_HEAD = (code) => ({ head: [{ list_total_count: 1 }, { RESULT: { CODE: code, MESSAGE: '시험용 가짜 응답' } }] });
 
 // 실제 NEIS 응답 모양의 가짜 급식. today: YYYYMMDD
@@ -44,6 +48,44 @@ export function fakeScheduleResponse(today, part = 'ok') {
   if (part === 'empty') return { RESULT: { CODE: 'INFO-200', MESSAGE: '해당하는 데이터가 없습니다.' } };
   if (part === 'error') return { RESULT: { CODE: 'ERROR-500', MESSAGE: '시험용 서버 오류' } };
   return { SchoolSchedule: [NEIS_HEAD('INFO-000'), { row: [{ AA_YMD: today, EVENT_NM: '가짜 체험학습' }, { AA_YMD: addDaysYmd(today, 5), EVENT_NM: '가짜 방학식' }] }] };
+}
+
+// 가짜 시간표 과목: 요일(0=월)·교시·학급마다 정해진 가짜 이름. 시험이 화면에 뜬 글자를 이 값과 맞춰 본다(학급이 다르면 과목도 다르다).
+export const FAKE_PERIODS_PER_DAY = Object.freeze([5, 5, 5, 5, 4]); // 월~목 5교시, 금 4교시(빈 칸이 생긴다)
+const FAKE_SUBJECTS = Object.freeze(['가짜국어', '가짜수학', '가짜과학', '가짜체육', '가짜음악', '가짜미술', '가짜영어']);
+export const fakeSubject = (grade, klass, dayIndex, period) => FAKE_SUBJECTS[(Number(grade) * 3 + Number(klass) + dayIndex * 2 + period) % FAKE_SUBJECTS.length];
+
+const ymdDow = (ymd) => new Date(Date.UTC(Number(ymd.slice(0, 4)), Number(ymd.slice(4, 6)) - 1, Number(ymd.slice(6, 8)))).getUTCDay(); // 0=일
+
+// 실제 NEIS 응답 모양의 가짜 시간표(예: misTimetable). url은 buildTimetableUrl이 만든 주소이고, 그 안의 학교급 주소·기간·학년·반·쪽을 읽어 답한다.
+// 학교급 주소가 가짜 학교의 학교급과 다르면 실제 NEIS처럼 결과 없음(최상위 INFO-200)이다. 결과 없음·오류는 part로도 낼 수 있다.
+export function fakeTimetableResponse(url, kind = '중학교', part = 'ok') {
+  const u = new URL(url);
+  const endpoint = u.pathname.split('/').pop();
+  const q = (k) => u.searchParams.get(k) ?? '';
+  if (part === 'error') return { RESULT: { CODE: 'ERROR-500', MESSAGE: '시험용 서버 오류' } };
+  if (part === 'empty' || KIND_ENDPOINT[kind] !== endpoint) return { RESULT: { CODE: 'INFO-200', MESSAGE: '해당하는 데이터가 없습니다.' } };
+  const grade = Number(q('GRADE'));
+  const klass = Number(q('CLASS_NM'));
+  const from = q('ALL_TI_FROM_YMD');
+  const to = q('ALL_TI_TO_YMD');
+  const all = [];
+  for (let ymd = from; ymd <= to; ymd = addDaysYmd(ymd, 1)) {
+    const dow = ymdDow(ymd);
+    if (dow < 1 || dow > 5) continue;
+    for (let p = 1; p <= FAKE_PERIODS_PER_DAY[dow - 1]; p++) {
+      all.push({ ATPT_OFCDC_SC_CODE: q('ATPT_OFCDC_SC_CODE'), SD_SCHUL_CODE: q('SD_SCHUL_CODE'), SCHUL_NM: '가짜학교', AY: ymd.slice(0, 4), SEM: '2', ALL_TI_YMD: ymd, DGHT_CRSE_SC_NM: '주간', GRADE: String(grade), CLASS_NM: String(klass), PERIO: String(p), ITRT_CNTNT: fakeSubject(grade, klass, dow - 1, p) });
+    }
+  }
+  if (all.length === 0) return { RESULT: { CODE: 'INFO-200', MESSAGE: '해당하는 데이터가 없습니다.' } };
+  const size = Number(q('pSize')) || 100;
+  const index = Number(q('pIndex')) || 1;
+  return { [endpoint]: [{ head: [{ list_total_count: all.length }, { RESULT: { CODE: 'INFO-000', MESSAGE: '시험용 가짜 응답' } }] }, { row: all.slice((index - 1) * size, index * size) }] };
+}
+
+// 실제 NEIS 응답 모양의 가짜 학교기본정보(학교급 조회용). 학교 하나, 이름·주소는 가짜다.
+export function fakeSchoolInfoResponse(kind = '중학교') {
+  return { schoolInfo: [NEIS_HEAD('INFO-000'), { row: [{ ATPT_OFCDC_SC_CODE: FAKE_NEIS.NEIS_OFFICE_CODE, ATPT_OFCDC_SC_NM: '가짜교육청', SD_SCHUL_CODE: FAKE_NEIS.NEIS_SCHOOL_CODE, SCHUL_NM: '가짜학교', SCHUL_KND_SC_NM: kind, ORG_RDNMA: '가짜시 가짜로 1' }] }] };
 }
 
 // 보드 화면의 google.script.run 대역(이 서버가 내보내는 화면에만 넣는다). 부를 수 있는 것은 boardInfo뿐이고, 같은 출처의 /gas/call로 간다.
@@ -103,7 +145,7 @@ export function createFakeBoardServer(options = {}) {
   const sockets = new Set();
 
   function freshState() {
-    return { redirect: initialRedirect, delayMs: 0, echoDelayMs: 0, injections: [], reports: [], pollCount: 0, infoCount: 0, neis: { configured: false, meal: 'ok', schedule: 'ok' }, clock: { offsetMs: 0, frozenMs: null }, echo: new Map() };
+    return { redirect: initialRedirect, delayMs: 0, echoDelayMs: 0, injections: [], reports: [], pollCount: 0, infoCount: 0, neis: { configured: false, meal: 'ok', schedule: 'ok', timetable: 'ok', schoolKind: '중학교' }, neisFetch: { schoolInfo: 0, timetable: 0 }, clock: { offsetMs: 0, frozenMs: null }, echo: new Map() };
   }
 
   function nowMs() {
@@ -120,6 +162,8 @@ export function createFakeBoardServer(options = {}) {
       const today = ymdKst(nowMs());
       if (url.includes('mealServiceDietInfo')) return { code: 200, body: fakeMealResponse(today, state.neis.meal) };
       if (url.includes('SchoolSchedule')) return { code: 200, body: fakeScheduleResponse(today, state.neis.schedule) };
+      if (url.includes('schoolInfo')) { state.neisFetch.schoolInfo++; return { code: 200, body: fakeSchoolInfoResponse(state.neis.schoolKind) }; }
+      if (/Timetable\?/.test(url)) { state.neisFetch.timetable++; return { code: 200, body: fakeTimetableResponse(url, state.neis.schoolKind, state.neis.timetable) }; }
       return { code: 404, body: '' };
     };
     const t = setup({ sheets: [students, calls], props, fetchHandler, serverUrl: options.serverUrl ?? FAKE_URL });
@@ -254,7 +298,8 @@ export function createFakeBoardServer(options = {}) {
     await wait(state.delayMs);
     state.infoCount++;
     let value;
-    try { value = plain(env.run('(x) => boardInfo(x)')(parsed.args[0])); } catch (e) { value = { ok: false, error: 'server_error' }; }
+    const [tk, grade, klass, weekOffset] = parsed.args; // 토큰, 학년, 반, 주 이동(뒤의 셋은 없을 수 있다)
+    try { value = plain(env.run('(a, g, k, w) => boardInfo(a, g, k, w)')(tk, grade, klass, weekOffset)); } catch (e) { value = { ok: false, error: 'server_error' }; }
     log(`boardInfo -> ${value?.ok ? (value.configured ? 'configured' : 'not_configured') : 'error:' + safeWord(value?.error)}`);
     return json(res, 200, { ok: true, value });
   }
@@ -278,7 +323,7 @@ export function createFakeBoardServer(options = {}) {
 
     switch (route) {
       case 'GET /admin/state':
-        return json(res, 200, { ok: true, now: new Date(nowMs()).toISOString(), redirect: state.redirect, delayMs: state.delayMs, echoDelayMs: state.echoDelayMs, injections: state.injections.map((r) => ({ ...r })), reportCount: state.reports.length, pollCount: state.pollCount, infoCount: state.infoCount, neis: { ...state.neis }, classes: classSummary(env.roster) });
+        return json(res, 200, { ok: true, now: new Date(nowMs()).toISOString(), redirect: state.redirect, delayMs: state.delayMs, echoDelayMs: state.echoDelayMs, injections: state.injections.map((r) => ({ ...r })), reportCount: state.reports.length, pollCount: state.pollCount, infoCount: state.infoCount, neis: { ...state.neis }, neisFetch: { ...state.neisFetch }, classes: classSummary(env.roster) });
       case 'GET /admin/reports':
         return json(res, 200, { ok: true, reports: state.reports.map((r) => ({ ...r })) });
       case 'GET /admin/connection-code': // 앱에 붙여 넣을 가짜 연결 코드 (콘솔에는 찍지 않는다)
@@ -317,12 +362,15 @@ export function createFakeBoardServer(options = {}) {
         } else return bad();
         return json(res, 200, { ok: true, now: new Date(nowMs()).toISOString() });
       }
-      case 'POST /admin/neis': { // 가짜 NEIS 설정: configured(설정 있음/없음), meal·schedule('ok'|'empty'|'error')
-        if ((body.configured !== undefined && typeof body.configured !== 'boolean') || ['meal', 'schedule'].some((k) => body[k] !== undefined && !NEIS_PARTS.includes(body[k]))) return bad();
-        for (const k of ['configured', 'meal', 'schedule']) if (body[k] !== undefined) state.neis[k] = body[k];
+      case 'POST /admin/neis': { // 가짜 NEIS 설정: configured(설정 있음/없음), meal·schedule·timetable('ok'|'empty'|'error'), schoolKind(SCHOOL_KINDS)
+        if ((body.configured !== undefined && typeof body.configured !== 'boolean') || ['meal', 'schedule', 'timetable'].some((k) => body[k] !== undefined && !NEIS_PARTS.includes(body[k])) || (body.schoolKind !== undefined && !SCHOOL_KINDS.includes(body.schoolKind))) return bad();
+        for (const k of ['configured', 'meal', 'schedule', 'timetable', 'schoolKind']) if (body[k] !== undefined) state.neis[k] = body[k];
         const props = env.props;
         for (const k of Object.keys(FAKE_NEIS)) { if (state.neis.configured) props[k] = FAKE_NEIS[k]; else delete props[k]; }
         delete props.NEIS_LAST_GOOD;
+        delete props.NEIS_SCHOOL_KIND; // 학교급은 학교기본정보에서 다시 읽게 한다
+        for (const k of Object.keys(props)) if (k.startsWith('NEIS_LG_TT_')) delete props[k];
+        for (const k of Object.keys(env.cache)) if (k.startsWith('NEIS_TT')) delete env.cache[k]; // 시간표 캐시·쉬는 중 표시
         env.run('neisClearCache_()'); // 실제 Info.js의 캐시 지우기
         return json(res, 200, { ok: true, neis: { ...state.neis } });
       }
