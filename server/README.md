@@ -16,7 +16,7 @@
 | `Setup.js` | 관리 메뉴 `칠팔이 > 초기화`: 학생·호출 시트와 머리글을 만든다. 편집자만 실행 |
 | `Calls.js` | 화면에서 부르는 서버 함수 `sendCall`(호출 보내기). 잠금 안에서 순번을 정하고 한 줄을 쓴다 |
 | `Classes.js` | 화면에서 부르는 서버 함수 `listClasses`(학급 목록), `listStudents`(한 학급의 학생 목록). 읽기만 한다 |
-| `Info.js` | 보드용 `boardInfo`(오늘 급식·학사일정, NEIS)와 메뉴 `NEIS 급식·일정 설정`(인증키 → 학교 이름 → 후보에서 번호 선택, 코드는 직접 입력하지 않음)·`NEIS 설정 지우기`. 키·학교 코드는 Script Properties에만 둔다 |
+| `Info.js` | 보드용 `boardInfo`(오늘 급식·학사일정, NEIS)와 메뉴 `NEIS 급식·일정 설정`(인증키 → 학교 이름 → 후보에서 번호 선택, 코드는 직접 입력하지 않음)·`NEIS 상태 확인`(설정 저장 여부와 NEIS 응답 종류를 고정 문구로 보여 줌, 키·코드 값은 보이지 않음)·`NEIS 설정 지우기`. 키·학교 코드는 Script Properties에만 둔다 |
 | `Token.js` | 관리 메뉴 `칠팔이 > 연결 코드 만들기`와 보드 요청의 토큰 검사 `checkBoardToken_`. 해시만 Script Properties에 저장 |
 | `BoardPage.html` | 웹 보드 화면(B1 연결 설정, B2 대기, B3 호출). `Code.js`의 `doGet`이 `?page=board`로 내려 준다 |
 | `TeacherPage.html` | 교사용 웹 화면(T1 호출 화면: 이름 기억, 학급·학생 선택, 호출 보내기, 최근 호출 / T2: 상태 상세, 다시 호출, 오류 배너). `doGet`이 `?page=teacher`로 내려 준다. 부르는 서버 함수는 `listClasses`, `listStudents`, `sendCall`, `getCallStatuses` 네 개뿐 |
