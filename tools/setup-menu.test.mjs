@@ -94,7 +94,7 @@ test('화면에서 부를 수 있는 전역 함수는 진입점과 메뉴용 함
   const t = setup();
   const globals = Object.keys(t.sandbox).filter((k) => typeof t.sandbox[k] === 'function');
   const menuFunctions = ['onOpen', 'menuInit', 'menuPseudonymRoster', 'menuRosterDialog', 'menuConnectionCode', 'menuNeisSetup', 'menuNeisStatus', 'menuNeisClear'];
-  const entryPoints = ['doGet', 'doPost', 'listClasses', 'listStudents', 'sendCall', 'getCallStatuses', 'boardPoll', 'boardReport', 'boardInfo', 'cleanupCalls', 'rosterPreview', 'rosterRegister']; // cleanupCalls는 시간 트리거 진입점이라 이름이 밑줄로 끝날 수 없다. // 웹앱 진입점과 화면에서 부르는 서버 함수(6개 중 지금까지 만든 것)
+  const entryPoints = ['doGet', 'doPost', 'listClasses', 'listStudents', 'sendCall', 'getCallStatuses', 'boardPoll', 'boardReport', 'boardInfo', 'cleanupCalls', 'listNotices', 'saveNotices', 'rosterPreview', 'rosterRegister']; // cleanupCalls는 시간 트리거 진입점이라 이름이 밑줄로 끝날 수 없다. // 웹앱 진입점과 화면에서 부르는 서버 함수(공개 함수 9개: 위 열한 개 중 doGet·doPost·cleanupCalls·roster*는 진입점·메뉴용). 공지 함수 2개는 2026-12-16 결정
   for (const g of globals) {
     assert.ok(menuFunctions.includes(g) || entryPoints.includes(g) || g.endsWith('_'), `${g}는 화면에서 부를 수 있는 이름이다`);
   }

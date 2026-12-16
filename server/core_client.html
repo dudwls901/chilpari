@@ -1203,7 +1203,7 @@ function validateNewNotice(req, nowMs) {
 function makeNoticeId(uuid) {
   const hex = typeof uuid === 'string' ? uuid.replace(/-/g, '').toLowerCase() : '';
   if (!/^[0-9a-f]{32}$/.test(hex)) throw new Error('공지 ID를 만들 수 없습니다 (UUID 형식이 아님)');
-  return 'n' + hex.slice(0, 10);
+  return 'n' + hex.slice(-10); // 마지막 12자리는 무작위 UUID에서도 전부 무작위다
 }
 
 function isExpired(notice, nowMs) {

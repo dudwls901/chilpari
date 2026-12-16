@@ -43,11 +43,11 @@ function boardInfo(token, grade, klass) {
     const auth = checkBoardToken_(token);
     if (!auth.ok) return { ok: false, error: auth.error };
     const cfg = neisConfig_();
-    if (cfg === null) return { ok: true, configured: false };
+    if (cfg === null) return { ok: true, configured: false, ...noticesField_(grade, klass) }; // 공지(이슈 #139)는 NEIS 설정과 상관없다
     const today = neis_.ymdKst(Date.parse(nowIso_()));
     const info = neisInfoFor_(cfg, today);
     info.timetable = neisTimetableFor_(cfg, today, grade, klass);
-    return { ok: true, configured: true, info };
+    return { ok: true, configured: true, info, ...noticesField_(grade, klass) };
   } catch (e) {
     console.error('boardInfo 실패'); // 예외 문구는 남기지 않는다
     return { ok: false, error: 'server_error' };

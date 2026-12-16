@@ -87,7 +87,7 @@ test('validateNewNotice: 표 기반', () => {
 });
 
 test('makeNoticeId', () => {
-  assert.equal(makeNoticeId('A1B2C3D4-0000-4000-8000-000000000001'), 'na1b2c3d400');
+  assert.equal(makeNoticeId('A1B2C3D4-0000-4000-8000-000000000001'), 'n0000000001');
   for (const bad of [null, '', 'abc', 'g'.repeat(32)]) assert.throws(() => makeNoticeId(bad), /UUID/);
 });
 
