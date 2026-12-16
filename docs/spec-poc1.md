@@ -8,7 +8,7 @@
 
 | 단위 | 하는 일 | 코드 위치 |
 |---|---|---|
-| U1 학교 서버 | 시트 2탭, 서버 함수 7개, 관리 메뉴 | `server/` |
+| U1 학교 서버 | 시트 2탭, 서버 함수 9개, 관리 메뉴 | `server/` |
 | U2 교사용 웹 | T1 호출 화면, T2 상태 상세 | `web/teacher/` |
 | U3 웹 보드 | B1 연결, B2 대기, B3 호출, B4 진단 | `web/board/` |
 | 순수 로직 | 상태 전이, 검증, 폴링 필터, 읽을 문장 | `core/` |
@@ -147,7 +147,7 @@
 
 ## 5. 서버 함수 [제안]
 
-화면에서 부를 수 있는 공개 함수는 **7개뿐**이다(결정. 처음 6개에 보드 전용 `boardInfo`가 2026-12-15에 더해졌다). 나머지는 이름이 밑줄(`_`)로 끝나 비공개다. 모든 공개 함수는 `{ ok: true, ... }` 또는 `{ ok: false, error: '<코드>' }`를 돌려준다. 예외 문구를 화면에 그대로 내보내지 않는다.
+화면에서 부를 수 있는 공개 함수는 **9개뿐**이다(결정. 처음 6개에 보드 전용 `boardInfo`가 2026-12-15에, 교사용 공지 `listNotices`·`saveNotices`가 2026-12-16에 더해졌다). 나머지는 이름이 밑줄(`_`)로 끝나 비공개다. 모든 공개 함수는 `{ ok: true, ... }` 또는 `{ ok: false, error: '<코드>' }`를 돌려준다. 예외 문구를 화면에 그대로 내보내지 않는다.
 
 | 함수 | 쓰는 곳 | 인자 | 성공 응답 |
 |---|---|---|---|
@@ -157,6 +157,8 @@
 | `getCallStatuses(ids)` | 교사 | 호출ID 배열 (최대 50) | `calls: [{ id, status, receivedAt, displayedAt, displayState }]`, `boards: { '{학년}-{반}': lastSeenAt }` |
 | `boardPoll(token, grade, class, cursor)` | 보드 | 아래 참고 | `calls: [...]`, `cursor`, `serverTime` |
 | `boardReport(token, callId, stage, displayState)` | 보드 | 아래 참고 | `status` |
+| `listNotices()` | 교사 | 없음 | `notices: [{ id, text, grade, class, expiresAt, createdAt }]` (만료 제외, 새 것이 앞) |
+| `saveNotices(req)` | 교사 | `{ action: 'add', text, grade?, class?, until? }` 또는 `{ action: 'remove', id }` | 바뀐 뒤의 `notices` (이슈 #139, docs/decisions.md 2026-12-16) |
 
 ### 5-0. `listClasses()`, `listStudents(grade, class)` [제안]
 
@@ -249,7 +251,7 @@
 - 토큰은 본문으로만 받는다. 주소(`e.parameter`)와 헤더는 읽지 않는다. 검사와 응답은 `boardPoll`·`boardReport`가 하므로 웹 보드와 같다(함수를 복제하지 않는다).
 - 본문이 없거나, JSON이 아니거나, JSON 객체가 아니거나(배열·숫자 등), 2048바이트를 넘으면(글자 수와 `postData.length` 중 하나라도) 아무것도 건드리지 않고 `bad_request`. 처리 중 예외는 `server_error`이고 문구는 응답에도 로그에도 내보내지 않는다.
 - 응답은 `ContentService` JSON(`application/json`). 오류 코드는 5-2·5-3과 같다.
-- `doGet`과 같은 웹앱 진입점이라 화면용 공개 함수 7개에는 들지 않는다.
+- `doGet`과 같은 웹앱 진입점이라 화면용 공개 함수 9개에는 들지 않는다.
 - 실제 배포의 POST 응답이 302 리다이렉트를 거쳐 JSON으로 오는지는 사람이 한 번 확인한다 [확인필요, needs-device-test].
 
 ### 5-4. 관리 메뉴 (시트 편집자 전용)

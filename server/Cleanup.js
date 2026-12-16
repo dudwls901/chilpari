@@ -17,6 +17,7 @@ const CLEANUP_INTERVAL_HOURS = 1;
 // 트리거가 부르는 진입점
 function cleanupCalls() {
   cleanupCalls_();
+  purgeNotices_(); // 만료된 공지도 함께 지운다 (이슈 #139)
 }
 
 // 응답: { ok: true, expired, cleared } 또는 { ok: false, error: not_ready | busy | server_error }

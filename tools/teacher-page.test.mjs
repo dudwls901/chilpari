@@ -11,7 +11,7 @@ const PAGE = readFileSync(new URL('../server/TeacherPage.html', import.meta.url)
 const KEY = 'chilpari.teacher';
 const RECENT_KEY = 'chilpari.recent';
 // 교사용 화면이 부를 수 있는 서버 함수(#18: 목록, #19: 호출 보내기·상태 조회). 다른 함수를 더하려면 결정 문서부터 고친다.
-const ALLOWED_SERVER_CALLS = ['getCallStatuses', 'listClasses', 'listStudents', 'sendCall'];
+const ALLOWED_SERVER_CALLS = ['getCallStatuses', 'listClasses', 'listNotices', 'listStudents', 'saveNotices', 'sendCall'];
 
 // ---------- doGet ----------
 test('doGet: ?page=teacher는 교사용 화면을 내려 주고 core 묶음이 들어간다', () => {
@@ -47,10 +47,10 @@ test('콘솔·주소·기록을 쓰지 않는다', () => {
   assert.ok(!/location\.|history\./.test(PAGE));
 });
 
-test('서버와의 통신은 허용한 함수 네 개뿐이다 (관리 함수·보드 함수는 부르지 않는다)', () => {
-  const names = new Set([...PAGE_SCRIPT.matchAll(/google\.script\.run[\s\S]*?\.(boardPoll|boardReport|sendCall|listClasses|listStudents|getCallStatuses|rosterPreview|rosterRegister|cleanupCalls)\(/g)].map((m) => m[1]));
+test('서버와의 통신은 허용한 함수 여섯 개뿐이다 (관리 함수·보드 함수는 부르지 않는다)', () => {
+  const names = new Set([...PAGE_SCRIPT.matchAll(/google\.script\.run[\s\S]*?\.(boardPoll|boardReport|boardInfo|sendCall|listClasses|listStudents|getCallStatuses|listNotices|saveNotices|rosterPreview|rosterRegister|cleanupCalls)\(/g)].map((m) => m[1]));
   assert.deepEqual([...names].sort(), [...ALLOWED_SERVER_CALLS].sort());
-  for (const forbidden of ['boardPoll', 'boardReport', 'rosterPreview', 'rosterRegister', 'cleanupCalls', 'google.script.host']) {
+  for (const forbidden of ['boardPoll', 'boardReport', 'boardInfo', 'rosterPreview', 'rosterRegister', 'cleanupCalls', 'google.script.host']) {
     assert.ok(!PAGE_SCRIPT.includes(forbidden), forbidden);
   }
 });
@@ -126,7 +126,7 @@ function openPage({ stored = null, storageFails = false, setItemFails = false, s
             return {
               withFailureHandler(failFn) {
                 const rec = (name) => (...args) => pending.push({ name, args, ok: okFn, fail: failFn });
-                return { listClasses: rec('listClasses'), listStudents: rec('listStudents'), sendCall: rec('sendCall'), getCallStatuses: rec('getCallStatuses') };
+                return { listClasses: rec('listClasses'), listStudents: rec('listStudents'), sendCall: rec('sendCall'), getCallStatuses: rec('getCallStatuses'), listNotices: rec('listNotices'), saveNotices: rec('saveNotices') };
               },
             };
           },
@@ -1549,4 +1549,153 @@ test('다시 호출 확인을 연 채로 일반 호출을 보내는 중이면, �
   assert.equal(p.all('sendCall').length, 2);
   p.last('sendCall').ok(sendOkResult(p, 2));
   assert.equal(p.all('sendCall').length, 2);
+});
+
+// ---------- 공지 (이슈 #139) ----------
+const NOTICE_ROW = { id: 'n0000000001', text: '가명 공지입니다', grade: null, class: null, expiresAt: null, createdAt: '2026-03-02T01:00:00.000Z' };
+const plainArgs = (rec) => JSON.parse(JSON.stringify(rec.args));
+const noticeTexts = (p) => p.els['notice-list'].children.map((c) => c.children[0].textContent);
+
+function openNotices(opts = {}) {
+  const p = openPage({ stored: saved(), ...opts });
+  p.last('listClasses').ok(CLASSES);
+  return p;
+}
+
+test('공지: 처음 화면에서는 공지 목록을 부르지 않고, [공지 보기·쓰기]를 처음 누를 때 한 번만 부른다', () => {
+  const p = openNotices();
+  assert.equal(p.all('listNotices').length, 0);
+  assert.equal(p.els['notice-body'].hidden, true);
+  p.els['notice-open-btn'].fire('click');
+  assert.equal(p.els['notice-body'].hidden, false);
+  assert.equal(p.all('listNotices').length, 1);
+  p.last('listNotices').ok({ ok: true, notices: [] });
+  p.els['notice-open-btn'].fire('click'); // 닫기
+  p.els['notice-open-btn'].fire('click'); // 다시 열기
+  assert.equal(p.all('listNotices').length, 1, '다시 열어도 부르지 않는다');
+});
+
+test('공지: 목록을 글자로만 그린다 (대상·기간 표시, 꺾쇠가 있어도 태그가 되지 않는다)', () => {
+  const p = openNotices();
+  p.els['notice-open-btn'].fire('click');
+  p.last('listNotices').ok({ ok: true, notices: [{ ...NOTICE_ROW, text: '<b>가명</b>', grade: 1, class: 2, expiresAt: '2026-12-16T15:00:00.000Z' }, { ...NOTICE_ROW, id: 'n0000000002' }] });
+  assert.deepEqual(noticeTexts(p), ['<b>가명</b>', '가명 공지입니다']);
+  assert.equal(p.els['notice-list'].children[0].children[1].textContent, '1학년 2반 · 2026-12-16까지');
+  assert.equal(p.els['notice-list'].children[1].children[1].textContent, '학교 공통 · 직접 지울 때까지');
+  assert.equal(p.els['notice-empty'].hidden, true);
+});
+
+test('공지: 비어 있으면 안내하고, 목록 오류·네트워크 오류를 알린다', () => {
+  const p = openNotices();
+  p.els['notice-open-btn'].fire('click');
+  p.last('listNotices').ok({ ok: true, notices: [] });
+  assert.equal(p.els['notice-empty'].hidden, false);
+  const q = openNotices();
+  q.els['notice-open-btn'].fire('click');
+  q.last('listNotices').fail();
+  assert.match(q.els['notice-msg'].textContent, /닿지 않았습니다/);
+  assert.equal(q.els['notice-msg'].className, 'msg bad');
+  const r = openNotices();
+  r.els['notice-open-btn'].fire('click');
+  r.last('listNotices').ok({ ok: false, error: 'server_error' });
+  assert.match(r.els['notice-msg'].textContent, /서버에서 오류/);
+});
+
+test('공지: 대상 선택에 학교 공통과 불러온 학급이 들어간다', () => {
+  const p = openNotices();
+  p.els['notice-open-btn'].fire('click');
+  const opts = p.els['notice-target'].children;
+  assert.deepEqual(opts.map((o) => o.value), ['', '1-1', '1-2', '2-1']);
+  assert.equal(opts[0].textContent, '학교 공통');
+});
+
+test('공지: 올리기는 글자·대상·기간을 그대로 서버로 보내고, 성공하면 입력을 비우고 새 목록을 그린다', () => {
+  const p = openNotices();
+  p.els['notice-open-btn'].fire('click');
+  p.last('listNotices').ok({ ok: true, notices: [] });
+  p.els['notice-text'].value = '  가명 공지입니다 ';
+  p.els['notice-target'].value = '1-2';
+  p.els['notice-until'].value = 'today';
+  p.els['notice-add-btn'].fire('click');
+  const call = p.last('saveNotices');
+  assert.deepEqual(plainArgs(call), [{ action: 'add', text: '  가명 공지입니다 ', grade: 1, class: 2, until: 'today' }]);
+  assert.equal(p.els['notice-add-btn'].disabled, true, '응답을 기다리는 동안 잠근다');
+  p.els['notice-add-btn'].fire('click');
+  assert.equal(p.all('saveNotices').length, 1, '겹쳐 보내지 않는다');
+  call.ok({ ok: true, notices: [{ ...NOTICE_ROW, grade: 1, class: 2 }] });
+  assert.equal(p.els['notice-add-btn'].disabled, false);
+  assert.equal(p.els['notice-text'].value, '');
+  assert.deepEqual(noticeTexts(p), ['가명 공지입니다']);
+  assert.match(p.els['notice-msg'].textContent, /올렸습니다/);
+});
+
+test('공지: 기간은 없음(기본)·오늘까지·날짜 선택이고, 날짜 선택은 날짜가 있어야 보낸다', () => {
+  const p = openNotices();
+  p.els['notice-open-btn'].fire('click');
+  p.els['notice-text'].value = '가명';
+  p.els['notice-add-btn'].fire('click');
+  assert.deepEqual(plainArgs(p.last('saveNotices')), [{ action: 'add', text: '가명', grade: null, class: null, until: 'none' }], '기본은 학교 공통, 기간 없음');
+  p.last('saveNotices').fail();
+  p.els['notice-until'].value = 'date';
+  p.els['notice-until'].fire('change');
+  assert.equal(p.els['notice-date'].hidden, false);
+  p.els['notice-add-btn'].fire('click');
+  assert.equal(p.all('saveNotices').length, 1, '날짜가 없으면 보내지 않는다');
+  assert.match(p.els['notice-msg'].textContent, /날짜/);
+  p.els['notice-date'].value = '2026-12-20';
+  p.els['notice-add-btn'].fire('click');
+  assert.equal(p.last('saveNotices').args[0].until, '2026-12-20');
+  p.els['notice-until'].value = 'none';
+  p.els['notice-until'].fire('change');
+  assert.equal(p.els['notice-date'].hidden, true);
+});
+
+test('공지: 빈 글은 서버를 부르지 않고, 서버 오류는 한국어 문구로 알리며 입력을 남긴다', () => {
+  const p = openNotices();
+  p.els['notice-open-btn'].fire('click');
+  p.els['notice-text'].value = '   ';
+  p.els['notice-add-btn'].fire('click');
+  assert.equal(p.all('saveNotices').length, 0);
+  assert.match(p.els['notice-msg'].textContent, /입력/);
+  p.els['notice-text'].value = '가명';
+  p.els['notice-add-btn'].fire('click');
+  p.last('saveNotices').ok({ ok: false, error: 'full' });
+  assert.match(p.els['notice-msg'].textContent, /10개까지/);
+  assert.equal(p.els['notice-text'].value, '가명');
+  assert.equal(p.els['notice-add-btn'].disabled, false);
+  p.els['notice-add-btn'].fire('click');
+  p.last('saveNotices').ok({ ok: false, error: 'too_long' });
+  assert.match(p.els['notice-msg'].textContent, /200자/);
+  p.els['notice-add-btn'].fire('click');
+  p.last('saveNotices').fail();
+  assert.match(p.els['notice-msg'].textContent, /닿지 않았습니다/);
+  assert.equal(p.els['notice-add-btn'].disabled, false);
+});
+
+test('공지: 지우기는 그 공지의 id만 보내고, 이미 지워졌으면 목록을 다시 부른다', () => {
+  const p = openNotices();
+  p.els['notice-open-btn'].fire('click');
+  p.last('listNotices').ok({ ok: true, notices: [NOTICE_ROW, { ...NOTICE_ROW, id: 'n0000000002', text: '둘' }] });
+  p.els['notice-list'].children[1].children[2].fire('click');
+  assert.deepEqual(plainArgs(p.last('saveNotices')), [{ action: 'remove', id: 'n0000000002' }]);
+  p.last('saveNotices').ok({ ok: true, notices: [NOTICE_ROW] });
+  assert.deepEqual(noticeTexts(p), ['가명 공지입니다']);
+  p.els['notice-list'].children[0].children[2].fire('click');
+  p.last('saveNotices').ok({ ok: false, error: 'not_found' });
+  assert.equal(p.all('listNotices').length, 2, '목록을 다시 부른다');
+});
+
+test('공지: 한 줄 힌트가 있고 개인정보를 막는 확인창은 없다', () => {
+  assert.match(PAGE, /학생 이름 등 개인정보는 쓰지 마세요\. 교실 화면에 공개됩니다\./);
+  for (const bad of ['confirm(', 'alert(', 'prompt(']) assert.ok(!PAGE_SCRIPT.includes(bad), bad);
+});
+
+test('공지: 공지는 브라우저 저장소에 넣지 않는다', () => {
+  const p = openNotices();
+  p.els['notice-open-btn'].fire('click');
+  p.els['notice-text'].value = '가명 공지';
+  p.els['notice-add-btn'].fire('click');
+  p.last('saveNotices').ok({ ok: true, notices: [NOTICE_ROW] });
+  assert.ok(!JSON.stringify(p.storage).includes('가명 공지'));
+  assert.ok(!JSON.stringify(p.sessionStore).includes('가명 공지'));
 });

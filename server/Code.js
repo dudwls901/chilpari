@@ -3,7 +3,7 @@
 //   ?page=board   웹 보드 화면 (이슈 #21~)
 //   ?page=teacher 교사용 웹 호출 화면 (이슈 #18~)
 //   doPost        JSON 본문 {action, token, ...}. 화면이 없는 보드(안드로이드 서비스)용 (이슈 #53)
-// 화면에서 부를 수 있는 함수는 7개(sendCall, boardPoll, boardReport 등)이고 각각 자기 파일에 있다.
+// 화면에서 부를 수 있는 함수는 9개(sendCall, boardPoll, boardReport, listNotices 등)이고 각각 자기 파일에 있다.
 //
 // 규칙: 화면(google.script.run)에서 부를 함수가 아니면 이름을 밑줄(_)로 끝낸다.
 // core_generated.js와 core_client.html은 직접 고치지 않는다 (npm run sync:core).

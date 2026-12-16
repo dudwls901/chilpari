@@ -90,6 +90,9 @@
   #diag-app { font-size: 2vw; color: #9fb0d6; white-space: pre-line; margin-top: 1vh; }
   #diag-guide { font-size: 2vw; color: #ffd29a; white-space: pre-line; margin-top: 1vh; }
   #gear { position: fixed; right: 16px; bottom: 16px; font-size: 28px; padding: 8px 14px; background: transparent; border-color: #3b4a6b; }
+  /* 공지(이슈 #139): 교사가 올린 글. 글자로만 그린다. 호출 화면이 뜨면 대기 화면째 가려진다 */
+  #notices { width: min(1100px, 92vw); margin-top: 2vh; padding: 1vh 1.5vw; border-left: 0.5vw solid #ffd166; background: #131c33; text-align: left; font-size: 2.2vw; line-height: 1.45; color: #e8eefc; }
+  #notices .notice { margin: 0.4vh 0; white-space: pre-wrap; word-break: keep-all; }
 </style>
 </head>
 <body>
@@ -455,6 +458,27 @@
       section.hidden = true; // 그리지 못하면 숨긴다 (호출에는 영향이 없다)
     }
   }
+  // 공지(이슈 #139): boardInfo 응답의 notices([{ text }])를 글자로만 그린다. 없거나 모양이 틀리면 구획을 숨긴다. 호출에는 영향이 없다.
+  var NOTICE_SHOW_MAX = 3;
+  function renderNotices(result) {
+    var box = $('notices');
+    try {
+      var list = result && result.ok === true && Array.isArray(result.notices) ? result.notices : [];
+      box.textContent = '';
+      var shown = 0;
+      list.forEach(function (n) {
+        if (shown >= NOTICE_SHOW_MAX || !n || typeof n.text !== 'string' || n.text === '') return;
+        var div = document.createElement('div');
+        div.className = 'notice';
+        div.textContent = n.text;
+        box.appendChild(div);
+        shown++;
+      });
+      box.hidden = shown === 0;
+    } catch (e) {
+      box.hidden = true;
+    }
+  }
   // 앱 모드의 토큰은 부를 때마다 다리에서 받아 그 자리에서만 쓰고 어디에도 두지 않는다(변수·localStorage·진단·콘솔).
   // 연결 코드가 바뀌거나 지워졌으면 빈 값이 와서 급식 표시를 숨긴다.
   function appInfoToken() {
@@ -465,13 +489,14 @@
     if (run !== infoRun || !settings) return;
     infoLoadedAt = Date.now();
     var token = appMode ? appInfoToken() : settings.token;
-    if (appMode && !token) { infoState = neis_.infoOutcome({ noToken: true }); renderInfo(null); return; }
+    if (appMode && !token) { infoState = neis_.infoOutcome({ noToken: true }); renderInfo(null); renderNotices(null); return; }
     try {
       google.script.run
         .withSuccessHandler(function (result) {
           if (run !== infoRun) return;
           infoState = neis_.infoOutcome({ result: result });
           if (result && result.ok === true && result.configured === true) renderInfo(result.info); else renderInfo(null);
+          renderNotices(result);
         })
         .withFailureHandler(function () { if (run === infoRun) infoState = neis_.infoOutcome({ failed: true }); /* 지금 보이는 것은 그대로 둔다 */ })
         .boardInfo(token, Number(settings.grade), Number(settings['class']), 0);
@@ -513,6 +538,7 @@
     infoState = null;
     ttOffset = 0; ttWeeks = [null, null]; ttBusy = false; ttNextFailed = false;
     renderInfo(null);
+    renderNotices(null);
     var run = infoRun;
     loadInfo(run);
   }

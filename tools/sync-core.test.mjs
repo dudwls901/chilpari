@@ -86,7 +86,7 @@ test('server/core_generated.js가 core/와 같다 (다르면 npm run sync:core)'
   assert.equal(readFileSync(OUT_FILE, 'utf8'), bundle);
 });
 
-test('번들은 Apps Script 전역에 함수를 남기지 않는다 (화면에서 부를 수 있는 함수는 6개뿐)', () => {
+test('번들은 Apps Script 전역에 함수를 남기지 않는다 (화면에서 부를 수 있는 함수는 9개뿐)', () => {
   // 전역 함수 선언은 전역 객체의 속성이 되고, const는 되지 않는다. 그 차이로 확인한다.
   const sandbox = {};
   vm.createContext(sandbox);
@@ -154,7 +154,7 @@ test('화면용 묶음은 브라우저에서 읽히고 board-ui의 함수를 `bo
   vm.createContext(sandbox);
   vm.runInContext(js + '\n;globalThis.out = boardUi_.className(1, 2);', sandbox);
   assert.equal(sandbox.out, '1학년 2반');
-  assert.deepEqual(CLIENT_MODULES, ['board-ui', 'board-queue', 'tts-text', 'neis', 'diag', 'config', 'teacher-ui', 'teacher-view', 'teacher-detail', 'roster-file']);
+  assert.deepEqual(CLIENT_MODULES, ['board-ui', 'board-queue', 'tts-text', 'neis', 'diag', 'config', 'teacher-ui', 'teacher-view', 'teacher-detail', 'roster-file', 'notice']);
 });
 
 test('화면용 묶음에는 서버 전용 파일(호출 기록, 시트 쓰기 도우미 등)이 없다', () => {
