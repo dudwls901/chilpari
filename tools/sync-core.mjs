@@ -6,7 +6,7 @@
 // 왜 그냥 복사하지 않나:
 // - Apps Script에는 ES 모듈(import/export)이 없다.
 // - Apps Script는 전역 함수를 화면(google.script.run)에서 부를 수 있게 한다. core의 함수를 전역에 두면
-//   내부 함수까지 공개되어 "화면에서 부를 수 있는 서버 함수는 6개" 결정이 깨진다.
+//   내부 함수까지 공개되어 "화면에서 부를 수 있는 서버 함수는 9개" 결정이 깨진다.
 //   그래서 파일마다 즉시 실행 함수로 감싸 `파일이름_` 상수 하나만 전역에 둔다(상수는 화면에서 부를 수 없다).
 //   예: core/state.js → `state_.applyReport(...)`, core/call.js → `call_.validateCallRequest(...)`
 import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
@@ -18,7 +18,7 @@ export const CORE_DIR = join(ROOT, 'core');
 export const OUT_FILE = join(ROOT, 'server', 'core_generated.js');
 export const CLIENT_OUT_FILE = join(ROOT, 'server', 'core_client.html');
 // 브라우저(웹 보드·교사용 웹 화면·명단 등록 창)에서도 쓰는 core 파일. 이 파일들(과 이들이 불러오는 파일)만 화면용 묶음에 들어간다.
-export const CLIENT_MODULES = ['board-ui', 'board-queue', 'tts-text', 'neis', 'diag', 'config', 'teacher-ui', 'teacher-view', 'teacher-detail', 'roster-file'];
+export const CLIENT_MODULES = ['board-ui', 'board-queue', 'tts-text', 'neis', 'diag', 'config', 'teacher-ui', 'teacher-view', 'teacher-detail', 'roster-file', 'notice'];
 
 const HEADER = `// 자동 생성 파일입니다. 직접 고치지 마세요.
 // 원본은 core/ 이고, \`npm run sync:core\`로 다시 만듭니다. (tools/sync-core.mjs)

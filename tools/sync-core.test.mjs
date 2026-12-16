@@ -86,7 +86,7 @@ test('server/core_generated.js가 core/와 같다 (다르면 npm run sync:core)'
   assert.equal(readFileSync(OUT_FILE, 'utf8'), bundle);
 });
 
-test('번들은 Apps Script 전역에 함수를 남기지 않는다 (화면에서 부를 수 있는 함수는 6개뿐)', () => {
+test('번들은 Apps Script 전역에 함수를 남기지 않는다 (화면에서 부를 수 있는 함수는 9개뿐)', () => {
   // 전역 함수 선언은 전역 객체의 속성이 되고, const는 되지 않는다. 그 차이로 확인한다.
   const sandbox = {};
   vm.createContext(sandbox);
