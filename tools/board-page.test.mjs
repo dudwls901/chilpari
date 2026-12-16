@@ -1480,3 +1480,63 @@ test('급식·일정은 30분마다 다시 받는다 (타이머를 더 만들지
   p.timers.find((t) => t.kind === 'interval' && t.ms === 1000).fn();
   assert.equal(p.infos.length, 2);
 });
+
+// ---------- 진단 화면의 '급식·일정' 줄 (이슈 #92) ----------
+const infoDiagLine = (p) => {
+  p.els['diag-btn'].fire('click');
+  return p.els['diag-report'].value.split('\n').find((l) => l.startsWith('급식·일정: '));
+};
+
+test('진단 화면: 급식·일정 줄이 boardInfo 결과의 종류마다 정해진 문구로 나온다 (표)', () => {
+  const rows = [
+    ['받기 전', null, '급식·일정: 아직 확인 전'],
+    ['표시 중', INFO_OK, '급식·일정: 표시 중'],
+    ['서버에 설정 없음', { ok: true, configured: false }, '급식·일정: 서버에 NEIS 설정 없음 (시트 메뉴 `NEIS 급식·일정 설정`)'],
+    ['서버 오류 응답', { ok: false, error: 'bad_token' }, '급식·일정: 서버가 오류 응답 (bad_token)'],
+    ['빈 응답', 'undefined', '급식·일정: 서버가 오류 응답 (unknown)'],
+    ['받았으나 내용 없음', { ok: true, configured: true, info: { meals: { status: 'error', items: [] }, events: { status: 'empty', today: [], upcoming: [] } } }, '급식·일정: 받았으나 오늘 표시할 내용 없음 (급식 오류, 일정 자료 없음)'],
+  ];
+  for (const [name, reply, want] of rows) {
+    const p = openPage({ stored: saved() });
+    if (reply === 'undefined') p.infos[0].ok(undefined);
+    else if (reply !== null) p.infos[0].ok(reply);
+    assert.equal(infoDiagLine(p), want, name);
+  }
+});
+
+test('진단 화면: boardInfo 통신이 실패하면 요청 실패(통신)로 나온다', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].fail();
+  assert.equal(infoDiagLine(p), '급식·일정: 요청 실패 (통신)');
+});
+
+test('진단 화면: 복사 보고서에도 같은 줄이 있고 토큰은 없다', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok({ ok: false, error: 'bad_token' });
+  const copied = [];
+  p.sandbox.navigator = { clipboard: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } };
+  infoDiagLine(p);
+  p.els['diag-copy-btn'].fire('click');
+  assert.ok(copied[0].includes('급식·일정: 서버가 오류 응답 (bad_token)'));
+  assert.ok(!copied[0].includes(TOKEN));
+});
+
+test('앱 모드 진단 화면: 토큰이 없으면 토큰 없음, 받으면 같은 종류 줄이 나온다', () => {
+  const none = openApp({ infoToken: null });
+  assert.equal(infoDiagLine(none), '급식·일정: 토큰 없음 (연결 코드를 확인)');
+  const p = openApp({ infoToken: APP_TOKEN });
+  p.infos[0].ok({ ok: true, configured: false });
+  const line = infoDiagLine(p);
+  assert.match(line, /서버에 NEIS 설정 없음/);
+  assert.ok(!p.els['diag-report'].value.includes(APP_TOKEN));
+  const failed = openApp({ infoToken: APP_TOKEN });
+  failed.infos[0].fail();
+  assert.equal(infoDiagLine(failed), '급식·일정: 요청 실패 (통신)');
+});
+
+test('진단 줄을 더해도 boardInfo가 실패한 호출 폴링과 화면은 그대로다', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].fail();
+  assert.equal(p.pending.length, 1);
+  assert.equal(p.els.note.textContent, '');
+});

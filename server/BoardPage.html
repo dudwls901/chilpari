@@ -315,6 +315,7 @@
   var INFO_REFRESH_MS = 30 * 60 * 1000;
   var infoLoadedAt = 0;
   var infoRun = 0;
+  var infoState = null; // 진단 화면의 '급식·일정' 줄용: 마지막 boardInfo 결과의 종류만 둔다 (토큰·키·학교 정보는 두지 않는다)
   function renderInfo(info) {
     var box = $('info');
     try {
@@ -341,19 +342,21 @@
     if (run !== infoRun || !settings) return;
     infoLoadedAt = Date.now();
     var token = appMode ? appInfoToken() : settings.token;
-    if (appMode && !token) { renderInfo(null); return; }
+    if (appMode && !token) { infoState = neis_.infoOutcome({ noToken: true }); renderInfo(null); return; }
     try {
       google.script.run
         .withSuccessHandler(function (result) {
           if (run !== infoRun) return;
+          infoState = neis_.infoOutcome({ result: result });
           if (result && result.ok === true && result.configured === true) renderInfo(result.info); else renderInfo(null);
         })
-        .withFailureHandler(function () { /* 실패하면 지금 보이는 것을 그대로 둔다 */ })
+        .withFailureHandler(function () { if (run === infoRun) infoState = neis_.infoOutcome({ failed: true }); /* 지금 보이는 것은 그대로 둔다 */ })
         .boardInfo(token);
     } catch (e) { /* 꾸밈 정보라 무시한다 */ }
   }
   function startInfo() {
     infoRun++;
+    infoState = null;
     renderInfo(null);
     var run = infoRun;
     loadInfo(run);
@@ -367,7 +370,7 @@
   function diagReport() {
     var s = settings || {};
     var conn = boardUi_.connectionState({ lastOkAt: lastOkAt, failures: failures, now: Date.now() });
-    return diag_.buildReport(diag, { now: Date.now(), grade: s.grade, klass: s.class, connected: conn.connected, failures: failures, soundOn: appMode ? true : soundOn, hasSynth: appMode ? true : !!synth(), voiceLang: appMode ? (appVoiceOk ? 'ko-KR' : null) : (voice ? voice.lang : null) });
+    return diag_.buildReport(diag, { now: Date.now(), grade: s.grade, klass: s.class, connected: conn.connected, failures: failures, soundOn: appMode ? true : soundOn, hasSynth: appMode ? true : !!synth(), voiceLang: appMode ? (appVoiceOk ? 'ko-KR' : null) : (voice ? voice.lang : null), info: infoState });
   }
   function renderDiag() { $('diag-report').value = diagReport(); if (appMode) renderAppInfo(); }
 
