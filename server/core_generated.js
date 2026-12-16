@@ -1630,6 +1630,7 @@ const MAX_UNTIL_DAYS = 366; // 기간을 고를 때 오늘부터 최대 며칠 �
 const MAX_GRADE = 6;
 const MAX_CLASS = 99;
 const NOTICE_ID_RE = /^n[0-9a-f]{10}$/;
+const NOTICE_REV_RE = /^[0-9A-Za-z]{1,32}$/; // 공지 번호의 모양 (보드·앱·서버가 같은 규칙으로 검사한다)
 
 const KST_MS = 9 * 3600 * 1000;
 const DAY_MS = 86400000;
@@ -1814,7 +1815,29 @@ function describeNoticeError(error) {
   return Object.hasOwn(NOTICE_ERROR_TEXT, error) ? NOTICE_ERROR_TEXT[error] : NOTICE_ERROR_TEXT.server_error;
 }
 
-return { MAX_NOTICES, MAX_TEXT_LEN, MAX_BOARD_NOTICES, MAX_STORED_BYTES, MAX_UNTIL_DAYS, MAX_GRADE, MAX_CLASS, NOTICE_ID_RE, cleanNoticeText, kstYmd, resolveUntil, resolveTarget, validateNewNotice, makeNoticeId, isExpired, parseStored, utf8Bytes, serialize, activeNotices, addNotice, removeNotice, selectForBoard, listForTeacher, targetLabel, untilLabel, NOTICE_ERROR_TEXT, describeNoticeError };
+// ---- 공지 번호 (이슈 #139): 공지가 바뀔 때마다 달라지는 짧은 글자. 내용이 아니다 (공지 글자는 번호에 들어가지 않는다) ----
+
+function validNoticeRev(v) {
+  return typeof v === 'string' && NOTICE_REV_RE.test(v);
+}
+
+// 다음 번호: 지금 시각(ms)의 36진수. 앞 번호와 같거나 앞서면 앞 번호보다 1 큰 값이라 언제나 달라진다.
+// 앞 번호가 이 방식이 아니면(없음·깨짐) 시각만 쓴다. 어떤 입력이든 던지지 않는다.
+function nextNoticeRev(prev, nowMs) {
+  const prevNum = validNoticeRev(prev) && /^[0-9a-z]{1,10}$/.test(prev) ? parseInt(prev, 36) : 0;
+  const now = typeof nowMs === 'number' && Number.isFinite(nowMs) && nowMs > 0 ? Math.floor(nowMs) : 0;
+  return Math.max(now, prevNum + 1).toString(36);
+}
+
+// 폴링 응답의 공지 번호를 받았을 때 보드가 할 일. prev: 지금까지 받은 번호(없으면 null), value: 이번 응답의 값.
+// 이상한 값(없음·모양 틀림)은 무시한다. 처음 받은 값과 달라진 값은 공지를 한 번 새로 받는다.
+// 돌려줌: { rev: 기억할 번호, refresh: 공지를 새로 받아야 하나 }
+function noticeRevAction(prev, value) {
+  if (!validNoticeRev(value) || value === prev) return { rev: prev === undefined ? null : prev, refresh: false };
+  return { rev: value, refresh: true };
+}
+
+return { MAX_NOTICES, MAX_TEXT_LEN, MAX_BOARD_NOTICES, MAX_STORED_BYTES, MAX_UNTIL_DAYS, MAX_GRADE, MAX_CLASS, NOTICE_ID_RE, NOTICE_REV_RE, cleanNoticeText, kstYmd, resolveUntil, resolveTarget, validateNewNotice, makeNoticeId, isExpired, parseStored, utf8Bytes, serialize, activeNotices, addNotice, removeNotice, selectForBoard, listForTeacher, targetLabel, untilLabel, NOTICE_ERROR_TEXT, describeNoticeError, validNoticeRev, nextNoticeRev, noticeRevAction };
 })();
 
 const permission_ = (() => {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   MAX_NOTICES, MAX_TEXT_LEN, MAX_BOARD_NOTICES, MAX_STORED_BYTES, cleanNoticeText, kstYmd, resolveUntil, resolveTarget, validateNewNotice,
   makeNoticeId, isExpired, parseStored, utf8Bytes, serialize, activeNotices, addNotice, removeNotice, selectForBoard, listForTeacher,
-  targetLabel, untilLabel, describeNoticeError, NOTICE_ERROR_TEXT,
+  targetLabel, untilLabel, describeNoticeError, NOTICE_ERROR_TEXT, validNoticeRev, nextNoticeRev, noticeRevAction,
 } from './notice.js';
 
 const NOW = Date.parse('2026-12-16T03:00:00.000Z'); // 한국 시간 12월 16일 12시
@@ -188,4 +188,46 @@ test('describeNoticeError: 모든 오류 코드에 문구가 있고 모르는 �
   for (const k of Object.keys(NOTICE_ERROR_TEXT)) assert.ok(describeNoticeError(k).length > 0);
   assert.equal(describeNoticeError('zzz'), NOTICE_ERROR_TEXT.server_error);
   assert.equal(describeNoticeError('constructor'), NOTICE_ERROR_TEXT.server_error);
+});
+
+// ---- 공지 번호 (이슈 #139) ----
+
+test('validNoticeRev: 영숫자 1~32자만 (표 기반)', () => {
+  const table = [
+    ['짧은 값', 'a', true], ['시각 36진수', 'mj8k3z1q', true], ['대문자·숫자', 'AZaz09', true], ['32자 정각', 'a'.repeat(32), true],
+    ['33자', 'a'.repeat(33), false], ['빈 글', '', false], ['공백', 'a b', false], ['하이픈', 'a-b', false], ['한글', '가나', false], ['따옴표', "a'b", false],
+    ['꺾쇠', '<b>', false], ['줄바꿈', 'a\n', false], ['숫자 형', 12, false], ['null', null, false], ['undefined', undefined, false], ['객체', {}, false], ['배열', ['a'], false],
+  ];
+  for (const [name, v, want] of table) assert.equal(validNoticeRev(v), want, name);
+});
+
+test('nextNoticeRev: 언제나 앞 번호와 달라지고 올라간다 (표 기반)', () => {
+  const t = 1796893200000;
+  const first = nextNoticeRev(null, t);
+  assert.equal(first, t.toString(36));
+  assert.ok(validNoticeRev(first));
+  assert.notEqual(nextNoticeRev(first, t + 5000), first);
+  assert.equal(parseInt(nextNoticeRev(first, t), 36), t + 1, '같은 ms에 또 바뀌면 1 큰 값');
+  assert.equal(parseInt(nextNoticeRev(first, t - 99999), 36), t + 1, '시계가 거꾸로 가도 앞 번호보다 크다');
+  for (const bad of [undefined, '', '가', 'A!', 'z'.repeat(40), 5, {}]) assert.equal(nextNoticeRev(bad, t), first, `앞 번호가 이상하면 시각만: ${String(bad).slice(0, 8)}`);
+  for (const now of [undefined, NaN, Infinity, -5, '7']) assert.ok(validNoticeRev(nextNoticeRev(first, now)), '시각이 이상해도 던지지 않고 번호를 준다');
+  assert.notEqual(nextNoticeRev(first, NaN), first);
+  assert.ok(validNoticeRev(nextNoticeRev('ZZ', t)), '36진수가 아닌 대문자 번호는 시각만');
+});
+
+test('noticeRevAction: 처음 받은 값과 달라진 값만 새로 받는다 (표 기반)', () => {
+  const table = [
+    ['처음 받음', null, 'a1', { rev: 'a1', refresh: true }],
+    ['같음', 'a1', 'a1', { rev: 'a1', refresh: false }],
+    ['달라짐', 'a1', 'b2', { rev: 'b2', refresh: true }],
+    ['필드 없음', 'a1', undefined, { rev: 'a1', refresh: false }],
+    ['처음부터 없음', null, undefined, { rev: null, refresh: false }],
+    ['이상한 값은 무시', 'a1', 'a b', { rev: 'a1', refresh: false }],
+    ['너무 긴 값은 무시', 'a1', 'x'.repeat(33), { rev: 'a1', refresh: false }],
+    ['숫자 형은 무시', 'a1', 5, { rev: 'a1', refresh: false }],
+    ['null 값은 무시', null, null, { rev: null, refresh: false }],
+    ['앞 값이 undefined', undefined, 'a1', { rev: 'a1', refresh: true }],
+    ['앞 값이 undefined, 새 값 없음', undefined, undefined, { rev: null, refresh: false }],
+  ];
+  for (const [name, prev, value, want] of table) assert.deepEqual(noticeRevAction(prev, value), want, name);
 });

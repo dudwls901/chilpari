@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { plain, setup } from './fake-apps-script.mjs';
+import { fakeSheet, plain, setup } from './fake-apps-script.mjs';
 
 const TOKEN = 'a1'.repeat(32);
 const HASH = createHash('sha256').update(TOKEN).digest('hex');
@@ -27,14 +27,14 @@ test('처음에는 공지가 없다', () => {
   assert.deepEqual(open().list(), { ok: true, notices: [] });
 });
 
-test('공지를 더하면 Script Properties 한 키(NOTICES)에만 저장되고 시트·캐시·외부 요청은 쓰지 않는다', () => {
+test('공지를 더하면 Script Properties(NOTICES와 공지 번호 NOTICE_REV)에만 저장되고 시트·외부 요청은 쓰지 않는다', () => {
   const t = open();
   const r = add(t, '가명 공지입니다');
   assert.equal(r.ok, true);
   assert.equal(r.notices.length, 1);
   assert.match(r.notices[0].id, /^n[0-9a-f]{10}$/);
   assert.deepEqual({ ...r.notices[0], id: 'x' }, { id: 'x', text: '가명 공지입니다', grade: null, class: null, expiresAt: null, createdAt: NOW });
-  assert.deepEqual(Object.keys(t.props).sort(), ['BOARD_TOKEN_HASH', 'NOTICES']);
+  assert.deepEqual(Object.keys(t.props).sort(), ['BOARD_TOKEN_HASH', 'NOTICES', 'NOTICE_REV']);
   assert.deepEqual(t.fetched, []);
   assert.deepEqual(t.list, t.list);
   assert.deepEqual(open().list().notices, []);
@@ -236,4 +236,216 @@ test('공지 함수는 시트를 건드리지 않는다', () => {
   t.list();
   t.info(1, 1);
   assert.deepEqual(t.events.filter((e) => e === 'flush'), []);
+});
+
+// ---- 공지 번호 (이슈 #139): 공지가 바뀔 때마다 번호가 바뀌고, 폴링은 번호만 본다 ----
+const REV_TOKEN = TOKEN;
+const rev = (t) => t.props.NOTICE_REV ?? null;
+const cached = (t) => t.cache.NOTICE_REV ?? null;
+const POLL_HEADER = ['순번', '호출ID', '생성시각', '만료시각', '보낸사람', '학년', '반', '유형', '번호', '이름', '메시지', '장소', '상태', '수신시각', '표시시각', '표시상태'];
+
+test('공지 번호: 공지를 더하면 Properties와 캐시에 같은 번호가 생기고, 공지 글자는 번호에 없다', () => {
+  const t = open();
+  assert.equal(rev(t), null);
+  add(t, '가명 공지 글자');
+  assert.match(rev(t), /^[0-9a-z]{1,32}$/);
+  assert.equal(cached(t), rev(t));
+  assert.ok(!rev(t).includes('공지'));
+});
+
+test('공지 번호: 더하기·지우기·정리마다 달라진다. 실패한 요청과 바뀐 것이 없는 정리는 그대로다', () => {
+  const t = open();
+  const seen = [];
+  const mark = () => { seen.push(rev(t)); };
+  add(t, '가명 하나', { until: 'today' }); mark();
+  const id = add(t, '가명 둘').notices.find((n) => n.text === '가명 둘').id; mark();
+  t.save({ action: 'remove', id }); mark();
+  t.clock.now = '2026-12-17T00:00:00.000Z';
+  assert.deepEqual(plain(t.run('purgeNotices_()')), { ok: true, removed: 1 });
+  mark();
+  assert.equal(new Set(seen).size, 4, '네 번 모두 다른 번호');
+  const before = rev(t);
+  t.save({ action: 'add', text: '' });
+  t.save({ action: 'remove', id: 'n0000000000' });
+  t.save({ action: 'drop' });
+  t.run('purgeNotices_()');
+  assert.equal(rev(t), before, '실패·무변화는 번호를 바꾸지 않는다');
+  assert.equal(cached(t), before);
+});
+
+test('공지 번호: 같은 시각에 연달아 바꿔도 번호가 같지 않다', () => {
+  const t = open();
+  add(t, '가명 하나');
+  const a = rev(t);
+  add(t, '가명 둘');
+  const b = rev(t);
+  add(t, '가명 셋');
+  assert.equal(new Set([a, b, rev(t)]).size, 3);
+});
+
+test('공지 번호: 만료된 공지가 정리 작업으로 지워지면 번호가 바뀐다 (cleanupCalls 진입점)', () => {
+  const t = open();
+  add(t, '오늘까지', { until: 'today' });
+  const before = rev(t);
+  t.clock.now = '2026-12-17T00:00:00.000Z';
+  t.run('cleanupCalls()');
+  assert.notEqual(rev(t), before);
+  assert.equal(cached(t), rev(t));
+});
+
+test('공지 번호: 캐시에 못 써도 공지 저장은 성공하고 Properties에 번호가 있다', () => {
+  const t = open({ cacheFails: true });
+  const r = add(t, '가명 공지');
+  assert.equal(r.ok, true);
+  assert.equal(t.stored().length, 1);
+  assert.match(rev(t), /^[0-9a-z]+$/);
+});
+
+test('공지 번호: Properties에 번호를 못 써도(번호만 실패) 공지 저장 응답은 그대로 성공이다', () => {
+  const t = open();
+  t.run(`(() => { const real = PropertiesService.getScriptProperties; PropertiesService.getScriptProperties = () => { const p = real(); return { ...p, setProperty: (k, v) => { if (k === 'NOTICE_REV') throw new Error('번호 쓰기 실패 (시험용)'); p.setProperty(k, v); } }; }; })()`);
+  const r = add(t, '가명 공지');
+  assert.equal(r.ok, true);
+  assert.equal(t.stored().length, 1);
+  assert.equal(rev(t), null);
+});
+
+// ---- boardPoll의 noticeRev ----
+function pollEnv(opts = {}) {
+  const t = open({ sheets: [fakeSheet('학생', { header: ['학년', '반', '번호', '이름', '표시여부'], data: [[1, 1, 1, '별하율', 'Y'], [1, 2, 1, '솔민준', 'Y']] }), fakeSheet('호출', { header: POLL_HEADER, data: [], stripQuote: true })], ...opts });
+  t.poll = (cursor = 0, grade = 1, klass = 1) => plain(t.run('(a, b, c, d) => boardPoll(a, b, c, d)')(REV_TOKEN, grade, klass, cursor));
+  t.send = (req) => plain(t.run('(r) => sendCall(r)')({ sender: '가명교사', type: 'STUDENT', message: '', place: '', ...req }));
+  return t;
+}
+
+test('boardPoll: 공지가 한 번도 없었으면 noticeRev 필드가 없다 (읽기 쉬운 응답 그대로)', () => {
+  const t = pollEnv();
+  const r = t.poll();
+  assert.equal(r.ok, true);
+  assert.equal('noticeRev' in r, false);
+  assert.deepEqual(Object.keys(r).sort(), ['calls', 'cursor', 'lastSeq', 'ok', 'serverTime']);
+  t.send({ grade: 1, class: 1, number: 1 });
+  assert.equal('noticeRev' in t.poll(0), false, '호출이 있는 읽기 경로도 같다');
+});
+
+test('boardPoll: 공지를 저장하면 바로 다음 폴링의 noticeRev가 바뀐다 (더하기·지우기·정리, 빈 폴링·호출 폴링 모두)', () => {
+  const t = pollEnv();
+  const seen = [];
+  const note = () => { const r = t.poll(0); assert.match(r.noticeRev, /^[0-9a-z]{1,32}$/); seen.push(r.noticeRev); return r; };
+  add(t, '가명 하나', { until: 'today' }); note();
+  const id = add(t, '가명 둘').notices.find((n) => n.text === '가명 둘').id; note();
+  t.save({ action: 'remove', id }); note();
+  t.clock.now = '2026-12-17T00:00:00.000Z';
+  t.run('purgeNotices_()'); note();
+  assert.equal(new Set(seen).size, 4);
+  // 빈 폴링(읽기 생략 경로)에서도 같다
+  t.send({ grade: 1, class: 1, number: 1 });
+  const caught = t.poll(0);
+  const empty = t.poll(caught.cursor);
+  assert.deepEqual(empty.calls, []);
+  assert.equal(empty.noticeRev, rev(t));
+  assert.equal(caught.noticeRev, rev(t));
+});
+
+test('boardPoll: 폴링은 공지 번호를 캐시에서 읽는다 (캐시에 있으면 NOTICE_REV를 Properties에서 읽지 않는다)', () => {
+  const t = pollEnv();
+  add(t, '가명 공지');
+  t.sandbox.__reads = [];
+  t.run(`(() => { const real = PropertiesService.getScriptProperties; PropertiesService.getScriptProperties = () => { const p = real(); return { ...p, getProperty: (k) => { __reads.push(k); return p.getProperty(k); } }; }; })()`);
+  t.poll(0); t.poll(0); t.poll(0);
+  assert.equal(t.sandbox.__reads.filter((k) => k === 'NOTICE_REV').length, 0);
+  delete t.cache.NOTICE_REV;
+  t.poll(0); t.poll(0);
+  assert.equal(t.sandbox.__reads.filter((k) => k === 'NOTICE_REV').length, 1, '캐시가 비면 한 번만 읽고 채운다');
+});
+
+test('boardPoll: 캐시에서 번호가 사라지면 Properties를 한 번 읽어 다시 채운다 (짧은 만료)', () => {
+  const t = pollEnv();
+  add(t, '가명 공지');
+  const want = rev(t);
+  delete t.cache.NOTICE_REV;
+  assert.equal(t.poll(0).noticeRev, want);
+  assert.equal(cached(t), want);
+});
+
+test('boardPoll: 번호가 한 번도 없으면 캐시에 없음 표시만 두고 응답에는 싣지 않는다 (매 폴링마다 Properties를 읽지 않는다)', () => {
+  const t = pollEnv();
+  t.poll(0);
+  assert.equal(cached(t), '-');
+  assert.equal('noticeRev' in t.poll(0), false);
+});
+
+// 값이 이상할 때: 응답의 나머지 필드는 번호가 없는 폴링과 정확히 같아야 한다
+const rest = (r) => { const { noticeRev, ...others } = r; return others; };
+for (const [name, cacheValue, propValue] of [
+  ['캐시 값이 너무 김', 'x'.repeat(33), null],
+  ['캐시 값에 이상한 글자', "a'b<", null],
+  ['캐시 값이 빈 글', '', null],
+  ['캐시에 없고 Properties 값이 이상함', undefined, 'a b'],
+  ['캐시에 없고 Properties 값이 너무 김', undefined, 'y'.repeat(40)],
+]) {
+  test(`boardPoll: 번호 값이 이상해도(${name}) noticeRev만 빠지고 호출 응답은 그대로다`, () => {
+    const base = pollEnv();
+    base.send({ grade: 1, class: 1, number: 1 });
+    base.send({ grade: 1, class: 2, number: 1 });
+    const want = base.poll(0);
+    const t = pollEnv();
+    t.send({ grade: 1, class: 1, number: 1 });
+    t.send({ grade: 1, class: 2, number: 1 });
+    if (cacheValue !== undefined) t.cache.NOTICE_REV = cacheValue;
+    if (propValue !== null) t.props.NOTICE_REV = propValue;
+    const got = t.poll(0);
+    assert.equal('noticeRev' in got, false);
+    assert.deepEqual(got, want);
+  });
+}
+
+test('boardPoll: 캐시가 통째로 실패해도 호출 응답은 번호가 없을 때와 같다 (번호 필드만 없다)', () => {
+  const base = pollEnv();
+  base.send({ grade: 1, class: 1, number: 1 });
+  const want = base.poll(0);
+  const t = pollEnv({ cacheFails: true });
+  t.send({ grade: 1, class: 1, number: 1 });
+  const got = t.poll(0);
+  assert.equal(got.ok, true);
+  assert.deepEqual(got, want);
+});
+
+test('boardPoll: Properties 읽기가 실패해도(캐시에 번호 없음) 호출 응답은 그대로다', () => {
+  const base = pollEnv();
+  base.send({ grade: 1, class: 1, number: 1 });
+  const want = base.poll(0);
+  const t = pollEnv();
+  t.send({ grade: 1, class: 1, number: 1 });
+  t.run(`(() => { const real = PropertiesService.getScriptProperties; PropertiesService.getScriptProperties = () => { const p = real(); return { ...p, getProperty: (k) => { if (k === 'NOTICE_REV') throw new Error('번호 읽기 실패 (시험용)'); return p.getProperty(k); } }; }; })()`);
+  assert.deepEqual(t.poll(0), want);
+});
+
+test('boardPoll: 번호는 호출 필드·커서·권한 검사를 바꾸지 않는다 (번호 있음/없음 응답을 견줘 본다)', () => {
+  const base = pollEnv();
+  const withRev = pollEnv();
+  for (const t of [base, withRev]) {
+    t.send({ grade: 1, class: 1, number: 1, message: '준비물', place: '과학실' });
+    t.send({ grade: 1, class: 2, number: 1 });
+    t.send({ grade: 1, class: 1, type: 'CLASS' });
+  }
+  add(withRev, '가명 공지');
+  for (const cursor of [0, 1, 2, 3, 99]) assert.deepEqual(rest(withRev.poll(cursor)), rest(base.poll(cursor)), `커서 ${cursor}`);
+  assert.deepEqual(rest(withRev.poll(0, 1, 2)), rest(base.poll(0, 1, 2)), '다른 반');
+  // 권한 검사: 틀린 토큰·잘못된 인자는 번호가 있어도 오류만 돌려주고 번호를 싣지 않는다
+  const bad = plain(withRev.run('(a, b, c, d) => boardPoll(a, b, c, d)')('0'.repeat(64), 1, 1, 0));
+  assert.deepEqual(bad, { ok: false, error: 'bad_token' });
+  const badArgs = plain(withRev.run('(a, b, c, d) => boardPoll(a, b, c, d)')(REV_TOKEN, 0, 1, 0));
+  assert.equal(badArgs.ok, false);
+  assert.equal('noticeRev' in badArgs, false);
+});
+
+test('boardPoll: 응답 어디에도 공지 글자와 다른 반 이름이 없다', () => {
+  const t = pollEnv();
+  add(t, '가명 비밀스런 공지 글자');
+  add(t, '가명 학급 공지', { grade: 1, class: 1 });
+  t.send({ grade: 1, class: 2, number: 1 });
+  const json = JSON.stringify(t.poll(0)) + JSON.stringify(t.poll(5));
+  assert.ok(!json.includes('공지'), '공지 글자 없음');
+  assert.ok(!json.includes('솔민준'), '다른 반 이름 없음');
 });

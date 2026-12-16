@@ -11,6 +11,14 @@
 
 const NOTICES_KEY = 'NOTICES';
 
+// 공지 번호 (이슈 #139): 공지가 저장·삭제·정리될 때마다 바뀌는 짧은 글자. 보드가 폴링 응답에서 번호가 달라진 것을 보고 공지를 새로 받는다.
+// 번호는 Script Properties(영속)와 캐시(폴링이 읽는 곳) 양쪽에 둔다. 공지 글자는 번호에도 폴링 응답에도 없다.
+// 캐시는 오래 믿지 않는다: 쓰기에 실패했거나 오래된 값이 남아도 몇 분 안에 Properties 값으로 돌아온다.
+const NOTICE_REV_KEY = 'NOTICE_REV';
+const NOTICE_REV_NONE = '-'; // 번호가 한 번도 없었다는 표시 (캐시에만 둔다. 응답에는 싣지 않는다)
+const NOTICE_REV_TTL_SEC = 300;
+const NOTICE_REV_FILL_TTL_SEC = 60; // 폴링이 Properties에서 채울 때는 더 짧게 (저장과 겹쳐 낡은 값을 채워도 곧 바로잡힌다)
+
 function readNotices_() {
   return notice_.parseStored(PropertiesService.getScriptProperties().getProperty(NOTICES_KEY));
 }
@@ -50,6 +58,7 @@ function saveNotices(req) {
       const text = notice_.serialize(changed.list);
       if (text === null) return { ok: false, error: 'too_big' };
       PropertiesService.getScriptProperties().setProperty(NOTICES_KEY, text);
+      bumpNoticeRev_(now);
       return { ok: true, notices: notice_.listForTeacher(changed.list, now) };
     } finally {
       lock.releaseLock();
@@ -90,6 +99,7 @@ function purgeNotices_() {
       const text = notice_.serialize(active);
       if (text === null || text === raw) return { ok: true, removed: list.length - active.length };
       props.setProperty(NOTICES_KEY, text);
+      bumpNoticeRev_(Date.parse(nowIso_()));
       return { ok: true, removed: list.length - active.length };
     } finally {
       lock.releaseLock();
@@ -97,5 +107,42 @@ function purgeNotices_() {
   } catch (e) {
     console.error('purgeNotices 실패');
     return { ok: false, error: 'server_error' };
+  }
+}
+
+// 공지 번호를 새로 만든다. 공지를 바꾼 잠금 안에서 부른다. 실패해도 던지지 않는다 (공지 저장은 이미 끝났다).
+function bumpNoticeRev_(nowMs) {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const next = notice_.nextNoticeRev(props.getProperty(NOTICE_REV_KEY), nowMs);
+    props.setProperty(NOTICE_REV_KEY, next);
+    try {
+      CacheService.getScriptCache().put(NOTICE_REV_KEY, next, NOTICE_REV_TTL_SEC);
+    } catch (e) {
+      // 캐시에 못 써도 Properties에는 있다. 캐시의 낡은 값은 곧 만료되어 Properties 값으로 채워진다.
+    }
+  } catch (e) {
+    console.error('공지 번호 갱신 실패');
+  }
+}
+
+// boardPoll 응답에 펼쳐 넣을 공지 번호: { noticeRev } 또는 {} (한 번도 없었거나, 읽지 못했거나, 값이 이상할 때).
+// 캐시에서 읽는다 (호출 경로에 시트·잠금을 더하지 않는다). 캐시에 없을 때만 Properties를 한 번 읽어 캐시에 채운다.
+// 어떤 실패도 던지지 않는다: 호출 응답에 영향이 없어야 한다.
+function noticeRevField_(cache) {
+  try {
+    let rev = cache.get(NOTICE_REV_KEY);
+    if (rev === null || rev === undefined) {
+      const stored = PropertiesService.getScriptProperties().getProperty(NOTICE_REV_KEY);
+      rev = notice_.validNoticeRev(stored) ? stored : NOTICE_REV_NONE;
+      try {
+        cache.put(NOTICE_REV_KEY, rev, NOTICE_REV_FILL_TTL_SEC);
+      } catch (e) {
+        // 채우지 못해도 이번 응답에는 쓴다
+      }
+    }
+    return notice_.validNoticeRev(rev) ? { noticeRev: rev } : {};
+  } catch (e) {
+    return {};
   }
 }

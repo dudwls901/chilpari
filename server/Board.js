@@ -1,5 +1,5 @@
 // U1 서버 함수: 보드 폴링 (이슈 #12). 보드(웹 보드·안드로이드)가 3초마다 부른다.
-// 응답은 { ok: true, calls, cursor, serverTime } 또는 { ok: false, error }. 예외 문구는 내보내지 않는다.
+// 응답은 { ok: true, calls, cursor, lastSeq, serverTime, noticeRev? } 또는 { ok: false, error }. 예외 문구는 내보내지 않는다.
 
 const BOARD_SEEN_TTL_SEC = 21600;
 
@@ -24,12 +24,14 @@ function boardPoll(token, grade, klass, cursor) {
     } catch (e) {
       lastSeq = null;
     }
-    if (poll_.canSkipRead(lastSeq, args.cursor)) return { ok: true, calls: [], cursor: args.cursor, lastSeq: Number(lastSeq), serverTime: now };
+    // 공지 번호(이슈 #139): 캐시 읽기 한 번. 호출 내용·커서·권한 검사와 무관하고, 실패하면 필드만 빠진다.
+    const noticeRev = noticeRevField_(cache);
+    if (poll_.canSkipRead(lastSeq, args.cursor)) return { ok: true, calls: [], cursor: args.cursor, lastSeq: Number(lastSeq), serverTime: now, ...noticeRev };
 
     const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(schema_.SHEET_NAMES.CALLS);
     if (sheet === null) return { ok: false, error: 'not_ready' };
     const picked = poll_.selectBoardCalls(readCallsAfter_(sheet, args.cursor), { grade: args.grade, class: args.class, cursor: args.cursor, now: now });
-    return { ok: true, calls: picked.calls, cursor: picked.cursor, lastSeq: lastSeqOf_(sheet), serverTime: now };
+    return { ok: true, calls: picked.calls, cursor: picked.cursor, lastSeq: lastSeqOf_(sheet), serverTime: now, ...noticeRev };
   } catch (e) {
     console.error('boardPoll 실패: ' + (e && e.message ? e.message : e));
     return { ok: false, error: 'server_error' };
