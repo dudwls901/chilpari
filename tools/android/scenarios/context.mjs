@@ -2,7 +2,7 @@
 // 기기 쪽 모든 명령은 adb.mjs의 방패(-s 일련번호, 에뮬레이터는 emulator-숫자만, 폰은 허락 필요)를 거친다.
 // 학생 정보는 가짜 서버의 가명 명단뿐이다. 서버·토큰·연결 코드는 저장소에 쓰지 않고 실행 때 만든다.
 import { createFakeBoardServer, FAKE_TOKEN } from '../../fake-board-server.mjs';
-import { evaluate, CALL_PROBE } from '../webview-eval.mjs';
+import { evaluate, CALL_PROBE, INFO_PROBE } from '../webview-eval.mjs';
 import { judge } from './judge.mjs';
 
 export const PKG = 'kr.chilpari.board';
@@ -21,7 +21,8 @@ export async function until(fn, timeoutMs, stepMs = 500) {
 
 export async function createContext({ adb, apk, log = () => {} }) {
   const kind = adb.kind;
-  const fake = createFakeBoardServer({ log: () => {} });
+  const serverLog = []; // 가짜 서버가 남긴 줄(토큰이 없어야 한다. 시나리오 11이 확인한다)
+  const fake = createFakeBoardServer({ log: (line) => { serverLog.push(line); if (serverLog.length > 5000) serverLog.shift(); }, runShim: true }); // runShim: 화면의 google.script.run 대역(boardInfo용)
   const port = await fake.listen(0, '127.0.0.1');
   const base = `http://127.0.0.1:${port}`;
   const api = Number(adb.shout('getprop', 'ro.build.version.sdk'));
@@ -68,6 +69,7 @@ export async function createContext({ adb, apk, log = () => {} }) {
   const wakefulness = () => (adb.sh('dumpsys', 'power').stdout.match(/mWakefulness=(\w+)/) ?? [])[1] ?? '';
   const pollCount = async () => (await admin('GET', '/admin/state')).pollCount;
   const reports = async () => (await admin('GET', '/admin/reports')).reports;
+  const infoCount = async () => (await admin('GET', '/admin/state')).infoCount;
 
   // ---- 화면의 글자(WebView 원격 점검) ----
   async function webPort() {
@@ -82,18 +84,19 @@ export async function createContext({ adb, apk, log = () => {} }) {
     forwards.set(pid, p);
     return p;
   }
-  async function probe() {
+  async function probe(expr = CALL_PROBE) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const p = await webPort();
       if (p === null) return null;
       try {
-        return JSON.parse(await evaluate({ port: p, expr: CALL_PROBE, timeoutMs: 3000 }));
+        return JSON.parse(await evaluate({ port: p, expr, timeoutMs: 3000 }));
       } catch (e) {
         for (const [pid, port] of forwards) { adb.run(['forward', '--remove', `tcp:${port}`]); forwards.delete(pid); }
       }
     }
     return null;
   }
+  const probeInfo = () => probe(INFO_PROBE);
   async function crashRenderer() {
     const p = await webPort();
     if (p === null) return false;
@@ -163,9 +166,12 @@ export async function createContext({ adb, apk, log = () => {} }) {
     adb.sh('settings', 'put', 'secure', 'tts_default_synth', PKG);
   }
   // 시나리오 시작 상태: 서버 초기화, 앱 데이터 지움, 권한, 연결. 연결 코드는 디버그 입구로 넣는다.
-  async function setup({ overlay = 'allow', notifications = 'grant', connect = true, token } = {}) {
+  // neis: 가짜 서버의 급식·학사일정 설정({ configured, meal, schedule }). 화면이 처음 불러 가기 전에(연결 전에) 정한다.
+  async function setup({ overlay = 'allow', notifications = 'grant', connect = true, token, neis } = {}) {
     install();
     await admin('POST', '/admin/reset', {});
+    if (neis) await admin('POST', '/admin/neis', neis);
+    serverLog.length = 0;
     calls.length = 0;
     observations.length = 0;
     adb.sh('dumpsys', 'deviceidle', 'unforce');
@@ -226,7 +232,7 @@ export async function createContext({ adb, apk, log = () => {} }) {
 
   return {
     adb, kind, api, screen, port, admin, code, calls, observations, install, setup, wake, foreignAppFront, tapCenter, seed, observe, watchVisible, untilHidden,
-    waitStage, probe, crashRenderer, reports, pollCount, pidOf, serviceRunning, serviceForeground, focusLine, appInFront, logcat, logLines, wakefulness,
+    waitStage, probe, probeInfo, infoCount, serverLog, crashRenderer, reports, pollCount, pidOf, serviceRunning, serviceForeground, focusLine, appInFront, logcat, logLines, wakefulness,
     judged, screenshot, cleanup, until, sleep, log,
   };
 }

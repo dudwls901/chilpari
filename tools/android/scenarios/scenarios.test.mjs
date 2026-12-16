@@ -130,10 +130,10 @@ test('계획: 이상한 대상 이름은 거부', () => {
   assert.match(planTargets({ devices: ['a b;c'] }).errors[0], /모양/);
 });
 
-for (const [text, want] of [['', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]], ['1,3,5-7', [1, 3, 5, 6, 7]], ['7,1,1', [1, 7]]]) {
+for (const [text, want] of [['', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]], ['1,3,5-7', [1, 3, 5, 6, 7]], ['7,1,1', [1, 7]]]) {
   test(`시나리오 선택 '${text}'`, () => assert.deepEqual(parseOnly(text).ids, want));
 }
-for (const bad of ['0', '11', 'x', '3-1', '1,,2', '1-']) {
+for (const bad of ['0', '12', 'x', '3-1', '1,,2', '1-']) {
   test(`시나리오 선택 오류 '${bad}'`, () => assert.ok(parseOnly(bad).error));
 }
 
@@ -165,8 +165,8 @@ test('결과표: 시나리오 x 대상 표와 실패 상세, 요약', () => {
 });
 
 // ---- 시나리오 정의 ----
-test('시나리오 10개가 1~10번으로 있고 이름이 있다', () => {
-  assert.deepEqual(SCENARIOS.map((s) => s.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+test('시나리오 11개가 1~11번으로 있고 이름이 있다', () => {
+  assert.deepEqual(SCENARIOS.map((s) => s.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   for (const s of SCENARIOS) { assert.ok(s.name.length > 5); assert.equal(typeof s.run, 'function'); }
 });
 

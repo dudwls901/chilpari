@@ -16,6 +16,14 @@ export const CALL_PROBE = `(() => {
   return JSON.stringify({ visible, title: text('call-title'), place: text('call-place'), message: text('call-message'), standby: text('class-name') });
 })()`;
 
+// 대기 화면의 급식·학사일정 구획(#info)과 화면 전체 글자. 숨겨진 것은 빈 글자로 본다(가짜 급식·일정 글자만 나오는 시험용).
+export const INFO_PROBE = `(() => {
+  const standby = document.getElementById('standby');
+  const info = document.getElementById('info');
+  const shown = !!standby && !standby.hidden && !!info && !info.hidden && getComputedStyle(info).display !== 'none';
+  return JSON.stringify({ standbyVisible: !!standby && !standby.hidden, infoVisible: shown, infoText: shown ? info.innerText : '', bodyText: document.body ? document.body.innerText : '' });
+})()`;
+
 // /proc/net/unix 글에서 WebView 점검 소켓 이름들을 찾는다(앱 프로세스마다 pid가 붙는다).
 export function findDevtoolsSockets(procNetUnix) {
   const names = [];
