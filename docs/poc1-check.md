@@ -31,7 +31,7 @@
 - 화면용 추가 1개(이슈 #92 [제안]): `boardInfo`(토큰, 급식·학사일정)
 - 웹앱 진입점: `doGet`, `doPost` (`doPost`는 JSON 본문의 `boardPoll`·`boardReport`만 받고 나머지 action은 `bad_request`, 명세 5-3b)
 - 시간 트리거 진입점: `cleanupCalls` (권한 검사 없음, 같은 일을 되풀이해도 결과가 같은 정리 작업)
-- 관리 함수(편집자만, 아니면 `forbidden`): `menuInit`, `menuPseudonymRoster`, `menuConnectionCode`, `menuRosterDialog`, `rosterPreview`, `rosterRegister`, `menuNeisSetup`, `menuNeisClear`
+- 관리 함수(편집자만, 아니면 `forbidden`): `menuInit`, `menuPseudonymRoster`, `menuConnectionCode`, `menuRosterDialog`, `rosterPreview`, `rosterRegister`, `menuNeisSetup`, `menuNeisStatus`, `menuNeisClear`
 
 `tools/setup-menu.test.mjs`가 이 목록 밖의 전역 함수가 생기면 실패한다. 이 이슈의 "6개뿐"은 화면용 함수를 뜻하는 것으로 읽는다.
 
