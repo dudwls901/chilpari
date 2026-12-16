@@ -72,10 +72,12 @@ export const isMondayYmd = (ymd) => isYmd(ymd) && weekStartYmd(ymd) === ymd;
 // 주 이동 값: 0(이번 주) 또는 1(다음 주)만 받고 그 밖은 0
 export const normalizeWeekOffset = (v) => (v === 1 ? 1 : 0);
 
-// 오늘이 든 주의 월요일에서 offset주 뒤의 월요일
+// 기본 주(weekOffset 0)의 월요일. 평일(월~금)은 이번 주, 토·일은 다음 주(수업이 없는 주말에 지난 주를 보여 주지 않는다). 날짜가 틀리면 null.
 export const weekStartFor = (todayYmd, offset) => {
   const start = weekStartYmd(todayYmd);
-  return start === null ? null : addDaysYmd(start, 7 * normalizeWeekOffset(offset));
+  if (start === null) return null;
+  if (isWeekendYmd(todayYmd)) return addDaysYmd(start, 7); // 주말은 기본 주 하나만 쓴다(offset 무시)
+  return addDaysYmd(start, 7 * normalizeWeekOffset(offset));
 };
 
 export const isGradeClass = (grade, klass) => Number.isInteger(grade) && grade >= 1 && grade <= MAX_GRADE && Number.isInteger(klass) && klass >= 1 && klass <= MAX_CLASS;
@@ -367,10 +369,11 @@ const DOW_LABELS = ['월', '화', '수', '목', '금'];
 const mdText = (ymd) => `${Number(ymd.slice(4, 6))}/${Number(ymd.slice(6, 8))}`;
 
 // "이번 주 12/14~12/18" / "다음 주 12/21~12/25". 오늘 날짜(서버 기준)와 주 이동 값으로만 만든다. 날짜가 틀리면 빈 글자.
+// 주말은 기본 주가 다음 주라 항상 "다음 주"다.
 export function weekRangeLabel(todayYmd, offset) {
   const start = weekStartFor(todayYmd, offset);
   if (start === null) return '';
-  return `${normalizeWeekOffset(offset) === 1 ? '다음 주' : '이번 주'} ${mdText(start)}~${mdText(addDaysYmd(start, WEEK_DAYS - 1))}`;
+  return `${isWeekendYmd(todayYmd) || normalizeWeekOffset(offset) === 1 ? '다음 주' : '이번 주'} ${mdText(start)}~${mdText(addDaysYmd(start, WEEK_DAYS - 1))}`;
 }
 
 // 요일 칸의 표시: 오늘이 그 주의 월~금 안에 있을 때만 today/past/future로 가르고, 아니면(다음 주, 주말) 모두 plain(강조도 흐림도 없음)
