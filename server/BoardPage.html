@@ -157,8 +157,8 @@
 
   // ---- 앱 모드: 다리(bridge) ----
   // 다리 표지는 객체의 존재뿐이다. 없으면 지금까지의 웹 동작 그대로다.
-  // 화면이 부르는 다리 함수는 이 목록(docs/spec-poc2.md 3-3)뿐이고, 어느 것에도 연결 코드는 건네지 않는다.
-  var BRIDGE_FUNCS = ['getSettings', 'pageReady', 'takeEvents', 'reportShown', 'saveShownSeq', 'resetCursor', 'speak', 'stopSpeech', 'setCallVisible', 'getAppInfo', 'openSettings'];
+  // 화면이 부르는 다리 함수는 이 목록(docs/spec-poc2.md 3-3)뿐이고, 연결 코드(주소)는 어느 것에도 건네지 않고, 급식·학사일정용 토큰은 getInfoToken 한 곳으로만 받는다.
+  var BRIDGE_FUNCS = ['getSettings', 'pageReady', 'takeEvents', 'reportShown', 'saveShownSeq', 'resetCursor', 'speak', 'stopSpeech', 'setCallVisible', 'getAppInfo', 'getInfoToken', 'openSettings'];
   var bridge = (typeof window !== 'undefined' && window && window.ChilpariBoardBridge) ? window.ChilpariBoardBridge : null;
   var appMode = bridge !== null;
   var PULL_INTERVAL_MS = 250;
@@ -331,9 +331,17 @@
       box.hidden = true; // 그리지 못하면 숨긴다 (호출에는 영향이 없다)
     }
   }
+  // 앱 모드의 토큰은 부를 때마다 다리에서 받아 그 자리에서만 쓰고 어디에도 두지 않는다(변수·localStorage·진단·콘솔).
+  // 연결 코드가 바뀌거나 지워졌으면 빈 값이 와서 급식 표시를 숨긴다.
+  function appInfoToken() {
+    var t = bridgeCall('getInfoToken');
+    return typeof t === 'string' && /^[0-9a-f]{64}$/.test(t) ? t : '';
+  }
   function loadInfo(run) {
-    if (run !== infoRun || appMode || !settings) return;
+    if (run !== infoRun || !settings) return;
     infoLoadedAt = Date.now();
+    var token = appMode ? appInfoToken() : settings.token;
+    if (appMode && !token) { renderInfo(null); return; }
     try {
       google.script.run
         .withSuccessHandler(function (result) {
@@ -341,19 +349,18 @@
           if (result && result.ok === true && result.configured === true) renderInfo(result.info); else renderInfo(null);
         })
         .withFailureHandler(function () { /* 실패하면 지금 보이는 것을 그대로 둔다 */ })
-        .boardInfo(settings.token);
+        .boardInfo(token);
     } catch (e) { /* 꾸밈 정보라 무시한다 */ }
   }
   function startInfo() {
     infoRun++;
     renderInfo(null);
-    if (appMode) return; // 앱 모드에는 연결 코드가 오지 않는다
     var run = infoRun;
     loadInfo(run);
   }
   // 시계가 1초마다 부르는 tickClock이 30분이 지났는지만 본다 (타이머를 더 만들지 않는다)
   function refreshInfoIfDue() {
-    if (!appMode && settings && infoLoadedAt > 0 && !$('standby').hidden && Date.now() - infoLoadedAt >= INFO_REFRESH_MS) loadInfo(infoRun);
+    if (settings && infoLoadedAt > 0 && !$('standby').hidden && Date.now() - infoLoadedAt >= INFO_REFRESH_MS) loadInfo(infoRun);
   }
 
   // ---- B4 진단 ----

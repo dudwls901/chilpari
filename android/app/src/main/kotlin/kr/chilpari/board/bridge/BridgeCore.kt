@@ -7,10 +7,11 @@ import org.json.JSONObject
 
 /**
  * 다리의 규칙과 안전을 한 곳에 둔 순수 Kotlin 로직(spec-poc2 3-3, 3-9). Android 클래스를 쓰지 않아 JVM에서 시험한다.
- * 화면이 부르는 11개 함수의 본체이고, [BoardBridge]가 `@JavascriptInterface`로 얇게 감싸 연다.
+ * 화면이 부르는 12개 함수의 본체이고, [BoardBridge]가 `@JavascriptInterface`로 얇게 감싸 연다.
  *
  * - 인자는 모두 검사하고 잘못된 것은 조용히 무시한다(호출 ID는 32자 소문자 16진수, `repeat` 1..5, 문장 길이 상한).
- * - 토큰·주소는 어떤 응답에도 없다. 설정은 학년·반·순번 타입만 받는다.
+ * - 토큰·주소는 어떤 응답에도 없다. 설정은 학년·반·순번 타입만 받는다. 단 하나, [getInfoToken]만 급식·학사일정용 토큰을 주고
+ *   그 값은 로그에도 남기지 않는다(주소는 어디에도 없다).
  * - `DISPLAYED`는 화면이 '그렸다'고 하고([reportShown]) [DisplayGate]가 참을 준 호출에만, 호출 ID마다 한 번 넘긴다.
  * - 포트가 예외를 던져도 화면(JS)에는 전하지 않고 오류 코드만 로그에 남긴다.
  * - 로그에는 호출 ID 앞 8자와 오류 코드만 남긴다. 문장·이름은 남기지 않는다.
@@ -24,6 +25,7 @@ class BridgeCore(
     private val appInfo: AppInfoPort,
     private val settings: ScreenSettingsSource,
     private val log: BoardLog,
+    private val infoToken: InfoTokenSource = InfoTokenSource { null },
 ) {
     private val lock = Any()
     private var generation = 0L
@@ -120,6 +122,16 @@ class BridgeCore(
         return o.toString()
     }
 
+    /**
+     * 급식·학사일정(`boardInfo`)을 부를 때 쓸 토큰. 화면은 이 값을 메모리에만 두고 한 번 쓴 뒤 버린다.
+     * 저장된 연결 코드가 없거나 읽지 못하거나 토큰 모양(64자 소문자 16진수)이 아니면 null(화면은 급식을 숨긴다).
+     * 이 함수가 아닌 곳으로는 토큰이 나가지 않는다. 로그에는 오류 코드만 남고 값은 남지 않는다.
+     */
+    fun getInfoToken(): String? {
+        val t = guarded("getInfoToken") { infoToken.read() } ?: return null
+        return t.takeIf { TOKEN_RE.matches(it) }
+    }
+
     fun openSettings() {
         guarded("openSettings") { host.openSettings() }
     }
@@ -182,6 +194,7 @@ class BridgeCore(
         private const val ID_LOG_CHARS = 8
         private const val MAX_SEQ = 9_007_199_254_740_991L // JS가 정수로 다룰 수 있는 한계
         private val SPEECH_STATES = setOf("start", "done", "error", "novoice")
+        private val TOKEN_RE = Regex("^[0-9a-f]{64}$")
         private val ID_RE = Regex("^[0-9a-f]{32}$")
         private val INFO_RE = Regex("^[A-Za-z0-9 ._+\\-]{1,40}$") // 화면이 읽는 모양과 같다
 

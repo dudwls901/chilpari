@@ -93,11 +93,13 @@ class BridgeRig(
     val gate: ControlledGate = ControlledGate(),
     var info: AppInfo = AppInfo(),
     var screen: ScreenSettings? = ScreenSettings(2, 5, 0),
+    var infoToken: String? = null,
+    var infoTokenThrows: Boolean = false,
 ) {
     val speech = FakeSpeech()
     val host = FakeHost()
     val logs = mutableListOf<String>()
-    val core = BridgeCore(poller, gate, speech, host, { info }, { screen }, BoardLog { logs.add(it) })
+    val core = BridgeCore(poller, gate, speech, host, { info }, { screen }, BoardLog { logs.add(it) }, InfoTokenSource { if (infoTokenThrows) throw IllegalStateException("store") else infoToken })
     val bridge = BoardBridge(core)
     val fake: FakePollerPort get() = poller as FakePollerPort
 }

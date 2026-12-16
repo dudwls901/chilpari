@@ -848,12 +848,13 @@ const FIX = JSON.parse(readFileSync(new URL('./fixtures/bridge-samples.json', im
 const DOC_FUNCS = Object.keys(FIX.functions['화면이_부른다']);
 const APP_SETTINGS = JSON.stringify({ grade: 1, class: 1 });
 
-function makeBridge({ settings = APP_SETTINGS, appInfo = null } = {}) {
+function makeBridge({ settings = APP_SETTINGS, appInfo = null, infoToken = null } = {}) {
   const b = {
     calls: [], // { name, args, screen }
     queue: [],
     settings,
     appInfo,
+    infoToken,
     push(...events) { b.queue.push(...events); },
     names() { return b.calls.map((c) => c.name); },
     of(name) { return b.calls.filter((c) => c.name === name); },
@@ -865,6 +866,7 @@ function makeBridge({ settings = APP_SETTINGS, appInfo = null } = {}) {
           b.calls.push({ name, args, screen: { callHidden: els.call.hidden, title: els['call-title'].textContent } });
           if (name === 'getSettings') return b.settings;
           if (name === 'getAppInfo') return b.appInfo;
+          if (name === 'getInfoToken') return b.infoToken;
           if (name === 'takeEvents') { const out = JSON.stringify(b.queue); b.queue = []; return out; }
           return undefined;
         };
@@ -887,8 +889,8 @@ const pollEv = (calls, patch = {}) => ({ ...ev('pollNoCalls'), calls, cursor: ma
 const deliver = (p, ...events) => { p.bridge.push(...events); pull(p); };
 const speechEv = (callId, state) => ({ type: 'speech', callId, state });
 
-test('앱 모드: 다리 예시 파일은 3-3의 함수 11개와 사건을 담고 토큰·주소가 없다', () => {
-  assert.deepEqual([...DOC_FUNCS].sort(), ['getAppInfo', 'getSettings', 'openSettings', 'pageReady', 'reportShown', 'resetCursor', 'saveShownSeq', 'setCallVisible', 'speak', 'stopSpeech', 'takeEvents']);
+test('앱 모드: 다리 예시 파일은 3-3의 함수 12개와 사건을 담고 토큰·주소가 없다', () => {
+  assert.deepEqual([...DOC_FUNCS].sort(), ['getAppInfo', 'getInfoToken', 'getSettings', 'openSettings', 'pageReady', 'reportShown', 'resetCursor', 'saveShownSeq', 'setCallVisible', 'speak', 'stopSpeech', 'takeEvents']);
   const text = readFileSync(new URL('./fixtures/bridge-samples.json', import.meta.url), 'utf8');
   assert.ok(!/https?:\/\//.test(text) && !/[0-9a-f]{64}/.test(text), '주소·토큰 모양 없음');
   assert.ok(PAGE_SCRIPT.includes('ChilpariBoardBridge'));
@@ -1363,9 +1365,109 @@ test('급식 글자는 글자로만 넣는다 (태그가 와도 화면 구조가
   assert.deepEqual(infoTexts(p), ['중식', '<b>x</b>']);
 });
 
-test('앱 모드에서는 boardInfo를 부르지 않는다 (연결 코드가 화면에 오지 않는다)', () => {
-  const i = PAGE_SCRIPT.indexOf('function startInfo');
-  assert.match(PAGE_SCRIPT.slice(i, i + 300), /if \(appMode\) return/);
+// ---------- 앱 모드의 급식·학사일정 (이슈 #131): 토큰은 다리의 getInfoToken으로만 받는다 ----------
+const APP_TOKEN = 'cd'.repeat(32);
+const everyText = (p) => Object.values(p.els).flatMap((e) => [e.textContent, e.value, e.innerHTML].filter((v) => typeof v === 'string')).join('\n');
+
+test('앱 모드: 대기 화면이 열리면 getInfoToken으로 받은 토큰으로 boardInfo를 부르고 급식·일정을 보인다', () => {
+  const p = openApp({ infoToken: APP_TOKEN });
+  assert.equal(p.bridge.of('getInfoToken').length, 1);
+  assert.equal(p.infos.length, 1);
+  assert.deepEqual(p.infos[0].args, [APP_TOKEN]);
+  assert.equal(p.els.info.hidden, true, '받기 전에는 보이지 않는다');
+  p.infos[0].ok(INFO_OK);
+  assert.deepEqual(infoTexts(p), ['중식 640kcal', '쌀밥, 된장국', '알레르기: 대두(5), 밀(6)', '오늘: 가명 행사', 'D-12 가명 방학식']);
+  assert.equal(p.pending.length, 0, '앱 모드는 호출 폴링을 하지 않는다');
+  assert.equal(p.reports.length, 0);
+});
+
+test('앱 모드: 토큰이 없거나 모양이 틀리면 boardInfo를 부르지 않고 숨긴다', () => {
+  for (const bad of [null, undefined, '', 'x', APP_TOKEN.slice(1), APP_TOKEN.toUpperCase(), APP_TOKEN + '0', { token: APP_TOKEN }, 12]) {
+    const p = openApp({ infoToken: bad });
+    assert.equal(p.infos.length, 0, String(bad));
+    assert.equal(p.runAccess.count, 0, '서버를 건드리지 않는다');
+    assert.equal(p.els.info.hidden, true);
+    assert.equal(p.els['app-setup'].hidden, true, '호출 화면 흐름은 그대로');
+  }
+});
+
+test('앱 모드: 급식 실패(오류·설정 없음·토큰 거부·통신 실패)는 조용히 숨기고 호출은 정상으로 뜬다', () => {
+  for (const reply of [{ ok: true, configured: false }, { ok: false, error: 'bad_token' }, null, { ok: true, configured: true, info: 'x' }]) {
+    const p = openApp({ infoToken: APP_TOKEN });
+    p.infos[0].ok(reply);
+    assert.equal(p.els.info.hidden, true);
+    assert.equal(p.els.note.textContent, '', '학생에게 오류를 보이지 않는다');
+    deliver(p, ev('pollOk'));
+    assert.equal(p.els.call.hidden, false);
+    assert.equal(p.bridge.of('reportShown').length, 1);
+  }
+  const p = openApp({ infoToken: APP_TOKEN });
+  p.infos[0].fail();
+  assert.equal(p.els.info.hidden, true);
+  assert.equal(p.els.note.textContent, '');
+});
+
+test('앱 모드: 급식을 받은 뒤 호출이 뜨면 대기 화면(급식 포함)이 가려진다', () => {
+  const p = openApp({ infoToken: APP_TOKEN });
+  p.infos[0].ok(INFO_OK);
+  assert.equal(p.els.standby.hidden, false);
+  deliver(p, ev('pollOk'));
+  assert.equal(p.els.standby.hidden, true);
+  assert.equal(p.els.call.hidden, false);
+});
+
+test('앱 모드: 30분마다 토큰을 다시 받아 boardInfo를 부르고, 바뀐 토큰을 쓰며, 지워졌으면 숨긴다', () => {
+  const p = openApp({ infoToken: APP_TOKEN });
+  p.infos[0].ok(INFO_OK);
+  const tick = () => p.timers.find((t) => t.kind === 'interval' && t.ms === 1000).fn();
+  p.clock.now += 29 * 60 * 1000; tick();
+  assert.equal(p.infos.length, 1);
+  assert.equal(p.bridge.of('getInfoToken').length, 1, '주기 전에는 다리도 부르지 않는다');
+  const changed = '12'.repeat(32);
+  p.bridge.infoToken = changed;
+  p.clock.now += 2 * 60 * 1000; tick();
+  assert.equal(p.infos.length, 2);
+  assert.deepEqual(p.infos[1].args, [changed], '바뀐 토큰을 쓴다');
+  p.infos[1].ok(INFO_OK);
+  assert.equal(p.els.info.hidden, false);
+  p.bridge.infoToken = null; // 연결 코드가 지워졌다
+  p.clock.now += 31 * 60 * 1000; tick();
+  assert.equal(p.infos.length, 2, '토큰이 없으면 부르지 않는다');
+  assert.equal(p.els.info.hidden, true, '지난 급식을 숨긴다');
+});
+
+test('앱 모드: 토큰이 화면 어디에도 남지 않는다 (글자·저장소·진단 보고서·다른 다리 호출·타이머)', () => {
+  const p = openApp({ infoToken: APP_TOKEN, appInfo: FIX.appInfo.full });
+  p.infos[0].ok(INFO_OK);
+  deliver(p, pollEv([callOf(1)]), speechEv(callOf(1).id, 'start'));
+  p.els.call.fire('click');
+  p.els.gear.fire('click');
+  p.els['diag-btn'].fire('click');
+  assert.ok(!everyText(p).includes(APP_TOKEN), '화면 글자·입력칸');
+  assert.ok(!JSON.stringify(p.storage).includes(APP_TOKEN), 'localStorage');
+  assert.ok(!p.els['diag-report'].value.includes(APP_TOKEN), '복사 보고서');
+  const others = p.bridge.calls.filter((c) => c.name !== 'getInfoToken');
+  assert.ok(!JSON.stringify(others).includes(APP_TOKEN), '다른 다리 호출 인자');
+  assert.ok(!PAGE_SCRIPT.includes('console.'), '콘솔 로그를 쓰지 않는다');
+  // 토큰은 boardInfo의 인자로만 서버에 간다 (boardPoll·boardReport로는 가지 않는다)
+  assert.equal(p.pending.length, 0);
+  assert.equal(p.reports.length, 0);
+});
+
+test('앱 모드: getInfoToken이 예외를 던져도 화면은 계속 돈다', () => {
+  const bridge = makeBridge({ infoToken: APP_TOKEN });
+  const makeApi = bridge.api;
+  bridge.api = (els) => { const a = makeApi(els); a.getInfoToken = () => { throw new Error('boom'); }; return a; };
+  const p = openPage({ bridge });
+  assert.equal(p.infos.length, 0);
+  deliver(p, ev('pollOk'));
+  assert.equal(p.els.call.hidden, false);
+});
+
+test('웹 모드: getInfoToken을 부르지 않고 저장된 토큰으로 boardInfo를 부른다 (이전과 같다)', () => {
+  const p = openPage({ stored: saved(2, 5) });
+  assert.deepEqual(p.infos.map((i) => i.args), [[TOKEN]]);
+  assert.ok(!('ChilpariBoardBridge' in p.sandbox.window));
 });
 
 test('급식·일정은 30분마다 다시 받는다 (타이머를 더 만들지 않고 시계가 확인한다)', () => {

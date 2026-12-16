@@ -1,5 +1,5 @@
 {
-  "_설명": "웹 보드 화면(앱 모드)과 앱 서비스가 주고받는 다리(window.ChilpariBoardBridge)의 값 예시. docs/spec-poc2.md 3-3이 기준이다. tools/board-page.test.mjs가 이 파일로 가짜 다리를 만들고, Kotlin 쪽 이슈도 같은 파일을 복사해 쓴다. 이름·장소는 가명이고 연결 코드·토큰은 어디에도 없다. 다리는 문자열만 주고받으므로 값은 JSON 문자열이다.",
+  "_설명": "웹 보드 화면(앱 모드)과 앱 서비스가 주고받는 다리(window.ChilpariBoardBridge)의 값 예시. docs/spec-poc2.md 3-3이 기준이다. tools/board-page.test.mjs가 이 파일로 가짜 다리를 만들고, Kotlin 쪽 이슈도 같은 파일을 복사해 쓴다. 이름·장소는 가명이고 연결 코드(주소)와 토큰 값은 어디에도 없다(토큰은 getInfoToken으로만 건네진다). 다리는 문자열만 주고받으므로 값은 JSON 문자열이다.",
   "functions": {
     "화면이_부른다": {
       "getSettings": { "인자": [], "돌려줌": "JSON 문자열 또는 null. 토큰은 없다. shownSeq(마지막으로 띄운 순번)는 없을 수 있다" },
@@ -12,6 +12,7 @@
       "stopSpeech": { "인자": [], "돌려줌": "없음" },
       "setCallVisible": { "인자": ["visible(불리언)"], "돌려줌": "없음" },
       "getAppInfo": { "인자": [], "돌려줌": "JSON 문자열(없는 항목은 생략)" },
+      "getInfoToken": { "인자": [], "돌려줌": "급식·학사일정(boardInfo)을 부를 토큰 글자 또는 null(연결 코드 없음). 화면은 메모리에만 두고 한 번 쓴 뒤 버리며, 다른 응답·로그·진단에는 없다. 이 예시 파일에는 토큰 값을 쓰지 않는다" },
       "openSettings": { "인자": [], "돌려줌": "없음" }
     }
   },

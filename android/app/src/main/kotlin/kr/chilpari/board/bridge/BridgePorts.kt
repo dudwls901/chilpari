@@ -7,7 +7,7 @@ import org.json.JSONObject
 
 /**
  * 다리 객체(spec-poc2 3-3)가 기대는 포트들. 구현은 각 이슈가 채운다(호스트 #66, 음성 #67, 서비스 #63).
- * 이 파일의 포트에는 토큰·연결 주소가 지나가는 길이 없다.
+ * 토큰이 지나가는 포트는 [InfoTokenSource] 하나뿐이고(급식·학사일정용), 연결 주소가 지나가는 길은 없다.
  */
 
 /**
@@ -62,6 +62,15 @@ fun interface AppInfoPort {
 /** 화면용 설정(학년·반·순번)만 준다. 설정이 없으면 null. `SettingsStore.readForScreen()`을 감싸 쓴다. */
 fun interface ScreenSettingsSource {
     fun read(): ScreenSettings?
+}
+
+/**
+ * 급식·학사일정(`boardInfo`)을 부를 때 화면이 한 번 쓸 토큰의 출처. 화면이 부를 때마다 저장소에서 새로 읽어 와서,
+ * 연결 코드가 바뀌거나 지워지면 바로 따라간다(없으면 null). 이 값은 [BridgeCore.getInfoToken] 한 곳으로만 나가고
+ * 로그·사건·다른 응답에는 실리지 않는다.
+ */
+fun interface InfoTokenSource {
+    fun read(): String?
 }
 
 /**

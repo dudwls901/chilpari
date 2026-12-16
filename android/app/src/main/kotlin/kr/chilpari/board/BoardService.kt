@@ -15,6 +15,7 @@ import kr.chilpari.board.appinfo.AppInfoAssembler
 import kr.chilpari.board.bridge.BoardBridge
 import kr.chilpari.board.bridge.BridgeCore
 import kr.chilpari.board.bridge.DisplayGate
+import kr.chilpari.board.bridge.InfoTokenSource
 import kr.chilpari.board.bridge.ScreenSettingsSource
 import kr.chilpari.board.host.ActivitySlot
 import kr.chilpari.board.host.ActivityWebViewPort
@@ -125,6 +126,7 @@ class BoardService : Service() {
             appInfo = AppInfoAssembler(AndroidAppFacts(this, { sp.voiceState() }, { ref.host?.mode?.wire })),
             settings = ScreenSettingsSource { store.readForScreen() },
             log = log,
+            infoToken = InfoTokenSource { (store.readForPoller() as? PollerSettingsResult.Ok)?.settings?.token },
         )
         ref.core = core
         val overlay = OverlayWebViewHost(this, BoardBridge(core), boardUrl, debuggable, scheduler, log, webDebugging = debuggable)
