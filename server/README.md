@@ -2,7 +2,7 @@
 
 학교 관리자의 구글 계정에서 도는 Apps Script 웹앱과 구글 시트(학생, 호출 두 탭). 학생 정보는 여기에만 있다.
 
-- 화면에서 부를 수 있는 함수 6개: `listClasses`, `listStudents`, `sendCall`, `getCallStatuses`, `boardPoll`, `boardReport` (이슈 #92 [제안]: 보드용 `boardInfo`가 하나 더 있다, docs/decisions.md)
+- 화면에서 부를 수 있는 함수 9개: `listClasses`, `listStudents`, `sendCall`, `getCallStatuses`, `boardPoll`, `boardReport`, 보드용 `boardInfo`(이슈 #92·#93), 교사용 공지 `listNotices`·`saveNotices`(이슈 #139) (docs/decisions.md)
 - 명단 등록 창(붙여넣기, xlsx/csv 올리기), 가명 명단 만들기, 연결 코드 만들기 메뉴
 - 배포: `clasp push` (사용자 Mac에서, 테스트 계정으로). `.clasp.json`은 커밋하지 않고 `.clasp.json.example`만 둔다
 - 실제 학교의 값(NEIS 키, 보드 토큰)은 Script Properties에만 둔다
