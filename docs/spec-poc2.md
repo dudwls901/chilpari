@@ -78,11 +78,11 @@ server/BoardPage.html   앱 모드 표지와 다리 어댑터가 더해진 같�
 1. 서버가 내려 주는 화면은 Apps Script의 `HtmlService`가 감싼 iframe 안에서 돈다. `evaluateJavascript`는 맨 바깥 문서에서만 실행되어 그 안의 화면에 닿지 못할 수 있다. `addJavascriptInterface`로 넣은 객체는 안쪽 iframe에도 보인다(스파이크 S1에서 확인).
 2. 당기는 방식은 화면이 아직 안 떴을 때 건넨 값이 사라지는 문제가 없다. 서비스는 사건을 쌓아 두고 화면이 올 때 가져간다.
 3. `WebMessage`·`androidx.webkit`의 출처 제한 메시지 통로는 시스템 WebView 버전에 기대는데, 보드는 스토어 없이 WebView를 업데이트하기 어려울 수 있다. `addJavascriptInterface`는 모든 버전에서 된다.
-4. 보안: 다리 객체는 보드 화면에만 의미가 있고 토큰을 다루지 않는다. WebView는 연결 코드의 서버 주소(`script.google.com` 계열) 말고는 열지 않게 `shouldOverrideUrlLoading`·`shouldInterceptRequest`로 막는다.
+4. 보안: 다리 객체는 보드 화면에만 의미가 있고, 토큰은 급식·학사일정용 `getInfoToken()` 한 곳으로만 건넨다(폴링·보고용 토큰은 서비스만 쥔다). WebView는 연결 코드의 서버 주소(`script.google.com` 계열) 말고는 열지 않게 `shouldOverrideUrlLoading`·`shouldInterceptRequest`로 막는다.
 
 **앱 모드 표지**: 다리 객체가 있으면(`window.ChilpariBoardBridge`) 앱 모드다. 서버나 주소의 표지에 기대지 않으므로 `HtmlService`의 iframe에서도 같다. 시험에서는 가짜 다리를 같은 이름으로 심는다.
 
-화면이 부르는 함수(화면 → 서비스). **토큰은 어느 쪽에도 없다.**
+화면이 부르는 함수(화면 → 서비스). **연결 코드(주소)는 어느 쪽에도 없고, 토큰은 `getInfoToken()` 한 곳으로만 나간다.**
 
 | 함수 | 뜻 |
 |---|---|
@@ -96,6 +96,7 @@ server/BoardPage.html   앱 모드 표지와 다리 어댑터가 더해진 같�
 | `stopSpeech()` | 읽던 음성과 알림음을 멈춘다(터치로 닫을 때) |
 | `setCallVisible(visible)` | 호출 화면이 떴다/닫혔다. 서비스는 창 크기를 바꾼다 |
 | `getAppInfo()` | B4에 보일 값의 JSON 문자열. 화면은 `appVersion`, `androidVersion`, `apiLevel`(짧은 영숫자 글자), `overlayPermission`, `batteryOptimizationExempt`, `notificationPermission`(불리언), `soundState`, `voiceState`(`ok`/`novoice`), `hostMode`(`overlay`/`activity`/`none`)만 읽고 모양이 다른 값과 다른 항목은 보이지 않는다. 값을 모르는 항목은 생략한다(`soundState`는 기기 음량을 알 수 없어 앱이 채우지 않는다). 토큰·주소·이름·메시지·장소 없음. 화면은 권한이 `false`인 항목마다 한 줄 안내와 [설정 화면 열기] 버튼(별도 권한 함수 없이 같은 `openSettings()`)을 보이고, 네이티브 설정 화면 안의 '권한 안내'가 허용 화면으로 보낸다 |
+| `getInfoToken()` | 급식·학사일정(`boardInfo(토큰)`, #92·#131)을 부를 토큰 글자(64자 소문자 16진수) 또는 `null`(연결 코드가 없거나 읽지 못함). 화면은 `google.script.run`으로 웹 보드와 똑같이 `boardInfo`를 직접 부르고(`doPost`는 쓰지 않는다), 토큰은 부르는 자리의 지역 변수로만 쓴다: `localStorage`·진단 화면·복사 보고서·콘솔·`getAppInfo`·다른 다리 호출에 넣지 않는다. 서비스도 로그에 남기지 않고, 부를 때마다 저장소에서 새로 읽어 연결 코드가 바뀌거나 지워지면 바로 따라간다(화면은 `INFO_REFRESH_MS`마다 다시 부르고, `null`이면 급식을 숨긴다). 실패·설정 없음·토큰 거부는 조용히 숨기고 호출 처리에는 영향이 없다. 다리는 보드 화면 주소만 열도록 막혀 있는 WebView(`NavigationPolicy`)에만 심겨 있다 |
 | `openSettings()` | 네이티브 연결 설정(B1)을 연다 |
 
 `takeEvents()`의 사건(서비스 → 화면):
@@ -107,7 +108,7 @@ server/BoardPage.html   앱 모드 표지와 다리 어댑터가 더해진 같�
 
 사건 목록은 크기 상한이 있고(오래된 `poll` 상태는 최신만 남김, `calls`는 떨어뜨리지 않음), 서비스가 죽었다 살아나면 `shownSeq` 이후를 서버에서 다시 받으므로 잃지 않는다.
 
-**화면이 앱 모드에서 하지 않는 것**: 자기 `poll()` 예약, 연결 코드·토큰 입력과 저장(B1은 네이티브), `speechSynthesis`·`AudioContext` 소리와 [시작하기] 버튼, `localStorage`의 순번. **그대로 하는 것**: 호출 큐(`core/board-queue.js`), 읽을 문장 만들기(`core/tts-text.js`), 호출 화면 그리기, 자동 닫힘과 남은 시간 막대, 진단 화면과 리포트(`core/diag.js`), 반 이름·시계.
+**화면이 앱 모드에서 하지 않는 것**: 자기 `poll()` 예약, 연결 코드·토큰 입력과 저장(B1은 네이티브; 급식용 토큰은 위처럼 받아 쓰고 버린다), `speechSynthesis`·`AudioContext` 소리와 [시작하기] 버튼, `localStorage`의 순번. **그대로 하는 것**: 호출 큐(`core/board-queue.js`), 읽을 문장 만들기(`core/tts-text.js`), 호출 화면 그리기, 자동 닫힘과 남은 시간 막대, 진단 화면과 리포트(`core/diag.js`), 반 이름·시계.
 
 ### 3-4. 동작 설계 [제안]
 
@@ -165,7 +166,7 @@ Kotlin으로 쓰는 순수 로직은 **통신과 보고 쪽 작은 부분뿐**�
 ### 3-8. 연결 코드 입력과 저장 [제안]
 
 - 코드 형식은 PoC-1과 같다: `https://…#토큰(64자 16진수)`. 앱은 주소와 토큰을 분리해 저장한다.
-- **입력과 저장은 네이티브에서 한다.** 연결 코드는 서비스(폴러)만 읽고 **보드 화면(WebView)에는 학년·반만 주고 토큰은 주지 않는다**(3-3). WebView의 `localStorage`·캐시에도 토큰이 들어갈 길이 없다.
+- **입력과 저장은 네이티브에서 한다.** 연결 코드는 서비스(폴러)만 읽고 **보드 화면(WebView)에는 학년·반만 주고, 토큰은 급식·학사일정을 위한 `getInfoToken()`으로만 메모리에 잠깐 건넨다**(3-3). WebView의 `localStorage`·캐시에도 토큰이 들어갈 길이 없다.
 - **입력**: 네이티브 B1에서 가려서 입력(붙여넣기 버튼 + 화면 키보드). 긴 문자열을 터치스크린 보드에서 치기 어렵다는 점은 [확인필요](6장 ②에서 실제로 쳐 본다). 불편하면 USB 저장장치의 텍스트 파일을 시스템 파일 선택기로 가져오는 선택 이슈를 진행한다(저장소 권한 불필요).
 - **저장**: Android Keystore의 키(앱에서 꺼낼 수 없는 키)로 AES-GCM 암호화해 앱 전용 저장소에 둔다. 평문 파일이나 `SharedPreferences` 평문에 두지 않는다. `allowBackup=false`와 데이터 추출 규칙으로 클라우드 백업·기기 이전에서 뺀다. 저장된 코드는 다시 보여 주지 않고 가린 표시만 쓴다. Keystore를 쓸 수 없는 기기라면 평문으로 몰래 두지 않고 저장 실패를 알린다.
 - **저장소에는 없음**: 연결 코드·토큰·주소는 소스, 리소스, 빌드 설정, APK 어디에도 들어가지 않는다. 시험은 가짜 서버용 가짜 토큰만 쓴다. 에뮬레이터 자동화를 위해 debug 빌드에만 `adb`로 코드를 넣는 입구를 두고, release에 그 입구가 없음을 시험으로 확인한다. 평문 HTTP(`http://10.0.2.2`)도 debug 소스에만 허용한다.
