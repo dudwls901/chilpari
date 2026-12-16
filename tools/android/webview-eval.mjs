@@ -24,6 +24,36 @@ export const INFO_PROBE = `(() => {
   return JSON.stringify({ standbyVisible: !!standby && !standby.hidden, infoVisible: shown, infoText: shown ? info.innerText : '', bodyText: document.body ? document.body.innerText : '' });
 })()`;
 
+// 대기 화면 한 화면(시계·주간 시간표·급식·일정·공지)의 DOM 점검 (이슈 #138). 보이는지는 숨김 속성·렌더 여부로, 오늘 열 강조는 th·td의 class(today/past/future/plain)로 본다.
+// 숨겨진 구획의 글자는 빈 글자로 돌려준다. 학생 정보는 없고 가짜 과목·가짜 공지 글자뿐이다.
+export const STANDBY_PROBE = `(() => {
+  const shown = (e) => !!e && !e.closest('[hidden]') && e.getClientRects().length > 0;
+  const byId = (id) => document.getElementById(id);
+  const tt = byId('timetable');
+  const table = shown(tt) ? byId('tt-table').querySelector('table') : null;
+  const rows = table ? [...table.querySelectorAll('tr')] : [];
+  const head = rows.length ? [...rows[0].querySelectorAll('th')].slice(1) : [];
+  const info = byId('info');
+  const notices = byId('notices');
+  return JSON.stringify({
+    standbyVisible: shown(byId('standby')),
+    clockVisible: shown(byId('clock')),
+    timetableVisible: shown(tt),
+    week: shown(tt) ? byId('tt-week').textContent : '',
+    thisBtn: shown(byId('tt-this')),
+    nextBtn: shown(byId('tt-next')),
+    head: head.map((th) => ({ dow: (th.querySelector('.tt-dow') || {}).textContent || '', md: (th.querySelector('.tt-md') || {}).textContent || '', cls: th.className })),
+    rows: rows.slice(1).map((tr) => ({ period: (tr.querySelector('th') || {}).textContent || '', cells: [...tr.querySelectorAll('td')].map((td) => ({ text: td.textContent, cls: td.className })) })),
+    ttNote: shown(tt) ? byId('tt-note').textContent : '',
+    ttMsg: shown(byId('tt-msg')) ? byId('tt-msg').textContent : '',
+    infoVisible: shown(info),
+    infoText: shown(info) ? info.innerText : '',
+    noticesVisible: shown(notices),
+    notices: shown(notices) ? [...notices.querySelectorAll('.notice')].map((n) => n.textContent) : [],
+    bodyText: document.body ? document.body.innerText : ''
+  });
+})()`;
+
 // /proc/net/unix 글에서 WebView 점검 소켓 이름들을 찾는다(앱 프로세스마다 pid가 붙는다).
 export function findDevtoolsSockets(procNetUnix) {
   const names = [];
