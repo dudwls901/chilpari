@@ -43,7 +43,7 @@ export function timetableLabel(t) {
   if (!t || typeof t !== 'object') return '확인 못 함 (NEIS 설정이 없거나 아직 받지 못함)';
   switch (t.status) {
     case 'ok': return '표시 중';
-    case 'empty': return '내용 없음 (주말·데이터 없음)';
+    case 'empty': return '내용 없음 (이번 주 데이터 없음)';
     case 'unsupported': return '학교급 미지원';
     case 'none': return '설정 없음 (학년·반 확인 불가)';
     case 'error': return `오류${typeof t.code === 'string' && /^(INFO|ERROR)-\d{3}$/.test(t.code) ? ` (${t.code})` : ''}`;

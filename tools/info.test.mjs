@@ -22,6 +22,10 @@ const SCHOOLS = (rows, total = rows.length) => ({ schoolInfo: [{ head: [{ list_t
 const TT_ROWS = (kind, rows) => ({ [kind]: [head('INFO-000'), { row: rows }] });
 const TT_ROW = (period, subject, extra = {}) => ({ ALL_TI_YMD: TODAY, GRADE: '2', CLASS_NM: '3', PERIO: String(period), ITRT_CNTNT: subject, ...extra });
 const TT_OK = TT_ROWS('elsTimetable', [TT_ROW(1, '가명국어'), TT_ROW(2, '가명수학')]);
+const WEEK0 = '20261207'; // NOW(2026-12-10 목)가 든 주의 월요일
+const WEEK1 = '20261214';
+// 요청한 주의 월요일에 1·2교시가 있는 가짜 응답 (어느 주를 요청하든 ok)
+const TT_FOR_WEEK = (url) => TT_ROWS('elsTimetable', ['1', '2'].map((p) => TT_ROW(p, '가명' + p, { ALL_TI_YMD: new URL(url).searchParams.get('ALL_TI_FROM_YMD') })));
 const KEY_ERR = { RESULT: { CODE: 'ERROR-290', MESSAGE: '인증키가 유효하지 않습니다.' } };
 
 // responses: { meal, schedule } 각각 객체, { code, body }, 또는 'throw'
@@ -33,7 +37,8 @@ function env({ configured = true, responses = {}, now = NOW, ...opts } = {}) {
     props,
     fetchHandler: (url) => {
       const which = url.includes('mealServiceDietInfo') ? 'meal' : url.includes('schoolInfo') ? 'school' : url.includes('Timetable') ? 'timetable' : 'schedule';
-      const x = t.responses[which];
+      const raw = t.responses[which];
+      const x = typeof raw === 'function' ? raw(url) : raw;
       if (x === 'throw') throw new Error('실패 ' + url); // 진짜 예외는 요청 주소(키 포함)를 담을 수 있다
       return x && x.code !== undefined ? x : { code: 200, body: x };
     },
@@ -210,15 +215,22 @@ const ttOf = (res) => res.info.timetable;
 const KIND_PROPS = (kind) => ({ props: { NEIS_SCHOOL_KIND: kind } });
 const SCHOOL_KIND_BODY = (kind) => SCHOOLS([SROW({ SCHUL_KND_SC_NM: kind })]);
 
-test('시간표: 학년·반을 주면 학교급에 맞는 주소로 한 번 가져와 보드에 준다 (정상)', () => {
+test('시간표: 학년·반을 주면 학교급에 맞는 주소로 이번 주(월~금)를 한 번에 가져와 보드에 준다 (정상)', () => {
   const t = open(KIND_PROPS('초등학교'));
   const res = t.info(TOKEN, 2, 3);
-  assert.deepEqual(ttOf(res), { status: 'ok', periods: [{ period: 1, subject: '가명국어' }, { period: 2, subject: '가명수학' }], updatedYmd: TODAY, updatedHm: '10:00' });
+  assert.deepEqual(ttOf(res), { status: 'ok', weekStartYmd: WEEK0, weekOffset: 0, updatedYmd: TODAY, updatedHm: '10:00', days: [
+    { ymd: '20261207', periods: [] }, { ymd: '20261208', periods: [] }, { ymd: '20261209', periods: [] },
+    { ymd: TODAY, periods: [{ period: 1, subject: '가명국어' }, { period: 2, subject: '가명수학' }] }, { ymd: '20261211', periods: [] },
+  ] });
+  assert.equal(t.fetched.filter((u) => u.includes('Timetable')).length, 1, '주 전체를 한 번에');
   const url = new URL(t.fetched.find((u) => u.includes('Timetable')));
   assert.equal(url.pathname, '/hub/elsTimetable');
   assert.equal(url.searchParams.get('GRADE'), '2');
   assert.equal(url.searchParams.get('CLASS_NM'), '3');
-  assert.equal(url.searchParams.get('ALL_TI_YMD'), TODAY);
+  assert.equal(url.searchParams.get('ALL_TI_FROM_YMD'), WEEK0);
+  assert.equal(url.searchParams.get('ALL_TI_TO_YMD'), '20261211');
+  assert.equal(url.searchParams.get('ALL_TI_YMD'), null);
+  assert.ok(Number(url.searchParams.get('pSize')) >= 100);
   assert.equal(url.searchParams.get('SD_SCHUL_CODE'), SCHOOL);
 });
 
@@ -230,7 +242,7 @@ test('시간표: 학교급마다 주소가 다르다 (표)', () => {
   }
 });
 
-test('시간표: 학급마다 따로 6시간 캐시하고, 같은 학급은 보드가 몇 대여도 NEIS를 다시 부르지 않는다', () => {
+test('시간표: 학급·주마다 따로 6시간 캐시하고, 같은 학급·주는 보드가 몇 대여도 NEIS를 다시 부르지 않는다', () => {
   const t = open(KIND_PROPS('초등학교'));
   const first = t.info(TOKEN, 2, 3);
   for (let i = 0; i < 23; i++) assert.deepEqual(t.info(TOKEN, 2, 3), first);
@@ -240,28 +252,99 @@ test('시간표: 학급마다 따로 6시간 캐시하고, 같은 학급은 보�
   assert.equal(ttFetches(t), 3, '다른 학급은 따로 가져온다');
   t.info(TOKEN, 2, 4);
   assert.equal(ttFetches(t), 3);
-  assert.equal(mealFetches(t), 1, '급식은 학급과 상관없이 한 번');
+  t.info(TOKEN, 2, 3, 1);
+  assert.equal(ttFetches(t), 4, '같은 학급의 다음 주는 따로 가져온다');
+  t.info(TOKEN, 2, 3, 1); t.info(TOKEN, 2, 3, 0);
+  assert.equal(ttFetches(t), 4);
+  assert.equal(mealFetches(t), 1, '급식은 학급·주와 상관없이 한 번');
 });
 
-test('시간표: 날짜가 바뀌면 다시 가져온다', () => {
-  const t = open(KIND_PROPS('초등학교'));
+test('시간표: 같은 주 안에서 날짜가 바뀌어도 다시 가져오지 않고, 다음 주 월요일이 되면 새 주를 가져온다', () => {
+  const t = open({ ...KIND_PROPS('초등학교'), responses: { timetable: TT_FOR_WEEK } });
   t.info(TOKEN, 2, 3);
   t.clock.now = '2026-12-10T15:30:00.000Z'; // 다음 날(금) 0시 30분
   const next = t.info(TOKEN, 2, 3);
-  assert.equal(ttFetches(t), 2);
-  assert.equal(ttOf(next).updatedYmd, '20261211');
-  assert.equal(ttOf(next).updatedHm, '00:30');
+  assert.equal(ttFetches(t), 1, '같은 주');
+  assert.equal(ttOf(next).weekStartYmd, WEEK0);
+  assert.equal(next.info.ymd, '20261211', '오늘 날짜는 서버 기준으로 새로 온다');
+  for (const k of Object.keys(t.cache)) delete t.cache[k]; // 캐시 만료를 흉내
+  t.clock.now = '2026-12-13T15:30:00.000Z'; // 월요일 0시 30분(한국)
+  const monday = t.info(TOKEN, 2, 3);
+  assert.equal(ttOf(monday).weekStartYmd, WEEK1);
+  assert.equal(ttOf(monday).updatedYmd, '20261214');
+  assert.equal(new URL(t.fetched.filter((u) => u.includes('Timetable')).at(-1)).searchParams.get('ALL_TI_FROM_YMD'), WEEK1);
 });
 
-test('시간표: 주말에는 NEIS를 부르지 않고 empty', () => {
-  const t = open({ ...KIND_PROPS('초등학교'), now: '2026-12-12T01:00:00.000Z' });
-  assert.deepEqual(ttOf(t.info(TOKEN, 2, 3)), { status: 'empty', periods: [] });
-  assert.equal(ttFetches(t), 0);
+test('시간표: 다음 주(weekOffset 1)는 다음 주 월~금을 요청하고 weekOffset을 돌려준다', () => {
+  const t = open(KIND_PROPS('초등학교'));
+  const rows = [TT_ROW(1, '가명음악', { ALL_TI_YMD: '20261215' })];
+  t.responses.timetable = TT_ROWS('elsTimetable', rows);
+  const res = t.info(TOKEN, 2, 3, 1);
+  const tt = ttOf(res);
+  assert.equal(tt.status, 'ok');
+  assert.equal(tt.weekStartYmd, WEEK1);
+  assert.equal(tt.weekOffset, 1);
+  assert.deepEqual(tt.days[1], { ymd: '20261215', periods: [{ period: 1, subject: '가명음악' }] });
+  const q = new URL(t.fetched.find((u) => u.includes('Timetable'))).searchParams;
+  assert.equal(q.get('ALL_TI_FROM_YMD'), WEEK1);
+  assert.equal(q.get('ALL_TI_TO_YMD'), '20261218');
+  assert.equal(res.info.ymd, TODAY, '오늘은 그대로 서버 날짜');
+  assert.equal(res.info.meals.status, 'ok', '급식·일정은 같은 값');
+});
+
+test('시간표: weekOffset은 0·1만 받고 그 밖은 이번 주로 처리한다 (표)', () => {
+  for (const v of [undefined, null, 0, 2, -1, '1', 1.5, NaN, true, {}, [1], 99]) {
+    const t = open(KIND_PROPS('초등학교'));
+    const tt = ttOf(t.info(TOKEN, 2, 3, v));
+    assert.equal(tt.weekOffset, 0, String(v));
+    assert.equal(tt.weekStartYmd, WEEK0, String(v));
+  }
+});
+
+test('시간표: 다음 주 데이터가 없으면 empty(오류 아님), 이번 주 캐시와 섞이지 않는다', () => {
+  const t = open(KIND_PROPS('초등학교'));
+  const now = t.info(TOKEN, 2, 3, 0);
+  t.responses.timetable = NO_DATA;
+  const next = t.info(TOKEN, 2, 3, 1);
+  assert.deepEqual(ttOf(next), { status: 'empty', days: [], weekStartYmd: WEEK1, weekOffset: 1 });
+  assert.equal(ttOf(t.info(TOKEN, 2, 3, 0)).status, 'ok');
+  assert.deepEqual(ttOf(t.info(TOKEN, 2, 3, 0)), ttOf(now));
+});
+
+test('시간표: 응답 행이 한 쪽을 넘으면 다음 쪽을 받아 합치고, 쪽 수 상한을 넘으면 받은 것까지만 쓴다', () => {
+  const t = open(KIND_PROPS('고등학교'));
+  const page = (n, count, total) => ({ hisTimetable: [{ head: [{ list_total_count: total }, { RESULT: { CODE: 'INFO-000', MESSAGE: '시험용' } }] }, { row: Array.from({ length: count }, (_, i) => TT_ROW(1, `가명${n}-${i}`, { ALL_TI_YMD: '20261208', DDDEP_NM: `학과${n}-${i}` })) }] });
+  t.responses.timetable = (url) => {
+    const n = Number(new URL(url).searchParams.get('pIndex'));
+    return n === 1 ? page(1, 200, 205) : page(2, 5, 205);
+  };
+  const tt = ttOf(t.info(TOKEN, 2, 3));
+  assert.equal(ttFetches(t), 2, '두 쪽');
+  assert.equal(tt.status, 'ok');
+  assert.equal(tt.days[1].periods[0].subject.split(' / ').length, 3, '같은 교시는 최대 3개까지 이어 붙임');
+  // 항상 더 있다고 하는 응답: 상한에서 멈춘다
+  const t2 = open(KIND_PROPS('고등학교'));
+  t2.responses.timetable = () => page(1, 200, 99999);
+  assert.equal(ttOf(t2.info(TOKEN, 2, 3)).status, 'ok');
+  assert.equal(ttFetches(t2), 3, '쪽 수 상한');
+  // 중간 쪽이 실패하면 일부만 보이지 않고 오류
+  const t3 = open(KIND_PROPS('고등학교'));
+  t3.responses.timetable = (url) => (new URL(url).searchParams.get('pIndex') === '1' ? page(1, 200, 205) : 'throw-marker');
+  t3.responses.timetable = (url) => { if (new URL(url).searchParams.get('pIndex') === '1') return page(1, 200, 205); throw new Error('실패'); };
+  assert.equal(ttOf(t3.info(TOKEN, 2, 3)).status, 'error');
+});
+
+test('시간표: 주말에도 이번 주(지난 월~금)를 가져온다 (오늘 강조는 보드가 하지 않는다)', () => {
+  const t = open({ ...KIND_PROPS('초등학교'), now: '2026-12-12T01:00:00.000Z' }); // 토요일
+  const tt = ttOf(t.info(TOKEN, 2, 3));
+  assert.equal(tt.status, 'ok');
+  assert.equal(tt.weekStartYmd, WEEK0);
+  assert.equal(ttFetches(t), 1);
 });
 
 test('시간표: 데이터 없음(INFO-200)은 empty이고 캐시한다. 오류와 구분된다', () => {
   const t = open({ ...KIND_PROPS('초등학교'), responses: { timetable: NO_DATA } });
-  assert.deepEqual(ttOf(t.info(TOKEN, 2, 3)), { status: 'empty', periods: [] });
+  assert.deepEqual(ttOf(t.info(TOKEN, 2, 3)), { status: 'empty', days: [], weekStartYmd: WEEK0, weekOffset: 0 });
   t.info(TOKEN, 2, 3);
   assert.equal(ttFetches(t), 1);
 });
@@ -271,11 +354,11 @@ test('시간표: 학년·반이 없거나 틀리면 none이고 NEIS를 부르지
   const old = t.info(); // 인자 하나만
   assert.equal(old.info.meals.status, 'ok');
   assert.equal(old.info.events.status, 'ok');
-  assert.deepEqual(ttOf(old), { status: 'none', periods: [] });
+  assert.deepEqual(ttOf(old), { status: 'none', days: [], weekOffset: 0 });
   for (const [g, k] of [[0, 1], [7, 1], [1, 0], [1, 100], ['1', 1], [1.5, 1], [null, null], [undefined, 1], [NaN, 1], [-1, -1], [{}, []], ['1&x=', 1]]) {
     const r = t.info(TOKEN, g, k);
     assert.equal(r.ok, true);
-    assert.deepEqual(ttOf(r), { status: 'none', periods: [] }, `${g}/${k}`);
+    assert.deepEqual(ttOf(r), { status: 'none', days: [], weekOffset: 0 }, `${g}/${k}`);
     assert.equal(r.info.meals.status, 'ok');
   }
   assert.equal(ttFetches(t), 0);
@@ -284,7 +367,7 @@ test('시간표: 학년·반이 없거나 틀리면 none이고 NEIS를 부르지
 test('시간표: 지원하지 않는 학교급은 NEIS를 부르지 않고 unsupported (급식·일정은 그대로)', () => {
   const t = open(KIND_PROPS('각종학교'));
   const res = t.info(TOKEN, 1, 1);
-  assert.deepEqual(ttOf(res), { status: 'unsupported', periods: [] });
+  assert.deepEqual(ttOf(res), { status: 'unsupported', days: [], weekOffset: 0 });
   assert.equal(res.info.meals.status, 'ok');
   assert.equal(ttFetches(t), 0);
 });
@@ -310,22 +393,23 @@ test('시간표: 조회로 알아낸 학교급이 지원 밖이면 저장하고 
 test('시간표: 학교급을 못 알아내면 error이고 5분 동안 다시 시도하지 않는다. 급식은 영향 없다', () => {
   const t = open({ responses: { school: 'throw' } });
   const res = t.info(TOKEN, 1, 1);
-  assert.deepEqual(ttOf(res), { status: 'error', periods: [] });
+  assert.deepEqual(ttOf(res), { status: 'error', days: [], weekStartYmd: WEEK0, weekOffset: 0 });
   assert.equal(res.info.meals.status, 'ok');
   assert.equal(t.props.NEIS_SCHOOL_KIND, undefined);
   t.info(TOKEN, 1, 1); t.info(TOKEN, 1, 1);
   assert.equal(t.fetched.filter((u) => u.includes('schoolInfo')).length, 1);
 });
 
-test('시간표 오류: error와 코드만 보내고 그 학급만 5분 쉰다. 다른 학급은 영향이 없다', () => {
+test('시간표 오류: error와 코드만 보내고 그 학급·주만 5분 쉰다. 다른 학급·다음 주는 영향이 없다', () => {
   const t = open({ ...KIND_PROPS('초등학교'), responses: { timetable: { RESULT: { CODE: 'ERROR-336', MESSAGE: '비밀 문구' } } } });
   const res = t.info(TOKEN, 2, 3);
-  assert.deepEqual(ttOf(res), { status: 'error', periods: [], code: 'ERROR-336' });
+  assert.deepEqual(ttOf(res), { status: 'error', days: [], weekStartYmd: WEEK0, weekOffset: 0, code: 'ERROR-336' });
   assert.ok(!JSON.stringify(res).includes('비밀 문구'));
   t.info(TOKEN, 2, 3); t.info(TOKEN, 2, 3);
   assert.equal(ttFetches(t), 1, '실패 표시가 있는 동안은 NEIS를 부르지 않는다');
-  t.responses.timetable = TT_OK;
+  t.responses.timetable = TT_FOR_WEEK;
   assert.equal(ttOf(t.info(TOKEN, 2, 4)).status, 'ok', '다른 학급은 계속 된다');
+  assert.equal(ttOf(t.info(TOKEN, 2, 3, 1)).status, 'ok', '같은 학급의 다음 주도 따로 쉰다');
   assert.equal(res.info.meals.status, 'ok', '급식은 영향 없다');
 });
 
@@ -338,17 +422,30 @@ test('시간표 오류: HTTP 오류·깨진 본문·예외는 error로 흡수한
   }
 });
 
-test('시간표 오류: 같은 날 마지막 성공값을 쓰고, 다음 날 것은 쓰지 않는다', () => {
-  const t = open(KIND_PROPS('초등학교'));
+test('시간표 오류: 같은 주 마지막 성공값을 쓰고, 다른 주 것은 쓰지 않는다', () => {
+  const t = open({ ...KIND_PROPS('초등학교'), responses: { timetable: TT_FOR_WEEK } });
   t.info(TOKEN, 2, 3);
   for (const k of Object.keys(t.cache)) delete t.cache[k]; // 6시간 뒤를 흉내
   t.responses.timetable = 'throw';
   const res = t.info(TOKEN, 2, 3);
   assert.equal(ttOf(res).status, 'ok');
-  assert.equal(ttOf(res).periods.length, 2);
+  assert.equal(ttOf(res).days[0].periods.length, 2);
+  assert.equal(ttOf(res).weekStartYmd, WEEK0);
+  assert.equal(ttOf(t.info(TOKEN, 2, 3, 1)).status, 'error', '이번 주 값을 다음 주 것처럼 보이지 않는다');
   for (const k of Object.keys(t.cache)) delete t.cache[k];
-  t.clock.now = '2026-12-10T15:30:00.000Z'; // 다음 날
-  assert.equal(ttOf(t.info(TOKEN, 2, 3)).status, 'error', '어제 시간표를 오늘 것처럼 보이지 않는다');
+  t.clock.now = '2026-12-13T15:30:00.000Z'; // 다음 주 월요일: 이번 주 값은 지난 주가 되었다
+  assert.equal(ttOf(t.info(TOKEN, 2, 3)).status, 'error', '지난 주 시간표를 이번 주 것처럼 보이지 않는다');
+});
+
+test('시간표: 마지막 성공값은 학급·주마다 속성 하나이고, 지난 주 것과 이전 형식 속성은 지운다', () => {
+  const t = open({ responses: { timetable: TT_FOR_WEEK }, props: { ...KIND_PROPS('초등학교').props, [`NEIS_LG_TT_${SCHOOL}_2_3`]: '{"old":1}', [`NEIS_LG_TT_${SCHOOL}_2_3_20261130`]: '{}', 'OTHER_PROP': 'x' } });
+  t.info(TOKEN, 2, 3);
+  t.info(TOKEN, 2, 3, 1);
+  const keys = Object.keys(t.props).filter((k) => k.startsWith('NEIS_LG_TT_')).sort();
+  assert.deepEqual(keys, [`NEIS_LG_TT_${SCHOOL}_2_3_${WEEK0}`, `NEIS_LG_TT_${SCHOOL}_2_3_${WEEK1}`]);
+  assert.equal(t.props.OTHER_PROP, 'x');
+  assert.ok(JSON.stringify(t.props).length < 20000);
+  assert.ok(!JSON.stringify(t.props[`NEIS_LG_TT_${SCHOOL}_2_3_${WEEK0}`]).includes(KEY));
 });
 
 test('시간표: 잠금을 얻지 못하면 NEIS를 부르지 않고 마지막 성공값(없으면 error)', () => {
@@ -387,7 +484,7 @@ test('시간표는 호출 시트를 건드리지 않고 학생 정보 자리가 
   const t = open(KIND_PROPS('초등학교'));
   t.ss.getSheetByName = () => { throw new Error('시트를 읽으면 안 된다'); };
   const res = t.info(TOKEN, 2, 3);
-  assert.deepEqual(Object.keys(ttOf(res)).sort(), ['periods', 'status', 'updatedHm', 'updatedYmd']);
+  assert.deepEqual(Object.keys(ttOf(res)).sort(), ['days', 'status', 'updatedHm', 'updatedYmd', 'weekOffset', 'weekStartYmd']);
 });
 
 // ---- 시트 메뉴 ----
