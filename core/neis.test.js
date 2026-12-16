@@ -7,6 +7,8 @@ import {
   SCHOOL_SEARCH_NOTICE, MAX_SCHOOL_CANDIDATES, infoOutcome, probeStatus, neisStatusText,
   isGradeClass, hmKst, isWeekendYmd, timetableEndpoint, buildTimetableUrl, buildSchoolKindUrl, parseTimetableResponse, parseSchoolKind,
   buildTimetable, timetableState, timetableNote, MAX_PERIODS,
+  weekStartYmd, isMondayYmd, normalizeWeekOffset, weekStartFor, weekRangeLabel, dayMark, timetableGrid, buildWeekTimetable, timetableNeedsNextPage,
+  TIMETABLE_PAGE_SIZE, TIMETABLE_MAX_PAGES,
 } from './neis.js';
 
 // 시험용 값. 실제 키·학교 코드가 아니다.
@@ -165,7 +167,7 @@ test('보드에 보낼 값에는 키·학교 코드·학생 정보 자리가 없
   const text = JSON.stringify(info);
   for (const secret of [FAKE_KEY, 'X99', '1234567']) assert.ok(!text.includes(secret));
   assert.deepEqual(Object.keys(info).sort(), ['events', 'meals', 'timetable', 'ymd']);
-  assert.deepEqual(info.timetable, { status: 'none', periods: [] });
+  assert.deepEqual(info.timetable, { status: 'none', days: [] });
 });
 
 test('급식 글자: 칼로리 있으면 제목에, 알레르기는 모아서 이름과 번호로', () => {
@@ -280,28 +282,41 @@ test('시간표: 학교급마다 주소 이름이 다르고, 지원 밖은 null'
   for (const bad of ['각종학교', '', null, undefined, 3, 'toString', '__proto__', '초등학교 ']) assert.equal(timetableEndpoint(bad), null, String(bad));
 });
 
-test('시간표 요청 주소: 학교급별 주소, 인자, 키는 주소에만', () => {
+test('시간표 요청 주소: 학교급별 주소, 월~금 범위 인자, 키는 주소에만', () => {
   for (const [kind, endpoint] of KINDS) {
-    const url = new URL(buildTimetableUrl(CFG, kind, '20261210', 2, 3));
+    const url = new URL(buildTimetableUrl(CFG, kind, '20261214', 2, 3));
     assert.equal(url.origin + url.pathname, `https://open.neis.go.kr/hub/${endpoint}`);
-    assert.deepEqual(Object.fromEntries(url.searchParams), { KEY: FAKE_KEY, Type: 'json', pIndex: '1', pSize: '100', ATPT_OFCDC_SC_CODE: 'X99', SD_SCHUL_CODE: '1234567', ALL_TI_YMD: '20261210', GRADE: '2', CLASS_NM: '3' });
+    assert.deepEqual(Object.fromEntries(url.searchParams), { KEY: FAKE_KEY, Type: 'json', pIndex: '1', pSize: String(TIMETABLE_PAGE_SIZE), ATPT_OFCDC_SC_CODE: 'X99', SD_SCHUL_CODE: '1234567', ALL_TI_FROM_YMD: '20261214', ALL_TI_TO_YMD: '20261218', GRADE: '2', CLASS_NM: '3' });
   }
-  for (const [kind, ymd, g, k] of [['각종학교', '20261210', 1, 1], ['중학교', '20261210', 0, 1], ['중학교', '20261210', 1, 100], ['중학교', '2026-12-10', 1, 1], ['중학교', '20261210', '1&x=', 1]]) {
-    assert.equal(buildTimetableUrl(CFG, kind, ymd, g, k), null, `${kind}/${ymd}/${g}/${k}`);
+  assert.ok(TIMETABLE_PAGE_SIZE >= 100);
+  assert.equal(new URL(buildTimetableUrl(CFG, '중학교', '20261221', 1, 1, 2)).searchParams.get('pIndex'), '2');
+  assert.equal(new URL(buildTimetableUrl(CFG, '중학교', '20261228', 1, 1)).searchParams.get('ALL_TI_TO_YMD'), '20270101', '해를 넘어도 월~금');
+  for (const [kind, ymd, g, k, page] of [['각종학교', '20261214', 1, 1, 1], ['중학교', '20261214', 0, 1, 1], ['중학교', '20261214', 1, 100, 1], ['중학교', '2026-12-14', 1, 1, 1], ['중학교', '20261214', '1&x=', 1, 1],
+    ['중학교', '20261210', 1, 1, 1], ['중학교', '20261213', 1, 1, 1], ['중학교', '20261214', 1, 1, 0], ['중학교', '20261214', 1, 1, TIMETABLE_MAX_PAGES + 1], ['중학교', '20261214', 1, 1, 1.5]]) {
+    assert.equal(buildTimetableUrl(CFG, kind, ymd, g, k, page), null, `${kind}/${ymd}/${g}/${k}/${page}`);
   }
   assert.ok(buildSchoolKindUrl(CFG).includes('schoolInfo?') && buildSchoolKindUrl(CFG).includes('SD_SCHUL_CODE=1234567'));
 });
 
-test('시간표 읽기: 중학교 응답을 교시 순서로', () => {
-  const r = parseTimetableResponse(tt('misTimetable', [ttRow(2, '가명수학'), ttRow(1, '(자)가명활동'), ttRow(3, '가명영어')]), '중학교');
-  assert.deepEqual(r, { status: 'ok', periods: [{ period: 1, subject: '(자)가명활동' }, { period: 2, subject: '가명수학' }, { period: 3, subject: '가명영어' }] });
+test('주 계산: 월요일 찾기, 이동 값, 라벨 (표)', () => {
+  for (const [ymd, mon] of [['20261214', '20261214'], ['20261216', '20261214'], ['20261218', '20261214'], ['20261219', '20261214'], ['20261220', '20261214'], ['20261221', '20261221'], ['20270103', '20261228'], ['20240229', '20240226']]) assert.equal(weekStartYmd(ymd), mon, ymd);
+  for (const bad of ['', null, undefined, '2026-12-14', 20261214]) assert.equal(weekStartYmd(bad), null, String(bad));
+  assert.ok(isMondayYmd('20261214') && !isMondayYmd('20261215') && !isMondayYmd(null));
+  for (const [v, want] of [[0, 0], [1, 1], [2, 0], [-1, 0], ['1', 0], [null, 0], [undefined, 0], [1.5, 0], [NaN, 0], [true, 0], [[1], 0]]) assert.equal(normalizeWeekOffset(v), want, String(v));
+  assert.equal(weekStartFor('20261216', 0), '20261214');
+  assert.equal(weekStartFor('20261216', 1), '20261221');
+  assert.equal(weekStartFor('20261216', 9), '20261214', '0·1 밖은 이번 주');
+  assert.equal(weekStartFor('x', 0), null);
+  assert.equal(weekRangeLabel('20261216', 0), '이번 주 12/14~12/18');
+  assert.equal(weekRangeLabel('20261216', 1), '다음 주 12/21~12/25');
+  assert.equal(weekRangeLabel('20261219', 0), '이번 주 12/14~12/18', '주말에는 지난 월~금');
+  assert.equal(weekRangeLabel('20261228', 0), '이번 주 12/28~1/1');
+  assert.equal(weekRangeLabel('', 0), '');
 });
 
-test('시간표 읽기: 고등학교는 같은 교시 행이 여러 개면 다른 과목을 이어 붙이고 같은 과목은 하나로', () => {
-  const rows = [ttRow(1, '가명국어', { DDDEP_NM: '가', ORD_SC_NM: '일반계' }), ttRow(1, '가명국어', { DDDEP_NM: '나' }), ttRow(1, '가명물리', { DDDEP_NM: '다' }), ttRow(2, '가명수학')];
-  assert.deepEqual(parseTimetableResponse(tt('hisTimetable', rows), '고등학교'), { status: 'ok', periods: [{ period: 1, subject: '가명국어 / 가명물리' }, { period: 2, subject: '가명수학' }] });
-  const many = ['가', '나', '다', '라', '마'].map((x) => ttRow(1, `과목${x}`));
-  assert.equal(parseTimetableResponse(tt('hisTimetable', many), '고등학교').periods[0].subject, '과목가 / 과목나 / 과목다', '최대 3개');
+test('시간표 읽기: 한 쪽의 행을 날짜·교시·과목으로', () => {
+  const r = parseTimetableResponse(tt('misTimetable', [ttRow(2, '가명수학'), ttRow(1, '(자)가명활동', { ALL_TI_YMD: '20261211' })]), '중학교');
+  assert.deepEqual(r, { status: 'ok', rows: [{ ymd: '20261210', period: 2, subject: '가명수학' }, { ymd: '20261211', period: 1, subject: '(자)가명활동' }], rawCount: 2, total: 1 });
 });
 
 test('시간표 읽기: 학교급과 응답 이름이 맞아야 한다 (다른 이름의 응답은 오류)', () => {
@@ -310,29 +325,65 @@ test('시간표 읽기: 학교급과 응답 이름이 맞아야 한다 (다른 �
 });
 
 test('시간표 읽기: 데이터 없음(INFO-200)은 empty, 오류는 error와 코드, 깨진 응답은 error', () => {
-  assert.deepEqual(parseTimetableResponse({ RESULT: { CODE: 'INFO-200', MESSAGE: '없음' } }, '중학교'), { status: 'empty', periods: [] });
-  assert.deepEqual(parseTimetableResponse({ RESULT: { CODE: 'ERROR-290', MESSAGE: '키 오류' } }, '중학교'), { status: 'error', periods: [], code: 'ERROR-290' });
-  assert.deepEqual(parseTimetableResponse({ RESULT: { CODE: '<script>', MESSAGE: 'x' } }, '중학교'), { status: 'error', periods: [] }, '코드 모양이 이상하면 코드를 싣지 않는다');
+  assert.deepEqual(parseTimetableResponse({ RESULT: { CODE: 'INFO-200', MESSAGE: '없음' } }, '중학교'), { status: 'empty', rows: [], rawCount: 0, total: 0 });
+  assert.deepEqual(parseTimetableResponse({ RESULT: { CODE: 'ERROR-290', MESSAGE: '키 오류' } }, '중학교'), { status: 'error', rows: [], rawCount: 0, total: 0, code: 'ERROR-290' });
+  assert.deepEqual(parseTimetableResponse({ RESULT: { CODE: '<script>', MESSAGE: 'x' } }, '중학교'), { status: 'error', rows: [], rawCount: 0, total: 0 }, '코드 모양이 이상하면 코드를 싣지 않는다');
   for (const bad of [null, undefined, 'x', [], 5, {}, { misTimetable: 'x' }, { misTimetable: [] }, { misTimetable: [head('INFO-000')] }]) assert.equal(parseTimetableResponse(bad, '중학교').status, 'error', JSON.stringify(bad));
   assert.equal(parseTimetableResponse(tt('misTimetable', [], 'INFO-200'), '중학교').status, 'empty');
 });
 
-test('시간표 읽기: 교시·과목이 이상한 행은 버리고, 남는 것이 없으면 empty', () => {
-  const rows = [ttRow('0', '가'), ttRow(MAX_PERIODS + 1, '나'), ttRow('x', '다'), ttRow('1.5', '라'), ttRow(1, ''), ttRow(1, '   '), { CLASS_NM: '1' }, null, 'x', ttRow(' 4 ', '가명미술')];
-  assert.deepEqual(parseTimetableResponse(tt('misTimetable', rows), '중학교'), { status: 'ok', periods: [{ period: 4, subject: '가명미술' }] });
-  assert.equal(parseTimetableResponse(tt('misTimetable', rows.slice(0, 9)), '중학교').status, 'empty');
+test('시간표 읽기: 날짜·교시·과목이 이상한 행은 버린다 (받은 행 수는 따로 센다)', () => {
+  const rows = [ttRow('0', '가'), ttRow(MAX_PERIODS + 1, '나'), ttRow('x', '다'), ttRow('1.5', '라'), ttRow(1, ''), ttRow(1, '   '), ttRow(1, '가', { ALL_TI_YMD: '2026-12-10' }), ttRow(1, '나', { ALL_TI_YMD: undefined }), { CLASS_NM: '1' }, null, 'x', ttRow(' 4 ', '가명미술')];
+  const r = parseTimetableResponse(tt('misTimetable', rows), '중학교');
+  assert.deepEqual(r.rows, [{ ymd: '20261210', period: 4, subject: '가명미술' }]);
+  assert.equal(r.rawCount, 10, 'null·글자는 NEIS 행이 아니라 세지 않는다');
 });
 
 test('시간표 읽기: 과목 글자는 정리하고 길이를 줄인다 (태그·제어문자)', () => {
   const r = parseTimetableResponse(tt('misTimetable', [ttRow(1, '<b>가명</b>\n\t수학'), ttRow(2, '가'.repeat(60))]), '중학교');
-  assert.equal(r.periods[0].subject, 'b 가명 /b 수학', '꺾쇠 제거 뒤 공백 정리');
-  assert.ok(!/[<>\n\t]/.test(r.periods[0].subject));
-  assert.equal(r.periods[1].subject.length, 20);
+  assert.equal(r.rows[0].subject, 'b 가명 /b 수학', '꺾쇠 제거 뒤 공백 정리');
+  assert.ok(!/[<>\n\t]/.test(r.rows[0].subject));
+  assert.equal(r.rows[1].subject.length, 20);
 });
 
-test('시간표 읽기: 교시는 MAX_PERIODS까지만', () => {
-  const rows = Array.from({ length: 20 }, (_, i) => ttRow(i + 1, `가명${i + 1}`));
-  assert.equal(parseTimetableResponse(tt('misTimetable', rows), '중학교').periods.length, MAX_PERIODS);
+test('주간 모으기: 요일·교시로 모으고 그 주 밖 날짜는 버린다', () => {
+  const r = buildWeekTimetable('20261214', [
+    { ymd: '20261215', period: 2, subject: '가명수학' }, { ymd: '20261214', period: 1, subject: '가명국어' }, { ymd: '20261215', period: 1, subject: '가명영어' },
+    { ymd: '20261219', period: 1, subject: '토요일은 버림' }, { ymd: '20261221', period: 1, subject: '다음 주는 버림' }, { ymd: '20261213', period: 1, subject: '일요일은 버림' },
+    { ymd: '20261216', period: 99, subject: '교시 밖' }, { ymd: '20261216', period: 1, subject: '' }, null,
+  ]);
+  assert.equal(r.status, 'ok');
+  assert.equal(r.weekStartYmd, '20261214');
+  assert.deepEqual(r.days.map((d) => d.ymd), ['20261214', '20261215', '20261216', '20261217', '20261218']);
+  assert.deepEqual(r.days[0].periods, [{ period: 1, subject: '가명국어' }]);
+  assert.deepEqual(r.days[1].periods, [{ period: 1, subject: '가명영어' }, { period: 2, subject: '가명수학' }]);
+  assert.deepEqual(r.days[2].periods, []);
+  assert.deepEqual(buildWeekTimetable('20261214', []), { status: 'empty', weekStartYmd: '20261214', days: [] });
+  assert.deepEqual(buildWeekTimetable('20261214', [{ ymd: '20261221', period: 1, subject: '가' }]).status, 'empty', '그 주 행이 하나도 없으면 empty');
+  assert.equal(buildWeekTimetable('20261215', [{ ymd: '20261215', period: 1, subject: '가' }]).status, 'empty', '월요일이 아니면 읽지 않는다');
+  assert.equal(buildWeekTimetable('20261214', 'x').status, 'empty');
+});
+
+test('주간 모으기: 고등학교는 같은 날·같은 교시 행이 여러 개면 다른 과목을 이어 붙이고(최대 3개) 같은 과목은 하나로', () => {
+  const rows = [['가명국어', 1], ['가명국어', 1], ['가명물리', 1], ['가명수학', 2]].map(([subject, period]) => ({ ymd: '20261214', period, subject }));
+  assert.deepEqual(buildWeekTimetable('20261214', rows).days[0].periods, [{ period: 1, subject: '가명국어 / 가명물리' }, { period: 2, subject: '가명수학' }]);
+  const many = ['가', '나', '다', '라', '마'].map((x) => ({ ymd: '20261214', period: 1, subject: `과목${x}` }));
+  assert.equal(buildWeekTimetable('20261214', many).days[0].periods[0].subject, '과목가 / 과목나 / 과목다', '최대 3개');
+  const other = [{ ymd: '20261214', period: 1, subject: '가' }, { ymd: '20261215', period: 1, subject: '가' }];
+  assert.equal(buildWeekTimetable('20261214', other).days[1].periods[0].subject, '가', '날이 다르면 따로');
+});
+
+test('주간 모으기: 교시는 MAX_PERIODS까지만', () => {
+  const rows = Array.from({ length: 20 }, (_, i) => ({ ymd: '20261214', period: i + 1, subject: `가명${i + 1}` }));
+  assert.equal(buildWeekTimetable('20261214', rows).days[0].periods.length, MAX_PERIODS);
+});
+
+test('쪽 넘기기: 받은 행이 전체보다 적고 쪽 수 상한 안일 때만 다음 쪽', () => {
+  assert.equal(timetableNeedsNextPage(60, 60, 1), false);
+  assert.equal(timetableNeedsNextPage(TIMETABLE_PAGE_SIZE, TIMETABLE_PAGE_SIZE + 1, 1), true);
+  assert.equal(timetableNeedsNextPage(TIMETABLE_PAGE_SIZE * 2, TIMETABLE_PAGE_SIZE * 3, 2), true);
+  assert.equal(timetableNeedsNextPage(TIMETABLE_PAGE_SIZE * TIMETABLE_MAX_PAGES, 99999, TIMETABLE_MAX_PAGES), false, '상한이면 받은 것까지만');
+  assert.equal(timetableNeedsNextPage(5, undefined, 1), false);
 });
 
 test('학교급 읽기: schoolInfo 응답에서 첫 학교의 학교급', () => {
@@ -348,52 +399,98 @@ test('시간: 한국 시간 HH:MM, 주말 판별 (표)', () => {
   for (const [ymd, weekend] of [['20261209', false], ['20261210', false], ['20261211', false], ['20261212', true], ['20261213', true], ['20261214', false], ['20240229', false], ['20240302', true]]) assert.equal(isWeekendYmd(ymd), weekend, ymd);
 });
 
-test('buildTimetable: 모양을 확인해 줄인다', () => {
-  assert.deepEqual(buildTimetable(undefined), { status: 'none', periods: [] });
-  assert.deepEqual(buildTimetable({ status: 'weird' }), { status: 'none', periods: [] });
-  assert.deepEqual(buildTimetable({ status: 'unsupported', periods: [{ period: 1, subject: '가' }] }), { status: 'unsupported', periods: [] }, 'ok가 아니면 교시를 싣지 않는다');
-  assert.deepEqual(buildTimetable({ status: 'ok', periods: [] }), { status: 'empty', periods: [] }, 'ok인데 교시가 없으면 empty');
-  assert.deepEqual(buildTimetable({ status: 'ok', periods: [{ period: 1, subject: '가' }, { period: 'x', subject: '나' }, { period: 2, subject: '' }, null], updatedYmd: '20261210', updatedHm: '09:30', secret: 'x' }),
-    { status: 'ok', periods: [{ period: 1, subject: '가' }], updatedYmd: '20261210', updatedHm: '09:30' });
-  assert.deepEqual(buildTimetable({ status: 'ok', periods: [{ period: 1, subject: '가' }], updatedYmd: 'bad', updatedHm: '9:3' }), { status: 'ok', periods: [{ period: 1, subject: '가' }] });
-  assert.deepEqual(buildTimetable({ status: 'error', code: 'ERROR-336' }), { status: 'error', periods: [], code: 'ERROR-336' });
-  assert.deepEqual(buildTimetable({ status: 'empty', code: 'ERROR-336' }), { status: 'empty', periods: [] });
+const WEEK = { status: 'ok', weekStartYmd: '20261214', days: [
+  { ymd: '20261214', periods: [{ period: 1, subject: '가명국어' }, { period: 2, subject: '가명수학' }] },
+  { ymd: '20261215', periods: [{ period: 1, subject: '가명영어' }] },
+  { ymd: '20261216', periods: [{ period: 1, subject: '가명과학' }, { period: 3, subject: '가명미술' }] },
+  { ymd: '20261217', periods: [] },
+  { ymd: '20261218', periods: [{ period: 2, subject: '가명체육' }] },
+], updatedYmd: '20261216', updatedHm: '10:05' };
+
+test('buildTimetable: 주간 모양을 확인해 줄인다', () => {
+  assert.deepEqual(buildTimetable(undefined), { status: 'none', days: [] });
+  assert.deepEqual(buildTimetable({ status: 'weird' }), { status: 'none', days: [] });
+  assert.deepEqual(buildTimetable({ status: 'unsupported', days: WEEK.days }), { status: 'unsupported', days: [] }, 'ok가 아니면 날을 싣지 않는다');
+  assert.deepEqual(buildTimetable({ status: 'ok', days: [] }), { status: 'empty', days: [] }, 'ok인데 교시가 하나도 없으면 empty');
+  assert.deepEqual(buildTimetable({ status: 'ok', days: [{ ymd: '20261214', periods: [] }] }).status, 'empty');
+  assert.deepEqual(buildTimetable({ ...WEEK, weekOffset: 0, secret: 'x' }), { ...WEEK, weekOffset: 0 }, '모르는 키는 버린다');
+  const messy = buildTimetable({ status: 'ok', weekStartYmd: '20261215', weekOffset: 2, updatedYmd: 'bad', updatedHm: '9:3', days: [
+    { ymd: '20261214', periods: [{ period: 1, subject: '가' }, { period: 'x', subject: '나' }, { period: 2, subject: '' }, { period: 99, subject: '다' }, null] }, { ymd: 'bad', periods: [{ period: 1, subject: '라' }] }, null, { ymd: '20261215' },
+  ] });
+  assert.deepEqual(messy, { status: 'ok', days: [{ ymd: '20261214', periods: [{ period: 1, subject: '가' }] }, { ymd: '20261215', periods: [] }] }, '월요일이 아닌 주 시작, 0·1이 아닌 이동 값, 이상한 시각은 싣지 않는다');
+  assert.equal(buildTimetable({ ...WEEK, days: [...WEEK.days, ...WEEK.days] }).days.length, 5, '최대 5일');
+  assert.deepEqual(buildTimetable({ status: 'error', code: 'ERROR-336', weekStartYmd: '20261214', weekOffset: 1 }), { status: 'error', days: [], weekStartYmd: '20261214', weekOffset: 1, code: 'ERROR-336' });
+  assert.deepEqual(buildTimetable({ status: 'empty', code: 'ERROR-336' }), { status: 'empty', days: [] });
+  assert.equal(buildTimetable({ status: 'ok', days: [{ ymd: '20261214', periods: [{ period: 1, subject: '가'.repeat(60) }] }] }).days[0].periods[0].subject.length, 20);
 });
 
 test('buildInfo: 시간표를 더하고 보드로 가는 값에 키·학교 코드가 없다', () => {
-  const t = parseTimetableResponse(tt('misTimetable', [ttRow(1, '가명국어')]), '중학교');
-  const info = buildInfo('20261210', null, null, { ...t, updatedYmd: '20261210', updatedHm: '10:05' });
-  assert.deepEqual(info.timetable, { status: 'ok', periods: [{ period: 1, subject: '가명국어' }], updatedYmd: '20261210', updatedHm: '10:05' });
+  const info = buildInfo('20261216', null, null, { ...WEEK, weekOffset: 0 });
+  assert.deepEqual(info.timetable, { ...WEEK, weekOffset: 0 });
   const text = JSON.stringify(info);
   for (const secret of [FAKE_KEY, 'X99', '1234567']) assert.ok(!text.includes(secret));
 });
 
 test('timetableState: 진단 화면용 상태', () => {
   for (const [t, want] of [
-    [{ status: 'ok', periods: [{ period: 1, subject: '가' }] }, { status: 'ok', code: null }],
-    [{ status: 'ok', periods: [] }, { status: 'empty', code: null }],
-    [{ status: 'error', periods: [], code: 'ERROR-336' }, { status: 'error', code: 'ERROR-336' }],
-    [{ status: 'unsupported', periods: [] }, { status: 'unsupported', code: null }],
-    [{ status: 'none', periods: [] }, { status: 'none', code: null }],
+    [WEEK, { status: 'ok', code: null }],
+    [{ status: 'ok', days: [] }, { status: 'empty', code: null }],
+    [{ status: 'error', days: [], code: 'ERROR-336' }, { status: 'error', code: 'ERROR-336' }],
+    [{ status: 'unsupported', days: [] }, { status: 'unsupported', code: null }],
+    [{ status: 'none', days: [] }, { status: 'none', code: null }],
     [{ status: 'hacked' }, null], [null, null], ['x', null],
   ]) assert.deepEqual(timetableState({ timetable: t }), want, JSON.stringify(t));
   for (const info of [null, undefined, 'x', {}, []]) assert.equal(timetableState(info), null);
 });
 
-test('infoLines: 시간표는 ok일 때만 제목·교시·출처 줄을 그린다', () => {
-  const ok = { timetable: { status: 'ok', periods: [{ period: 1, subject: '가명국어' }, { period: 2, subject: '가명수학' }], updatedYmd: '20261210', updatedHm: '10:05' } };
-  assert.deepEqual(infoLines(ok), [
-    { kind: 'tt-title', text: '오늘 시간표' },
-    { kind: 'tt', text: '1교시 가명국어 · 2교시 가명수학' },
-    { kind: 'tt-note', text: 'NEIS 시간표 · 갱신 10:05 · 실제와 다를 수 있음' },
+test('infoLines: 시간표는 표로 그리므로 줄에 들어가지 않는다 (급식·일정만)', () => {
+  assert.deepEqual(infoLines({ timetable: WEEK }), []);
+  const both = infoLines({ meals: { status: 'empty', items: [] }, timetable: WEEK });
+  assert.deepEqual(both.map((l) => l.kind), ['none']);
+});
+
+test('dayMark: 오늘이 그 주 월~금 안에 있을 때만 오늘/지난/앞으로를 가르고, 아니면 plain (표)', () => {
+  const week = '20261214';
+  const days = ['20261214', '20261215', '20261216', '20261217', '20261218'];
+  const cases = [
+    ['수요일', '20261216', ['past', 'past', 'today', 'future', 'future']],
+    ['월요일', '20261214', ['today', 'future', 'future', 'future', 'future']],
+    ['금요일', '20261218', ['past', 'past', 'past', 'past', 'today']],
+    ['토요일(주말은 강조도 흐림도 없음)', '20261219', ['plain', 'plain', 'plain', 'plain', 'plain']],
+    ['일요일', '20261220', ['plain', 'plain', 'plain', 'plain', 'plain']],
+    ['지난 주 날짜(이 주가 다음 주)', '20261209', ['plain', 'plain', 'plain', 'plain', 'plain']],
+    ['날짜 모름', '', ['plain', 'plain', 'plain', 'plain', 'plain']],
+  ];
+  for (const [name, today, want] of cases) assert.deepEqual(days.map((d) => dayMark(d, week, today)), want, name);
+  assert.equal(dayMark('20261214', '20261215', '20261214'), 'plain', '월요일이 아닌 주 시작');
+});
+
+test('timetableGrid: 요일 열과 교시 행으로 만들고 오늘을 표시한다', () => {
+  const g = timetableGrid(WEEK, '20261216');
+  assert.deepEqual(g.days, [
+    { ymd: '20261214', label: '월', md: '12/14', mark: 'past' }, { ymd: '20261215', label: '화', md: '12/15', mark: 'past' }, { ymd: '20261216', label: '수', md: '12/16', mark: 'today' },
+    { ymd: '20261217', label: '목', md: '12/17', mark: 'future' }, { ymd: '20261218', label: '금', md: '12/18', mark: 'future' },
   ]);
-  assert.equal(infoLines({ timetable: { status: 'ok', periods: [{ period: 1, subject: '가' }] } }).at(-1).text, 'NEIS 시간표 · 실제와 다를 수 있음', '갱신 시각이 없으면 그 부분만 뺀다');
-  for (const status of ['empty', 'error', 'unsupported', 'none', 'weird']) assert.deepEqual(infoLines({ timetable: { status, periods: [{ period: 1, subject: '가' }] } }), [], status);
-  assert.deepEqual(infoLines({ timetable: { status: 'ok', periods: [] } }), []);
-  assert.deepEqual(infoLines({ timetable: 'x' }), []);
-  // 급식·일정과 함께 오면 시간표가 뒤에 온다
-  const both = infoLines({ meals: { status: 'empty', items: [] }, ...ok });
-  assert.deepEqual(both.map((l) => l.kind), ['none', 'tt-title', 'tt', 'tt-note']);
+  assert.deepEqual(g.rows, [
+    { period: 1, cells: ['가명국어', '가명영어', '가명과학', '', ''] },
+    { period: 2, cells: ['가명수학', '', '', '', '가명체육'] },
+    { period: 3, cells: ['', '', '가명미술', '', ''] },
+  ]);
+  // 다음 주(오늘이 그 주에 없음)와 주말은 강조 없음
+  assert.deepEqual(timetableGrid(WEEK, '20261212').days.map((d) => d.mark), ['plain', 'plain', 'plain', 'plain', 'plain']);
+  assert.deepEqual(timetableGrid(WEEK, '20261207').days.map((d) => d.mark), ['plain', 'plain', 'plain', 'plain', 'plain']);
+  // ok가 아니면 null
+  for (const t of [null, undefined, 'x', { status: 'empty', days: [] }, { status: 'error', days: [] }, { status: 'unsupported', days: [] }, { status: 'none', days: [] }, { status: 'ok', days: [] }]) assert.equal(timetableGrid(t, '20261216'), null, JSON.stringify(t));
+  // 쉬는 날(빈 날)이 있어도 5열, 교시는 1부터 가장 늦은 교시까지
+  const one = timetableGrid({ status: 'ok', days: [{ ymd: '20261217', periods: [{ period: 4, subject: '가' }] }] }, '20261217');
+  assert.equal(one.days.length, 5);
+  assert.deepEqual(one.rows.map((r) => r.period), [1, 2, 3, 4]);
+  assert.equal(one.days[3].mark, 'today');
+});
+
+test('timetableGrid: 과목 글자에 태그가 와도 글자로만 (꺾쇠는 읽을 때 이미 지운다)', () => {
+  const g = timetableGrid({ status: 'ok', days: [{ ymd: '20261214', periods: [{ period: 1, subject: '<img src=x onerror=1>' }] }] }, '20261214');
+  assert.ok(!/[<>]/.test(g.rows[0].cells[0]));
 });
 
 test('timetableNote: 출처와 안내 문구는 항상 들어간다', () => {

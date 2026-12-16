@@ -9,8 +9,8 @@
 // - 호출과 상관없다: 이 함수가 실패해도 boardPoll·boardReport에는 영향이 없고, 보드는 이 부분을 조용히 숨긴다.
 // - 부하: 결과를 6시간 캐시에 두어 보드가 몇 대여도 NEIS는 하루에 몇 번만 부른다. 실패하면 5분 동안 다시 부르지 않고
 //   마지막 성공값(Script Properties의 NEIS_LAST_GOOD)을 쓴다.
-// - 시간표(이슈 #93): 학급마다 다르다. boardInfo(token, grade, klass)의 학년·반으로 NEIS 시간표(학교급별 주소)를 부른다.
-//   학급별 6시간 캐시, 실패하면 그 학급만 5분 쉬고 같은 날 마지막 성공값을 쓴다. 학교급(NEIS_SCHOOL_KIND)은 학교를 고를 때 저장하고,
+// - 시간표(이슈 #93, 주간은 #138): 학급마다 다르다. boardInfo(token, grade, klass, weekOffset)의 학년·반으로 NEIS 시간표(학교급별 주소)를 월~금 한 번에 부른다.
+//   weekOffset은 0(이번 주) 또는 1(다음 주)만 받고 그 밖은 0이다. 학급·주별 6시간 캐시, 실패하면 그 학급·주만 5분 쉬고 같은 주 마지막 성공값을 쓴다. 학교급(NEIS_SCHOOL_KIND)은 학교를 고를 때 저장하고,
 //   없으면(이전에 학교를 고른 설정) NEIS 학교기본정보를 한 번 조회해 채운다. 지원하지 않는 학교급이면 NEIS를 부르지 않고 시간표만 숨긴다.
 
 const NEIS_KEY_PROP = 'NEIS_API_KEY';
@@ -18,7 +18,7 @@ const NEIS_OFFICE_PROP = 'NEIS_OFFICE_CODE';
 const NEIS_SCHOOL_PROP = 'NEIS_SCHOOL_CODE';
 const NEIS_LAST_GOOD_PROP = 'NEIS_LAST_GOOD';
 const NEIS_KIND_PROP = 'NEIS_SCHOOL_KIND';
-const NEIS_TT_LAST_GOOD_PREFIX = 'NEIS_LG_TT_'; // + 학교코드_학년_반 (학급마다 속성 하나, 속성 하나의 크기 제한을 넘지 않게)
+const NEIS_TT_LAST_GOOD_PREFIX = 'NEIS_LG_TT_'; // + 학교코드_학년_반_주월요일 (학급·주마다 속성 하나, 속성 하나의 크기 제한을 넘지 않게. 지난 주 것은 지운다)
 const NEIS_TT_CACHE_PREFIX = 'NEIS_TT_';
 const NEIS_TT_FAIL_PREFIX = 'NEIS_TTF_';
 const NEIS_CACHE_KEY = 'NEIS_INFO';
@@ -36,9 +36,10 @@ function neisConfig_() {
 }
 
 // 보드가 부른다. grade·klass는 시간표용이며 없거나 정수 범위 밖이면 시간표만 숨기고 급식·일정은 그대로 준다.
+// weekOffset(선택): 0 또는 1(다음 주). 그 밖의 값이거나 없으면 0. 4번째 인자가 없는 이전 호출도 그대로 동작한다.
 // 응답: { ok: true, configured: false } 또는 { ok: true, configured: true, info } 또는 { ok: false, error }
 // info에는 키·학교 코드·오류 문구가 없다 (core/neis.js buildInfo). 못 가져온 부분은 status 'error'로 와서 보드가 숨긴다.
-function boardInfo(token, grade, klass) {
+function boardInfo(token, grade, klass, weekOffset) {
   try {
     const auth = checkBoardToken_(token);
     if (!auth.ok) return { ok: false, error: auth.error };
@@ -46,7 +47,7 @@ function boardInfo(token, grade, klass) {
     if (cfg === null) return { ok: true, configured: false };
     const today = neis_.ymdKst(Date.parse(nowIso_()));
     const info = neisInfoFor_(cfg, today);
-    info.timetable = neisTimetableFor_(cfg, today, grade, klass);
+    info.timetable = neisTimetableFor_(cfg, today, grade, klass, neis_.normalizeWeekOffset(weekOffset));
     return { ok: true, configured: true, info };
   } catch (e) {
     console.error('boardInfo 실패'); // 예외 문구는 남기지 않는다
@@ -93,19 +94,23 @@ function neisInfoFor_(cfg, today) {
   }
 }
 
-// ---- 학급 시간표 (이슈 #93) ----
-// 반환: { status: 'ok'|'empty'|'error'|'unsupported'|'none', periods, updatedYmd?, updatedHm?, code? } (core/neis.js buildTimetable 모양).
+// ---- 학급 주간 시간표 (이슈 #93, #138) ----
+// 반환: { status: 'ok'|'empty'|'error'|'unsupported'|'none', days, weekStartYmd?, weekOffset, updatedYmd?, updatedHm?, code? } (core/neis.js buildTimetable 모양).
 // 어떤 실패도 던지지 않는다: 시간표는 꾸밈이라 못 가져오면 그 부분만 숨기고 급식·일정·호출에는 영향이 없다.
-function neisTimetableFor_(cfg, today, grade, klass) {
+function neisTimetableFor_(cfg, today, grade, klass, offset) {
+  const tt = neisTimetableWeek_(cfg, today, grade, klass, neis_.weekStartFor(today, offset));
+  return neis_.buildTimetable({ ...tt, weekOffset: offset }); // 주 이동 값은 캐시·마지막 성공값에 두지 않고 지금 요청 기준으로 붙인다
+}
+
+function neisTimetableWeek_(cfg, today, grade, klass, weekStart) {
   try {
-    if (!neis_.isGradeClass(grade, klass)) return neis_.buildTimetable({ status: 'none' });
+    if (!neis_.isGradeClass(grade, klass) || weekStart === null) return neis_.buildTimetable({ status: 'none' });
     const props = PropertiesService.getScriptProperties();
     let kind = neisSafe_(() => props.getProperty(NEIS_KIND_PROP));
     if (kind !== null && neis_.timetableEndpoint(kind) === null) return neis_.buildTimetable({ status: 'unsupported' });
-    if (neis_.isWeekendYmd(today)) return neis_.buildTimetable({ status: 'empty' }); // 주말은 NEIS를 부르지 않는다
-    const id = `${cfg.school}_${grade}_${klass}`;
+    const id = `${cfg.school}_${grade}_${klass}_${weekStart}`;
     const cache = CacheService.getScriptCache();
-    const hit = neisTimetableCacheGet_(cache, id, today);
+    const hit = neisTimetableCacheGet_(cache, id);
     if (hit !== null) return hit;
 
     const lock = LockService.getScriptLock();
@@ -114,17 +119,17 @@ function neisTimetableFor_(cfg, today, grade, klass) {
       lock.waitLock(5000);
       locked = true;
     } catch (e) {
-      return neisTimetableFallback_(id, today);
+      return neisTimetableFallback_(id, weekStart);
     }
     try {
-      const again = neisTimetableCacheGet_(cache, id, today);
+      const again = neisTimetableCacheGet_(cache, id);
       if (again !== null) return again;
-      if (neisSafe_(() => cache.get(NEIS_TT_FAIL_PREFIX + id)) !== null) return neisTimetableFallback_(id, today);
+      if (neisSafe_(() => cache.get(NEIS_TT_FAIL_PREFIX + id)) !== null) return neisTimetableFallback_(id, weekStart);
 
       const fail = (code) => {
         neisSafe_(() => cache.put(NEIS_TT_FAIL_PREFIX + id, '1', NEIS_FAIL_SEC));
-        const last = neisTimetableFallback_(id, today);
-        return last.status === 'ok' ? last : neis_.buildTimetable({ status: 'error', code });
+        const last = neisTimetableFallback_(id, weekStart);
+        return last.status === 'ok' ? last : neis_.buildTimetable({ status: 'error', weekStartYmd: weekStart, code });
       };
       if (kind === null) {
         // 학교급이 저장돼 있지 않은 설정(이 기능 이전에 학교를 고른 경우): NEIS 학교기본정보에서 한 번 읽어 저장한다
@@ -133,12 +138,15 @@ function neisTimetableFor_(cfg, today, grade, klass) {
         neisSafe_(() => props.setProperty(NEIS_KIND_PROP, kind));
         if (neis_.timetableEndpoint(kind) === null) return neis_.buildTimetable({ status: 'unsupported' });
       }
-      const parsed = neisFetchParsed_(neis_.buildTimetableUrl(cfg, kind, today, grade, klass), (json) => neis_.parseTimetableResponse(json, kind));
-      if (parsed.status === 'error') return fail(parsed.code);
+      const week = neisFetchWeek_(cfg, kind, weekStart, grade, klass);
+      if (week.status === 'error') return fail(week.code);
       const now = Date.parse(nowIso_());
-      const tt = neis_.buildTimetable({ ...parsed, updatedYmd: today, updatedHm: neis_.hmKst(now) });
-      neisSafe_(() => cache.put(NEIS_TT_CACHE_PREFIX + id, JSON.stringify({ ymd: today, tt }), NEIS_CACHE_SEC));
-      if (tt.status === 'ok') neisSafe_(() => props.setProperty(NEIS_TT_LAST_GOOD_PREFIX + id, JSON.stringify({ ymd: today, data: tt })));
+      const tt = neis_.buildTimetable({ ...week, weekStartYmd: weekStart, updatedYmd: today, updatedHm: neis_.hmKst(now) });
+      neisSafe_(() => cache.put(NEIS_TT_CACHE_PREFIX + id, JSON.stringify(tt), NEIS_CACHE_SEC));
+      if (tt.status === 'ok') {
+        neisSafe_(() => props.setProperty(NEIS_TT_LAST_GOOD_PREFIX + id, JSON.stringify(tt)));
+        neisPruneTimetableLastGood_(props, neis_.weekStartYmd(today));
+      }
       return tt;
     } finally {
       if (locked) lock.releaseLock();
@@ -148,30 +156,52 @@ function neisTimetableFor_(cfg, today, grade, klass) {
   }
 }
 
-function neisTimetableCacheGet_(cache, id, today) {
+// 그 주(월~금)의 행을 쪽마다 받아 모은다. 전체 행이 한 쪽을 넘으면 최대 TIMETABLE_MAX_PAGES쪽까지 받고, 중간 쪽이 실패하면 일부만 보이지 않게 통째로 오류로 본다.
+function neisFetchWeek_(cfg, kind, weekStart, grade, klass) {
+  const rows = [];
+  let raw = 0;
+  for (let page = 1; page <= neis_.TIMETABLE_MAX_PAGES; page++) {
+    const url = neis_.buildTimetableUrl(cfg, kind, weekStart, grade, klass, page);
+    if (url === null) return { status: 'error' };
+    const r = neisFetchParsed_(url, (json) => neis_.parseTimetableResponse(json, kind));
+    if (r.status !== 'ok') return page === 1 ? { status: r.status, code: r.code } : { status: 'error' };
+    rows.push(...r.rows);
+    raw += r.rawCount;
+    if (!neis_.timetableNeedsNextPage(raw, r.total, page) || r.rawCount === 0) break;
+  }
+  return neis_.buildWeekTimetable(weekStart, rows);
+}
+
+function neisTimetableCacheGet_(cache, id) {
   const raw = neisSafe_(() => cache.get(NEIS_TT_CACHE_PREFIX + id));
   if (raw === null) return null;
   try {
-    const entry = JSON.parse(raw);
-    if (!entry || entry.ymd !== today) return null; // 날짜가 바뀌면 다시 가져온다
-    const tt = neis_.buildTimetable(entry.tt);
+    const tt = neis_.buildTimetable(JSON.parse(raw));
     return tt.status === 'ok' || tt.status === 'empty' ? tt : null;
   } catch (e) {
     return null;
   }
 }
 
-// 같은 날 마지막 성공값. 없으면 error.
-function neisTimetableFallback_(id, today) {
+// 같은 주 마지막 성공값(키에 주가 들어 있다). 없으면 error.
+function neisTimetableFallback_(id, weekStart) {
   const raw = neisSafe_(() => PropertiesService.getScriptProperties().getProperty(NEIS_TT_LAST_GOOD_PREFIX + id));
   try {
-    const data = neis_.usablePart(raw ? JSON.parse(raw) : null, today, 0);
-    if (data) {
-      const tt = neis_.buildTimetable(data);
-      if (tt.status === 'ok') return tt;
-    }
+    const tt = neis_.buildTimetable(raw ? JSON.parse(raw) : null);
+    if (tt.status === 'ok' && tt.weekStartYmd === weekStart) return tt;
   } catch (e) { /* 아래 error */ }
-  return neis_.buildTimetable({ status: 'error' });
+  return neis_.buildTimetable({ status: 'error', weekStartYmd: weekStart });
+}
+
+// 지난 주 마지막 성공값과 주가 없던 이전 형식의 속성을 지운다 (이번 주·다음 주 것만 남긴다)
+function neisPruneTimetableLastGood_(props, thisWeekStart) {
+  neisSafe_(() => {
+    for (const k of props.getKeys()) {
+      if (k.indexOf(NEIS_TT_LAST_GOOD_PREFIX) !== 0) continue;
+      const m = /_(\d{8})$/.exec(k);
+      if (m === null || m[1] < thisWeekStart) props.deleteProperty(k);
+    }
+  });
 }
 
 // 학교기본정보에서 이 학교의 학교급 글자를 읽는다. 못 읽으면 null. (요청 주소에 키가 있어 예외 문구는 쓰지 않는다)

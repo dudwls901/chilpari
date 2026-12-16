@@ -11,7 +11,7 @@
 //   학교기본정보 schoolInfo: ATPT_OFCDC_SC_CODE(교육청 코드), ATPT_OFCDC_SC_NM(교육청 이름), SD_SCHUL_CODE(학교 코드),
 //   SCHUL_NM(학교명), SCHUL_KND_SC_NM(학교급), ORG_RDNMA(도로명주소). 학교 이름 검색은 부분 일치이고 head의 list_total_count가 전체 개수다.
 //   시간표 (이슈 #93): 학교급마다 주소가 다르다. 초 elsTimetable, 중 misTimetable, 고 hisTimetable, 특수 spsTimetable.
-//   요청 인자는 ATPT_OFCDC_SC_CODE, SD_SCHUL_CODE, ALL_TI_YMD, GRADE, CLASS_NM. 행에서 읽는 열은 CLASS_NM, PERIO(교시), ITRT_CNTNT(과목)뿐이다.
+//   요청 인자는 ATPT_OFCDC_SC_CODE, SD_SCHUL_CODE, ALL_TI_FROM_YMD·ALL_TI_TO_YMD(주 단위: 월~금, 이슈 #138), GRADE, CLASS_NM. 행에서 읽는 열은 ALL_TI_YMD(날짜), PERIO(교시), ITRT_CNTNT(과목)뿐이다.
 //   중·고는 키 없이 실제 응답으로 모양을 확인했다(중: 열 DGHT_CRSE_SC_NM..ITRT_CNTNT, 고: 거기에 ORD_SC_NM·DDDEP_NM·CLRM_NM이 더 있고
 //   학과·계열이 다르면 같은 학급 이름의 행이 여러 개일 수 있다). 초(elsTimetable)와 특수(spsTimetable)는 같은 열 이름을 쓸 것으로 보지만 행 응답은 확인하지 못했다(미확인).
 
@@ -26,6 +26,9 @@ export const UPCOMING_DAYS = 30;
 export const MAX_PERIODS = 12; // 시간표에서 받는 교시 수 상한 (PERIO가 1~12인 행만)
 const MAX_SUBJECT = 20;
 const MAX_SUBJECTS_PER_PERIOD = 3; // 고등학교에서 같은 교시에 행이 여러 개일 때 이어 붙이는 최대 개수
+export const TIMETABLE_PAGE_SIZE = 200; // 주간 시간표 한 번에 받는 행 수 (월~금 x 최대 12교시 = 60행이 보통이라 한 번이면 충분)
+export const TIMETABLE_MAX_PAGES = 3; // list_total_count가 더 크면 추가로 받는 최대 쪽 수 (그보다 많으면 받은 것까지만 쓴다)
+export const WEEK_DAYS = 5; // 월~금
 export const MAX_GRADE = 6;
 export const MAX_CLASS = 99;
 export const TIMETABLE_ENDPOINTS = Object.freeze({ 초등학교: 'elsTimetable', 중학교: 'misTimetable', 고등학교: 'hisTimetable', 특수학교: 'spsTimetable' });
@@ -55,6 +58,25 @@ export function addDaysYmd(ymd, n) {
 }
 
 export const daysBetween = (fromYmd, toYmd) => ymdToDay(toYmd) - ymdToDay(fromYmd);
+
+// 그 날이 든 주의 월요일 (일요일은 앞의 월요일). 날짜 모양이 틀리면 null.
+export function weekStartYmd(ymd) {
+  if (!isYmd(ymd)) return null;
+  const dow = (ymdToDay(ymd) + 4) % 7; // 0=일 ... 6=토
+  return addDaysYmd(ymd, -((dow + 6) % 7));
+}
+
+// 월요일이면 true
+export const isMondayYmd = (ymd) => isYmd(ymd) && weekStartYmd(ymd) === ymd;
+
+// 주 이동 값: 0(이번 주) 또는 1(다음 주)만 받고 그 밖은 0
+export const normalizeWeekOffset = (v) => (v === 1 ? 1 : 0);
+
+// 오늘이 든 주의 월요일에서 offset주 뒤의 월요일
+export const weekStartFor = (todayYmd, offset) => {
+  const start = weekStartYmd(todayYmd);
+  return start === null ? null : addDaysYmd(start, 7 * normalizeWeekOffset(offset));
+};
 
 export const isGradeClass = (grade, klass) => Number.isInteger(grade) && grade >= 1 && grade <= MAX_GRADE && Number.isInteger(klass) && klass >= 1 && klass <= MAX_CLASS;
 
@@ -86,12 +108,16 @@ export function buildScheduleUrl(cfg, fromYmd, toYmd) {
 // 학교급 글자(SCHUL_KND_SC_NM)에 맞는 시간표 주소 이름. 지원하지 않는 학교급이면 null.
 export const timetableEndpoint = (kind) => (typeof kind === 'string' && Object.hasOwn(TIMETABLE_ENDPOINTS, kind) ? TIMETABLE_ENDPOINTS[kind] : null);
 
-// 학급 시간표 요청. 학년·반이 틀렸거나 지원하지 않는 학교급이면 null (요청을 만들지 않는다).
-export function buildTimetableUrl(cfg, kind, ymd, grade, klass) {
+// 학급 주간 시간표 요청 (월~금 한 번에). weekStart는 월요일이어야 한다. 학년·반이 틀렸거나 지원하지 않는 학교급이면 null (요청을 만들지 않는다).
+// page: 1부터. 응답의 list_total_count가 TIMETABLE_PAGE_SIZE보다 크면 다음 쪽을 부른다.
+export function buildTimetableUrl(cfg, kind, weekStart, grade, klass, page = 1) {
   const endpoint = timetableEndpoint(kind);
-  if (endpoint === null || !isGradeClass(grade, klass) || !isYmd(ymd)) return null;
-  return `${NEIS_BASE}${endpoint}?${query({ KEY: cfg.key, Type: 'json', pIndex: 1, pSize: 100, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, ALL_TI_YMD: ymd, GRADE: grade, CLASS_NM: klass })}`;
+  if (endpoint === null || !isGradeClass(grade, klass) || !isMondayYmd(weekStart) || !Number.isInteger(page) || page < 1 || page > TIMETABLE_MAX_PAGES) return null;
+  return `${NEIS_BASE}${endpoint}?${query({ KEY: cfg.key, Type: 'json', pIndex: page, pSize: TIMETABLE_PAGE_SIZE, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, ALL_TI_FROM_YMD: weekStart, ALL_TI_TO_YMD: addDaysYmd(weekStart, WEEK_DAYS - 1), GRADE: grade, CLASS_NM: klass })}`;
 }
+
+// 방금 받은 쪽까지로 부족하면(받은 행 < 전체) 다음 쪽이 필요하다. 쪽 수 상한을 넘기면 받은 것까지만 쓴다.
+export const timetableNeedsNextPage = (fetchedRows, total, page) => Number.isInteger(total) && total > fetchedRows && page < TIMETABLE_MAX_PAGES;
 
 // 이미 고른 학교의 학교급을 다시 알아내는 요청 (설정에 학교급이 없을 때 한 번)
 export function buildSchoolKindUrl(cfg) {
@@ -175,28 +201,44 @@ export function parseScheduleResponse(json) {
   return events.length === 0 ? { status: 'empty', events: [] } : { status: 'ok', events: events.slice(0, MAX_EVENTS) };
 }
 
-// 시간표: { status: 'ok'|'empty'|'error', periods: [{ period, subject }], code? }. code는 NEIS 결과 코드(INFO-xxx/ERROR-xxx 모양만).
-// 같은 교시 행이 여러 개(고등학교의 학과·계열)면 서로 다른 과목을 ' / '로 잇는다.
+// 시간표 한 쪽 읽기: { status: 'ok'|'empty'|'error', rows: [{ ymd, period, subject }], rawCount, total, code? }
+// rawCount는 응답의 행 수, total은 NEIS가 말한 전체 행 수(다음 쪽이 필요한지 가리는 데 쓴다). code는 NEIS 결과 코드(INFO-xxx/ERROR-xxx 모양만).
+// 날짜가 아닌 행, 교시가 1~12가 아닌 행, 과목이 빈 행은 버린다. 주 단위로 모으는 것은 buildWeekTimetable이 한다.
 const safeNeisCode = (c) => (typeof c === 'string' && /^(INFO|ERROR)-\d{3}$/.test(c) ? c : undefined);
 const subjectText = (s) => clean(s).slice(0, MAX_SUBJECT).trim();
 
 export function parseTimetableResponse(json, kind) {
   const endpoint = timetableEndpoint(kind);
-  if (endpoint === null) return { status: 'error', periods: [] };
+  if (endpoint === null) return { status: 'error', rows: [], rawCount: 0, total: 0 };
   const u = unwrap(json, endpoint);
   const code = safeNeisCode(u.code);
-  if (u.status !== 'ok') return u.status === 'error' && code ? { status: 'error', periods: [], code } : { status: u.status, periods: [] };
-  const byPeriod = new Map();
+  if (u.status !== 'ok') return { status: u.status, rows: [], rawCount: 0, total: 0, ...(u.status === 'error' && code ? { code } : {}) };
+  const rows = [];
   for (const row of u.rows) {
+    const ymd = String(row.ALL_TI_YMD ?? '').trim();
     const period = Number(String(row.PERIO ?? '').trim());
     const subject = subjectText(row.ITRT_CNTNT);
-    if (!Number.isInteger(period) || period < 1 || period > MAX_PERIODS || subject === '') continue;
-    const list = byPeriod.get(period) ?? [];
-    if (!list.includes(subject) && list.length < MAX_SUBJECTS_PER_PERIOD) list.push(subject);
-    byPeriod.set(period, list);
+    if (!isYmd(ymd) || !Number.isInteger(period) || period < 1 || period > MAX_PERIODS || subject === '') continue;
+    rows.push({ ymd, period, subject });
   }
-  const periods = [...byPeriod.entries()].sort((a, b) => a[0] - b[0]).map(([period, list]) => ({ period, subject: list.join(' / ') }));
-  return periods.length === 0 ? { status: 'empty', periods: [] } : { status: 'ok', periods };
+  return { status: 'ok', rows, rawCount: u.rows.length, total: u.total };
+}
+
+// 여러 쪽에서 모은 행으로 그 주(월~금)의 시간표를 만든다: { status: 'ok'|'empty', weekStartYmd, days: [{ ymd, periods: [{ period, subject }] }] }
+// 같은 날·같은 교시 행이 여러 개(고등학교의 학과·계열)면 서로 다른 과목을 ' / '로 잇는다(최대 3개). 그 주 밖 날짜의 행은 버린다.
+export function buildWeekTimetable(weekStart, rows) {
+  if (!isMondayYmd(weekStart)) return { status: 'empty', days: [] };
+  const days = [];
+  for (let i = 0; i < WEEK_DAYS; i++) days.push({ ymd: addDaysYmd(weekStart, i), map: new Map() });
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const day = r && days.find((d) => d.ymd === r.ymd);
+    if (!day || !Number.isInteger(r.period) || r.period < 1 || r.period > MAX_PERIODS || typeof r.subject !== 'string' || r.subject === '') continue;
+    const list = day.map.get(r.period) ?? [];
+    if (!list.includes(r.subject) && list.length < MAX_SUBJECTS_PER_PERIOD) list.push(r.subject);
+    day.map.set(r.period, list);
+  }
+  const out = days.map((d) => ({ ymd: d.ymd, periods: [...d.map.entries()].sort((a, b) => a[0] - b[0]).map(([period, list]) => ({ period, subject: list.join(' / ') })) }));
+  return out.some((d) => d.periods.length > 0) ? { status: 'ok', weekStartYmd: weekStart, days: out } : { status: 'empty', weekStartYmd: weekStart, days: [] };
 }
 
 // 학교기본정보 응답에서 학교급 글자를 읽는다. 못 읽으면 null.
@@ -293,13 +335,24 @@ export function buildInfo(todayYmd, meal, schedule, timetable) {
 
 export const TIMETABLE_STATUSES = Object.freeze(['ok', 'empty', 'error', 'unsupported', 'none']);
 
-// 시간표를 보드에 보낼 모양으로 줄인다: { status, periods, updatedYmd?, updatedHm?, code? }
-// status: ok(표시) / empty(내용 없음·주말) / error(가져오지 못함) / unsupported(학교급 미지원) / none(학급을 모름)
+// 시간표(주간)를 보드에 보낼 모양으로 줄인다:
+//   { status, days: [{ ymd, periods: [{ period, subject }] }], weekStartYmd?, weekOffset?, updatedYmd?, updatedHm?, code? }
+// status: ok(표시) / empty(내용 없음) / error(가져오지 못함) / unsupported(학교급 미지원) / none(학급을 모름)
+// days는 ok일 때만 채우고(월~금 최대 5일), 어느 날에도 교시가 없으면 empty로 바꾼다. weekStartYmd는 월요일일 때만, weekOffset은 0·1만 싣는다.
 export function buildTimetable(t) {
-  if (!t || typeof t !== 'object' || !TIMETABLE_STATUSES.includes(t.status)) return { status: 'none', periods: [] };
-  const periods = t.status === 'ok' && Array.isArray(t.periods) ? t.periods.filter((p) => p && Number.isInteger(p.period) && p.period >= 1 && p.period <= MAX_PERIODS && typeof p.subject === 'string' && p.subject !== '').slice(0, MAX_PERIODS) : [];
-  const status = t.status === 'ok' && periods.length === 0 ? 'empty' : t.status;
-  const out = { status, periods: periods.map((p) => ({ period: p.period, subject: subjectText(p.subject) })) };
+  if (!t || typeof t !== 'object' || !TIMETABLE_STATUSES.includes(t.status)) return { status: 'none', days: [] };
+  const days = [];
+  if (t.status === 'ok' && Array.isArray(t.days)) {
+    for (const d of t.days.slice(0, WEEK_DAYS)) {
+      if (!d || !isYmd(d.ymd)) continue;
+      const periods = (Array.isArray(d.periods) ? d.periods : []).filter((p) => p && Number.isInteger(p.period) && p.period >= 1 && p.period <= MAX_PERIODS && typeof p.subject === 'string' && p.subject !== '').slice(0, MAX_PERIODS).map((p) => ({ period: p.period, subject: subjectText(p.subject) })).filter((p) => p.subject !== '');
+      days.push({ ymd: d.ymd, periods });
+    }
+  }
+  const status = t.status === 'ok' && !days.some((d) => d.periods.length > 0) ? 'empty' : t.status;
+  const out = { status, days: status === 'ok' ? days : [] };
+  if (isMondayYmd(t.weekStartYmd)) out.weekStartYmd = t.weekStartYmd;
+  if (t.weekOffset === 0 || t.weekOffset === 1) out.weekOffset = t.weekOffset;
   if (status === 'ok') {
     if (isYmd(t.updatedYmd)) out.updatedYmd = t.updatedYmd;
     if (typeof t.updatedHm === 'string' && /^\d{2}:\d{2}$/.test(t.updatedHm)) out.updatedHm = t.updatedHm;
@@ -307,6 +360,45 @@ export function buildTimetable(t) {
   const code = safeNeisCode(t.code);
   if (status === 'error' && code) out.code = code;
   return out;
+}
+
+// ---------- 주간 시간표 표시 모델 (이슈 #138) ----------
+const DOW_LABELS = ['월', '화', '수', '목', '금'];
+const mdText = (ymd) => `${Number(ymd.slice(4, 6))}/${Number(ymd.slice(6, 8))}`;
+
+// "이번 주 12/14~12/18" / "다음 주 12/21~12/25". 오늘 날짜(서버 기준)와 주 이동 값으로만 만든다. 날짜가 틀리면 빈 글자.
+export function weekRangeLabel(todayYmd, offset) {
+  const start = weekStartFor(todayYmd, offset);
+  if (start === null) return '';
+  return `${normalizeWeekOffset(offset) === 1 ? '다음 주' : '이번 주'} ${mdText(start)}~${mdText(addDaysYmd(start, WEEK_DAYS - 1))}`;
+}
+
+// 요일 칸의 표시: 오늘이 그 주의 월~금 안에 있을 때만 today/past/future로 가르고, 아니면(다음 주, 주말) 모두 plain(강조도 흐림도 없음)
+export function dayMark(dayYmd, weekStart, todayYmd) {
+  if (!isYmd(todayYmd) || !isMondayYmd(weekStart)) return 'plain';
+  const d = daysBetween(weekStart, todayYmd);
+  if (d < 0 || d >= WEEK_DAYS) return 'plain';
+  const c = daysBetween(todayYmd, dayYmd);
+  return c === 0 ? 'today' : c < 0 ? 'past' : 'future';
+}
+
+// 표로 그릴 모델. tt.status가 ok가 아니면 null.
+// { days: [{ ymd, label: '월', md: '12/14', mark }], rows: [{ period, cells: ['국어', '', ...] }] }  (rows는 1교시부터 가장 늦은 교시까지 빈 교시도 포함)
+export function timetableGrid(timetable, todayYmd) {
+  const tt = buildTimetable(timetable);
+  if (tt.status !== 'ok') return null;
+  const first = tt.days[0].ymd;
+  const start = weekStartYmd(first);
+  const days = [];
+  for (let i = 0; i < WEEK_DAYS; i++) {
+    const ymd = addDaysYmd(start, i);
+    const found = tt.days.find((d) => d.ymd === ymd);
+    days.push({ ymd, label: DOW_LABELS[i], md: mdText(ymd), mark: dayMark(ymd, start, todayYmd), periods: found ? found.periods : [] });
+  }
+  const last = Math.max(...days.flatMap((d) => d.periods.map((p) => p.period)));
+  const rows = [];
+  for (let period = 1; period <= last; period++) rows.push({ period, cells: days.map((d) => (d.periods.find((p) => p.period === period) || { subject: '' }).subject) });
+  return { days: days.map(({ ymd, label, md, mark }) => ({ ymd, label, md, mark })), rows };
 }
 
 // 진단 화면에 보일 시간표 상태 (info가 없거나 모양이 틀리면 null)
@@ -342,7 +434,7 @@ export function mealText(item) {
   };
 }
 
-// 보드가 받은 info의 모양을 확인하고 그릴 줄 목록을 만든다. 모양이 틀리면 빈 배열(아무것도 안 그린다).
+// 보드가 받은 info의 모양을 확인하고 그릴 줄 목록(급식·학사일정)을 만든다. 시간표는 표라서 timetableGrid로 따로 그린다. 모양이 틀리면 빈 배열(아무것도 안 그린다).
 export function infoLines(info) {
   const lines = [];
   if (!info || typeof info !== 'object') return lines;
@@ -364,10 +456,6 @@ export function infoLines(info) {
     for (const u of Array.isArray(ev.upcoming) ? ev.upcoming : []) {
       if (u && Number.isInteger(u.dday)) lines.push({ kind: 'event', text: `${formatDday(u.dday)} ${String(u.title)}` });
     }
-  }
-  const tt = info.timetable ? buildTimetable(info.timetable) : null;
-  if (tt && tt.status === 'ok') {
-    lines.push({ kind: 'tt-title', text: '오늘 시간표' }, { kind: 'tt', text: tt.periods.map((p) => `${p.period}교시 ${p.subject}`).join(' · ') }, { kind: 'tt-note', text: timetableNote(tt) });
   }
   return lines;
 }
