@@ -370,6 +370,10 @@
   var TT_RETURN_MS = 60 * 1000; // 다음 주를 본 뒤 이 시간이 지나면 이번 주로 돌아온다
   var infoLoadedAt = 0;
   var infoRun = 0;
+  var infoBusyId = 0; // 지금 기다리는 boardInfo 요청의 번호 (없으면 0). 공지 번호가 바뀌어 받을 때는 이미 기다리는 요청이 있으면 합친다
+  var infoSeq = 0;
+  var infoDirty = false; // 기다리는 동안 공지를 다시 받으라는 요청이 왔다: 끝난 뒤 한 번만 더 받는다
+  var noticeRev = null; // 폴링 응답이 알려 준 마지막 공지 번호 (글자가 아니다). 달라질 때만 공지를 새로 받는다
   var timetableStatus = null; // 진단 화면용: 이번 주 시간표의 마지막 상태 { status, code } (받지 못했으면 null)
   var infoState = null; // 진단 화면의 '급식·일정' 줄용: 마지막 boardInfo 결과의 종류만 둔다 (토큰·키·학교 정보는 두지 않는다)
   var todayYmd = '';    // 서버가 알려 준 오늘(한국 시간). 오늘 열 강조는 기기 시계가 아니라 이 값으로 가른다
@@ -493,6 +497,15 @@
     infoLoadedAt = Date.now();
     var token = appMode ? appInfoToken() : settings.token;
     if (appMode && !token) { infoState = neis_.infoOutcome({ noToken: true }); renderInfo(null); renderNotices(null); return; }
+    var id = ++infoSeq;
+    infoBusyId = id;
+    // 끝났을 때: 받는 동안 공지 번호가 또 달라졌다고 알려 왔으면 한 번만 더 받는다
+    var finish = function () {
+      if (infoBusyId === id) infoBusyId = 0;
+      if (run !== infoRun || !infoDirty || infoBusyId !== 0) return;
+      infoDirty = false;
+      loadInfo(run);
+    };
     try {
       google.script.run
         .withSuccessHandler(function (result) {
@@ -500,10 +513,22 @@
           infoState = neis_.infoOutcome({ result: result });
           if (result && result.ok === true && result.configured === true) renderInfo(result.info); else renderInfo(null);
           renderNotices(result);
+          finish();
         })
-        .withFailureHandler(function () { if (run === infoRun) infoState = neis_.infoOutcome({ failed: true }); /* 지금 보이는 것은 그대로 둔다 */ })
+        .withFailureHandler(function () { if (run === infoRun) { infoState = neis_.infoOutcome({ failed: true }); /* 지금 보이는 것은 그대로 둔다 */ finish(); } else if (infoBusyId === id) infoBusyId = 0; })
         .boardInfo(token, Number(settings.grade), Number(settings['class']), 0);
-    } catch (e) { /* 꾸밈 정보라 무시한다 */ }
+    } catch (e) { if (infoBusyId === id) infoBusyId = 0; /* 꾸밈 정보라 무시한다 */ }
+  }
+  // 폴링 응답의 공지 번호를 본다: 처음 받은 값이거나 이전과 달라졌으면 boardInfo를 곧바로 한 번 부른다 (같으면 아무것도 안 한다).
+  // 이상한 값(모양이 틀림)은 무시한다. 호출 처리에는 영향이 없다: 아래 어떤 오류도 폴링 결과 처리를 막지 않는다.
+  function applyNoticeRev(value) {
+    try {
+      var act = notice_.noticeRevAction(noticeRev, value);
+      noticeRev = act.rev;
+      if (!act.refresh || !settings) return;
+      if (infoBusyId !== 0) infoDirty = true; // 이미 받는 중이면 합친다 (끝난 뒤 한 번 더)
+      else loadInfo(infoRun);
+    } catch (e) { /* 공지는 꾸밈이다 */ }
   }
   // 다음 주 시간표: 사용자가 버튼을 눌렀을 때만 서버를 부른다 (이번 주 데이터는 위의 기존 주기로 새로고침한다). 진단 상태·급식 줄은 건드리지 않는다.
   function loadNextWeek() {
@@ -539,6 +564,7 @@
   function startInfo() {
     infoRun++;
     infoState = null;
+    infoBusyId = 0; infoDirty = false; noticeRev = null; // 새로 시작하면 번호도 처음부터 (처음 받는 번호로 한 번 새로 받는다)
     ttOffset = 0; ttWeeks = [null, null]; ttBusy = false; ttNextFailed = false;
     renderInfo(null);
     renderNotices(null);
@@ -678,6 +704,7 @@
         cursor = result.cursor;
       }
       offsetMs = boardQueue_.clockOffsetMs(result.serverTime, finishedAt);
+      applyNoticeRev(result.noticeRev);
       var got = boardQueue_.receive(queue, result.calls || [], nowMs());
       queue = got.state;
       // 수신 보고는 웹에서만 화면이 한다. 앱에서는 서비스가 한다(두 곳이 따로 보고하지 않게)
@@ -715,7 +742,7 @@
     var finishedAt = finiteOr(ev.finishedAt, Date.now());
     var startedAt = finiteOr(ev.startedAt, finishedAt);
     if (ev.ok === true) {
-      applyPollOutcome(true, { ok: true, calls: ev.calls, cursor: ev.cursor, lastSeq: ev.lastSeq, serverTime: ev.serverTime }, startedAt, finishedAt);
+      applyPollOutcome(true, { ok: true, calls: ev.calls, cursor: ev.cursor, lastSeq: ev.lastSeq, serverTime: ev.serverTime, noticeRev: ev.noticeRev }, startedAt, finishedAt);
     } else if (typeof ev.error === 'string' && ev.error !== 'network') {
       applyPollOutcome(true, { ok: false, error: ev.error }, startedAt, finishedAt); // 서버가 거부했다 (연결 코드 오류 등)
     } else {
