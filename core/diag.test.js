@@ -116,7 +116,7 @@ test('리포트: 시간표 상태 한 줄 (env.timetable이 있을 때만)', () 
     [{ status: 'ok', code: null }, '표시 중'],
     [{ status: 'none', code: null }, '설정 없음 (학년·반 확인 불가)'],
     [{ status: 'unsupported', code: null }, '학교급 미지원'],
-    [{ status: 'empty', code: null }, '내용 없음 (주말·데이터 없음)'],
+    [{ status: 'empty', code: null }, '내용 없음 (이번 주 데이터 없음)'],
     [{ status: 'error', code: 'ERROR-336' }, '오류 (ERROR-336)'],
     [{ status: 'error', code: null }, '오류'],
     [{ status: 'error', code: '별하율 ERROR' }, '오류'],
