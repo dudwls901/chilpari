@@ -1929,3 +1929,199 @@ test('공지: 앱 모드에서도 같다 (토큰이 없으면 숨긴다)', () =>
   assert.equal(q.els.notices.hidden, true);
   assert.equal(q.infos.length, 0);
 });
+
+// ---------- 공지 번호 (이슈 #139): 폴링 응답의 noticeRev가 달라질 때만 boardInfo를 곧바로 한 번 부른다 ----------
+const REV_CALL = { id: '00000000000000000000000000000001', seq: 1, type: 'STUDENT', number: 3, name: '별하율', message: '', place: '', expiresAt: '2026-12-10T09:10:00.000Z' };
+// 웹 모드: 폴링 응답을 한 번 받고 다음 폴링을 부른다
+function webPoll(p, reply) {
+  p.pending.at(-1).ok({ ok: true, calls: [], cursor: 0, lastSeq: 0, serverTime: '2026-12-10T09:00:00.000Z', ...reply });
+  p.timers.filter((t) => t.kind === 'timeout').at(-1).fn();
+}
+
+test('공지 번호(웹): 처음 받은 번호는 boardInfo를 한 번 더 부르고(받는 중이면 합친다), 같은 번호는 아무것도 하지 않는다', () => {
+  const p = openPage({ stored: saved(2, 5) });
+  assert.equal(p.infos.length, 1, '시작할 때 한 번');
+  webPoll(p, { noticeRev: 'aa11' });
+  assert.equal(p.infos.length, 1, '아직 받는 중이라 합쳐진다');
+  p.infos[0].ok(NOTICE_REPLY);
+  assert.equal(p.infos.length, 2, '끝난 뒤 번호를 본 것이 있어 한 번만 더 받는다');
+  assert.deepEqual(p.infos[1].args, [TOKEN, 2, 5, 0]);
+  p.infos[1].ok({ ok: true, configured: false, notices: [{ text: '새 공지' }] });
+  assert.deepEqual(noticeTexts(p), ['새 공지']);
+  webPoll(p, { noticeRev: 'aa11' });
+  webPoll(p, { noticeRev: 'aa11' });
+  assert.equal(p.infos.length, 2, '같은 번호는 아무것도 하지 않는다');
+});
+
+test('공지 번호(웹): 번호가 달라지면 곧바로 boardInfo를 부르고 새 공지를 보인다 (30분을 기다리지 않는다)', () => {
+  const p = openPage({ stored: saved(2, 5) });
+  p.infos[0].ok(NOTICE_REPLY);
+  webPoll(p, { noticeRev: 'aa11' });
+  p.infos[1].ok(NOTICE_REPLY);
+  assert.equal(p.infos.length, 2);
+  webPoll(p, { noticeRev: 'bb22' });
+  assert.equal(p.infos.length, 3);
+  assert.deepEqual(p.infos[2].args, [TOKEN, 2, 5, 0]);
+  p.infos[2].ok({ ok: true, configured: false, notices: [{ text: '고친 공지' }] });
+  assert.deepEqual(noticeTexts(p), ['고친 공지']);
+  webPoll(p, { noticeRev: 'aa11' }); // 번호는 올라가기만 하는 것이 아니라 "달라졌는지"만 본다
+  assert.equal(p.infos.length, 4);
+});
+
+test('공지 번호(웹): 받는 동안 번호가 여러 번 바뀌어도 끝난 뒤 한 번만 더 받는다', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok(INFO_OK);
+  webPoll(p, { noticeRev: 'aa11' });
+  p.infos[1].ok(INFO_OK);
+  webPoll(p, { noticeRev: 'bb22' });
+  assert.equal(p.infos.length, 3);
+  webPoll(p, { noticeRev: 'cc33' });
+  webPoll(p, { noticeRev: 'dd44' });
+  assert.equal(p.infos.length, 3, '받는 중에는 더 부르지 않는다');
+  p.infos[2].ok(INFO_OK);
+  assert.equal(p.infos.length, 4, '끝난 뒤 한 번');
+  p.infos[3].ok(INFO_OK);
+  assert.equal(p.infos.length, 4);
+});
+
+test('공지 번호(웹): 받기에 실패해도 합친 요청은 한 번 다시 시도하고 지금 보이는 공지는 그대로다', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok(NOTICE_REPLY);
+  webPoll(p, { noticeRev: 'aa11' });
+  p.infos[1].ok(NOTICE_REPLY);
+  webPoll(p, { noticeRev: 'bb22' });
+  webPoll(p, { noticeRev: 'cc33' });
+  p.infos[2].fail();
+  assert.equal(p.infos.length, 4);
+  p.infos[3].fail();
+  assert.equal(p.infos.length, 4, '실패가 이어져도 되풀이하지 않는다');
+  assert.deepEqual(noticeTexts(p), ['가명 공지 하나', '가명 공지 둘']);
+});
+
+test('공지 번호(웹): 이상한 값(없음·긴 값·이상한 글자·숫자·null)은 무시하고 호출 처리는 그대로다 (표 기반)', () => {
+  for (const bad of [undefined, null, '', 'x'.repeat(33), 'a b', '<b>', '가나', 5, true, {}, ['aa11']]) {
+    const p = openPage({ stored: saved() });
+    p.infos[0].ok(INFO_OK);
+    p.pending[0].ok({ ok: true, calls: [REV_CALL], cursor: 1, lastSeq: 1, serverTime: '2026-12-10T09:00:00.000Z', noticeRev: bad });
+    assert.equal(p.infos.length, 1, `값 ${JSON.stringify(bad)}은 무시`);
+    assert.equal(p.els.call.hidden, false, '호출은 그대로 뜬다');
+    assert.equal(p.els['call-title'].textContent.includes('별하율'), true);
+  }
+});
+
+test('공지 번호(웹): 번호가 있어도 호출 처리·커서가 같다 (번호가 있을 때와 없을 때를 견줘 본다)', () => {
+  const run = (rev) => {
+    const p = openPage({ stored: saved() });
+    p.infos[0].ok(INFO_OK);
+    p.pending[0].ok({ ok: true, calls: [REV_CALL], cursor: 1, lastSeq: 1, serverTime: '2026-12-10T09:00:00.000Z', ...(rev ? { noticeRev: rev } : {}) });
+    p.timers.filter((t) => t.kind === 'timeout').at(-1).fn();
+    return { next: p.pending.at(-1).args.slice(1), hidden: p.els.call.hidden, title: p.els['call-title'].textContent, reports: p.reports.map((r) => r.args) };
+  };
+  assert.deepEqual(run('aa11'), run(null));
+});
+
+test('공지 번호(웹): 호출 화면이 떠 있는 동안에도 받지만 표시는 대기 화면 규칙을 따른다 (대기 화면이 가려져 있다)', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok(INFO_OK);
+  p.pending[0].ok({ ok: true, calls: [REV_CALL], cursor: 1, lastSeq: 1, serverTime: '2026-12-10T09:00:00.000Z', noticeRev: 'aa11' });
+  assert.equal(p.els.call.hidden, false);
+  assert.equal(p.infos.length, 2, '호출 화면이어도 갱신은 한다');
+  p.infos[1].ok(NOTICE_REPLY);
+  assert.deepEqual(noticeTexts(p), ['가명 공지 하나', '가명 공지 둘']);
+  assert.equal(p.els.call.hidden, false, '호출 화면은 그대로');
+});
+
+test('공지 번호(웹): 급식·시간표 30분 새로고침은 그대로이고, 번호 때문에 간격이 바뀌지 않는다', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok(INFO_OK);
+  webPoll(p, { noticeRev: 'aa11' });
+  p.infos[1].ok(INFO_OK); // 번호로 받은 시각이 기준이 된다
+  p.clock.now += 29 * 60 * 1000;
+  vm.runInContext('tickClock()', p.sandbox);
+  assert.equal(p.infos.length, 2);
+  p.clock.now += 2 * 60 * 1000;
+  vm.runInContext('tickClock()', p.sandbox);
+  assert.equal(p.infos.length, 3, '30분이 지나면 기존 규칙대로 새로 받는다');
+});
+
+test('공지 번호(웹): 설정 화면을 거쳐 새로 시작하면 번호를 처음부터 본다', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok(INFO_OK);
+  webPoll(p, { noticeRev: 'aa11' });
+  p.infos[1].ok(INFO_OK);
+  p.els.gear.fire('click');
+  p.els['cancel-btn'].fire('click');
+  const n = p.infos.length;
+  assert.ok(n >= 3, '대기 화면으로 돌아오면 boardInfo를 다시 받는다');
+  p.infos.slice(2).forEach((i) => i.ok(INFO_OK));
+  webPoll(p, { noticeRev: 'aa11' });
+  assert.ok(p.infos.length > n, '같은 번호라도 새로 시작한 뒤 처음 받은 값은 한 번 새로 받는다');
+});
+
+test('공지 번호(웹): 폴링 실패·오류 응답에서는 번호를 보지 않는다', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok(INFO_OK);
+  p.pending[0].ok({ ok: false, error: 'server_error', noticeRev: 'aa11' });
+  assert.equal(p.infos.length, 1);
+});
+
+test('공지 번호(웹): 화면 코드는 번호를 boardInfo 인자나 화면 글자·저장소에 쓰지 않는다', () => {
+  assert.ok(!/localStorage\.setItem\([^)]*noticeRev/.test(PAGE_SCRIPT));
+  assert.ok(!/textContent\s*=[^;]*noticeRev/.test(PAGE_SCRIPT));
+  const p = openPage({ stored: saved() });
+  webPoll(p, { noticeRev: 'aa11' });
+  assert.ok(!JSON.stringify(p.storage).includes('aa11'));
+  assert.ok(!Object.values(p.els).some((e) => typeof e.textContent === 'string' && e.textContent.includes('aa11')));
+});
+
+// 앱 모드: 폴러(Kotlin)가 poll 사건에 noticeRev를 실어 준다 (tools/fixtures/bridge-samples.json의 pollNoticeRev)
+test('공지 번호(앱): 예시 사건에는 번호가 있고 호출 내용·토큰은 없다', () => {
+  const e = FIX.events.pollNoticeRev;
+  assert.equal(typeof e.noticeRev, 'string');
+  assert.match(e.noticeRev, /^[0-9A-Za-z]{1,32}$/);
+  assert.equal(JSON.stringify(e).includes('token'), false);
+  assert.equal(FIX.events.pollOk.noticeRev, undefined, '번호가 없는 사건 모양도 그대로다');
+});
+
+test('공지 번호(앱): 번호가 달라질 때만 boardInfo를 부른다 (다리·폴링은 그대로, google.script.run은 boardInfo만)', () => {
+  const p = openApp({ infoToken: APP_TOKEN });
+  assert.equal(p.infos.length, 1);
+  p.infos[0].ok(NOTICE_REPLY);
+  deliver(p, ev('pollNoticeRev'));
+  assert.equal(p.infos.length, 2, '처음 받은 번호');
+  assert.deepEqual(p.infos[1].args, [APP_TOKEN, 1, 1, 0]);
+  p.infos[1].ok({ ok: true, configured: false, notices: [{ text: '새 공지' }] });
+  assert.deepEqual(noticeTexts(p), ['새 공지']);
+  deliver(p, ev('pollNoticeRev'), ev('pollNoticeRev'));
+  assert.equal(p.infos.length, 2, '같은 번호');
+  deliver(p, ev('pollNoticeRev', { noticeRev: 'zz99' }));
+  assert.equal(p.infos.length, 3, '달라진 번호');
+  assert.equal(p.pending.length, 0, '앱 모드는 호출 폴링을 하지 않는다');
+  assert.equal(p.reports.length, 0);
+});
+
+test('공지 번호(앱): 번호 없는 사건·이상한 번호·실패 사건은 무시하고 호출은 그대로 뜬다', () => {
+  const p = openApp({ infoToken: APP_TOKEN });
+  p.infos[0].ok(NOTICE_REPLY);
+  deliver(p, ev('pollOk'));
+  assert.equal(p.els.call.hidden, false, '번호가 없어도 호출은 뜬다');
+  for (const bad of ['a b', 'x'.repeat(33), 5, null, '<i>']) deliver(p, ev('pollNoCalls', { noticeRev: bad }));
+  deliver(p, ev('pollRejected', { noticeRev: 'aa11' }), ev('pollNetworkFail'));
+  assert.equal(p.infos.length, 1);
+});
+
+test('공지 번호(앱): 토큰이 없으면(연결 코드 없음) 번호가 와도 boardInfo를 부르지 않고 공지를 숨긴다', () => {
+  const p = openApp({ infoToken: null });
+  deliver(p, ev('pollNoticeRev'));
+  assert.equal(p.infos.length, 0);
+  assert.equal(p.els.notices.hidden, true);
+});
+
+test('공지 번호(앱): 다리 이벤트와 화면에는 토큰도 공지 글자도 없다', () => {
+  const p = openApp({ infoToken: APP_TOKEN });
+  p.infos[0].ok(NOTICE_REPLY);
+  deliver(p, ev('pollNoticeRev'));
+  assert.ok(!JSON.stringify(FIX.events.pollNoticeRev).includes('공지'));
+  assert.ok(!JSON.stringify(p.bridge.calls).includes(APP_TOKEN.slice(0, 16)) || p.bridge.of('getInfoToken').length > 0);
+  assert.ok(!JSON.stringify(p.bridge.calls.filter((c) => c.name !== 'getInfoToken')).includes(APP_TOKEN));
+});

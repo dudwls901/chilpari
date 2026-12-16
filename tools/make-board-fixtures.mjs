@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 import { generateRoster } from '../core/pseudonym.js';
 import { makeToken, makeConnectionCode, parseConnectionCode, maskConnectionCode } from '../core/token.js';
 import { validatePollArgs } from '../core/poll.js';
+import { validNoticeRev } from '../core/notice.js';
 import { nextPollDelayMs } from '../core/board-ui.js';
 import { createQueue, receive, clockOffsetMs, reportPolicy } from '../core/board-queue.js';
 
@@ -169,6 +170,27 @@ function reportPolicyFixture() {
   return fixture('core/board-queue.js', '보고 결과에 따른 다음 행동(reportPolicy, 최대 3번): done | retry | drop', { maxTries: 3, cases });
 }
 
+// ---------- notice-rev ----------
+// 폴링 응답의 공지 번호(noticeRev) 검사: 영숫자 1~32자만 받고, 그 밖의 값(모양·길이·형)은 무시한다.
+function noticeRev() {
+  const cases = [
+    ['짧은 값', 'a'],
+    ['시각 36진수', 'mj8k3z1q'],
+    ['대문자·숫자', 'AZaz09'],
+    ['32자 정각', 'a'.repeat(32)],
+    ['33자는 무시', 'a'.repeat(33)],
+    ['빈 글은 무시', ''],
+    ['공백이 있으면 무시', 'a b'],
+    ['하이픈이 있으면 무시', 'a-b'],
+    ['한글이 있으면 무시', '가나'],
+    ['따옴표가 있으면 무시', "a'b"],
+    ['줄바꿈이 붙으면 무시', 'a\n'],
+    ['숫자 형은 무시', 5],
+    ['null은 무시', null],
+  ].map(([title, input]) => ({ title, input, expectedValid: validNoticeRev(input) }));
+  return fixture('core/notice.js', '공지 번호 검사(validNoticeRev): 영숫자 1~32자만 받는다. 번호는 공지 글자가 아니다', { cases });
+}
+
 // [파일 이름, 만드는 함수]
 export const FIXTURE_FILES = [
   ['connection-code.json', connectionCode],
@@ -177,6 +199,7 @@ export const FIXTURE_FILES = [
   ['time-offset.json', timeOffset],
   ['expiry.json', expiry],
   ['report-policy.json', reportPolicyFixture],
+  ['notice-rev.json', noticeRev],
 ];
 
 export function buildFixtures() {

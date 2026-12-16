@@ -1,0 +1,71 @@
+{
+  "source": "core/notice.js",
+  "description": "공지 번호 검사(validNoticeRev): 영숫자 1~32자만 받는다. 번호는 공지 글자가 아니다",
+  "cases": [
+    {
+      "title": "짧은 값",
+      "input": "a",
+      "expectedValid": true
+    },
+    {
+      "title": "시각 36진수",
+      "input": "mj8k3z1q",
+      "expectedValid": true
+    },
+    {
+      "title": "대문자·숫자",
+      "input": "AZaz09",
+      "expectedValid": true
+    },
+    {
+      "title": "32자 정각",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expectedValid": true
+    },
+    {
+      "title": "33자는 무시",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expectedValid": false
+    },
+    {
+      "title": "빈 글은 무시",
+      "input": "",
+      "expectedValid": false
+    },
+    {
+      "title": "공백이 있으면 무시",
+      "input": "a b",
+      "expectedValid": false
+    },
+    {
+      "title": "하이픈이 있으면 무시",
+      "input": "a-b",
+      "expectedValid": false
+    },
+    {
+      "title": "한글이 있으면 무시",
+      "input": "가나",
+      "expectedValid": false
+    },
+    {
+      "title": "따옴표가 있으면 무시",
+      "input": "a'b",
+      "expectedValid": false
+    },
+    {
+      "title": "줄바꿈이 붙으면 무시",
+      "input": "a\n",
+      "expectedValid": false
+    },
+    {
+      "title": "숫자 형은 무시",
+      "input": 5,
+      "expectedValid": false
+    },
+    {
+      "title": "null은 무시",
+      "input": null,
+      "expectedValid": false
+    }
+  ]
+}

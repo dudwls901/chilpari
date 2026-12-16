@@ -11,7 +11,7 @@ const byFile = Object.fromEntries(built.map((f) => [f.file, JSON.parse(f.text)])
 
 test('생성은 결정적이다: 두 번 만들어도 글자가 같다', () => {
   const again = buildFixtures();
-  assert.equal(built.length, 6);
+  assert.equal(built.length, 7);
   built.forEach((f, i) => assert.equal(f.text, again[i].text, `${f.file} 두 번 만든 결과가 같다`));
 });
 
@@ -19,7 +19,7 @@ test('디스크의 파일과 같다 (다르면 npm run make:fixtures)', () => {
   for (const f of built) assert.equal(readFileSync(join(CONTRACT_DIR, f.file), 'utf8'), f.text, `${f.file}이 디스크와 같다`);
 });
 
-test('contract/ 폴더에는 픽스처 6종만 있다', () => {
+test('contract/ 폴더에는 픽스처 7종만 있다', () => {
   assert.deepEqual(readdirSync(CONTRACT_DIR).sort(), FIXTURE_FILES.map(([f]) => f).sort());
 });
 

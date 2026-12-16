@@ -3,6 +3,7 @@ package kr.chilpari.board.poller
 import java.time.Instant
 import kotlin.random.Random
 import kr.chilpari.board.logic.IncomingCall
+import kr.chilpari.board.logic.NoticeRev
 import kr.chilpari.board.logic.PollSchedule
 import kr.chilpari.board.logic.ReceiveTracker
 import kr.chilpari.board.logic.ReportAction
@@ -54,6 +55,7 @@ class BoardPoller(
     private var cursor: Long
     private var shownSeq: Long
     private var lastSeq: Long? = null
+    private var noticeRev: String? = null // 마지막으로 받은 공지 번호(검사 통과한 것만). 화면이 새로 뜰 때 한 번 더 건넨다
     private var offsetMs = 0L
     private var failures = 0
     private var pollDueAt: Long
@@ -138,6 +140,9 @@ class BoardPoller(
         val serverTime = body.opt("serverTime") as? String
         offsetMs = ServerClock.offsetMs(serverTime, finishedAt)
         val serverLastSeq = longOrNull(body.opt("lastSeq"))
+        // 공지 번호는 호출 처리와 무관하다: 모양이 틀리면 없는 것으로 친다(검사는 NoticeRev). 글자 내용은 받지도 건네지도 않는다.
+        val rev = NoticeRev.parse(body.opt("noticeRev"))
+        if (rev != null) noticeRev = rev
         observe { observer.onPoll(true, finishedAt - startedAt, null, if (serverTime != null) offsetMs else null) }
 
         var reset = false
@@ -176,7 +181,7 @@ class BoardPoller(
             enqueueReport(id, STAGE_RECEIVED, "")
             observe { observer.onCallReceived(id) }
         }
-        pushEvent(PollEvent(true, startedAt, finishedAt, handOver, serverCursor, serverLastSeq, serverTime, null))
+        pushEvent(PollEvent(true, startedAt, finishedAt, handOver, serverCursor, serverLastSeq, serverTime, null, rev))
         pollDueAt = nextPollAt(startedAt, finishedAt)
     }
 
@@ -267,7 +272,7 @@ class BoardPoller(
         retained.entries.removeAll { it.value.first <= shownSeq }
         if (again.isNotEmpty()) {
             val serverNow = Instant.ofEpochMilli(now + offsetMs).toString()
-            events.add(PollEvent(true, now, now, again, cursor, lastSeq, serverNow, null))
+            events.add(PollEvent(true, now, now, again, cursor, lastSeq, serverNow, null, noticeRev))
         }
     }
 

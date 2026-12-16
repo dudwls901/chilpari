@@ -103,7 +103,7 @@ server/BoardPage.html   앱 모드 표지와 다리 어댑터가 더해진 같�
 
 | 사건 | 담는 값 |
 |---|---|
-| `poll` | `type:"poll"`, `ok`, `startedAt`, `finishedAt`(기기 시계 ms), 성공이면 `boardPoll` 응답 필드를 그대로 평평하게(`calls`, `cursor`, `lastSeq`, `serverTime`), 실패면 `error`(서버가 거부했으면 그 코드 예 `bad_token`, 통신이 안 됐으면 `network`). 화면은 기존 `poll()`의 응답 처리 부분을 같은 함수로 쓴다 |
+| `poll` | `type:"poll"`, `ok`, `startedAt`, `finishedAt`(기기 시계 ms), 성공이면 `boardPoll` 응답 필드를 그대로 평평하게(`calls`, `cursor`, `lastSeq`, `serverTime`, 그리고 서버가 줬고 영숫자 1~32자 검사를 통과했을 때만 공지 번호 `noticeRev`. 번호는 공지가 바뀌었다는 표시일 뿐 공지 글자가 아니며 토큰·공지 글자는 사건에 없다. 화면은 번호가 처음 받은 값이거나 달라지면 `boardInfo`를 곧바로 한 번 부른다. 서비스는 마지막으로 받은 번호를 기억해 화면이 새로 뜰 때(`pageReady`) 다시 건넨다. 모양이 틀린 번호는 서비스가 버리고 호출 처리는 그대로다), 실패면 `error`(서버가 거부했으면 그 코드 예 `bad_token`, 통신이 안 됐으면 `network`). 화면은 기존 `poll()`의 응답 처리 부분을 같은 함수로 쓴다 |
 | `speech` | `type:"speech"`, `callId`, `state`: `start` / `done` / `error` / `novoice`. 화면의 "읽는 중이면 자동 닫힘 보류"가 이것을 쓴다 |
 
 사건 목록은 크기 상한이 있고(오래된 `poll` 상태는 최신만 남김, `calls`는 떨어뜨리지 않음), 서비스가 죽었다 살아나면 `shownSeq` 이후를 서버에서 다시 받으므로 잃지 않는다.

@@ -462,3 +462,18 @@ test('로그: boardInfo 호출에도 토큰·가짜 NEIS 키가 없다', () => w
   assert.ok(all.includes('boardInfo -> configured') && all.includes('error:bad_token'));
   assert.ok(!all.includes(FAKE_TOKEN) && !all.includes('FAKEKEY'));
 }));
+
+test('공지 번호: 공지가 없으면 폴링 응답에 noticeRev가 없고, 관리 경로로 공지를 바꾸면 번호가 바뀐다 (실제 서버 코드)', () => withServer({}, async (t) => {
+  const first = await t.poll();
+  assert.equal(first.ok, true);
+  assert.equal('noticeRev' in first, false);
+  const added = await t.admin('/notice', { action: 'add', text: '가명 공지' });
+  assert.equal(added.ok, true);
+  const a = (await t.poll()).noticeRev;
+  assert.match(a, /^[0-9A-Za-z]{1,32}$/);
+  assert.equal((await t.poll()).noticeRev, a, '바뀌지 않으면 같은 번호');
+  await t.admin('/notice', { action: 'remove', id: added.notices[0].id });
+  const b = (await t.poll()).noticeRev;
+  assert.notEqual(b, a);
+  assert.ok(!JSON.stringify(await t.poll()).includes('가명 공지'), '폴링 응답에 공지 글자는 없다');
+}));

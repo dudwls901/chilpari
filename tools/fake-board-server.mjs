@@ -326,6 +326,10 @@ export function createFakeBoardServer(options = {}) {
         env.run('neisClearCache_()'); // 실제 Info.js의 캐시 지우기
         return json(res, 200, { ok: true, neis: { ...state.neis } });
       }
+      case 'POST /admin/notice': { // 공지 저장·삭제 (실제 Notice.js의 saveNotices를 그대로 부른다). 공지 번호가 바뀌어 boardPoll 응답의 noticeRev도 바뀐다
+        const result = plain(env.run('(r) => saveNotices(r)')(JSON.parse(JSON.stringify(body))));
+        return json(res, 200, result);
+      }
       case 'POST /admin/mode': {
         if (typeof body.redirect !== 'boolean') return bad();
         state.redirect = body.redirect;
