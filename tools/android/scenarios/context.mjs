@@ -2,7 +2,7 @@
 // 기기 쪽 모든 명령은 adb.mjs의 방패(-s 일련번호, 에뮬레이터는 emulator-숫자만, 폰은 허락 필요)를 거친다.
 // 학생 정보는 가짜 서버의 가명 명단뿐이다. 서버·토큰·연결 코드는 저장소에 쓰지 않고 실행 때 만든다.
 import { createFakeBoardServer, FAKE_TOKEN } from '../../fake-board-server.mjs';
-import { evaluate, CALL_PROBE, INFO_PROBE } from '../webview-eval.mjs';
+import { evaluate, CALL_PROBE, INFO_PROBE, STANDBY_PROBE } from '../webview-eval.mjs';
 import { judge } from './judge.mjs';
 
 export const PKG = 'kr.chilpari.board';
@@ -97,6 +97,7 @@ export async function createContext({ adb, apk, log = () => {} }) {
     return null;
   }
   const probeInfo = () => probe(INFO_PROBE);
+  const probeStandby = () => probe(STANDBY_PROBE);
   async function crashRenderer() {
     const p = await webPort();
     if (p === null) return false;
@@ -166,11 +167,13 @@ export async function createContext({ adb, apk, log = () => {} }) {
     adb.sh('settings', 'put', 'secure', 'tts_default_synth', PKG);
   }
   // 시나리오 시작 상태: 서버 초기화, 앱 데이터 지움, 권한, 연결. 연결 코드는 디버그 입구로 넣는다.
-  // neis: 가짜 서버의 급식·학사일정 설정({ configured, meal, schedule }). 화면이 처음 불러 가기 전에(연결 전에) 정한다.
-  async function setup({ overlay = 'allow', notifications = 'grant', connect = true, token, neis } = {}) {
+  // neis: 가짜 서버의 급식·학사일정·시간표 설정({ configured, meal, schedule, timetable, schoolKind }). 화면이 처음 불러 가기 전에(연결 전에) 정한다.
+  // serverNow: 가짜 서버의 시계를 이 시각(ISO)으로 옮긴다(기기 시계는 그대로). 주말·평일 시간표처럼 서버가 말하는 '오늘'을 시험할 때만 쓴다.
+  async function setup({ overlay = 'allow', notifications = 'grant', connect = true, token, neis, serverNow } = {}) {
     install();
     await admin('POST', '/admin/reset', {});
     if (neis) await admin('POST', '/admin/neis', neis);
+    if (serverNow) await admin('POST', '/admin/clock', { setIso: serverNow });
     serverLog.length = 0;
     calls.length = 0;
     observations.length = 0;
@@ -187,8 +190,13 @@ export async function createContext({ adb, apk, log = () => {} }) {
       adb.sh('am', 'start', '-n', `${PKG}/.MainActivity`);
       await sleep(1500);
     }
-    const out = adb.sh('am', 'broadcast', '-n', `${PKG}/.debug.DebugConnectionReceiver`, '-a', 'kr.chilpari.board.debug.SET_CONNECTION', '--es', 'code', code(token), '--ei', 'grade', '1', '--ei', 'class', '1').stdout;
-    const saved = (out.match(/data="(\w+)"/) ?? [])[1] ?? null;
+    // 에뮬레이터를 막 켠 뒤 첫 시나리오에서는 앱 프로세스가 처음 뜨는 중이라 방송에 결과(data)가 없을 수 있다. 몇 번 다시 보낸다(저장은 멱등).
+    let saved = null;
+    for (let attempt = 0; attempt < 4 && saved !== 'Saved'; attempt++) {
+      if (attempt > 0) await sleep(3000);
+      const out = adb.sh('am', 'broadcast', '-n', `${PKG}/.debug.DebugConnectionReceiver`, '-a', 'kr.chilpari.board.debug.SET_CONNECTION', '--es', 'code', code(token), '--ei', 'grade', '1', '--ei', 'class', '1').stdout;
+      saved = (out.match(/data="(\w+)"/) ?? [])[1] ?? null;
+    }
     if (saved !== 'Saved') throw new Error(`connect_failed:${saved}`);
     const first = await until(async () => (await pollCount()) > 0, 40000, 500);
     if (!first) throw new Error('no_first_poll');
@@ -232,7 +240,7 @@ export async function createContext({ adb, apk, log = () => {} }) {
 
   return {
     adb, kind, api, screen, port, admin, code, calls, observations, install, setup, wake, foreignAppFront, tapCenter, seed, observe, watchVisible, untilHidden,
-    waitStage, probe, probeInfo, infoCount, serverLog, crashRenderer, reports, pollCount, pidOf, serviceRunning, serviceForeground, focusLine, appInFront, logcat, logLines, wakefulness,
+    waitStage, probe, probeInfo, probeStandby, infoCount, serverLog, crashRenderer, reports, pollCount, pidOf, serviceRunning, serviceForeground, focusLine, appInFront, logcat, logLines, wakefulness,
     judged, screenshot, cleanup, until, sleep, log,
   };
 }

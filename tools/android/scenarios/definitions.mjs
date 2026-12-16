@@ -3,7 +3,7 @@
 // 에뮬레이터는 소리가 안 나므로(-no-audio) 소리는 가짜 TTS 엔진이 받은 문장 횟수로만 본다. 실제 소리·HDMI·보드 펌웨어는 보드에서 사람이 본다.
 import { CONFIG } from '../../../core/config.js';
 import { PKG, sleep, until } from './context.mjs';
-import { FAKE_TOKEN } from '../../fake-board-server.mjs';
+import { FAKE_TOKEN, FAKE_NEIS_KEY, FAKE_PERIODS_PER_DAY, fakeSubject } from '../../fake-board-server.mjs';
 
 const DISPLAY_WAIT_MS = 20000;
 const AUTO_CLOSE_MS = CONFIG.AUTO_CLOSE_SEC * 1000;
@@ -25,17 +25,62 @@ async function expectFullDisplay(ctx, t, call, label) {
 const waitInfoShown = (ctx, ms = 45000) => ctx.until(async () => { const p = await ctx.probeInfo(); return p && p.infoVisible && p.infoText ? p : null; }, ms, 700);
 
 // 토큰이 로그(앱 태그와 전체 logcat)·화면 글자·보고 기록·가짜 서버 로그 어디에도 없다. 전체 값과 앞 24자 둘 다 찾는다.
-async function expectNoTokenAnywhere(ctx, t, label) {
-  const parts = [FAKE_TOKEN, FAKE_TOKEN.slice(0, 24)];
+// extra: 같은 곳에 없어야 하는 다른 글자(예: 서버에만 있는 가짜 NEIS 키). noun: 결과표에 쓰는 이름(조사까지)
+async function expectNoTokenAnywhere(ctx, t, label, { extra = [], noun = '토큰이' } = {}) {
+  const parts = [FAKE_TOKEN, FAKE_TOKEN.slice(0, 24), ...extra];
   const has = (text) => parts.some((p) => String(text).includes(p));
   const pr = await ctx.probeInfo();
-  t.check(`${label}: 토큰이 앱 로그에 없다`, !has(ctx.logcat()));
+  t.check(`${label}: ${noun} 앱 로그에 없다`, !has(ctx.logcat()));
   // adbd가 시험 도구의 adb 명령줄(디버그 연결 입구에 넣는 가짜 토큰)을 로그에 남기는 기기가 있다(폰). 앱이 낸 로그가 아니므로 adbd 줄은 뺀다.
   const deviceLog = ctx.adb.run(['logcat', '-d', '-v', 'threadtime']).stdout.split('\n').filter((l) => !/^\S+\s+\S+\s+\d+\s+\d+\s+\w\s+adbd\s*:/.test(l)).join('\n');
-  t.check(`${label}: 토큰이 기기 전체 logcat에 없다(adbd 줄 제외)`, !has(deviceLog));
-  t.check(`${label}: 토큰이 화면 글자에 없다`, !!pr && !has(pr.bodyText), pr ? '' : '화면 점검 실패');
-  t.check(`${label}: 토큰이 서버 보고 기록에 없다`, !has(JSON.stringify(await ctx.reports())));
-  t.check(`${label}: 토큰이 가짜 서버 로그에 없다`, !has(ctx.serverLog.join('\n')));
+  t.check(`${label}: ${noun} 기기 전체 logcat에 없다(adbd 줄 제외)`, !has(deviceLog));
+  t.check(`${label}: ${noun} 화면 글자에 없다`, !!pr && !has(pr.bodyText), pr ? '' : '화면 점검 실패');
+  t.check(`${label}: ${noun} 서버 보고 기록에 없다`, !has(JSON.stringify(await ctx.reports())));
+  t.check(`${label}: ${noun} 가짜 서버 로그에 없다`, !has(ctx.serverLog.join('\n')));
+}
+
+// ---- 시나리오 12: 한 화면 대기 화면 (이슈 #138, #139) ----
+// 한국 시간 날짜 계산은 core를 쓰지 않고 여기서 따로 한다(화면이 쓰는 계산과 같은 값을 우연히 맞추지 않게).
+const kstYmdOf = (iso) => new Date(Date.parse(iso) + 9 * 3600 * 1000).toISOString().slice(0, 10).replaceAll('-', '');
+const ymdParts = (ymd) => [Number(ymd.slice(0, 4)), Number(ymd.slice(4, 6)), Number(ymd.slice(6, 8))];
+const dowMon0 = (ymd) => { const [y, m, d] = ymdParts(ymd); return (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7; }; // 0=월 ... 6=일
+const addDaysOf = (ymd, n) => { const [y, m, d] = ymdParts(ymd); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10).replaceAll('-', ''); };
+const mdOf = (ymd) => `${Number(ymd.slice(4, 6))}/${Number(ymd.slice(6, 8))}`;
+const DOW_NAMES = ['월', '화', '수', '목', '금'];
+
+// 대기 화면에 주간 시간표와 급식·일정이 같이 보일 때까지 (가짜 서버가 준 가짜 글자)
+const waitStandbyAll = (ctx, ms = 45000) => ctx.until(async () => { const p = await ctx.probeStandby(); return p && p.standbyVisible && p.timetableVisible && p.infoVisible ? p : null; }, ms, 700);
+
+// 서버가 말하는 오늘(todayYmd)을 기준으로 화면의 주간 표를 하나하나 맞춰 본다(1학년 1반의 가짜 과목).
+// 평일: 이번 주, 오늘 열만 today, 앞 요일 past, 뒤 요일 future. 토·일: 다음 주, 버튼 없음, 모든 칸 plain(강조·흐림 없음).
+function expectGrid(t, p, todayYmd, label) {
+  const dow = dowMon0(todayYmd);
+  const weekend = dow >= 5;
+  const start = addDaysOf(todayYmd, weekend ? 7 - dow : -dow);
+  const mark = (i) => (weekend ? 'plain' : i < dow ? 'past' : i === dow ? 'today' : 'future');
+  t.check(`${label}: 주 제목이 ${weekend ? '다음 주' : '이번 주'} ${mdOf(start)}~${mdOf(addDaysOf(start, 4))}이다`, p.week === `${weekend ? '다음 주' : '이번 주'} ${mdOf(start)}~${mdOf(addDaysOf(start, 4))}`, p.week);
+  t.check(`${label}: ${weekend ? '주말이라 주 이동 버튼이 없다' : '이번 주·다음 주 버튼이 있다'}`, weekend ? !p.thisBtn && !p.nextBtn : p.thisBtn && p.nextBtn);
+  const bad = [];
+  if (p.head.length !== 5) bad.push(`요일 머리글 ${p.head.length}개`);
+  p.head.forEach((h, i) => {
+    if (h.dow !== DOW_NAMES[i] || h.md !== mdOf(addDaysOf(start, i))) bad.push(`머리글 ${i}: ${h.dow} ${h.md}`);
+    if (h.cls.trim() !== mark(i)) bad.push(`머리글 ${i} 강조 '${h.cls}' (기대 ${mark(i)})`);
+  });
+  t.check(`${label}: 요일 머리글이 월~금과 날짜(${mdOf(start)}~)이고 오늘 열 강조가 맞다`, bad.length === 0, bad.slice(0, 3).join('; '));
+  const maxPeriod = Math.max(...FAKE_PERIODS_PER_DAY);
+  const badCells = [];
+  if (p.rows.length !== maxPeriod) badCells.push(`교시 줄 ${p.rows.length}개`);
+  p.rows.forEach((r, ri) => {
+    if (r.period !== String(ri + 1)) badCells.push(`교시 머리글 ${ri}: ${r.period}`);
+    if (r.cells.length !== 5) badCells.push(`교시 ${ri + 1} 칸 ${r.cells.length}개`);
+    r.cells.forEach((c, i) => {
+      const want = ri < FAKE_PERIODS_PER_DAY[i] ? fakeSubject(1, 1, i, ri + 1) : '';
+      if (c.text !== want) badCells.push(`${DOW_NAMES[i]}${ri + 1}교시 '${c.text}' (기대 '${want}')`);
+      if (c.cls.trim() !== mark(i)) badCells.push(`${DOW_NAMES[i]}${ri + 1}교시 강조 '${c.cls}' (기대 ${mark(i)})`);
+    });
+  });
+  t.check(`${label}: 칸마다 이 학급의 가짜 과목이 맞고(월~목 5교시, 금 4교시는 빈 칸) 교시 머리글이 1~${maxPeriod}이다`, badCells.length === 0, badCells.slice(0, 3).join('; '));
+  t.check(`${label}: 시간표 아래에 출처·갱신 안내가 있다`, /NEIS 시간표/.test(p.ttNote) && /실제와 다를 수 있음/.test(p.ttNote), p.ttNote);
 }
 
 export const SCENARIOS = [
@@ -367,6 +412,76 @@ export const SCENARIOS = [
       await expectFullDisplay(ctx, t, b, '급식이 없을 때 호출 B');
       await expectNoTokenAnywhere(ctx, t, '급식이 없는 구간');
       await t.judge('급식 없음 구간');
+    },
+  },
+  {
+    id: 12,
+    name: '앱 모드 한 화면: 주간 시간표·급식·일정과 공지(번호 방식)가 대기 화면에 같이 뜬다 (호출이 우선, 주말은 다음 주)',
+    async run(ctx, t) {
+      // (a) 설정 있음: 대기 화면에 시계·주간 표·급식·일정이 한 화면에 같이 뜬다. 서버가 말하는 오늘 기준으로 표를 맞춰 본다(시계는 바꾸지 않는다).
+      await ctx.setup({ neis: { configured: true } });
+      const serverToday = kstYmdOf((await ctx.admin('GET', '/admin/state')).now);
+      const first = await waitStandbyAll(ctx);
+      t.check('(a) 대기 화면에 시계·주간 시간표·급식·일정 구획이 같이 보인다', !!first && first.clockVisible, first ? '' : '45초 안에 시간표와 급식·일정이 함께 보이지 않음');
+      if (!first) return;
+      expectGrid(t, first, serverToday, '(a)');
+      t.check('(a) 급식·일정(가짜)이 시간표와 같은 화면에 있다', /가짜밥/.test(first.infoText) && /오늘: 가짜 체험학습/.test(first.infoText) && /D-5 가짜 방학식/.test(first.infoText), first.infoText.replace(/\s+/g, ' ').slice(0, 60));
+      const fetchState = await ctx.admin('GET', '/admin/state');
+      t.check('(a) 서버가 학교급을 조회하고(schoolInfo) 중학교 시간표 주소로 시간표를 받았다', fetchState.neisFetch.schoolInfo === 1 && fetchState.neisFetch.timetable >= 1, JSON.stringify(fetchState.neisFetch));
+      t.check('(a) 공지가 없으면 공지 구획이 숨어 있다', !first.noticesVisible && first.notices.length === 0);
+
+      // (b) 공지 번호 방식: 바뀌지 않으면 boardInfo를 다시 부르지 않고, 바뀌면 곧바로(수 초 안에) 다시 받는다
+      const info0 = await ctx.infoCount();
+      await sleep(9000); // 폴링 3번 이상
+      t.check('(b) 공지가 안 바뀌면 9초 동안 boardInfo를 다시 부르지 않는다(번호 방식)', (await ctx.infoCount()) === info0, `${(await ctx.infoCount()) - info0}번 더 불렀다`);
+      const other = await ctx.admin('POST', '/admin/notice', { action: 'add', text: '가짜 다른반 안내', grade: 2, class: 3 });
+      t.check('(b) 다른 학급(2학년 3반) 대상 공지를 올렸다', other.ok === true);
+      const refetch = await ctx.until(async () => (await ctx.infoCount()) > info0, 10000, 400);
+      t.check('(b) 공지 번호가 바뀌면 10초 안에 화면이 boardInfo를 다시 부른다', !!refetch);
+      await sleep(1500);
+      const afterOther = await ctx.probeStandby();
+      t.check('(b) 다른 학급 대상 공지는 화면 어디에도 안 보인다', !!afterOther && !afterOther.noticesVisible && !afterOther.bodyText.includes('가짜 다른반 안내'));
+      t.check('(b) 공지가 없는 동안 시간표·급식·일정은 그대로 보인다', !!afterOther && afterOther.timetableVisible && afterOther.infoVisible);
+
+      const t0 = Date.now();
+      await ctx.admin('POST', '/admin/notice', { action: 'add', text: '가짜 우리반 알림', grade: 1, class: 1 });
+      const both = await ctx.admin('POST', '/admin/notice', { action: 'add', text: '가짜 전교 알림' });
+      const shown = await ctx.until(async () => { const p = await ctx.probeStandby(); return p && p.noticesVisible && p.notices.some((n) => n.includes('가짜 우리반 알림')) && p.notices.some((n) => n.includes('가짜 전교 알림')) ? p : null; }, 10000, 500);
+      t.check('(b) 우리 학급 공지와 학교 공통 공지가 10초 안에 공지 구획에 나타난다', !!shown, shown ? `${Date.now() - t0}ms` : '10초 안에 나타나지 않음');
+      t.check('(b) 공지가 나타나도 다른 학급 공지는 안 보이고 시간표·급식·일정은 같이 보인다', !!shown && !shown.bodyText.includes('가짜 다른반 안내') && shown.timetableVisible && shown.infoVisible);
+      const ownId = (both.notices ?? []).find((n) => n.text === '가짜 우리반 알림')?.id;
+      const t1 = Date.now();
+      const removed = ownId ? await ctx.admin('POST', '/admin/notice', { action: 'remove', id: ownId }) : { ok: false };
+      t.check('(b) 우리 학급 공지를 지웠다', removed.ok === true);
+      const gone = await ctx.until(async () => { const p = await ctx.probeStandby(); return p && p.noticesVisible && !p.notices.some((n) => n.includes('우리반')) && p.notices.some((n) => n.includes('전교')) ? p : null; }, 10000, 500);
+      t.check('(b) 지운 공지는 10초 안에 사라지고 남은 학교 공통 공지는 그대로다', !!gone, gone ? `${Date.now() - t1}ms` : '10초 안에 바뀌지 않음');
+
+      // (c) 호출이 오면 호출 화면이 우선한다(대기 화면의 시간표·급식·공지는 통째로 가려진다). 호출 중에 올린 공지는 닫힌 뒤 보인다.
+      const a = await ctx.seed(2, 'one-screen');
+      await expectFullDisplay(ctx, t, a, '한 화면이 떠 있는 중 호출 A');
+      const during = await ctx.probeStandby();
+      t.check('(c) 호출 화면이 우선한다(대기 화면의 시간표·급식·공지가 안 보인다)', !!during && !during.standbyVisible && !during.timetableVisible && !during.infoVisible && !during.noticesVisible);
+      await ctx.admin('POST', '/admin/notice', { action: 'add', text: '가짜 호출중 공지', grade: 1, class: 1 });
+      const closing = await ctx.untilHidden(a, AUTO_CLOSE_MS + 15000);
+      t.check(`(c) 호출 A가 자동으로 닫힌다(${CONFIG.AUTO_CLOSE_SEC}초)`, closing.closed);
+      a.closedAtMs = closing.lastVisible ?? Date.now();
+      const back = await ctx.until(async () => { const p = await ctx.probeStandby(); return p && p.standbyVisible && p.timetableVisible && p.infoVisible && p.notices.some((n) => n.includes('가짜 호출중 공지')) && p.notices.some((n) => n.includes('가짜 전교 알림')) ? p : null; }, 15000, 600);
+      t.check('(c) 호출이 닫히면 대기 화면이 돌아오고 호출 중에 올린 공지도 보인다', !!back);
+      if (back) expectGrid(t, back, serverToday, '(c) 복귀 뒤');
+      await sleep(4000);
+      await expectNoTokenAnywhere(ctx, t, '한 화면 구간', { extra: [FAKE_NEIS_KEY], noun: '토큰·가짜 NEIS 키가' });
+      await t.judge('한 화면 구간');
+
+      // (d) 서버가 말하는 오늘이 다른 종류의 날(평일이면 토요일, 주말이면 수요일)일 때. 가짜 서버 시계만 옮기고(기기 시계는 그대로) 주말은 다음 주가 기본인지 본다.
+      const weekendNow = dowMon0(serverToday) >= 5;
+      const injected = weekendNow ? '2026-12-16T03:00:00Z' : '2026-12-19T03:00:00Z';
+      await ctx.setup({ neis: { configured: true }, serverNow: injected });
+      const injectedYmd = kstYmdOf(injected);
+      t.check(`(d) 가짜 서버가 말하는 오늘을 ${weekendNow ? '평일(수요일)' : '토요일'}로 옮겼다`, kstYmdOf((await ctx.admin('GET', '/admin/state')).now) === injectedYmd);
+      const other2 = await waitStandbyAll(ctx);
+      t.check(`(d) ${weekendNow ? '평일' : '주말'}에도 대기 화면에 시간표와 급식·일정이 같이 보인다`, !!other2);
+      if (other2) expectGrid(t, other2, injectedYmd, '(d)');
+      await expectNoTokenAnywhere(ctx, t, '서버 날짜를 옮긴 구간', { extra: [FAKE_NEIS_KEY], noun: '토큰·가짜 NEIS 키가' });
     },
   },
 ];
