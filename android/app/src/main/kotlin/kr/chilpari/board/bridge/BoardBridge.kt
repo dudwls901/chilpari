@@ -3,7 +3,7 @@ package kr.chilpari.board.bridge
 import android.webkit.JavascriptInterface
 
 /**
- * WebView에 [NAME]이라는 이름으로 심는 다리 객체(spec-poc2 3-3). 화면에 열리는 함수는 아래 열한 개뿐이다.
+ * WebView에 [NAME]이라는 이름으로 심는 다리 객체(spec-poc2 3-3). 화면에 열리는 함수는 아래 열두 개뿐이다.
  * 규칙은 모두 [BridgeCore]에 있고 여기는 넘기기만 한다. 이 클래스에 공개 함수를 더하면 `BoardBridgeSurfaceTest`가 실패한다.
  */
 class BoardBridge(private val core: BridgeCore) {
@@ -36,6 +36,9 @@ class BoardBridge(private val core: BridgeCore) {
 
     @JavascriptInterface
     fun getAppInfo(): String = core.getAppInfo()
+
+    @JavascriptInterface
+    fun getInfoToken(): String? = core.getInfoToken()
 
     @JavascriptInterface
     fun openSettings() = core.openSettings()
