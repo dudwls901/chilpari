@@ -19,17 +19,20 @@ const SCHED_OK = { SchoolSchedule: [head('INFO-000'), { row: [{ AA_YMD: TODAY, E
 const NO_DATA = { RESULT: { CODE: 'INFO-200', MESSAGE: '없음' } };
 const SROW = (o = {}) => ({ ATPT_OFCDC_SC_CODE: OFFICE, ATPT_OFCDC_SC_NM: '가상교육청', SD_SCHUL_CODE: SCHOOL, SCHUL_NM: '가나다초등학교', SCHUL_KND_SC_NM: '초등학교', ORG_RDNMA: '가상시 나구 다로 12', ...o });
 const SCHOOLS = (rows, total = rows.length) => ({ schoolInfo: [{ head: [{ list_total_count: total }, { RESULT: { CODE: 'INFO-000', MESSAGE: '시험용' } }] }, { row: rows }] });
+const TT_ROWS = (kind, rows) => ({ [kind]: [head('INFO-000'), { row: rows }] });
+const TT_ROW = (period, subject, extra = {}) => ({ ALL_TI_YMD: TODAY, GRADE: '2', CLASS_NM: '3', PERIO: String(period), ITRT_CNTNT: subject, ...extra });
+const TT_OK = TT_ROWS('elsTimetable', [TT_ROW(1, '가명국어'), TT_ROW(2, '가명수학')]);
 const KEY_ERR = { RESULT: { CODE: 'ERROR-290', MESSAGE: '인증키가 유효하지 않습니다.' } };
 
 // responses: { meal, schedule } 각각 객체, { code, body }, 또는 'throw'
 function env({ configured = true, responses = {}, now = NOW, ...opts } = {}) {
-  const r = { meal: MEAL_OK, schedule: SCHED_OK, school: SCHOOLS([SROW()]), ...responses };
+  const r = { meal: MEAL_OK, schedule: SCHED_OK, school: SCHOOLS([SROW()]), timetable: TT_OK, ...responses };
   const props = { BOARD_TOKEN_HASH: HASH, ...(configured ? { NEIS_API_KEY: KEY, NEIS_OFFICE_CODE: OFFICE, NEIS_SCHOOL_CODE: SCHOOL } : {}), ...(opts.props ?? {}) };
   const t = setup({
     ...opts,
     props,
     fetchHandler: (url) => {
-      const which = url.includes('mealServiceDietInfo') ? 'meal' : url.includes('schoolInfo') ? 'school' : 'schedule';
+      const which = url.includes('mealServiceDietInfo') ? 'meal' : url.includes('schoolInfo') ? 'school' : url.includes('Timetable') ? 'timetable' : 'schedule';
       const x = t.responses[which];
       if (x === 'throw') throw new Error('실패 ' + url); // 진짜 예외는 요청 주소(키 포함)를 담을 수 있다
       return x && x.code !== undefined ? x : { code: 200, body: x };
@@ -43,7 +46,7 @@ function open(opts) {
   const t = env(opts);
   t.sandbox.__clock = t.clock;
   t.run('nowIso_ = () => __clock.now');
-  t.info = (token = TOKEN) => plain(t.run('(x) => boardInfo(x)')(token));
+  t.info = (token = TOKEN, ...rest) => plain(t.run('(...a) => boardInfo(...a)')(token, ...rest));
   return t;
 }
 const mealFetches = (t) => t.fetched.filter((u) => u.includes('mealServiceDietInfo')).length;
@@ -189,16 +192,202 @@ test('키와 학교 코드는 보드 응답·로그·마지막 성공값·캐시
   for (const o of outputs) for (const secret of [KEY, SCHOOL]) assert.ok(!o.includes(secret), `${secret.slice(0, 4)}...`);
 });
 
-test('보드 응답에 학생 정보 자리가 없다 (키는 info, meals, events뿐)', () => {
+test('보드 응답에 학생 정보 자리가 없다 (키는 info, meals, events, timetable뿐)', () => {
   const res = open().info();
   assert.deepEqual(Object.keys(res).sort(), ['configured', 'info', 'ok']);
-  assert.deepEqual(Object.keys(res.info).sort(), ['events', 'meals', 'ymd']);
+  assert.deepEqual(Object.keys(res.info).sort(), ['events', 'meals', 'timetable', 'ymd']);
 });
 
 test('boardInfo는 시트(학생·호출)를 건드리지 않는다', () => {
   const t = open();
   t.ss.getSheetByName = () => { throw new Error('시트를 읽으면 안 된다'); };
   assert.equal(t.info().ok, true);
+});
+
+// ---- 시간표 (이슈 #93) ----
+const ttFetches = (t) => t.fetched.filter((u) => u.includes('Timetable')).length;
+const ttOf = (res) => res.info.timetable;
+const KIND_PROPS = (kind) => ({ props: { NEIS_SCHOOL_KIND: kind } });
+const SCHOOL_KIND_BODY = (kind) => SCHOOLS([SROW({ SCHUL_KND_SC_NM: kind })]);
+
+test('시간표: 학년·반을 주면 학교급에 맞는 주소로 한 번 가져와 보드에 준다 (정상)', () => {
+  const t = open(KIND_PROPS('초등학교'));
+  const res = t.info(TOKEN, 2, 3);
+  assert.deepEqual(ttOf(res), { status: 'ok', periods: [{ period: 1, subject: '가명국어' }, { period: 2, subject: '가명수학' }], updatedYmd: TODAY, updatedHm: '10:00' });
+  const url = new URL(t.fetched.find((u) => u.includes('Timetable')));
+  assert.equal(url.pathname, '/hub/elsTimetable');
+  assert.equal(url.searchParams.get('GRADE'), '2');
+  assert.equal(url.searchParams.get('CLASS_NM'), '3');
+  assert.equal(url.searchParams.get('ALL_TI_YMD'), TODAY);
+  assert.equal(url.searchParams.get('SD_SCHUL_CODE'), SCHOOL);
+});
+
+test('시간표: 학교급마다 주소가 다르다 (표)', () => {
+  for (const [kind, endpoint] of [['초등학교', 'elsTimetable'], ['중학교', 'misTimetable'], ['고등학교', 'hisTimetable'], ['특수학교', 'spsTimetable']]) {
+    const t = open({ ...KIND_PROPS(kind), responses: { timetable: TT_ROWS(endpoint, [TT_ROW(1, '가명국어')]) } });
+    assert.equal(ttOf(t.info(TOKEN, 1, 1)).status, 'ok', kind);
+    assert.ok(new URL(t.fetched.find((u) => u.includes('Timetable'))).pathname.endsWith('/' + endpoint), kind);
+  }
+});
+
+test('시간표: 학급마다 따로 6시간 캐시하고, 같은 학급은 보드가 몇 대여도 NEIS를 다시 부르지 않는다', () => {
+  const t = open(KIND_PROPS('초등학교'));
+  const first = t.info(TOKEN, 2, 3);
+  for (let i = 0; i < 23; i++) assert.deepEqual(t.info(TOKEN, 2, 3), first);
+  assert.equal(ttFetches(t), 1);
+  t.info(TOKEN, 2, 4);
+  t.info(TOKEN, 3, 3);
+  assert.equal(ttFetches(t), 3, '다른 학급은 따로 가져온다');
+  t.info(TOKEN, 2, 4);
+  assert.equal(ttFetches(t), 3);
+  assert.equal(mealFetches(t), 1, '급식은 학급과 상관없이 한 번');
+});
+
+test('시간표: 날짜가 바뀌면 다시 가져온다', () => {
+  const t = open(KIND_PROPS('초등학교'));
+  t.info(TOKEN, 2, 3);
+  t.clock.now = '2026-12-10T15:30:00.000Z'; // 다음 날(금) 0시 30분
+  const next = t.info(TOKEN, 2, 3);
+  assert.equal(ttFetches(t), 2);
+  assert.equal(ttOf(next).updatedYmd, '20261211');
+  assert.equal(ttOf(next).updatedHm, '00:30');
+});
+
+test('시간표: 주말에는 NEIS를 부르지 않고 empty', () => {
+  const t = open({ ...KIND_PROPS('초등학교'), now: '2026-12-12T01:00:00.000Z' });
+  assert.deepEqual(ttOf(t.info(TOKEN, 2, 3)), { status: 'empty', periods: [] });
+  assert.equal(ttFetches(t), 0);
+});
+
+test('시간표: 데이터 없음(INFO-200)은 empty이고 캐시한다. 오류와 구분된다', () => {
+  const t = open({ ...KIND_PROPS('초등학교'), responses: { timetable: NO_DATA } });
+  assert.deepEqual(ttOf(t.info(TOKEN, 2, 3)), { status: 'empty', periods: [] });
+  t.info(TOKEN, 2, 3);
+  assert.equal(ttFetches(t), 1);
+});
+
+test('시간표: 학년·반이 없거나 틀리면 none이고 NEIS를 부르지 않는다. 급식·일정은 그대로 (이전 호출 모양 호환)', () => {
+  const t = open(KIND_PROPS('초등학교'));
+  const old = t.info(); // 인자 하나만
+  assert.equal(old.info.meals.status, 'ok');
+  assert.equal(old.info.events.status, 'ok');
+  assert.deepEqual(ttOf(old), { status: 'none', periods: [] });
+  for (const [g, k] of [[0, 1], [7, 1], [1, 0], [1, 100], ['1', 1], [1.5, 1], [null, null], [undefined, 1], [NaN, 1], [-1, -1], [{}, []], ['1&x=', 1]]) {
+    const r = t.info(TOKEN, g, k);
+    assert.equal(r.ok, true);
+    assert.deepEqual(ttOf(r), { status: 'none', periods: [] }, `${g}/${k}`);
+    assert.equal(r.info.meals.status, 'ok');
+  }
+  assert.equal(ttFetches(t), 0);
+});
+
+test('시간표: 지원하지 않는 학교급은 NEIS를 부르지 않고 unsupported (급식·일정은 그대로)', () => {
+  const t = open(KIND_PROPS('각종학교'));
+  const res = t.info(TOKEN, 1, 1);
+  assert.deepEqual(ttOf(res), { status: 'unsupported', periods: [] });
+  assert.equal(res.info.meals.status, 'ok');
+  assert.equal(ttFetches(t), 0);
+});
+
+test('시간표: 학교급이 저장돼 있지 않으면(이전 설정) 학교기본정보를 한 번 조회해 채우고 저장한다', () => {
+  const t = open({ responses: { school: SCHOOL_KIND_BODY('중학교'), timetable: TT_ROWS('misTimetable', [TT_ROW(1, '가명국어')]) } });
+  assert.equal(ttOf(t.info(TOKEN, 1, 1)).status, 'ok');
+  const kindUrl = new URL(t.fetched.find((u) => u.includes('schoolInfo')));
+  assert.equal(kindUrl.searchParams.get('SD_SCHUL_CODE'), SCHOOL);
+  assert.equal(kindUrl.searchParams.get('ATPT_OFCDC_SC_CODE'), OFFICE);
+  assert.equal(t.props.NEIS_SCHOOL_KIND, '중학교');
+  t.info(TOKEN, 1, 2);
+  assert.equal(t.fetched.filter((u) => u.includes('schoolInfo')).length, 1, '저장한 뒤에는 다시 조회하지 않는다');
+});
+
+test('시간표: 조회로 알아낸 학교급이 지원 밖이면 저장하고 unsupported', () => {
+  const t = open({ responses: { school: SCHOOL_KIND_BODY('각종학교') } });
+  assert.equal(ttOf(t.info(TOKEN, 1, 1)).status, 'unsupported');
+  assert.equal(t.props.NEIS_SCHOOL_KIND, '각종학교');
+  assert.equal(ttFetches(t), 0);
+});
+
+test('시간표: 학교급을 못 알아내면 error이고 5분 동안 다시 시도하지 않는다. 급식은 영향 없다', () => {
+  const t = open({ responses: { school: 'throw' } });
+  const res = t.info(TOKEN, 1, 1);
+  assert.deepEqual(ttOf(res), { status: 'error', periods: [] });
+  assert.equal(res.info.meals.status, 'ok');
+  assert.equal(t.props.NEIS_SCHOOL_KIND, undefined);
+  t.info(TOKEN, 1, 1); t.info(TOKEN, 1, 1);
+  assert.equal(t.fetched.filter((u) => u.includes('schoolInfo')).length, 1);
+});
+
+test('시간표 오류: error와 코드만 보내고 그 학급만 5분 쉰다. 다른 학급은 영향이 없다', () => {
+  const t = open({ ...KIND_PROPS('초등학교'), responses: { timetable: { RESULT: { CODE: 'ERROR-336', MESSAGE: '비밀 문구' } } } });
+  const res = t.info(TOKEN, 2, 3);
+  assert.deepEqual(ttOf(res), { status: 'error', periods: [], code: 'ERROR-336' });
+  assert.ok(!JSON.stringify(res).includes('비밀 문구'));
+  t.info(TOKEN, 2, 3); t.info(TOKEN, 2, 3);
+  assert.equal(ttFetches(t), 1, '실패 표시가 있는 동안은 NEIS를 부르지 않는다');
+  t.responses.timetable = TT_OK;
+  assert.equal(ttOf(t.info(TOKEN, 2, 4)).status, 'ok', '다른 학급은 계속 된다');
+  assert.equal(res.info.meals.status, 'ok', '급식은 영향 없다');
+});
+
+test('시간표 오류: HTTP 오류·깨진 본문·예외는 error로 흡수한다', () => {
+  for (const bad of [{ code: 500, body: 'x' }, { code: 200, body: '<html>점검중</html>' }, { code: 429, body: {} }, 'throw']) {
+    const t = open({ ...KIND_PROPS('초등학교'), responses: { timetable: bad } });
+    const res = t.info(TOKEN, 2, 3);
+    assert.equal(res.ok, true);
+    assert.equal(ttOf(res).status, 'error');
+  }
+});
+
+test('시간표 오류: 같은 날 마지막 성공값을 쓰고, 다음 날 것은 쓰지 않는다', () => {
+  const t = open(KIND_PROPS('초등학교'));
+  t.info(TOKEN, 2, 3);
+  for (const k of Object.keys(t.cache)) delete t.cache[k]; // 6시간 뒤를 흉내
+  t.responses.timetable = 'throw';
+  const res = t.info(TOKEN, 2, 3);
+  assert.equal(ttOf(res).status, 'ok');
+  assert.equal(ttOf(res).periods.length, 2);
+  for (const k of Object.keys(t.cache)) delete t.cache[k];
+  t.clock.now = '2026-12-10T15:30:00.000Z'; // 다음 날
+  assert.equal(ttOf(t.info(TOKEN, 2, 3)).status, 'error', '어제 시간표를 오늘 것처럼 보이지 않는다');
+});
+
+test('시간표: 잠금을 얻지 못하면 NEIS를 부르지 않고 마지막 성공값(없으면 error)', () => {
+  const t = open({ ...KIND_PROPS('초등학교'), lockTimeout: true });
+  assert.equal(ttOf(t.info(TOKEN, 2, 3)).status, 'error');
+  assert.equal(t.fetched.length, 0);
+});
+
+test('시간표: 캐시 서비스가 고장이어도 시간표는 나온다', () => {
+  const t = open({ ...KIND_PROPS('초등학교'), cacheFails: true });
+  assert.equal(ttOf(t.info(TOKEN, 2, 3)).status, 'ok');
+});
+
+test('시간표: 토큰이 틀리면 NEIS를 부르지 않는다', () => {
+  const t = open(KIND_PROPS('초등학교'));
+  assert.deepEqual(t.info('x'.repeat(64), 2, 3), { ok: false, error: 'bad_token' });
+  assert.equal(t.fetched.length, 0);
+});
+
+test('시간표: 설정이 없으면(NEIS 미설정) 아무것도 부르지 않는다', () => {
+  const t = open({ configured: false });
+  assert.deepEqual(t.info(TOKEN, 2, 3), { ok: true, configured: false });
+  assert.equal(t.fetched.length, 0);
+});
+
+test('시간표: 키·학교 코드·오류 문구는 응답·로그에 남지 않는다', () => {
+  const t = open({ ...KIND_PROPS('초등학교'), responses: { timetable: 'throw' } });
+  const outputs = [JSON.stringify(t.info(TOKEN, 2, 3)), JSON.stringify(t.events)];
+  t.responses.timetable = TT_OK;
+  for (const k of Object.keys(t.cache)) delete t.cache[k];
+  outputs.push(JSON.stringify(t.info(TOKEN, 2, 3)), JSON.stringify(t.events));
+  for (const o of outputs) for (const secret of [KEY, SCHOOL, OFFICE]) assert.ok(!o.includes(secret), `${secret.slice(0, 4)}...`);
+});
+
+test('시간표는 호출 시트를 건드리지 않고 학생 정보 자리가 없다', () => {
+  const t = open(KIND_PROPS('초등학교'));
+  t.ss.getSheetByName = () => { throw new Error('시트를 읽으면 안 된다'); };
+  const res = t.info(TOKEN, 2, 3);
+  assert.deepEqual(Object.keys(ttOf(res)).sort(), ['periods', 'status', 'updatedHm', 'updatedYmd']);
 });
 
 // ---- 시트 메뉴 ----
@@ -222,6 +411,15 @@ test('설정 메뉴: 키, 학교 이름, 번호를 받아 NEIS가 준 코드를 
   assert.equal(q.get('pSize'), '10');
   for (const text of [JSON.stringify(t.alerts), JSON.stringify(t.prompts), JSON.stringify(t.events)]) assert.ok(!text.includes(KEY));
   assert.equal(t.info().configured, true, '저장 뒤 바로 쓸 수 있다');
+});
+
+test('설정 메뉴: 고른 학교의 학교급(시간표용)도 저장하고, 다른 학교를 고르면 바꾼다', () => {
+  const t = open({ configured: false, answers: answers(KEY, '가나다', '1') });
+  t.run('menuNeisSetup()');
+  assert.equal(t.props.NEIS_SCHOOL_KIND, '초등학교');
+  const other = open({ responses: { school: SCHOOLS([SROW({ SCHUL_KND_SC_NM: '중학교' })]) }, props: { NEIS_SCHOOL_KIND: '초등학교' }, answers: answers('가나다', '1') });
+  other.run('menuNeisSetup()');
+  assert.equal(other.props.NEIS_SCHOOL_KIND, '중학교');
 });
 
 test('설정 메뉴: 후보가 하나여도 번호 확인을 받고, 목록에 학교급·교육청·주소 앞부분이 보인다', () => {
@@ -325,6 +523,14 @@ test('지우기 메뉴: 확인하면 키·코드·마지막 성공값·캐시를
   assert.deepEqual(Object.keys(t.props).filter((k) => k.startsWith('NEIS_')), []);
   assert.equal(t.cache.NEIS_INFO, undefined);
   assert.deepEqual(t.info(), { ok: true, configured: false });
+});
+
+test('지우기 메뉴: 학교급과 학급별 시간표 마지막 성공값도 지운다', () => {
+  const t = open({ ...KIND_PROPS('초등학교'), answers: { alerts: ['YES'] } });
+  t.info(TOKEN, 2, 3); t.info(TOKEN, 1, 4);
+  assert.equal(Object.keys(t.props).filter((k) => k.startsWith('NEIS_LG_TT_')).length, 2);
+  t.run('menuNeisClear()');
+  assert.deepEqual(Object.keys(t.props).filter((k) => k.startsWith('NEIS_')), []);
 });
 
 test('지우기 메뉴도 편집자만', () => {
