@@ -74,6 +74,8 @@ class FakeServer(private val clock: FakeClock, var skewMs: Long = 0L) : Transpor
     val pollScript = ArrayDeque<ApiResult>()
     var reportScript: (String, String, Int) -> ApiResult? = { _, _, _ -> null }
     var onPoll: (() -> Unit)? = null
+    /** 응답에 싣는 공지 번호(null이면 필드 없음). 값의 형은 아무거나 줄 수 있다(이상한 값 시험용). */
+    var noticeRev: Any? = null
 
     val reportAttempts = mutableListOf<Attempt>()
     val pollStarts = mutableListOf<Long>()
@@ -137,7 +139,8 @@ class FakeServer(private val clock: FakeClock, var skewMs: Long = 0L) : Transpor
             val outCursor = if (lastSeq <= cursor && !ignoreCursor) cursor else maxOf(cursor, lastSeq)
             return ApiResult.fromJson(
                 JSONObject().put("ok", true).put("calls", arr).put("cursor", outCursor).put("lastSeq", lastSeq)
-                    .put("serverTime", Instant.ofEpochMilli(now).toString()),
+                    .put("serverTime", Instant.ofEpochMilli(now).toString())
+                    .also { o -> noticeRev?.let { o.put("noticeRev", it) } },
             )
         } finally {
             inFlight -= 1

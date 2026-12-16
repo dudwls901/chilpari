@@ -25,6 +25,66 @@ class BoardPollerUnitTest {
     }
 
     @Test
+    fun noticeRevIsPassedToTheScreenOnlyWhenValid() {
+        // 번호가 없으면 필드도 없다(기존 모양 그대로)
+        val none = Rig()
+        none.run(1)
+        assertFalse(JSONArray(none.poller.takeEventsJson()).getJSONObject(0).has("noticeRev"))
+        // 올바른 번호는 사건에 그대로 실린다. 다른 필드는 그대로다
+        val ok = Rig()
+        ok.server.addCall()
+        ok.server.noticeRev = "mj8k3z1q"
+        ok.run(1)
+        val ev = JSONArray(ok.poller.takeEventsJson()).getJSONObject(0)
+        assertEquals("mj8k3z1q", ev.getString("noticeRev"))
+        assertEquals(setOf("type", "ok", "startedAt", "finishedAt", "calls", "cursor", "lastSeq", "serverTime", "noticeRev"), ev.keys().asSequence().toSet())
+        assertEquals(1, ev.getJSONArray("calls").length())
+        // 이상한 값(모양·길이·형)은 사건에 싣지 않고, 호출 처리에는 영향이 없다
+        for (bad in listOf<Any>("a b", "x".repeat(33), "", "가나", 5, true, JSONArray(), org.json.JSONObject())) {
+            val r = Rig()
+            r.server.addCall()
+            r.server.noticeRev = bad
+            r.run(1)
+            val e = JSONArray(r.poller.takeEventsJson()).getJSONObject(0)
+            assertFalse("값 $bad", e.has("noticeRev"))
+            assertEquals("값 $bad", 1, e.getJSONArray("calls").length())
+            assertEquals("값 $bad", setOf("type", "ok", "startedAt", "finishedAt", "calls", "cursor", "lastSeq", "serverTime"), e.keys().asSequence().toSet())
+        }
+    }
+
+    @Test
+    fun noticeRevChangeIsPassedAndPageReadyReplaysTheLastOne() {
+        val rig = Rig()
+        rig.server.noticeRev = "aa11"
+        rig.run(1)
+        assertEquals("aa11", JSONArray(rig.poller.takeEventsJson()).getJSONObject(0).getString("noticeRev"))
+        rig.server.noticeRev = "bb22"
+        rig.run(4_000)
+        val evs = JSONArray(rig.poller.takeEventsJson())
+        assertEquals("bb22", evs.getJSONObject(evs.length() - 1).getString("noticeRev"))
+        // 번호가 한 번 빠져도(서버 일시 실패) 마지막으로 받은 값은 기억한다. 호출이 있으면 화면이 새로 떴을 때 다시 건넨다
+        rig.server.noticeRev = null
+        rig.server.addCall()
+        rig.run(4_000)
+        val last = JSONArray(rig.poller.takeEventsJson()).getJSONObject(0)
+        assertFalse(last.has("noticeRev"))
+        rig.poller.onPageReady(0)
+        val replay = JSONArray(rig.poller.takeEventsJson()).getJSONObject(0)
+        assertEquals("bb22", replay.getString("noticeRev"))
+        assertEquals(1, replay.getJSONArray("calls").length())
+    }
+
+    @Test
+    fun noticeRevNeverReachesAFailedPollEvent() {
+        val rig = Rig()
+        rig.server.noticeRev = "aa11"
+        rig.server.pollScript.add(kr.chilpari.board.net.ApiResult.fromJson(org.json.JSONObject("""{"ok":false,"error":"server_error","noticeRev":"zz99"}""")))
+        rig.run(1)
+        val ev = JSONArray(rig.poller.takeEventsJson()).getJSONObject(0)
+        assertEquals(setOf("type", "ok", "startedAt", "finishedAt", "error"), ev.keys().asSequence().toSet())
+    }
+
+    @Test
     fun failedPollEventJsonHasErrorOnly() {
         val rig = Rig()
         rig.server.pollScript.add(kr.chilpari.board.net.ApiResult.network())

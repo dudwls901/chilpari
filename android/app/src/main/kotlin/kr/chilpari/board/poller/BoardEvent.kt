@@ -18,6 +18,8 @@ class PollEvent(
     val serverTime: String?,
     /** 실패일 때의 오류 코드(`network`, 서버가 거부한 코드). */
     val error: String?,
+    /** 서버가 알려 준 공지 번호(검사를 통과한 것만, 없으면 null). 공지 글자가 아니다. 달라지면 화면이 공지를 새로 받는다. */
+    val noticeRev: String? = null,
 ) {
     fun toJson(): JSONObject {
         val o = JSONObject().put("type", "poll").put("ok", ok).put("startedAt", startedAt).put("finishedAt", finishedAt)
@@ -26,6 +28,7 @@ class PollEvent(
             cursor?.let { o.put("cursor", it) }
             lastSeq?.let { o.put("lastSeq", it) }
             serverTime?.let { o.put("serverTime", it) }
+            noticeRev?.let { o.put("noticeRev", it) }
         } else {
             o.put("error", error ?: "server_error")
         }

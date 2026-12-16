@@ -118,8 +118,17 @@ class ContractTest {
     }
 
     @Test
+    fun noticeRevValidation() {
+        for (c in cases(ContractFixtures.load("notice-rev"), "cases")) {
+            val input = c["input"]
+            assertEquals(title(c), c["expectedValid"] == true, NoticeRev.parse(input) != null)
+            if (c["expectedValid"] == true) assertEquals(title(c), input, NoticeRev.parse(input)) // 받으면 값 그대로다
+        }
+    }
+
+    @Test
     fun fixturesAreNotEmpty() {
-        for (name in listOf("connection-code", "poll-args", "backoff", "time-offset", "expiry", "report-policy")) {
+        for (name in listOf("connection-code", "poll-args", "backoff", "time-offset", "expiry", "report-policy", "notice-rev")) {
             assertTrue(name, ContractFixtures.load(name).isNotEmpty())
         }
     }
