@@ -25,7 +25,7 @@ const TT_OK = TT_ROWS('elsTimetable', [TT_ROW(1, '가명국어'), TT_ROW(2, '가
 const WEEK0 = '20261207'; // NOW(2026-12-10 목)가 든 주의 월요일
 const WEEK1 = '20261214';
 // 요청한 주의 월요일에 1·2교시가 있는 가짜 응답 (어느 주를 요청하든 ok)
-const TT_FOR_WEEK = (url) => TT_ROWS('elsTimetable', ['1', '2'].map((p) => TT_ROW(p, '가명' + p, { ALL_TI_YMD: new URL(url).searchParams.get('ALL_TI_FROM_YMD') })));
+const TT_FOR_WEEK = (url) => TT_ROWS('elsTimetable', ['1', '2'].map((p) => TT_ROW(p, '가명' + p, { ALL_TI_YMD: new URL(url).searchParams.get('TI_FROM_YMD') })));
 const KEY_ERR = { RESULT: { CODE: 'ERROR-290', MESSAGE: '인증키가 유효하지 않습니다.' } };
 
 // responses: { meal, schedule } 각각 객체, { code, body }, 또는 'throw'
@@ -227,8 +227,8 @@ test('시간표: 학년·반을 주면 학교급에 맞는 주소로 이번 주(
   assert.equal(url.pathname, '/hub/elsTimetable');
   assert.equal(url.searchParams.get('GRADE'), '2');
   assert.equal(url.searchParams.get('CLASS_NM'), '3');
-  assert.equal(url.searchParams.get('ALL_TI_FROM_YMD'), WEEK0);
-  assert.equal(url.searchParams.get('ALL_TI_TO_YMD'), '20261211');
+  assert.equal(url.searchParams.get('TI_FROM_YMD'), WEEK0);
+  assert.equal(url.searchParams.get('TI_TO_YMD'), '20261211');
   assert.equal(url.searchParams.get('ALL_TI_YMD'), null);
   assert.ok(Number(url.searchParams.get('pSize')) >= 100);
   assert.equal(url.searchParams.get('SD_SCHUL_CODE'), SCHOOL);
@@ -272,7 +272,7 @@ test('시간표: 같은 주 안에서 날짜가 바뀌어도 다시 가져오지
   const monday = t.info(TOKEN, 2, 3);
   assert.equal(ttOf(monday).weekStartYmd, WEEK1);
   assert.equal(ttOf(monday).updatedYmd, '20261214');
-  assert.equal(new URL(t.fetched.filter((u) => u.includes('Timetable')).at(-1)).searchParams.get('ALL_TI_FROM_YMD'), WEEK1);
+  assert.equal(new URL(t.fetched.filter((u) => u.includes('Timetable')).at(-1)).searchParams.get('TI_FROM_YMD'), WEEK1);
 });
 
 test('시간표: 다음 주(weekOffset 1)는 다음 주 월~금을 요청하고 weekOffset을 돌려준다', () => {
@@ -286,8 +286,8 @@ test('시간표: 다음 주(weekOffset 1)는 다음 주 월~금을 요청하고 
   assert.equal(tt.weekOffset, 1);
   assert.deepEqual(tt.days[1], { ymd: '20261215', periods: [{ period: 1, subject: '가명음악' }] });
   const q = new URL(t.fetched.find((u) => u.includes('Timetable'))).searchParams;
-  assert.equal(q.get('ALL_TI_FROM_YMD'), WEEK1);
-  assert.equal(q.get('ALL_TI_TO_YMD'), '20261218');
+  assert.equal(q.get('TI_FROM_YMD'), WEEK1);
+  assert.equal(q.get('TI_TO_YMD'), '20261218');
   assert.equal(res.info.ymd, TODAY, '오늘은 그대로 서버 날짜');
   assert.equal(res.info.meals.status, 'ok', '급식·일정은 같은 값');
 });
@@ -353,7 +353,7 @@ test('시간표: 기본 주는 평일 이번 주, 토·일 다음 주 (KST 경�
     assert.equal(tt.status, 'ok', `${now}/${offset}`);
     assert.equal(tt.weekStartYmd, monday, `${now}/${offset}`);
     assert.equal(tt.weekOffset, wantOffset, `${now}/${offset}`);
-    assert.equal(new URL(t.fetched.find((u) => u.includes('Timetable'))).searchParams.get('ALL_TI_FROM_YMD'), monday, `${now}/${offset}`);
+    assert.equal(new URL(t.fetched.find((u) => u.includes('Timetable'))).searchParams.get('TI_FROM_YMD'), monday, `${now}/${offset}`);
     assert.equal(ttFetches(t), 1, `${now}/${offset}`);
   }
 });

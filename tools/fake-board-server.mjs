@@ -67,8 +67,8 @@ export function fakeTimetableResponse(url, kind = '중학교', part = 'ok') {
   if (part === 'empty' || KIND_ENDPOINT[kind] !== endpoint) return { RESULT: { CODE: 'INFO-200', MESSAGE: '해당하는 데이터가 없습니다.' } };
   const grade = Number(q('GRADE'));
   const klass = Number(q('CLASS_NM'));
-  const from = q('ALL_TI_FROM_YMD');
-  const to = q('ALL_TI_TO_YMD');
+  const from = q('TI_FROM_YMD');
+  const to = q('TI_TO_YMD');
   const all = [];
   for (let ymd = from; ymd <= to; ymd = addDaysYmd(ymd, 1)) {
     const dow = ymdDow(ymd);
