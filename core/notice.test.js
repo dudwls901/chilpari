@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   MAX_NOTICES, MAX_TEXT_LEN, MAX_BOARD_NOTICES, MAX_STORED_BYTES, cleanNoticeText, kstYmd, resolveUntil, resolveTarget, validateNewNotice,
   makeNoticeId, isExpired, parseStored, utf8Bytes, serialize, activeNotices, addNotice, removeNotice, selectForBoard, listForTeacher,
-  targetLabel, untilLabel, describeNoticeError, NOTICE_ERROR_TEXT, validNoticeRev, nextNoticeRev, noticeRevAction,
+  targetLabel, untilLabel, postedLabel, describeNoticeError, NOTICE_ERROR_TEXT, validNoticeRev, nextNoticeRev, noticeRevAction,
 } from './notice.js';
 
 const NOW = Date.parse('2026-12-16T03:00:00.000Z'); // 한국 시간 12월 16일 12시
@@ -169,7 +169,7 @@ test('selectForBoard: 표 기반', () => {
   for (const [name, [g, c], expected] of table) assert.deepEqual(selectForBoard(list, NOW, g, c).map((n) => n.text), expected, name);
   const many = Array.from({ length: 6 }, (_, i) => note({ text: 'm' + i, createdAt: at(-i * 1000) }));
   assert.equal(selectForBoard(many, NOW, 1, 1).length, MAX_BOARD_NOTICES);
-  assert.deepEqual(Object.keys(selectForBoard([school1], NOW, 1, 1)[0]), ['text'], '글자만 준다');
+  assert.deepEqual(Object.keys(selectForBoard([school1], NOW, 1, 1)[0]), ['text', 'date'], '글자와 올린 날짜만 준다');
   assert.deepEqual(selectForBoard([], NOW, 1, 1), []);
 });
 
@@ -235,4 +235,21 @@ test('noticeRevAction: 처음 받은 값과 달라진 값만 새로 받는다 (�
     ['앞 값이 undefined, 새 값 없음', undefined, undefined, { rev: null, refresh: false }],
   ];
   for (const [name, prev, value, want] of table) assert.deepEqual(noticeRevAction(prev, value), want, name);
+});
+
+test('postedLabel: 올린 날짜 M/D (한국 시간) 표 기반', () => {
+  const table = [
+    ['한국 시간 같은 날', '2026-12-16T03:00:00.000Z', '12/16'],
+    ['UTC로는 전날이지만 한국은 다음 날', '2026-12-16T15:30:00.000Z', '12/17'],
+    ['한 자리 월·일', '2027-01-05T00:00:00.000Z', '1/5'],
+    ['날짜 아님', 'abc', ''],
+    ['없음', undefined, ''],
+    ['null', null, ''],
+  ];
+  for (const [name, input, expected] of table) assert.equal(postedLabel(input), expected, name);
+});
+
+test('selectForBoard: 올린 날짜를 함께 준다', () => {
+  const a = note({ text: '공통', createdAt: '2026-12-15T23:00:00.000Z' });
+  assert.deepEqual(selectForBoard([a], NOW, 1, 1), [{ text: '공통', date: '12/16' }]);
 });

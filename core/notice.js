@@ -158,14 +158,22 @@ export function removeNotice(list, id, nowMs) {
   return { ok: true, list: active.filter((n) => n.id !== id) };
 }
 
-// 보드가 받는 것: 이 학급 공지(먼저) + 학교 공통, 만료 제외, 각각 최신 순, 최대 MAX_BOARD_NOTICES. 글자만 준다.
+// 올린 날짜 표시 'M/D'(한국 시간). 날짜를 못 읽으면 ''.
+export function postedLabel(createdAt) {
+  const ms = typeof createdAt === 'string' ? Date.parse(createdAt) : NaN;
+  if (Number.isNaN(ms)) return '';
+  const [, m, d] = kstYmd(ms).split('-');
+  return `${Number(m)}/${Number(d)}`;
+}
+
+// 보드가 받는 것: 이 학급 공지(먼저) + 학교 공통, 만료 제외, 각각 최신 순, 최대 MAX_BOARD_NOTICES. 글자와 올린 날짜('M/D')만 준다.
 // grade·klass가 정수 범위 밖이면 학교 공통만.
 export function selectForBoard(list, nowMs, grade, klass) {
   const target = resolveTarget(grade, klass);
   const active = activeNotices(list, nowMs);
   const mine = target.ok && target.grade !== null ? active.filter((n) => n.grade === target.grade && n.class === target.class) : [];
   const school = active.filter((n) => n.grade === null);
-  return [...mine, ...school].slice(0, MAX_BOARD_NOTICES).map((n) => ({ text: n.text }));
+  return [...mine, ...school].slice(0, MAX_BOARD_NOTICES).map((n) => ({ text: n.text, date: postedLabel(n.createdAt) }));
 }
 
 // 교사용 웹 목록: 화면이 쓰는 필드만, 새 것이 앞

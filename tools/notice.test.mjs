@@ -169,15 +169,15 @@ test('boardInfo: NEIS 설정이 없어도 이 학급 + 학교 공통 공지를 �
   later('지난것', { until: 'today' });
   t.clock.now = '2026-12-17T00:00:00.000Z';
   const r = t.info(1, 2);
-  assert.deepEqual(r, { ok: true, configured: false, notices: [{ text: '1학년 2반' }, { text: '공통3' }, { text: '공통2' }] });
+  assert.deepEqual(r, { ok: true, configured: false, notices: [{ text: '1학년 2반', date: '12/16' }, { text: '공통3', date: '12/16' }, { text: '공통2', date: '12/16' }] });
 });
 
 test('boardInfo: 학급을 모르면(범위 밖) 학교 공통만', () => {
   const t = open();
   add(t, '학급', { grade: 1, class: 1 });
   add(t, '공통');
-  assert.deepEqual(t.info(undefined, undefined).notices, [{ text: '공통' }]);
-  assert.deepEqual(t.info(99, 99).notices, [{ text: '공통' }]);
+  assert.deepEqual(t.info(undefined, undefined).notices, [{ text: '공통', date: '12/16' }]);
+  assert.deepEqual(t.info(99, 99).notices, [{ text: '공통', date: '12/16' }]);
 });
 
 test('boardInfo: 토큰이 틀리면 공지도 주지 않는다', () => {
@@ -198,7 +198,7 @@ test('boardInfo: NEIS가 설정돼 있으면 info 옆에 notices가 온다', () 
   add(t, '가명 공지');
   const r = t.info(1, 1);
   assert.equal(r.configured, true);
-  assert.deepEqual(r.notices, [{ text: '가명 공지' }]);
+  assert.deepEqual(r.notices, [{ text: '가명 공지', date: '12/16' }]);
   assert.ok(!('notices' in r.info));
 });
 
