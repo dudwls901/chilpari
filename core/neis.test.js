@@ -286,11 +286,11 @@ test('시간표 요청 주소: 학교급별 주소, 월~금 범위 인자, 키�
   for (const [kind, endpoint] of KINDS) {
     const url = new URL(buildTimetableUrl(CFG, kind, '20261214', 2, 3));
     assert.equal(url.origin + url.pathname, `https://open.neis.go.kr/hub/${endpoint}`);
-    assert.deepEqual(Object.fromEntries(url.searchParams), { KEY: FAKE_KEY, Type: 'json', pIndex: '1', pSize: String(TIMETABLE_PAGE_SIZE), ATPT_OFCDC_SC_CODE: 'X99', SD_SCHUL_CODE: '1234567', ALL_TI_FROM_YMD: '20261214', ALL_TI_TO_YMD: '20261218', GRADE: '2', CLASS_NM: '3' });
+    assert.deepEqual(Object.fromEntries(url.searchParams), { KEY: FAKE_KEY, Type: 'json', pIndex: '1', pSize: String(TIMETABLE_PAGE_SIZE), ATPT_OFCDC_SC_CODE: 'X99', SD_SCHUL_CODE: '1234567', TI_FROM_YMD: '20261214', TI_TO_YMD: '20261218', GRADE: '2', CLASS_NM: '3' });
   }
   assert.ok(TIMETABLE_PAGE_SIZE >= 100);
   assert.equal(new URL(buildTimetableUrl(CFG, '중학교', '20261221', 1, 1, 2)).searchParams.get('pIndex'), '2');
-  assert.equal(new URL(buildTimetableUrl(CFG, '중학교', '20261228', 1, 1)).searchParams.get('ALL_TI_TO_YMD'), '20270101', '해를 넘어도 월~금');
+  assert.equal(new URL(buildTimetableUrl(CFG, '중학교', '20261228', 1, 1)).searchParams.get('TI_TO_YMD'), '20270101', '해를 넘어도 월~금');
   for (const [kind, ymd, g, k, page] of [['각종학교', '20261214', 1, 1, 1], ['중학교', '20261214', 0, 1, 1], ['중학교', '20261214', 1, 100, 1], ['중학교', '2026-12-14', 1, 1, 1], ['중학교', '20261214', '1&x=', 1, 1],
     ['중학교', '20261210', 1, 1, 1], ['중학교', '20261213', 1, 1, 1], ['중학교', '20261214', 1, 1, 0], ['중학교', '20261214', 1, 1, TIMETABLE_MAX_PAGES + 1], ['중학교', '20261214', 1, 1, 1.5]]) {
     assert.equal(buildTimetableUrl(CFG, kind, ymd, g, k, page), null, `${kind}/${ymd}/${g}/${k}/${page}`);

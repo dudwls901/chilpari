@@ -479,7 +479,7 @@ test('공지 번호: 공지가 없으면 폴링 응답에 noticeRev가 없고, �
 }));
 
 // ---------- 가짜 시간표·학교급 (이슈 #138) ----------
-const TT_URL = (endpoint, over = {}) => { const q = new URLSearchParams({ KEY: FAKE_NEIS_KEY, Type: 'json', pIndex: '1', pSize: '200', ATPT_OFCDC_SC_CODE: 'X99', SD_SCHUL_CODE: '7654321', ALL_TI_FROM_YMD: '20261214', ALL_TI_TO_YMD: '20261218', GRADE: '1', CLASS_NM: '2', ...over }); return `https://open.neis.go.kr/hub/${endpoint}?${q}`; };
+const TT_URL = (endpoint, over = {}) => { const q = new URLSearchParams({ KEY: FAKE_NEIS_KEY, Type: 'json', pIndex: '1', pSize: '200', ATPT_OFCDC_SC_CODE: 'X99', SD_SCHUL_CODE: '7654321', TI_FROM_YMD: '20261214', TI_TO_YMD: '20261218', GRADE: '1', CLASS_NM: '2', ...over }); return `https://open.neis.go.kr/hub/${endpoint}?${q}`; };
 
 test('가짜 시간표는 실제 NEIS 응답 모양이다(head INFO-000 + row, 월~금, 결과 없음은 최상위 INFO-200)', () => {
   const r = fakeTimetableResponse(TT_URL('misTimetable'));
@@ -496,7 +496,7 @@ test('가짜 시간표는 실제 NEIS 응답 모양이다(head INFO-000 + row, �
   assert.notEqual(fakeSubject(1, 1, 0, 1), fakeSubject(1, 2, 0, 1), '학급이 다르면 과목도 다르다');
   for (const part of ['empty']) assert.deepEqual(fakeTimetableResponse(TT_URL('misTimetable'), '중학교', part), { RESULT: { CODE: 'INFO-200', MESSAGE: '해당하는 데이터가 없습니다.' } });
   assert.equal(fakeTimetableResponse(TT_URL('misTimetable'), '중학교', 'error').RESULT.CODE, 'ERROR-500');
-  assert.equal(fakeTimetableResponse(TT_URL('misTimetable', { ALL_TI_FROM_YMD: '20261219', ALL_TI_TO_YMD: '20261220' })).RESULT.CODE, 'INFO-200', '주말만 있는 기간은 결과 없음');
+  assert.equal(fakeTimetableResponse(TT_URL('misTimetable', { TI_FROM_YMD: '20261219', TI_TO_YMD: '20261220' })).RESULT.CODE, 'INFO-200', '주말만 있는 기간은 결과 없음');
   const page2 = fakeTimetableResponse(TT_URL('misTimetable', { pSize: '10', pIndex: '2' }));
   assert.equal(page2.misTimetable[1].row.length, 10, '쪽을 나눠 줄 수 있다');
   assert.equal(page2.misTimetable[0].head[0].list_total_count, 24);
