@@ -19,10 +19,11 @@ const NEIS_SCHOOL_PROP = 'NEIS_SCHOOL_CODE';
 const NEIS_LAST_GOOD_PROP = 'NEIS_LAST_GOOD';
 const NEIS_KIND_PROP = 'NEIS_SCHOOL_KIND';
 const NEIS_TT_LAST_GOOD_PREFIX = 'NEIS_LG_TT_'; // + 학교코드_학년_반_주월요일 (학급·주마다 속성 하나, 속성 하나의 크기 제한을 넘지 않게. 지난 주 것은 지운다)
-const NEIS_TT_CACHE_PREFIX = 'NEIS_TT_';
+const NEIS_TT_CACHE_PREFIX = 'NEIS_TT2_'; // 요청 인자 수정(#146) 전에 캐시된 빈 시간표를 버리려고 이름을 바꿨다
 const NEIS_TT_FAIL_PREFIX = 'NEIS_TTF_';
 const NEIS_CACHE_KEY = 'NEIS_INFO';
 const NEIS_FAIL_KEY = 'NEIS_FAIL';
+const NEIS_EMPTY_TT_SEC = 600; // 비어 있는 시간표는 10분만 둔다(학교가 올리면 곧 보이도록)
 const NEIS_CACHE_SEC = 21600; // 6시간 (CacheService 최대값)
 const NEIS_FAIL_SEC = 300; // 실패 뒤 5분은 다시 부르지 않는다
 const NEIS_LAST_GOOD_MEAL_DAYS = 0; // 급식은 같은 날 값만 쓴다
@@ -143,7 +144,7 @@ function neisTimetableWeek_(cfg, today, grade, klass, weekStart) {
       if (week.status === 'error') return fail(week.code);
       const now = Date.parse(nowIso_());
       const tt = neis_.buildTimetable({ ...week, weekStartYmd: weekStart, updatedYmd: today, updatedHm: neis_.hmKst(now) });
-      neisSafe_(() => cache.put(NEIS_TT_CACHE_PREFIX + id, JSON.stringify(tt), NEIS_CACHE_SEC));
+      neisSafe_(() => cache.put(NEIS_TT_CACHE_PREFIX + id, JSON.stringify(tt), tt.status === 'ok' ? NEIS_CACHE_SEC : NEIS_EMPTY_TT_SEC));
       if (tt.status === 'ok') {
         neisSafe_(() => props.setProperty(NEIS_TT_LAST_GOOD_PREFIX + id, JSON.stringify(tt)));
         neisPruneTimetableLastGood_(props, neis_.weekStartYmd(today));
