@@ -10,7 +10,7 @@
 // - 부하: 결과를 6시간 캐시에 두어 보드가 몇 대여도 NEIS는 하루에 몇 번만 부른다. 실패하면 5분 동안 다시 부르지 않고
 //   마지막 성공값(Script Properties의 NEIS_LAST_GOOD)을 쓴다.
 // - 시간표(이슈 #93, 주간은 #138): 학급마다 다르다. boardInfo(token, grade, klass, weekOffset)의 학년·반으로 NEIS 시간표(학교급별 주소)를 월~금 한 번에 부른다.
-//   weekOffset은 0(기본 주: 평일 이번 주, 토·일 다음 주) 또는 1(평일의 다음 주)만 받고 그 밖은 0이다. 학급·주별 6시간 캐시, 실패하면 그 학급·주만 5분 쉬고 같은 주 마지막 성공값을 쓴다. 학교급(NEIS_SCHOOL_KIND)은 학교를 고를 때 저장하고,
+//   weekOffset은 기본 주(평일 이번 주, 토·일 다음 주) 기준 정수(음수=지난 주, -26~26)이고 그 밖은 0이다. 학급·주별 6시간 캐시, 실패하면 그 학급·주만 5분 쉬고 같은 주 마지막 성공값을 쓴다. 학교급(NEIS_SCHOOL_KIND)은 학교를 고를 때 저장하고,
 //   없으면(이전에 학교를 고른 설정) NEIS 학교기본정보를 한 번 조회해 채운다. 지원하지 않는 학교급이면 NEIS를 부르지 않고 시간표만 숨긴다.
 
 const NEIS_KEY_PROP = 'NEIS_API_KEY';
@@ -37,7 +37,7 @@ function neisConfig_() {
 }
 
 // 보드가 부른다. grade·klass는 시간표용이며 없거나 정수 범위 밖이면 시간표만 숨기고 급식·일정은 그대로 준다.
-// weekOffset(선택): 0(기본 주: 평일 이번 주, 토·일 다음 주) 또는 1(평일의 다음 주; 주말에는 무시). 그 밖의 값이거나 없으면 0. 4번째 인자가 없는 이전 호출도 그대로 동작한다.
+// weekOffset(선택): 기본 주(평일 이번 주, 토·일 다음 주) 기준 정수. 음수는 지난 주, 범위는 -26~26이고 정수가 아니거나 범위 밖이거나 없으면 0. 4번째 인자가 없는 이전 호출도 그대로 동작한다.
 // 응답: { ok: true, configured: false } 또는 { ok: true, configured: true, info } 또는 { ok: false, error }
 // info에는 키·학교 코드·오류 문구가 없다 (core/neis.js buildInfo). 못 가져온 부분은 status 'error'로 와서 보드가 숨긴다.
 function boardInfo(token, grade, klass, weekOffset) {
@@ -99,7 +99,7 @@ function neisInfoFor_(cfg, today) {
 // 반환: { status: 'ok'|'empty'|'error'|'unsupported'|'none', days, weekStartYmd?, weekOffset, updatedYmd?, updatedHm?, code? } (core/neis.js buildTimetable 모양).
 // 어떤 실패도 던지지 않는다: 시간표는 꾸밈이라 못 가져오면 그 부분만 숨기고 급식·일정·호출에는 영향이 없다.
 function neisTimetableFor_(cfg, today, grade, klass, offset) {
-  const off = neis_.isWeekendYmd(today) ? 0 : offset; // 주말은 기본 주(다음 주) 하나만: 다음 주 요청도 같은 주다 (#138)
+  const off = neis_.normalizeWeekOffset(offset);
   const tt = neisTimetableWeek_(cfg, today, grade, klass, neis_.weekStartFor(today, off));
   return neis_.buildTimetable({ ...tt, weekOffset: off }); // 주 이동 값은 캐시·마지막 성공값에 두지 않고 지금 요청 기준으로 붙인다
 }
@@ -146,8 +146,11 @@ function neisTimetableWeek_(cfg, today, grade, klass, weekStart) {
       const tt = neis_.buildTimetable({ ...week, weekStartYmd: weekStart, updatedYmd: today, updatedHm: neis_.hmKst(now) });
       neisSafe_(() => cache.put(NEIS_TT_CACHE_PREFIX + id, JSON.stringify(tt), tt.status === 'ok' ? NEIS_CACHE_SEC : NEIS_EMPTY_TT_SEC));
       if (tt.status === 'ok') {
-        neisSafe_(() => props.setProperty(NEIS_TT_LAST_GOOD_PREFIX + id, JSON.stringify(tt)));
-        neisPruneTimetableLastGood_(props, neis_.weekStartYmd(today));
+        // 마지막 성공값은 기본 주 ±1주만 둔다 (여러 주를 넘겨 봐도 속성이 늘지 않게). 그 밖의 주는 캐시만 쓴다.
+        const keepFrom = neis_.weekStartFor(today, -1);
+        const keepTo = neis_.weekStartFor(today, 1);
+        if (weekStart >= keepFrom && weekStart <= keepTo) neisSafe_(() => props.setProperty(NEIS_TT_LAST_GOOD_PREFIX + id, JSON.stringify(tt)));
+        neisPruneTimetableLastGood_(props, keepFrom, keepTo);
       }
       return tt;
     } finally {
@@ -195,13 +198,13 @@ function neisTimetableFallback_(id, weekStart) {
   return neis_.buildTimetable({ status: 'error', weekStartYmd: weekStart });
 }
 
-// 지난 주 마지막 성공값과 주가 없던 이전 형식의 속성을 지운다 (이번 주·다음 주 것만 남긴다)
-function neisPruneTimetableLastGood_(props, thisWeekStart) {
+// 기본 주 ±1주(keepFrom~keepTo, 월요일 날짜) 밖의 마지막 성공값과 주가 없던 이전 형식의 속성을 지운다
+function neisPruneTimetableLastGood_(props, keepFrom, keepTo) {
   neisSafe_(() => {
     for (const k of props.getKeys()) {
       if (k.indexOf(NEIS_TT_LAST_GOOD_PREFIX) !== 0) continue;
       const m = /_(\d{8})$/.exec(k);
-      if (m === null || m[1] < thisWeekStart) props.deleteProperty(k);
+      if (m === null || m[1] < keepFrom || m[1] > keepTo) props.deleteProperty(k);
     }
   });
 }

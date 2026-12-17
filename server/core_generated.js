@@ -1137,15 +1137,16 @@ function weekStartYmd(ymd) {
 // 월요일이면 true
 const isMondayYmd = (ymd) => isYmd(ymd) && weekStartYmd(ymd) === ymd;
 
-// 주 이동 값: 0(이번 주) 또는 1(다음 주)만 받고 그 밖은 0
-const normalizeWeekOffset = (v) => (v === 1 ? 1 : 0);
+// 주 이동 값: 기본 주 기준 정수(음수=지난 주). -26~+26주만 받고, 정수가 아니거나 범위 밖이면 0 (이전 호출의 0·1은 그대로)
+const MAX_WEEK_OFFSET = 26;
+const normalizeWeekOffset = (v) => (Number.isInteger(v) && Math.abs(v) <= MAX_WEEK_OFFSET ? v + 0 : 0);
 
-// 기본 주(weekOffset 0)의 월요일. 평일(월~금)은 이번 주, 토·일은 다음 주(수업이 없는 주말에 지난 주를 보여 주지 않는다). 날짜가 틀리면 null.
+// 기본 주(weekOffset 0)의 월요일. 평일(월~금)은 이번 주, 토·일은 다음 주(수업이 없는 주말에 지난 주를 보여 주지 않는다).
+// 거기서 offset주만큼 옮긴다(주말에도 똑같이 옮긴다). 날짜가 틀리면 null.
 const weekStartFor = (todayYmd, offset) => {
   const start = weekStartYmd(todayYmd);
   if (start === null) return null;
-  if (isWeekendYmd(todayYmd)) return addDaysYmd(start, 7); // 주말은 기본 주 하나만 쓴다(offset 무시)
-  return addDaysYmd(start, 7 * normalizeWeekOffset(offset));
+  return addDaysYmd(start, 7 * ((isWeekendYmd(todayYmd) ? 1 : 0) + normalizeWeekOffset(offset)));
 };
 
 const isGradeClass = (grade, klass) => Number.isInteger(grade) && grade >= 1 && grade <= MAX_GRADE && Number.isInteger(klass) && klass >= 1 && klass <= MAX_CLASS;
@@ -1408,7 +1409,7 @@ const TIMETABLE_STATUSES = Object.freeze(['ok', 'empty', 'error', 'unsupported',
 // 시간표(주간)를 보드에 보낼 모양으로 줄인다:
 //   { status, days: [{ ymd, periods: [{ period, subject }] }], weekStartYmd?, weekOffset?, updatedYmd?, updatedHm?, code? }
 // status: ok(표시) / empty(내용 없음) / error(가져오지 못함) / unsupported(학교급 미지원) / none(학급을 모름)
-// days는 ok일 때만 채우고(월~금 최대 5일), 어느 날에도 교시가 없으면 empty로 바꾼다. weekStartYmd는 월요일일 때만, weekOffset은 0·1만 싣는다.
+// days는 ok일 때만 채우고(월~금 최대 5일), 어느 날에도 교시가 없으면 empty로 바꾼다. weekStartYmd는 월요일일 때만, weekOffset은 -26~26 정수일 때만 싣는다.
 function buildTimetable(t) {
   if (!t || typeof t !== 'object' || !TIMETABLE_STATUSES.includes(t.status)) return { status: 'none', days: [] };
   const days = [];
@@ -1422,7 +1423,7 @@ function buildTimetable(t) {
   const status = t.status === 'ok' && !days.some((d) => d.periods.length > 0) ? 'empty' : t.status;
   const out = { status, days: status === 'ok' ? days : [] };
   if (isMondayYmd(t.weekStartYmd)) out.weekStartYmd = t.weekStartYmd;
-  if (t.weekOffset === 0 || t.weekOffset === 1) out.weekOffset = t.weekOffset;
+  if (Number.isInteger(t.weekOffset) && Math.abs(t.weekOffset) <= MAX_WEEK_OFFSET) out.weekOffset = t.weekOffset + 0;
   if (status === 'ok') {
     if (isYmd(t.updatedYmd)) out.updatedYmd = t.updatedYmd;
     if (typeof t.updatedHm === 'string' && /^\d{2}:\d{2}$/.test(t.updatedHm)) out.updatedHm = t.updatedHm;
@@ -1436,12 +1437,15 @@ function buildTimetable(t) {
 const DOW_LABELS = ['월', '화', '수', '목', '금'];
 const mdText = (ymd) => `${Number(ymd.slice(4, 6))}/${Number(ymd.slice(6, 8))}`;
 
-// "이번 주 12/14~12/18" / "다음 주 12/21~12/25". 오늘 날짜(서버 기준)와 주 이동 값으로만 만든다. 날짜가 틀리면 빈 글자.
-// 주말은 기본 주가 다음 주라 항상 "다음 주"다.
+// "지난 주 12/7~12/11" / "이번 주 12/14~12/18" / "다음 주 12/21~12/25" / 그 밖은 "12/28~1/1".
+// 오늘 날짜(서버 기준)가 든 주가 '이번 주'이고, 주말의 기본 주는 다음 주다. 날짜가 틀리면 빈 글자.
 function weekRangeLabel(todayYmd, offset) {
   const start = weekStartFor(todayYmd, offset);
   if (start === null) return '';
-  return `${isWeekendYmd(todayYmd) || normalizeWeekOffset(offset) === 1 ? '다음 주' : '이번 주'} ${mdText(start)}~${mdText(addDaysYmd(start, WEEK_DAYS - 1))}`;
+  const diff = daysBetween(weekStartYmd(todayYmd), start) / 7;
+  const range = `${mdText(start)}~${mdText(addDaysYmd(start, WEEK_DAYS - 1))}`;
+  const name = diff === 0 ? '이번 주' : diff === 1 ? '다음 주' : diff === -1 ? '지난 주' : '';
+  return name === '' ? range : `${name} ${range}`;
 }
 
 // 요일 칸의 표시: 오늘이 그 주의 월~금 안에 있을 때만 today/past/future로 가르고, 아니면(다음 주, 주말) 모두 plain(강조도 흐림도 없음)
@@ -1611,7 +1615,7 @@ function neisStatusText(s) {
   return lines.join('\n');
 }
 
-return { MAX_SCHOOL_CANDIDATES, MAX_SCHOOL_QUERY, UPCOMING_DAYS, MAX_PERIODS, TIMETABLE_PAGE_SIZE, TIMETABLE_MAX_PAGES, WEEK_DAYS, MAX_GRADE, MAX_CLASS, TIMETABLE_ENDPOINTS, MAX_UPCOMING, ALLERGENS, isOfficeCode, isSchoolCode, isNeisKey, ymdKst, addDaysYmd, daysBetween, weekStartYmd, isMondayYmd, normalizeWeekOffset, weekStartFor, isGradeClass, hmKst, isWeekendYmd, buildMealUrl, buildScheduleUrl, timetableEndpoint, buildTimetableUrl, timetableNeedsNextPage, buildSchoolKindUrl, buildSchoolSearchUrl, normalizeSchoolQuery, parseDish, parseMealResponse, parseScheduleResponse, parseTimetableResponse, buildWeekTimetable, parseSchoolKind, parseSchoolResponse, schoolCandidateLine, schoolCandidateText, parseSchoolChoice, SCHOOL_SEARCH_NOTICE, summarizeEvents, usablePart, buildInfo, TIMETABLE_STATUSES, buildTimetable, weekRangeLabel, dayMark, timetableGrid, timetableState, timetableNote, formatDday, allergenNames, mealText, infoLines, infoOutcome, probeStatus, neisStatusText };
+return { MAX_SCHOOL_CANDIDATES, MAX_SCHOOL_QUERY, UPCOMING_DAYS, MAX_PERIODS, TIMETABLE_PAGE_SIZE, TIMETABLE_MAX_PAGES, WEEK_DAYS, MAX_GRADE, MAX_CLASS, TIMETABLE_ENDPOINTS, MAX_UPCOMING, ALLERGENS, isOfficeCode, isSchoolCode, isNeisKey, ymdKst, addDaysYmd, daysBetween, weekStartYmd, isMondayYmd, MAX_WEEK_OFFSET, normalizeWeekOffset, weekStartFor, isGradeClass, hmKst, isWeekendYmd, buildMealUrl, buildScheduleUrl, timetableEndpoint, buildTimetableUrl, timetableNeedsNextPage, buildSchoolKindUrl, buildSchoolSearchUrl, normalizeSchoolQuery, parseDish, parseMealResponse, parseScheduleResponse, parseTimetableResponse, buildWeekTimetable, parseSchoolKind, parseSchoolResponse, schoolCandidateLine, schoolCandidateText, parseSchoolChoice, SCHOOL_SEARCH_NOTICE, summarizeEvents, usablePart, buildInfo, TIMETABLE_STATUSES, buildTimetable, weekRangeLabel, dayMark, timetableGrid, timetableState, timetableNote, formatDday, allergenNames, mealText, infoLines, infoOutcome, probeStatus, neisStatusText };
 })();
 
 const notice_ = (() => {

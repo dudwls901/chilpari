@@ -81,7 +81,7 @@ function makeDom() {
       style: {},
       listeners: {},
       addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
-      fire(type) { (this.listeners[type] ?? []).forEach((fn) => fn({})); },
+      fire(type, evt = {}) { (this.listeners[type] ?? []).forEach((fn) => fn(evt)); },
     };
   }
   els.grade.value = '1';
@@ -1509,6 +1509,23 @@ test('시간표: 한 화면에 시계·시간표·급식/일정·공지 구획�
   assert.equal(p.els.timetable.hidden, true, '받기 전에는 보이지 않는다');
 });
 
+test('레이아웃: 큰 화면은 뷰포트 높이에 맞춘 4개 행(시계/표·급식/공지/바닥)이고 글자는 vh에 비례해 줄어든다. 작은 화면은 쌓고 스크롤을 허용한다 (#138)', () => {
+  const css = PAGE.slice(PAGE.indexOf('<style>'), PAGE.indexOf('</style>'));
+  const rule = (sel) => { const m = css.match(new RegExp(`(?:^|\\n)\\s*${sel.replace(/[#.]/g, '\\$&')} \\{([^}]*)\\}`)); return m ? m[1] : ''; };
+  const standby = rule('#standby');
+  assert.match(standby, /height: 100dvh/);
+  assert.match(standby, /overflow: hidden/);
+  assert.match(standby, /grid-template-rows: auto minmax\(0, 1fr\) auto auto/);
+  for (const [id, row] of [['#top', 1], ['#timetable', 2], ['#side', 2], ['#notices', 3], ['#bottom', 4]]) assert.match(rule(id), new RegExp(`grid-row: ${row};`), id);
+  assert.match(rule('#clock'), /min\(9vw, 13vh\)/, '시계는 높이에도 비례');
+  assert.match(rule('#notices'), /max-height: 18vh/, '공지가 길어도 아래 줄을 덮지 않는다');
+  assert.match(rule('#bottom'), /min-height: 72px/, '진단·설정 버튼(고정) 자리를 바닥 줄에 둔다');
+  assert.match(css, /#tt-table th, #tt-table td \{[^}]*min\(1\.9vw, 2\.5vh\)/, '교시 글자는 vh 기준으로도 줄어든다');
+  const mobile = css.slice(css.indexOf('@media (max-width: 900px)'));
+  assert.match(mobile, /#standby \{[^}]*height: auto;[^}]*overflow: visible/, '작은 화면은 스크롤');
+  assert.match(css, /#tt-head button \{[^}]*min-height: 64px/, '버튼은 64px 이상');
+});
+
 test('시간표: 요일×교시 표로 보이고 오늘 열은 강조, 지난 요일은 흐리게, 앞으로는 보통', () => {
   const p = openPage({ stored: saved(2, 5) });
   p.infos[0].ok(withTimetable(TT_OK));
@@ -1538,26 +1555,36 @@ test('시간표: 오늘은 서버 날짜 기준이다 (기기 시계가 달라�
   assert.equal(none.els.timetable.hidden, true, '서버 날짜가 없으면 오늘을 몰라 시간표를 그리지 않는다');
 });
 
-test('시간표: 토·일은 기본 주가 다음 주라 그 주를 보이고 주 버튼은 숨긴다. 평일은 버튼이 있다 (경계 표, #138)', () => {
+test('시간표: 토·일은 기본 주가 다음 주이고, 주말에도 ◀ ▶ 버튼이 있다 (경계 표, #138)', () => {
   const weekTt = { ...TT_NEXT, weekOffset: 0 }; // 서버가 주말에 돌려주는 모양: 다음 주 월~금, weekOffset 0
-  for (const [ymd, weekend, label] of [['20261211', false, '이번 주 12/7~12/11'], ['20261212', true, '다음 주 12/14~12/18'], ['20261213', true, '다음 주 12/14~12/18'], ['20261214', false, '이번 주 12/14~12/18']]) {
+  for (const [ymd, weekend, label, thisLabel] of [['20261211', false, '이번 주 12/7~12/11', '이번 주'], ['20261212', true, '다음 주 12/14~12/18', '다음 주'], ['20261213', true, '다음 주 12/14~12/18', '다음 주'], ['20261214', false, '이번 주 12/14~12/18', '이번 주']]) {
     const p = openPage({ stored: saved() });
     p.infos[0].ok(withTimetable(ymd === '20261211' ? TT_OK : weekTt, ymd));
     assert.equal(p.els['tt-week'].textContent, label, ymd);
-    assert.equal(p.els['tt-this'].hidden, weekend, ymd);
-    assert.equal(p.els['tt-next'].hidden, weekend, ymd);
+    for (const id of ['tt-prev', 'tt-next', 'tt-this']) assert.equal(p.els[id].hidden, false, `${ymd}/${id}: 주말에도 버튼을 숨기지 않는다`);
+    assert.equal(p.els['tt-prev'].disabled, false, ymd);
+    assert.equal(p.els['tt-next'].disabled, false, ymd);
+    assert.equal(p.els['tt-this'].disabled, true, '기본 주에서는 돌아가기 버튼이 비활성');
+    assert.equal(p.els['tt-this'].textContent, thisLabel, ymd);
     assert.ok(ttGrid(p), ymd);
     if (weekend) assert.deepEqual(ttMarks(p), ['plain', 'plain', 'plain', 'plain', 'plain'], '주말에는 오늘 강조 없음');
   }
-  // 주말 밤 → 월요일 0시: 새 정보를 받으면 버튼이 돌아온다
+  // 주말에 ▶는 기본 주(다음 주)의 다음 주 = 서버 weekOffset 1, ◀는 방금 끝난 이번 주(-1)
+  const w = openPage({ stored: saved() });
+  w.infos[0].ok(withTimetable({ ...TT_NEXT, weekOffset: 0 }, '20261212'));
+  w.els['tt-next'].fire('click');
+  assert.deepEqual(w.infos[1].args, [TOKEN, 2, 5, 1]);
+  assert.equal(w.els['tt-week'].textContent, '12/21~12/25');
+  w.els['tt-prev'].fire('click'); w.els['tt-prev'].fire('click');
+  assert.equal(w.els['tt-week'].textContent, '이번 주 12/7~12/11', '주말의 ◀ 한 번 = 이번 주(오늘이 든 주)');
+  // 주말 밤 → 월요일 0시: 새 정보를 받아도 버튼은 그대로이고 이름만 바뀐다
   const roll = openPage({ stored: saved() });
-  roll.infos[0].ok(withTimetable(weekTt, '20261213'));
-  assert.equal(roll.els['tt-next'].hidden, true);
+  roll.infos[0].ok(withTimetable({ ...TT_NEXT, weekOffset: 0 }, '20261213'));
   roll.clock.now += 31 * 60 * 1000;
   tickNow(roll);
-  roll.infos[1].ok(withTimetable(weekTt, '20261214'));
+  roll.infos[1].ok(withTimetable({ ...TT_NEXT, weekOffset: 0 }, '20261214'));
+  assert.equal(roll.els['tt-this'].textContent, '이번 주');
   assert.equal(roll.els['tt-next'].hidden, false);
-  assert.equal(roll.els['tt-this'].hidden, false);
 });
 
 test('시간표: 급식·일정이 없어도 시간표만 보인다. 이번 주 시간표를 쓸 수 없으면(오류·미지원·학급 모름·설정 없음) 구획째 숨긴다', () => {
@@ -1604,49 +1631,169 @@ test('시간표: boardInfo에는 설정의 학년·반과 이동 값 0이 간다
   assert.deepEqual(app.infos[0].args, [APP_TOKEN, 2, 7, 0]);
 });
 
-test('시간표: 다음 주 버튼을 누를 때만 서버를 부르고, 받으면 다음 주 표(강조 없음)와 주 표시가 나온다', () => {
+test('시간표: ▶를 누를 때만 서버를 부르고, 받으면 그 주 표(강조 없음)와 주 표시가 나온다. 받는 동안은 이전 표를 흐리게 남긴다', () => {
   const p = openPage({ stored: saved(2, 5) });
   p.infos[0].ok(withTimetable(TT_OK));
-  assert.equal(p.els['tt-this'].className, 'active');
-  assert.equal(p.els['tt-next'].className, '');
-  assert.equal(p.infos.length, 1, '받아 둔 것은 이번 주뿐');
+  assert.equal(p.els['tt-this'].disabled, true);
+  assert.equal(p.infos.length, 1, '받아 둔 것은 기본 주뿐');
   p.els['tt-next'].fire('click');
   assert.equal(p.infos.length, 2);
   assert.deepEqual(p.infos[1].args, [TOKEN, 2, 5, 1]);
   assert.equal(p.els['tt-week'].textContent, '다음 주 12/14~12/18');
-  assert.equal(p.els['tt-next'].className, 'active');
-  assert.equal(p.els['tt-msg'].textContent, '시간표를 불러오는 중입니다.');
-  assert.equal(p.els['tt-table'].children.length, 0);
+  assert.equal(p.els['tt-this'].disabled, false);
+  assert.equal(p.els['tt-table'].className, 'loading', '받는 동안 이전 표를 흐리게 유지한다 (깜빡임 없음)');
+  assert.ok(ttGrid(p), '표가 사라지지 않는다');
+  assert.equal(p.els['tt-msg'].hidden, true);
   p.infos[1].ok(nextReply(TT_NEXT));
   assert.deepEqual(ttCells(p), [['다음음악', '', '', '', '다음체육'], ['', '', '다음미술', '', '']]);
   assert.deepEqual(ttMarks(p), ['plain', 'plain', 'plain', 'plain', 'plain'], '오늘이 없는 주는 강조 없음');
-  assert.equal(p.els['tt-msg'].hidden, true);
+  assert.equal(p.els['tt-table'].className, '');
   assert.equal(p.els['tt-note'].textContent, 'NEIS 시간표 · 갱신 10:06 · 실제와 다를 수 있음');
-  // 이번 주로 돌아가기는 서버를 부르지 않는다
+  // 기본 주로 돌아가기는 서버를 부르지 않는다
   p.els['tt-this'].fire('click');
   assert.equal(p.infos.length, 2);
   assert.equal(p.els['tt-week'].textContent, '이번 주 12/7~12/11');
   assert.deepEqual(ttMarks(p), ['past', 'past', 'past', 'today', 'future']);
-  assert.equal(p.els['tt-this'].className, 'active');
+  assert.equal(p.els['tt-this'].disabled, true);
+  // 받아 둔 주로 다시 가면 서버를 부르지 않고 바로 보인다
+  p.els['tt-next'].fire('click');
+  assert.equal(p.infos.length, 2);
+  assert.equal(ttCells(p)[0][0], '다음음악');
 });
 
-test('시간표: 다음 주를 받는 중에 다시 눌러도 요청은 하나, 끝난 뒤 누르면 새로 받는다. 다음 주 응답은 진단·급식·일정에 영향이 없다', () => {
+test('시간표: ◀ ▶로 지난 주·먼 주까지 넘기고, 이동 값(음수 포함)이 그대로 서버에 간다. 라벨은 이번 주/다음 주/지난 주/날짜만', () => {
+  const p = openPage({ stored: saved(2, 5) });
+  p.infos[0].ok(withTimetable(TT_OK));
+  const labels = [];
+  const go = (id, ok) => { p.els[id].fire('click'); labels.push(p.els['tt-week'].textContent); if (ok !== undefined) p.infos.at(-1).ok(nextReply(ok)); };
+  go('tt-prev', { ...TT_NEXT, weekStartYmd: '20261130', weekOffset: -1, days: [day('20261130', [1, '지난음악'])] });
+  assert.deepEqual(p.infos.at(-1).args, [TOKEN, 2, 5, -1]);
+  assert.equal(ttCells(p)[0][0], '지난음악');
+  go('tt-prev', { ...TT_NEXT, weekStartYmd: '20261123', weekOffset: -2, days: [day('20261123', [1, '그전음악'])] });
+  assert.deepEqual(p.infos.at(-1).args, [TOKEN, 2, 5, -2]);
+  go('tt-next'); go('tt-next'); go('tt-next'); // -1(받아 둠), 0(기본 주), 1
+  assert.equal(p.infos.at(-1).args[3], 1);
+  p.infos.at(-1).ok(nextReply(TT_NEXT));
+  go('tt-next', { ...TT_NEXT, weekStartYmd: '20261221', weekOffset: 2, days: [day('20261221', [1, '겨울음악'])] });
+  assert.deepEqual(labels, ['지난 주 11/30~12/4', '11/23~11/27', '지난 주 11/30~12/4', '이번 주 12/7~12/11', '다음 주 12/14~12/18', '12/21~12/25']);
+  assert.equal(ttCells(p)[0][0], '겨울음악');
+});
+
+test('시간표: ±26주 끝에서는 그쪽 버튼이 비활성이고 더 넘어가지 않는다', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok(withTimetable(TT_OK));
+  const answered = new Set([p.infos[0]]);
+  for (let i = 0; i < 40; i++) {
+    p.els['tt-prev'].fire('click');
+    const last = p.infos.at(-1);
+    if (!answered.has(last)) { answered.add(last); last.ok(nextReply(TT_NEXT)); }
+  }
+  assert.equal(p.els['tt-prev'].disabled, true);
+  assert.equal(p.els['tt-next'].disabled, false);
+  assert.equal(Math.min(...p.infos.map((i) => i.args[3])), -26, '요청한 이동 값은 -26을 넘지 않는다');
+  assert.equal(p.els['tt-week'].textContent, '6/8~6/12', '12/7에서 26주 전');
+  p.els['tt-prev'].fire('click');
+  assert.equal(p.els['tt-week'].textContent, '6/8~6/12', '더 넘어가지 않는다');
+});
+
+test('시간표: 넘기는 중 연타는 요청 하나로 합치고, 끝난 뒤 지금 보는 주만 한 번 더 받는다. 기본 주 응답은 진단·급식에 영향이 없다', () => {
   const p = openPage({ stored: saved() });
   p.infos[0].ok(withTimetable(TT_OK));
   const before = diagReportOf(p);
   p.els['diag-close-btn'].fire('click');
   p.els['tt-next'].fire('click'); p.els['tt-next'].fire('click'); p.els['tt-next'].fire('click');
   assert.equal(p.infos.length, 2, '연타해도 하나');
-  p.infos[1].ok(nextReply({ status: 'error', days: [], code: 'ERROR-336' }));
-  assert.equal(diagReportOf(p), before, '진단 보고서는 이번 주 상태 그대로');
+  assert.deepEqual(p.infos[1].args, [TOKEN, 2, 5, 1]);
+  assert.equal(p.els['tt-week'].textContent, '12/28~1/1', '화면은 눌린 만큼 넘어가 있다');
+  p.infos[1].ok(nextReply(TT_NEXT)); // 1주 응답이 오면 지금 보는 3주 뒤만 받는다 (2주는 건너뜀)
+  assert.equal(p.infos.length, 3);
+  assert.equal(p.infos[2].args[3], 3);
+  assert.equal(diagReportOf(p), before, '진단 보고서는 기본 주 상태 그대로');
   p.els['diag-close-btn'].fire('click');
+  p.infos[2].ok(nextReply({ status: 'error', days: [], code: 'ERROR-336' }));
   assert.equal(p.els['tt-msg'].textContent, '시간표를 불러오지 못했습니다.');
   assert.deepEqual(infoTexts(p), ['중식 640kcal', '쌀밥, 된장국', '알레르기: 대두(5), 밀(6)', '오늘: 가명 행사', 'D-12 가명 방학식']);
-  p.els['tt-next'].fire('click');
-  assert.equal(p.infos.length, 3, '끝난 뒤 다시 누르면 새로 받는다');
-  p.infos[2].ok(nextReply(TT_NEXT));
-  assert.equal(ttCells(p)[0][0], '다음음악');
   assert.equal(p.infos.length, 3);
+});
+
+test('시간표: 스와이프(좌→우 지난 주, 우→좌 다음 주). 가로 이동이 작거나 세로가 크면 무시한다 (표)', () => {
+  const touch = (x, y) => ({ touches: [{ clientX: x, clientY: y }], changedTouches: [{ clientX: x, clientY: y }] });
+  const end = (x, y) => ({ touches: [], changedTouches: [{ clientX: x, clientY: y }] });
+  // [시작, 끝, 기대 이동(0=무시)]
+  const rows = [[[400, 300], [520, 310], -1], [[520, 300], [400, 310], 1], [[400, 300], [481, 300], -1], [[400, 300], [479, 300], 0], [[400, 300], [320, 300], 1], [[400, 300], [321, 300], 0],
+    [[400, 300], [520, 480], 0], [[400, 300], [520, 360], -1], [[400, 300], [520, 361], 0], [[400, 300], [400, 100], 0], [[400, 300], [405, 302], 0]];
+  for (const [from, to, want] of rows) {
+    const p = openPage({ stored: saved() });
+    p.infos[0].ok(withTimetable(TT_OK));
+    p.els.timetable.fire('touchstart', touch(...from));
+    p.els.timetable.fire('touchend', end(...to));
+    const expected = want === 0 ? '이번 주 12/7~12/11' : null;
+    if (want === 0) { assert.equal(p.els['tt-week'].textContent, expected, JSON.stringify([from, to])); assert.equal(p.infos.length, 1); }
+    else { assert.deepEqual(p.infos.at(-1).args, [TOKEN, 2, 5, want], JSON.stringify([from, to])); }
+  }
+  // 두 손가락, 시작 없이 끝, 취소된 터치는 무시
+  const q = openPage({ stored: saved() });
+  q.infos[0].ok(withTimetable(TT_OK));
+  q.els.timetable.fire('touchstart', { touches: [{ clientX: 100, clientY: 100 }, { clientX: 300, clientY: 100 }], changedTouches: [] });
+  q.els.timetable.fire('touchend', end(400, 100));
+  q.els.timetable.fire('touchend', end(400, 100));
+  q.els.timetable.fire('touchstart', touch(400, 100));
+  q.els.timetable.fire('touchcancel', {});
+  q.els.timetable.fire('touchend', end(600, 100));
+  assert.equal(q.infos.length, 1);
+  assert.equal(q.els['tt-week'].textContent, '이번 주 12/7~12/11');
+});
+
+test('시간표: 기본 주가 아닌 주를 보다가 60초가 지나면 기본 주로 돌아온다 (타이머를 더 만들지 않고 시계가 확인한다). 버튼·스와이프 조작마다 60초를 새로 센다', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok(withTimetable(TT_OK));
+  const timersBefore = p.timers.length;
+  p.els['tt-next'].fire('click');
+  p.infos[1].ok(nextReply(TT_NEXT));
+  assert.equal(p.timers.length, timersBefore, '타이머를 더 만들지 않는다');
+  p.clock.now += 59 * 1000; tickNow(p);
+  assert.equal(p.els['tt-week'].textContent, '다음 주 12/14~12/18');
+  p.els['tt-prev'].fire('click'); p.els['tt-prev'].fire('click'); // 조작: 시간 새로 시작 (지난 주)
+  p.infos[2].ok(nextReply({ ...TT_NEXT, weekStartYmd: '20261130', weekOffset: -1 }));
+  p.clock.now += 59 * 1000; tickNow(p);
+  assert.equal(p.els['tt-week'].textContent, '지난 주 11/30~12/4', '누른 뒤 59초');
+  p.els.timetable.fire('touchstart', { touches: [{ clientX: 100, clientY: 100 }], changedTouches: [] });
+  p.els.timetable.fire('touchend', { touches: [], changedTouches: [{ clientX: 300, clientY: 100 }] }); // 스와이프도 조작
+  assert.equal(p.els['tt-week'].textContent, '11/23~11/27');
+  p.clock.now += 59 * 1000; tickNow(p);
+  assert.equal(p.els['tt-week'].textContent, '11/23~11/27', '스와이프 뒤 59초');
+  p.clock.now += 2 * 1000; tickNow(p);
+  assert.equal(p.els['tt-week'].textContent, '이번 주 12/7~12/11');
+  assert.deepEqual(ttMarks(p), ['past', 'past', 'past', 'today', 'future']);
+  assert.equal(p.els['tt-this'].disabled, true);
+  const n = p.infos.length;
+  tickNow(p);
+  assert.equal(p.infos.length, n, '돌아올 때 서버를 부르지 않는다');
+});
+
+test('시간표: 기본 주 새로고침(30분)은 기본 주만 부르고, 기본 주가 넘어가면 받아 둔 다른 주를 버린다', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok(withTimetable(TT_OK));
+  p.els['tt-next'].fire('click');
+  p.infos[1].ok(nextReply(TT_NEXT));
+  p.els['tt-this'].fire('click');
+  p.clock.now += 31 * 60 * 1000; tickNow(p);
+  assert.equal(p.infos.length, 3);
+  assert.deepEqual(p.infos[2].args, [TOKEN, 2, 5, 0], '새로고침은 기본 주');
+  p.infos[2].ok(withTimetable(TT_OK));
+  p.els['tt-next'].fire('click'); // 받아 둔 주지만 30분이 지나 낡았으니 다시 받는다 (그동안은 보인다)
+  assert.equal(ttCells(p)[0][0], '다음음악');
+  assert.equal(p.infos.length, 4);
+  p.infos[3].ok(nextReply(TT_NEXT));
+  p.els['tt-this'].fire('click');
+  // 새 주로 넘어간 응답: 기본 주의 시작이 바뀌면 이전에 받은 다른 주는 버린다
+  p.clock.now += 31 * 60 * 1000; tickNow(p);
+  p.infos[4].ok(withTimetable({ ...TT_NEXT, weekOffset: 0 }, '20261214'));
+  assert.equal(p.els['tt-week'].textContent, '이번 주 12/14~12/18');
+  assert.deepEqual(ttMarks(p), ['today', 'future', 'future', 'future', 'future']);
+  p.els['tt-next'].fire('click');
+  assert.equal(p.infos.at(-1).args[3], 1, '낡은 주는 다시 받는다');
+  assert.equal(p.els['tt-table'].className, 'loading');
 });
 
 test('시간표: 다음 주를 못 받으면(통신 실패·응답 이상) 안내 글을 보이고 버튼은 그대로, 다시 눌러 재시도한다', () => {
@@ -1660,9 +1807,15 @@ test('시간표: 다음 주를 못 받으면(통신 실패·응답 이상) 안�
     assert.equal(p.els.timetable.hidden, false, how);
     assert.match(p.els['tt-msg'].textContent, /불러오지 못했습니다/, how);
     assert.equal(p.els['tt-week'].textContent, '다음 주 12/14~12/18', how);
+    assert.equal(p.els['tt-prev'].disabled, false, '실패해도 화살표는 계속 동작한다');
+    assert.equal(p.els['tt-next'].disabled, false, how);
+    assert.equal(p.els['tt-note'].textContent, '', how);
+    p.els['tt-this'].fire('click'); // 다른 주로 갔다가 다시 오면 다시 받아 본다
     p.els['tt-next'].fire('click');
     assert.equal(p.infos.length, 3, how);
-    assert.equal(p.els['tt-note'].textContent, '', how);
+    assert.deepEqual(p.infos[2].args.slice(3), [1], how);
+    p.infos[2].ok(nextReply(TT_NEXT));
+    assert.equal(ttCells(p)[0][0], '다음음악', how);
   }
 });
 
@@ -1674,49 +1827,6 @@ test('시간표: 다음 주 시간표가 아직 없으면(내용 없음) 안내 
   assert.equal(p.els['tt-table'].children.length, 0);
   assert.match(p.els['tt-msg'].textContent, /이 주의 시간표가 없습니다/);
   assert.equal(p.els['tt-week'].textContent, '다음 주 12/14~12/18');
-});
-
-test('시간표: 다음 주를 보다가 60초가 지나면 이번 주로 돌아온다 (타이머를 더 만들지 않고 시계가 확인한다). 다시 누르면 시간이 새로 시작한다', () => {
-  const p = openPage({ stored: saved() });
-  p.infos[0].ok(withTimetable(TT_OK));
-  const timersBefore = p.timers.length;
-  p.els['tt-next'].fire('click');
-  p.infos[1].ok(nextReply(TT_NEXT));
-  assert.equal(p.timers.length, timersBefore, '타이머를 더 만들지 않는다');
-  p.clock.now += 59 * 1000; tickNow(p);
-  assert.equal(p.els['tt-week'].textContent, '다음 주 12/14~12/18');
-  p.els['tt-next'].fire('click'); // 누르면 다시 받고 시간도 새로
-  p.infos[2].ok(nextReply(TT_NEXT));
-  p.clock.now += 59 * 1000; tickNow(p);
-  assert.equal(p.els['tt-week'].textContent, '다음 주 12/14~12/18', '누른 뒤 59초');
-  p.clock.now += 2 * 1000; tickNow(p);
-  assert.equal(p.els['tt-week'].textContent, '이번 주 12/7~12/11');
-  assert.deepEqual(ttMarks(p), ['past', 'past', 'past', 'today', 'future']);
-  assert.equal(p.infos.length, 3, '돌아올 때 서버를 부르지 않는다');
-});
-
-test('시간표: 이번 주 새로고침(30분)은 이번 주만 부르고, 주가 넘어가면 받아 둔 다음 주를 버린다', () => {
-  const p = openPage({ stored: saved() });
-  p.infos[0].ok(withTimetable(TT_OK));
-  p.els['tt-next'].fire('click');
-  p.infos[1].ok(nextReply(TT_NEXT));
-  p.els['tt-this'].fire('click');
-  p.clock.now += 31 * 60 * 1000; tickNow(p);
-  assert.equal(p.infos.length, 3);
-  assert.deepEqual(p.infos[2].args, [TOKEN, 2, 5, 0], '새로고침은 이번 주');
-  p.infos[2].ok(withTimetable(TT_OK)); // 같은 주면 받아 둔 다음 주를 지우지 않는다
-  p.els['tt-next'].fire('click'); // 받아 둔 다음 주는 바로 보이고 다시 받는다
-  assert.equal(ttCells(p)[0][0], '다음음악');
-  assert.equal(p.infos.length, 4);
-  p.infos[3].ok(nextReply(TT_NEXT));
-  p.els['tt-this'].fire('click');
-  // 새 주로 넘어간 응답: 주 시작이 바뀌면 이전 다음 주는 버린다
-  p.clock.now += 31 * 60 * 1000; tickNow(p);
-  p.infos[4].ok(withTimetable({ ...TT_NEXT, weekOffset: 0 }, '20261214'));
-  assert.equal(p.els['tt-week'].textContent, '이번 주 12/14~12/18');
-  assert.deepEqual(ttMarks(p), ['today', 'future', 'future', 'future', 'future']);
-  p.els['tt-next'].fire('click');
-  assert.equal(p.els['tt-table'].children.length, 0, '낡은 다음 주는 보이지 않고 새로 받는다');
 });
 
 test('시간표: 앱 모드에서도 같은 화면이다 (토큰은 다리에서 받고, 호출이 뜨면 대기 화면째 가려진다)', () => {
