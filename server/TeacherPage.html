@@ -783,7 +783,8 @@
       title.textContent = n.text;
       var meta = document.createElement('div');
       meta.className = 'note';
-      meta.textContent = notice_.targetLabel(n) + ' · ' + notice_.untilLabel(n);
+      var posted = notice_.postedLabel(n.createdAt);
+      meta.textContent = (posted ? posted + ' 올림 · ' : '') + notice_.targetLabel(n) + ' · ' + notice_.untilLabel(n);
       var del = document.createElement('button');
       del.type = 'button';
       del.className = 'secondary';

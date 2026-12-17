@@ -100,7 +100,8 @@
   #gear { position: fixed; right: 16px; bottom: 16px; font-size: 28px; padding: 8px 14px; background: transparent; border-color: #3b4a6b; }
   /* 공지(이슈 #139): 교사가 올린 글. 글자로만 그린다. 호출 화면이 뜨면 대기 화면째 가려진다 */
   #notices { width: min(1100px, 92vw); margin-top: 0; padding: 0.8vh 1.5vw; border-left: 0.5vw solid #ffd166; background: #131c33; text-align: left; font-size: clamp(14px, min(2.2vw, 3vh), 56px); line-height: 1.4; color: #e8eefc; }
-  #notices .notice { margin: 0.4vh 0; white-space: pre-wrap; word-break: keep-all; }
+  #notices .notice-date { order: -1; flex: none; margin-right: 1.2vh; padding: 0 1vh; border-radius: 0.8vh; background: rgba(255,255,255,0.12); font-size: 0.7em; vertical-align: 0.1em; opacity: 0.85; }
+  #notices .notice { display: flex; align-items: baseline; margin: 0.4vh 0; white-space: pre-wrap; word-break: keep-all; }
 </style>
 </head>
 <body>
@@ -493,6 +494,12 @@
         var div = document.createElement('div');
         div.className = 'notice';
         div.textContent = n.text;
+        if (typeof n.date === 'string' && /^\d{1,2}\/\d{1,2}$/.test(n.date)) {
+          var when = document.createElement('span');
+          when.className = 'notice-date';
+          when.textContent = n.date;
+          div.appendChild(when);
+        }
         box.appendChild(div);
         shown++;
       });

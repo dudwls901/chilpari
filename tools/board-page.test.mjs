@@ -2235,3 +2235,12 @@ test('공지 번호(앱): 다리 이벤트와 화면에는 토큰도 공지 글�
   assert.ok(!JSON.stringify(p.bridge.calls).includes(APP_TOKEN.slice(0, 16)) || p.bridge.of('getInfoToken').length > 0);
   assert.ok(!JSON.stringify(p.bridge.calls.filter((c) => c.name !== 'getInfoToken')).includes(APP_TOKEN));
 });
+
+test('공지: 올린 날짜가 있으면 날짜 칸을 함께 그리고, 모양이 틀린 날짜는 그리지 않는다', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok({ ok: true, configured: false, notices: [{ text: '첫째', date: '12/17' }, { text: '둘째', date: '<b>x</b>' }, { text: '셋째' }] });
+  const items = p.els.notices.children;
+  assert.deepEqual(items.map((n) => n.children.map((c) => c.textContent)), [['12/17'], [], []]);
+  assert.equal(items[0].children[0].className, 'notice-date');
+  assert.deepEqual(noticeTexts(p), ['첫째', '둘째', '셋째']);
+});

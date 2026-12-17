@@ -1580,8 +1580,8 @@ test('공지: 목록을 글자로만 그린다 (대상·기간 표시, 꺾쇠가
   p.els['notice-open-btn'].fire('click');
   p.last('listNotices').ok({ ok: true, notices: [{ ...NOTICE_ROW, text: '<b>가명</b>', grade: 1, class: 2, expiresAt: '2026-12-16T15:00:00.000Z' }, { ...NOTICE_ROW, id: 'n0000000002' }] });
   assert.deepEqual(noticeTexts(p), ['<b>가명</b>', '가명 공지입니다']);
-  assert.equal(p.els['notice-list'].children[0].children[1].textContent, '1학년 2반 · 2026-12-16까지');
-  assert.equal(p.els['notice-list'].children[1].children[1].textContent, '학교 공통 · 직접 지울 때까지');
+  assert.equal(p.els['notice-list'].children[0].children[1].textContent, '3/2 올림 · 1학년 2반 · 2026-12-16까지');
+  assert.equal(p.els['notice-list'].children[1].children[1].textContent, '3/2 올림 · 학교 공통 · 직접 지울 때까지');
   assert.equal(p.els['notice-empty'].hidden, true);
 });
 
