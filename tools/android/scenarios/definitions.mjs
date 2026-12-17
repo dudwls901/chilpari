@@ -59,7 +59,7 @@ function expectGrid(t, p, todayYmd, label) {
   const start = addDaysOf(todayYmd, weekend ? 7 - dow : -dow);
   const mark = (i) => (weekend ? 'plain' : i < dow ? 'past' : i === dow ? 'today' : 'future');
   t.check(`${label}: 주 제목이 ${weekend ? '다음 주' : '이번 주'} ${mdOf(start)}~${mdOf(addDaysOf(start, 4))}이다`, p.week === `${weekend ? '다음 주' : '이번 주'} ${mdOf(start)}~${mdOf(addDaysOf(start, 4))}`, p.week);
-  t.check(`${label}: ${weekend ? '주말이라 주 이동 버튼이 없다' : '이번 주·다음 주 버튼이 있다'}`, weekend ? !p.thisBtn && !p.nextBtn : p.thisBtn && p.nextBtn);
+  t.check(`${label}: ◀ ▶ 이동 버튼과 이번 주 돌아가기 버튼이 있다(주말에도 숨기지 않는다), 기본 주에서는 돌아가기가 비활성이다`, p.prevBtn && p.nextBtn && p.thisBtn && p.thisDisabled, JSON.stringify({ prev: p.prevBtn, next: p.nextBtn, this: p.thisBtn, off: p.thisDisabled }));
   const bad = [];
   if (p.head.length !== 5) bad.push(`요일 머리글 ${p.head.length}개`);
   p.head.forEach((h, i) => {
@@ -482,6 +482,28 @@ export const SCENARIOS = [
       t.check(`(d) ${weekendNow ? '평일' : '주말'}에도 대기 화면에 시간표와 급식·일정이 같이 보인다`, !!other2);
       if (other2) expectGrid(t, other2, injectedYmd, '(d)');
       await expectNoTokenAnywhere(ctx, t, '서버 날짜를 옮긴 구간', { extra: [FAKE_NEIS_KEY], noun: '토큰·가짜 NEIS 키가' });
+
+      // (e) ◀ ▶로 주를 넘긴다 (이슈 #138 여러 주 이동). 평일 기본 주 기준으로 +1, +2, -1이 맞는 날짜인지 머리글로 본다. 버튼은 화면의 click()으로 누른다(터치는 아니다).
+      await ctx.setup({ neis: { configured: true } });
+      const today2 = kstYmdOf((await ctx.admin('GET', '/admin/state')).now);
+      const dow2 = dowMon0(today2);
+      const base = addDaysOf(today2, dow2 >= 5 ? 7 - dow2 : -dow2); // 기본 주 월요일
+      const press = (id) => ctx.probe(`(() => { document.getElementById('${id}').click(); return JSON.stringify({ ok: true }); })()`);
+      const weekHead = async (monday) => ctx.until(async () => { const p = await ctx.probeStandby(); return p && p.timetableVisible && !p.tableDim && p.head.length === 5 && p.head[0].md === mdOf(monday) ? p : null; }, 20000, 500);
+      const e0 = await waitStandbyAll(ctx);
+      t.check('(e) 기본 주 화면에서 시작한다', !!e0);
+      await press('tt-next');
+      const e1 = await weekHead(addDaysOf(base, 7));
+      t.check('(e) ▶ 한 번: 다음 주 머리글(날짜)로 바뀌고 이번 주 돌아가기 버튼이 켜진다', !!e1 && !e1.thisDisabled, e1 ? e1.week : '20초 안에 바뀌지 않음');
+      await press('tt-next');
+      const e2 = await weekHead(addDaysOf(base, 14));
+      t.check('(e) ▶ 두 번: 2주 뒤 머리글이다 (이름 없이 날짜만)', !!e2 && !/주 /.test(e2.week), e2 ? e2.week : '20초 안에 바뀌지 않음');
+      await press('tt-prev'); await press('tt-prev'); await press('tt-prev');
+      const e3 = await weekHead(addDaysOf(base, -7));
+      t.check(`(e) ◀ 세 번: ${dow2 >= 5 ? '이번 주(주말의 기본 주 앞)' : '지난 주'} 머리글이다`, !!e3 && (dow2 >= 5 ? /^이번 주/ : /^지난 주/).test(e3.week), e3 ? e3.week : '20초 안에 바뀌지 않음');
+      await press('tt-this');
+      const e4 = await weekHead(base);
+      t.check('(e) 이번 주 버튼으로 기본 주로 돌아오고 버튼이 다시 비활성이다', !!e4 && e4.thisDisabled, e4 ? e4.week : '20초 안에 돌아오지 않음');
     },
   },
 ];

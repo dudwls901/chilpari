@@ -292,13 +292,32 @@ test('시간표: 다음 주(weekOffset 1)는 다음 주 월~금을 요청하고 
   assert.equal(res.info.meals.status, 'ok', '급식·일정은 같은 값');
 });
 
-test('시간표: weekOffset은 0·1만 받고 그 밖은 이번 주로 처리한다 (표)', () => {
-  for (const v of [undefined, null, 0, 2, -1, '1', 1.5, NaN, true, {}, [1], 99]) {
+test('시간표: weekOffset은 -26~26 정수만 받고 그 밖은 기본 주로 처리한다 (표)', () => {
+  // [요청 값, 기대 월요일, 기대 weekOffset]. NOW(목)의 기본 주는 이번 주(WEEK0)
+  const weekAfter = (n) => { const d = new Date(Date.UTC(2026, 11, 7 + 7 * n)); return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`; };
+  const table = [[undefined, WEEK0, 0], [null, WEEK0, 0], [0, WEEK0, 0], [1, WEEK1, 1], [2, weekAfter(2), 2], [-1, weekAfter(-1), -1], [-2, weekAfter(-2), -2], [26, weekAfter(26), 26], [-26, weekAfter(-26), -26],
+    [27, WEEK0, 0], [-27, WEEK0, 0], [99, WEEK0, 0], ['1', WEEK0, 0], [1.5, WEEK0, 0], [NaN, WEEK0, 0], [Infinity, WEEK0, 0], [true, WEEK0, 0], [{}, WEEK0, 0], [[1], WEEK0, 0]];
+  for (const [v, monday, want] of table) {
     const t = open(KIND_PROPS('초등학교'));
     const tt = ttOf(t.info(TOKEN, 2, 3, v));
-    assert.equal(tt.weekOffset, 0, String(v));
-    assert.equal(tt.weekStartYmd, WEEK0, String(v));
+    assert.equal(tt.weekOffset, want, String(v));
+    assert.equal(tt.weekStartYmd, monday, String(v));
+    assert.equal(new URL(t.fetched.find((u) => u.includes('Timetable'))).searchParams.get('TI_FROM_YMD'), monday, String(v));
   }
+});
+
+test('시간표: 지난 주(-1)는 지난 주 월~금을 요청하고, 주마다 캐시가 따로다', () => {
+  const t = open({ ...KIND_PROPS('초등학교'), responses: { timetable: TT_FOR_WEEK } });
+  const prev = ttOf(t.info(TOKEN, 2, 3, -1));
+  assert.equal(prev.weekStartYmd, '20261130');
+  assert.equal(prev.weekOffset, -1);
+  const q = new URL(t.fetched.find((u) => u.includes('Timetable'))).searchParams;
+  assert.equal(q.get('TI_FROM_YMD'), '20261130');
+  assert.equal(q.get('TI_TO_YMD'), '20261204');
+  t.info(TOKEN, 2, 3, -1);
+  assert.equal(ttFetches(t), 1, '같은 주는 6시간 캐시');
+  assert.equal(ttOf(t.info(TOKEN, 2, 3, 0)).weekStartYmd, WEEK0);
+  assert.equal(ttFetches(t), 2, '다른 주는 따로 받는다');
 });
 
 test('시간표: 다음 주 데이터가 없으면 empty(오류 아님), 이번 주 캐시와 섞이지 않는다', () => {
@@ -334,16 +353,17 @@ test('시간표: 응답 행이 한 쪽을 넘으면 다음 쪽을 받아 합치�
   assert.equal(ttOf(t3.info(TOKEN, 2, 3)).status, 'error');
 });
 
-test('시간표: 기본 주는 평일 이번 주, 토·일 다음 주 (KST 경계 표, #138)', () => {
+test('시간표: 기본 주는 평일 이번 주, 토·일 다음 주이고 offset은 거기서 옮긴다 (KST 경계 표, #138)', () => {
   // [now(UTC), 요청 weekOffset, 기대 월요일, 기대 weekOffset]
   const rows = [
     ['2026-12-11T14:59:00.000Z', 0, WEEK0, 0], // 금요일 23:59 KST
     ['2026-12-11T14:59:00.000Z', 1, WEEK1, 1], // 금요일 밤에도 다음 주 버튼은 다음 주
     ['2026-12-11T15:00:00.000Z', 0, WEEK1, 0], // 토요일 00:00 KST: 다음 주가 기본
-    ['2026-12-11T15:00:00.000Z', 1, WEEK1, 0], // 주말은 offset 1도 같은 기본 주
+    ['2026-12-11T15:00:00.000Z', 1, '20261221', 1], // 주말에도 offset은 기본 주(다음 주) 기준으로 옮긴다
+    ['2026-12-11T15:00:00.000Z', -1, WEEK0, -1], // 주말에 지난 주(-1)는 방금 끝난 주
     ['2026-12-12T01:00:00.000Z', 0, WEEK1, 0], // 토요일 낮
     ['2026-12-13T14:59:00.000Z', 0, WEEK1, 0], // 일요일 23:59 KST
-    ['2026-12-13T14:59:00.000Z', 1, WEEK1, 0],
+    ['2026-12-13T14:59:00.000Z', 1, '20261221', 1],
     ['2026-12-13T15:00:00.000Z', 0, WEEK1, 0], // 월요일 00:00 KST: 이제 이번 주(=같은 주)
     ['2026-12-13T15:00:00.000Z', 1, '20261221', 1],
   ];
@@ -454,7 +474,7 @@ test('시간표 오류: 같은 주 마지막 성공값을 쓰고, 다른 주 것
 });
 
 test('시간표: 마지막 성공값은 학급·주마다 속성 하나이고, 지난 주 것과 이전 형식 속성은 지운다', () => {
-  const t = open({ responses: { timetable: TT_FOR_WEEK }, props: { ...KIND_PROPS('초등학교').props, [`NEIS_LG_TT_${SCHOOL}_2_3`]: '{"old":1}', [`NEIS_LG_TT_${SCHOOL}_2_3_20261130`]: '{}', 'OTHER_PROP': 'x' } });
+  const t = open({ responses: { timetable: TT_FOR_WEEK }, props: { ...KIND_PROPS('초등학교').props, [`NEIS_LG_TT_${SCHOOL}_2_3`]: '{"old":1}', [`NEIS_LG_TT_${SCHOOL}_2_3_20261123`]: '{}', 'OTHER_PROP': 'x' } });
   t.info(TOKEN, 2, 3);
   t.info(TOKEN, 2, 3, 1);
   const keys = Object.keys(t.props).filter((k) => k.startsWith('NEIS_LG_TT_')).sort();
@@ -462,6 +482,23 @@ test('시간표: 마지막 성공값은 학급·주마다 속성 하나이고, �
   assert.equal(t.props.OTHER_PROP, 'x');
   assert.ok(JSON.stringify(t.props).length < 20000);
   assert.ok(!JSON.stringify(t.props[`NEIS_LG_TT_${SCHOOL}_2_3_${WEEK0}`]).includes(KEY));
+});
+
+test('시간표: 여러 주를 넘겨 봐도 마지막 성공값 속성은 기본 주 ±1주(최대 3개)만 남는다', () => {
+  const t = open({ responses: { timetable: TT_FOR_WEEK }, props: { ...KIND_PROPS('초등학교').props, [`NEIS_LG_TT_${SCHOOL}_2_3_20270601`]: '{}', [`NEIS_LG_TT_${SCHOOL}_2_3_20261116`]: '{}' } });
+  for (let w = -26; w <= 26; w++) {
+    assert.equal(ttOf(t.info(TOKEN, 2, 3, w)).status, 'ok', String(w));
+    const keys = Object.keys(t.props).filter((k) => k.startsWith('NEIS_LG_TT_'));
+    assert.ok(keys.length <= 3, `${w}: ${keys.length}`);
+  }
+  t.info(TOKEN, 2, 3, 0);
+  const keys = Object.keys(t.props).filter((k) => k.startsWith('NEIS_LG_TT_')).sort();
+  assert.deepEqual(keys, [`NEIS_LG_TT_${SCHOOL}_2_3_20261130`, `NEIS_LG_TT_${SCHOOL}_2_3_${WEEK0}`, `NEIS_LG_TT_${SCHOOL}_2_3_${WEEK1}`]);
+  // 보관 범위 밖 주가 실패하면 마지막 성공값이 없어 오류, 범위 안(지난 주)은 마지막 성공값을 쓴다
+  for (const k of Object.keys(t.cache)) delete t.cache[k];
+  t.responses.timetable = 'throw';
+  assert.equal(ttOf(t.info(TOKEN, 2, 3, -1)).status, 'ok', '지난 주는 보관됨');
+  assert.equal(ttOf(t.info(TOKEN, 2, 3, -5)).status, 'error', '먼 주는 보관하지 않음');
 });
 
 test('시간표: 잠금을 얻지 못하면 NEIS를 부르지 않고 마지막 성공값(없으면 error)', () => {

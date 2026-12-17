@@ -547,6 +547,21 @@ test('boardInfo: 주말은 다음 주가 기본이다(서버 시계를 토요일
   assert.equal(v.info.timetable.weekStartYmd, '20261221');
 }));
 
+test('boardInfo: weekOffset은 기본 주 기준 정수(음수=지난 주)이고 -26~26 밖·정수가 아닌 값은 기본 주다', () => withServer({ runShim: true }, async (t) => {
+  await t.admin('/clock', { setIso: '2026-12-16T03:00:00Z', freeze: true }); // 수요일: 기본 주 12/14
+  await t.admin('/neis', { configured: true });
+  const week = async (w) => { const v = await info(t, FAKE_TOKEN, 1, 2, w); return [v.info.timetable.weekStartYmd, v.info.timetable.weekOffset]; };
+  assert.deepEqual(await week(-1), ['20261207', -1], '지난 주');
+  assert.deepEqual(await week(-2), ['20261130', -2]);
+  assert.deepEqual(await week(2), ['20261228', 2]);
+  assert.deepEqual(await week(26), ['20270614', 26]);
+  assert.deepEqual(await week(-26), ['20260615', -26]);
+  for (const bad of [27, -27, 1.5, '1', null]) assert.deepEqual(await week(bad), ['20261214', 0], String(bad));
+  const past = await info(t, FAKE_TOKEN, 1, 2, -1);
+  assert.equal(past.info.timetable.status, 'ok');
+  assert.equal(past.info.timetable.days[0].ymd, '20261207');
+}));
+
 test('boardInfo: 시간표 결과 없음·오류와 지원하지 않는 학교급은 시간표만 숨고 급식·일정은 그대로다', () => withServer({ runShim: true }, async (t) => {
   await t.admin('/clock', { setIso: '2026-12-16T03:00:00Z', freeze: true });
   await t.admin('/neis', { configured: true, timetable: 'empty' });

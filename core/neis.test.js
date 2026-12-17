@@ -7,7 +7,7 @@ import {
   SCHOOL_SEARCH_NOTICE, MAX_SCHOOL_CANDIDATES, infoOutcome, probeStatus, neisStatusText,
   isGradeClass, hmKst, isWeekendYmd, timetableEndpoint, buildTimetableUrl, buildSchoolKindUrl, parseTimetableResponse, parseSchoolKind,
   buildTimetable, timetableState, timetableNote, MAX_PERIODS,
-  weekStartYmd, isMondayYmd, normalizeWeekOffset, weekStartFor, weekRangeLabel, dayMark, timetableGrid, buildWeekTimetable, timetableNeedsNextPage,
+  weekStartYmd, isMondayYmd, normalizeWeekOffset, MAX_WEEK_OFFSET, weekStartFor, weekRangeLabel, dayMark, timetableGrid, buildWeekTimetable, timetableNeedsNextPage,
   TIMETABLE_PAGE_SIZE, TIMETABLE_MAX_PAGES,
 } from './neis.js';
 
@@ -302,23 +302,26 @@ test('주 계산: 월요일 찾기, 이동 값, 라벨 (표)', () => {
   for (const [ymd, mon] of [['20261214', '20261214'], ['20261216', '20261214'], ['20261218', '20261214'], ['20261219', '20261214'], ['20261220', '20261214'], ['20261221', '20261221'], ['20270103', '20261228'], ['20240229', '20240226']]) assert.equal(weekStartYmd(ymd), mon, ymd);
   for (const bad of ['', null, undefined, '2026-12-14', 20261214]) assert.equal(weekStartYmd(bad), null, String(bad));
   assert.ok(isMondayYmd('20261214') && !isMondayYmd('20261215') && !isMondayYmd(null));
-  for (const [v, want] of [[0, 0], [1, 1], [2, 0], [-1, 0], ['1', 0], [null, 0], [undefined, 0], [1.5, 0], [NaN, 0], [true, 0], [[1], 0]]) assert.equal(normalizeWeekOffset(v), want, String(v));
-  assert.equal(weekStartFor('20261216', 0), '20261214');
-  assert.equal(weekStartFor('20261216', 1), '20261221');
-  assert.equal(weekStartFor('20261216', 9), '20261214', '0·1 밖은 이번 주');
+  // 주 이동 값 정규화: 정수 -26~26만, 그 밖·정수 아님은 0 (표)
+  for (const [v, want] of [[0, 0], [1, 1], [2, 2], [-1, -1], [26, 26], [-26, -26], [27, 0], [-27, 0], [1000, 0], [-0, 0], ['1', 0], [null, 0], [undefined, 0], [1.5, 0], [NaN, 0], [Infinity, 0], [true, 0], [[1], 0], [{}, 0]]) {
+    assert.equal(normalizeWeekOffset(v), want, String(v));
+    assert.ok(!Object.is(normalizeWeekOffset(v), -0), `-0 아님 ${String(v)}`);
+  }
+  assert.equal(MAX_WEEK_OFFSET, 26);
   assert.equal(weekStartFor('x', 0), null);
-  assert.equal(weekRangeLabel('20261216', 0), '이번 주 12/14~12/18');
-  assert.equal(weekRangeLabel('20261216', 1), '다음 주 12/21~12/25');
-  // 평일은 이번 주, 토·일은 다음 주가 기본(offset 무시), 날짜 경계 표 (#138)
-  for (const [today, offset, want, label] of [
-    ['20261211', 0, '20261207', '이번 주 12/7~12/11'], ['20261211', 1, '20261214', '다음 주 12/14~12/18'],
-    ['20261212', 0, '20261214', '다음 주 12/14~12/18'], ['20261212', 1, '20261214', '다음 주 12/14~12/18'],
-    ['20261213', 0, '20261214', '다음 주 12/14~12/18'], ['20261213', 1, '20261214', '다음 주 12/14~12/18'],
-    ['20261214', 0, '20261214', '이번 주 12/14~12/18'], ['20261214', 1, '20261221', '다음 주 12/21~12/25'],
-    ['20261219', 0, '20261221', '다음 주 12/21~12/25'], ['20261220', 9, '20261221', '다음 주 12/21~12/25'],
-  ]) { assert.equal(weekStartFor(today, offset), want, `${today}/${offset}`); assert.equal(weekRangeLabel(today, offset), label, `${today}/${offset}`); }
-  assert.equal(weekRangeLabel('20261228', 0), '이번 주 12/28~1/1');
   assert.equal(weekRangeLabel('', 0), '');
+  // [오늘, offset, 기대 월요일, 기대 라벨]: 평일 기본은 이번 주, 토·일 기본은 다음 주, 주말에도 offset은 기본 주 기준으로 옮긴다 (#138)
+  for (const [today, offset, want, label] of [
+    ['20261216', 0, '20261214', '이번 주 12/14~12/18'], ['20261216', 1, '20261221', '다음 주 12/21~12/25'], ['20261216', -1, '20261207', '지난 주 12/7~12/11'],
+    ['20261216', 2, '20261228', '12/28~1/1'], ['20261216', -2, '20261130', '11/30~12/4'], ['20261216', 26, '20270614', '6/14~6/18'], ['20261216', -26, '20260615', '6/15~6/19'],
+    ['20261216', 27, '20261214', '이번 주 12/14~12/18'], ['20261216', -27, '20261214', '이번 주 12/14~12/18'], ['20261216', 1.5, '20261214', '이번 주 12/14~12/18'], ['20261216', '1', '20261214', '이번 주 12/14~12/18'],
+    ['20261211', 0, '20261207', '이번 주 12/7~12/11'], ['20261211', 1, '20261214', '다음 주 12/14~12/18'],
+    ['20261212', 0, '20261214', '다음 주 12/14~12/18'], ['20261212', 1, '20261221', '12/21~12/25'], ['20261212', -1, '20261207', '이번 주 12/7~12/11'], ['20261212', -2, '20261130', '지난 주 11/30~12/4'],
+    ['20261213', 0, '20261214', '다음 주 12/14~12/18'], ['20261213', 1, '20261221', '12/21~12/25'],
+    ['20261214', 0, '20261214', '이번 주 12/14~12/18'], ['20261214', 1, '20261221', '다음 주 12/21~12/25'],
+    ['20261219', 0, '20261221', '다음 주 12/21~12/25'], ['20261220', -1, '20261214', '이번 주 12/14~12/18'],
+    ['20261228', 0, '20261228', '이번 주 12/28~1/1'], ['20261228', 1, '20270104', '다음 주 1/4~1/8'], ['20261228', -1, '20261221', '지난 주 12/21~12/25'],
+  ]) { assert.equal(weekStartFor(today, offset), want, `${today}/${offset}`); assert.equal(weekRangeLabel(today, offset), label, `${today}/${offset}`); }
 });
 
 test('시간표 읽기: 한 쪽의 행을 날짜·교시·과목으로', () => {
@@ -421,10 +424,11 @@ test('buildTimetable: 주간 모양을 확인해 줄인다', () => {
   assert.deepEqual(buildTimetable({ status: 'ok', days: [] }), { status: 'empty', days: [] }, 'ok인데 교시가 하나도 없으면 empty');
   assert.deepEqual(buildTimetable({ status: 'ok', days: [{ ymd: '20261214', periods: [] }] }).status, 'empty');
   assert.deepEqual(buildTimetable({ ...WEEK, weekOffset: 0, secret: 'x' }), { ...WEEK, weekOffset: 0 }, '모르는 키는 버린다');
-  const messy = buildTimetable({ status: 'ok', weekStartYmd: '20261215', weekOffset: 2, updatedYmd: 'bad', updatedHm: '9:3', days: [
+  const messy = buildTimetable({ status: 'ok', weekStartYmd: '20261215', weekOffset: 27, updatedYmd: 'bad', updatedHm: '9:3', days: [
     { ymd: '20261214', periods: [{ period: 1, subject: '가' }, { period: 'x', subject: '나' }, { period: 2, subject: '' }, { period: 99, subject: '다' }, null] }, { ymd: 'bad', periods: [{ period: 1, subject: '라' }] }, null, { ymd: '20261215' },
   ] });
-  assert.deepEqual(messy, { status: 'ok', days: [{ ymd: '20261214', periods: [{ period: 1, subject: '가' }] }, { ymd: '20261215', periods: [] }] }, '월요일이 아닌 주 시작, 0·1이 아닌 이동 값, 이상한 시각은 싣지 않는다');
+  assert.deepEqual(messy, { status: 'ok', days: [{ ymd: '20261214', periods: [{ period: 1, subject: '가' }] }, { ymd: '20261215', periods: [] }] }, '월요일이 아닌 주 시작, 범위 밖 이동 값, 이상한 시각은 싣지 않는다');
+  for (const [v, want] of [[-1, -1], [-26, -26], [26, 26], [-27, undefined], [1.5, undefined], ['1', undefined], [null, undefined]]) assert.equal(buildTimetable({ ...WEEK, weekOffset: v }).weekOffset, want, `weekOffset ${v}`);
   assert.equal(buildTimetable({ ...WEEK, days: [...WEEK.days, ...WEEK.days] }).days.length, 5, '최대 5일');
   assert.deepEqual(buildTimetable({ status: 'error', code: 'ERROR-336', weekStartYmd: '20261214', weekOffset: 1 }), { status: 'error', days: [], weekStartYmd: '20261214', weekOffset: 1, code: 'ERROR-336' });
   assert.deepEqual(buildTimetable({ status: 'empty', code: 'ERROR-336' }), { status: 'empty', days: [] });

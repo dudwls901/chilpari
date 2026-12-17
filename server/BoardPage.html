@@ -30,46 +30,54 @@
   .row > div { flex: 1; }
   #message { min-height: 2.4em; margin-top: 12px; font-size: 20px; }
   .good { color: #6ee7a0; } .bad { color: #ff8a8a; }
-  /* 대기 화면(B2): 한 화면에 시계·시간표·급식·학사일정·공지를 모두 담는다 (이슈 #138). 큰 화면은 2열, 작은 화면은 위아래로 쌓는다. */
-  #standby { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-content: start; justify-content: stretch; align-items: start; gap: 2vh 2vw; padding: 2vh 2vw 12vh; text-align: left; }
+  /* 대기 화면(B2): 한 화면에 시계·시간표·급식·학사일정·공지를 모두 담는다 (이슈 #138). 큰 화면은 2열, 작은 화면은 위아래로 쌓는다.
+     큰 화면은 스크롤 없이 뷰포트 높이(vh)에 맞춘다: 줄 높이·글자·시계 크기를 vh에 비례해 줄이고, 줄 구획(시계/표·급식/공지/바닥)을 고정 행으로 둬서 서로 겹치지 않게 한다. */
+  #standby { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); grid-template-rows: auto minmax(0, 1fr) auto auto; height: 100vh; height: 100dvh; overflow: hidden; align-content: stretch; justify-content: stretch; align-items: start; gap: 1.2vh 2vw; padding: 1.5vh 2vw; text-align: left; }
   #standby > * { min-width: 0; }
-  #top { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 3vw; }
-  #clock { font-size: min(11vw, 18vh); font-weight: 700; line-height: 1.05; letter-spacing: 0.02em; }
-  #date { font-size: clamp(18px, 2.6vw, 60px); color: #9fb0d6; }
-  #class-name { font-size: clamp(20px, 3.4vw, 80px); }
-  #timetable { grid-column: 1; }
-  #side { grid-column: 2; }
-  #notices { grid-column: 1 / -1; }
-  #bottom { grid-column: 1 / -1; text-align: center; }
-  #status { font-size: clamp(14px, 1.6vw, 36px); }
-  #info { font-size: clamp(16px, 1.9vw, 44px); line-height: 1.45; color: #cdd8f3; }
+  #top { grid-column: 1 / -1; grid-row: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 3vw; }
+  #clock { font-size: min(9vw, 13vh); font-weight: 700; line-height: 1.05; letter-spacing: 0.02em; }
+  #date { font-size: clamp(16px, min(2.6vw, 3.4vh), 60px); color: #9fb0d6; }
+  #class-name { font-size: clamp(18px, min(3.4vw, 4.4vh), 80px); }
+  #timetable { grid-column: 1; grid-row: 2; min-height: 0; max-height: 100%; overflow: hidden; }
+  #side { grid-column: 2; grid-row: 2; min-height: 0; max-height: 100%; overflow: hidden; }
+  #notices { grid-column: 1 / -1; grid-row: 3; max-height: 18vh; overflow: hidden; }
+  #bottom { grid-column: 1 / -1; grid-row: 4; text-align: center; min-height: 72px; padding: 0 120px; }
+  #status { font-size: clamp(14px, min(1.6vw, 2.2vh), 36px); }
+  #info { font-size: clamp(14px, min(1.9vw, 2.6vh), 44px); line-height: 1.4; color: #cdd8f3; }
   #info .meal-title { color: #ffd166; font-weight: 700; margin-top: 0.6vh; }
   #info .allergy { font-size: 0.8em; color: #9fb0d6; }
   #info .event { color: #6ee7a0; }
   #info .none { color: #9fb0d6; }
-  #tt-head { display: flex; flex-wrap: wrap; align-items: center; gap: 1vh 1.2vw; margin-bottom: 1vh; }
-  #tt-week { font-size: clamp(18px, 2.2vw, 50px); font-weight: 700; color: #ffd166; margin-right: auto; }
-  #tt-head button { margin: 0; min-height: 64px; min-width: 128px; font-size: clamp(18px, 2vw, 44px); background: #17213a; border-color: #3b4a6b; }
-  #tt-head button.active { background: #2b5cff; border-color: #2b5cff; }
+  #tt-head { display: flex; flex-wrap: nowrap; align-items: center; gap: 1vh 1vw; margin-bottom: 0.8vh; }
+  #tt-week { flex: 1; text-align: center; font-size: clamp(16px, min(2.2vw, 3vh), 50px); font-weight: 700; color: #ffd166; }
+  #tt-head button { margin: 0; min-height: 64px; min-width: 96px; font-size: clamp(18px, min(2vw, 3vh), 44px); background: #17213a; border-color: #3b4a6b; }
+  #tt-head button#tt-prev, #tt-head button#tt-next { min-width: 112px; font-size: clamp(22px, min(2.6vw, 4vh), 56px); background: #2b5cff; border-color: #2b5cff; }
+  #tt-head button:disabled { opacity: 0.25; }
+  #tt-table { touch-action: pan-y; }
+  #tt-table.loading { opacity: 0.45; }
   #tt-table table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  #tt-table th, #tt-table td { border: 1px solid #2a3858; padding: 0.8vh 0.4vw; text-align: center; font-size: clamp(14px, 1.9vw, 44px); line-height: 1.25; word-break: keep-all; overflow-wrap: anywhere; color: #e8eefc; }
+  #tt-table th, #tt-table td { border: 1px solid #2a3858; padding: 0.5vh 0.4vw; text-align: center; font-size: clamp(12px, min(1.9vw, 2.5vh), 44px); line-height: 1.2; word-break: keep-all; overflow-wrap: anywhere; color: #e8eefc; }
   #tt-table th { background: #121b31; font-weight: 700; }
   #tt-table th.period { width: 3.2em; color: #9fb0d6; }
   #tt-table .tt-md { font-size: 0.65em; font-weight: 400; color: #9fb0d6; }
   #tt-table .past { opacity: 0.4; }
   #tt-table th.today, #tt-table td.today { background: #1f3f8f; color: #fff; border-color: #ffd166; font-weight: 700; }
   #tt-table th.today .tt-md { color: #ffe9a8; }
-  #tt-msg { font-size: clamp(16px, 1.9vw, 44px); color: #9fb0d6; padding: 2vh 0; }
-  #tt-note { font-size: clamp(12px, 1.2vw, 28px); color: #7d8db0; margin-top: 0.8vh; }
+  #tt-msg { font-size: clamp(14px, min(1.9vw, 2.6vh), 44px); color: #9fb0d6; padding: 2vh 0; }
+  #tt-note { font-size: clamp(11px, min(1.2vw, 1.8vh), 28px); color: #7d8db0; margin-top: 0.6vh; }
   @media (max-width: 900px) {
-    #standby { grid-template-columns: minmax(0, 1fr); }
-    #timetable, #side { grid-column: 1; }
+    /* 폰·작은 화면: 한 열로 쌓고 스크롤을 허용한다 */
+    #standby { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; min-height: 100dvh; overflow: visible; padding-bottom: 12vh; }
+    #top, #timetable, #side, #notices, #bottom { grid-row: auto; grid-column: 1; }
+    #timetable, #side, #notices { max-height: none; overflow: visible; }
+    #bottom { padding: 0; }
     #clock { font-size: min(22vw, 16vh); }
     #date { font-size: clamp(16px, 4vw, 40px); }
     #class-name { font-size: clamp(18px, 5vw, 48px); }
     #info { font-size: clamp(14px, 3.6vw, 32px); }
     #tt-table th, #tt-table td { font-size: clamp(11px, 3vw, 28px); }
-    #tt-head button { min-height: 56px; min-width: 96px; font-size: clamp(16px, 4vw, 28px); }
+    #tt-head button { min-height: 64px; min-width: 72px; font-size: clamp(16px, 4vw, 28px); }
+    #tt-head button#tt-prev, #tt-head button#tt-next { min-width: 80px; }
     #tt-week { font-size: clamp(16px, 4vw, 30px); }
   }
   #note { font-size: clamp(14px, 1.8vw, 40px); margin-top: 1vh; color: #ff8a8a; min-height: 1.4em; }
@@ -91,7 +99,7 @@
   #diag-guide { font-size: 2vw; color: #ffd29a; white-space: pre-line; margin-top: 1vh; }
   #gear { position: fixed; right: 16px; bottom: 16px; font-size: 28px; padding: 8px 14px; background: transparent; border-color: #3b4a6b; }
   /* 공지(이슈 #139): 교사가 올린 글. 글자로만 그린다. 호출 화면이 뜨면 대기 화면째 가려진다 */
-  #notices { width: min(1100px, 92vw); margin-top: 2vh; padding: 1vh 1.5vw; border-left: 0.5vw solid #ffd166; background: #131c33; text-align: left; font-size: 2.2vw; line-height: 1.45; color: #e8eefc; }
+  #notices { width: min(1100px, 92vw); margin-top: 0; padding: 0.8vh 1.5vw; border-left: 0.5vw solid #ffd166; background: #131c33; text-align: left; font-size: clamp(14px, min(2.2vw, 3vh), 56px); line-height: 1.4; color: #e8eefc; }
   #notices .notice { margin: 0.4vh 0; white-space: pre-wrap; word-break: keep-all; }
 </style>
 </head>
@@ -139,9 +147,10 @@
   </div>
   <section id="timetable" hidden>
     <div id="tt-head">
+      <button id="tt-prev" type="button" aria-label="지난 주">◀</button>
       <div id="tt-week"></div>
+      <button id="tt-next" type="button" aria-label="다음 주">▶</button>
       <button id="tt-this" type="button">이번 주</button>
-      <button id="tt-next" type="button">다음 주</button>
     </div>
     <div id="tt-table"></div>
     <div id="tt-msg" hidden></div>
@@ -351,7 +360,7 @@
       $('status').className = s.connected ? 'good' : 'bad';
     }
     if (!$('diag').hidden) renderDiag();
-    if (ttOffset === 1 && Date.now() - ttNextAt >= TT_RETURN_MS) showTimetableWeek(0); // 다음 주를 오래 보여 두지 않는다
+    if (ttOffset !== 0 && Date.now() - ttActAt >= TT_RETURN_MS) setTimetableWeek(0); // 기본 주가 아닌 주를 오래 보여 두지 않는다
     refreshInfoIfDue();
   }
 
@@ -367,7 +376,8 @@
 
   // ---- 급식·학사일정·주간 시간표 (이슈 #92·#93·#138): 꾸밈 정보다. 못 받으면 조용히 숨기고, 호출 폴링에는 영향이 없다 ----
   var INFO_REFRESH_MS = 30 * 60 * 1000;
-  var TT_RETURN_MS = 60 * 1000; // 다음 주를 본 뒤 이 시간이 지나면 이번 주로 돌아온다
+  var TT_RETURN_MS = 60 * 1000; // 기본 주가 아닌 주를 마지막으로 조작한 뒤 이 시간이 지나면 기본 주로 돌아온다
+  var TT_MAX_OFFSET = 26;       // 서버가 받는 범위(core MAX_WEEK_OFFSET)와 같다: 기본 주에서 ±26주
   var infoLoadedAt = 0;
   var infoRun = 0;
   var infoBusyId = 0; // 지금 기다리는 boardInfo 요청의 번호 (없으면 0). 공지 번호가 바뀌어 받을 때는 이미 기다리는 요청이 있으면 합친다
@@ -377,11 +387,12 @@
   var timetableStatus = null; // 진단 화면용: 이번 주 시간표의 마지막 상태 { status, code } (받지 못했으면 null)
   var infoState = null; // 진단 화면의 '급식·일정' 줄용: 마지막 boardInfo 결과의 종류만 둔다 (토큰·키·학교 정보는 두지 않는다)
   var todayYmd = '';    // 서버가 알려 준 오늘(한국 시간). 오늘 열 강조는 기기 시계가 아니라 이 값으로 가른다
-  var ttOffset = 0;     // 지금 보는 주: 0 이번 주, 1 다음 주
-  var ttWeeks = [null, null]; // 주마다 마지막으로 받은 시간표 (buildTimetable 모양). 아직 못 받았으면 null
-  var ttBusy = false;   // 다음 주를 요청하는 중
-  var ttNextFailed = false;
-  var ttNextAt = 0;     // 다음 주를 마지막으로 누른(보기 시작한) 시각
+  var ttOffset = 0;     // 지금 보는 주: 기본 주(평일 이번 주, 주말 다음 주)에서 몇 주 떨어졌는지 (음수=지난 주)
+  var ttWeeks = {};     // 주 이동 값 → { tt, at }: 주마다 마지막으로 받은 시간표 (buildTimetable 모양)와 받은 시각. 0은 30분 주기 새로고침이 채운다
+  var ttBusy = false;   // 다른 주를 요청하는 중 (하나만 보낸다)
+  var ttFailedOff = null; // 마지막으로 받지 못한 주 이동 값 (그 주로 다시 오면 지운다)
+  var ttActAt = 0;      // 기본 주가 아닌 주를 마지막으로 조작한 시각 (버튼·스와이프마다 새로 센다)
+  var ttShown = null;   // 마지막으로 그린 표: 다음 주를 받는 동안 깜빡이지 않게 흐리게 남겨 둔다
   function el(tag, cls, text) {
     var e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -394,8 +405,9 @@
       timetableStatus = neis_.timetableState(info);
       todayYmd = info && typeof info.ymd === 'string' && /^\d{8}$/.test(info.ymd) ? info.ymd : '';
       var tt = info && info.timetable ? neis_.buildTimetable(info.timetable) : null;
-      if (tt && ttWeeks[0] && tt.weekStartYmd && ttWeeks[0].weekStartYmd && tt.weekStartYmd !== ttWeeks[0].weekStartYmd) ttWeeks[1] = null; // 주가 넘어갔으면 받아 둔 다음 주는 낡았다
-      ttWeeks[0] = tt;
+      var prevBase = ttWeeks[0] && ttWeeks[0].tt;
+      if (tt && prevBase && tt.weekStartYmd && prevBase.weekStartYmd && tt.weekStartYmd !== prevBase.weekStartYmd) ttWeeks = {}; // 기본 주가 넘어갔으면 받아 둔 다른 주는 낡았다
+      if (tt) ttWeeks[0] = { tt: tt, at: Date.now() }; else delete ttWeeks[0];
       var lines = neis_.infoLines(info);
       box.textContent = '';
       lines.forEach(function (l) {
@@ -407,7 +419,7 @@
       box.hidden = lines.length === 0;
     } catch (e) {
       timetableStatus = null;
-      ttWeeks[0] = null;
+      delete ttWeeks[0];
       box.hidden = true; // 그리지 못하면 숨긴다 (호출에는 영향이 없다)
     }
     renderTimetable();
@@ -418,20 +430,22 @@
   function renderTimetable() {
     var section = $('timetable');
     try {
-      var base = ttWeeks[0];
+      var base = ttWeeks[0] && ttWeeks[0].tt;
       var usable = base && (base.status === 'ok' || base.status === 'empty');
       if (!usable || todayYmd === '') { section.hidden = true; return; }
       section.hidden = false;
       $('tt-week').textContent = neis_.weekRangeLabel(todayYmd, ttOffset);
-      var weekend = neis_.isWeekendYmd(todayYmd); // 주말은 기본 주(다음 주) 하나만 보여 주므로 주 버튼을 숨긴다
-      $('tt-this').hidden = weekend;
-      $('tt-next').hidden = weekend;
-      $('tt-this').className = ttOffset === 0 ? 'active' : '';
-      $('tt-next').className = ttOffset === 1 ? 'active' : '';
-      var tt = ttWeeks[ttOffset];
+      $('tt-prev').disabled = ttOffset <= -TT_MAX_OFFSET;
+      $('tt-next').disabled = ttOffset >= TT_MAX_OFFSET;
+      $('tt-this').textContent = neis_.weekRangeLabel(todayYmd, 0).replace(/ \d.*$/, ''); // 평일은 '이번 주', 주말은 기본 주인 '다음 주'
+      $('tt-this').disabled = ttOffset === 0;
+      var entry = ttWeeks[ttOffset];
+      var tt = entry ? entry.tt : null;
+      var loading = !tt && ttFailedOff !== ttOffset && ttOffset !== 0;
       var holder = $('tt-table');
       holder.textContent = '';
-      var grid = tt ? neis_.timetableGrid(tt, todayYmd) : null;
+      holder.className = loading && ttShown ? 'loading' : ''; // 받는 동안은 이전 표를 흐리게 남겨 깜빡임과 높이 변화를 막는다
+      var grid = neis_.timetableGrid(tt || (loading ? ttShown : null), todayYmd);
       var msg = '';
       if (grid) {
         var table = el('table');
@@ -451,8 +465,9 @@
           table.appendChild(tr);
         });
         holder.appendChild(table);
-      } else if (ttOffset === 1 && !tt) {
-        msg = ttNextFailed ? '시간표를 불러오지 못했습니다. 잠시 뒤 다시 눌러 주세요.' : '시간표를 불러오는 중입니다.';
+        if (tt) ttShown = tt;
+      } else if (!tt && ttOffset !== 0) {
+        msg = ttFailedOff === ttOffset ? '시간표를 불러오지 못했습니다. 다른 주로 넘겼다가 다시 와 주세요.' : '시간표를 불러오는 중입니다.';
       } else if (tt && tt.status === 'error') {
         msg = '시간표를 불러오지 못했습니다.';
       } else {
@@ -460,7 +475,7 @@
       }
       $('tt-msg').textContent = msg;
       $('tt-msg').hidden = msg === '';
-      $('tt-note').textContent = grid ? neis_.timetableNote(tt) : '';
+      $('tt-note').textContent = tt && grid ? neis_.timetableNote(tt) : '';
     } catch (e) {
       section.hidden = true; // 그리지 못하면 숨긴다 (호출에는 영향이 없다)
     }
@@ -530,19 +545,22 @@
       else loadInfo(infoRun);
     } catch (e) { /* 공지는 꾸밈이다 */ }
   }
-  // 다음 주 시간표: 사용자가 버튼을 눌렀을 때만 서버를 부른다 (이번 주 데이터는 위의 기존 주기로 새로고침한다). 진단 상태·급식 줄은 건드리지 않는다.
-  function loadNextWeek() {
-    if (ttBusy || !settings) return;
+  // 다른 주 시간표: 사용자가 그 주로 넘겼을 때만 서버를 부른다 (기본 주 데이터는 위의 기존 주기로 새로고침한다). 진단 상태·급식 줄은 건드리지 않는다.
+  // 받는 중에 또 넘기면 요청을 더 보내지 않고, 끝난 뒤 지금 보는 주만 한 번 받는다 (연타는 하나로 합쳐진다). 받아 둔 주는 30분 안이면 다시 받지 않는다.
+  function ensureTimetableWeek() {
+    var off = ttOffset;
+    var entry = ttWeeks[off];
+    if (off === 0 || ttBusy || !settings || (entry && Date.now() - entry.at < INFO_REFRESH_MS)) return;
     var token = appMode ? appInfoToken() : settings.token;
-    if (!token) { ttNextFailed = true; renderTimetable(); return; }
+    if (!token) { ttFailedOff = off; renderTimetable(); return; }
     var run = infoRun;
     ttBusy = true;
-    ttNextFailed = false;
     var done = function (tt) {
       ttBusy = false;
       if (run !== infoRun) return;
-      if (tt) { ttWeeks[1] = tt; ttNextFailed = false; } else if (!ttWeeks[1]) ttNextFailed = true;
+      if (tt) { ttWeeks[off] = { tt: tt, at: Date.now() }; if (ttFailedOff === off) ttFailedOff = null; } else if (!ttWeeks[off] && ttOffset === off) ttFailedOff = off;
       renderTimetable();
+      if (ttOffset !== off) ensureTimetableWeek(); // 받는 동안 다른 주로 넘어갔다: 마지막에 보는 주만 받는다
     };
     try {
       google.script.run
@@ -551,21 +569,46 @@
           done(ok ? neis_.buildTimetable(result.info.timetable) : null);
         })
         .withFailureHandler(function () { done(null); })
-        .boardInfo(token, Number(settings.grade), Number(settings['class']), 1);
+        .boardInfo(token, Number(settings.grade), Number(settings['class']), off);
     } catch (e) { ttBusy = false; }
   }
-  function showTimetableWeek(offset) {
-    ttOffset = offset === 1 ? 1 : 0;
-    if (ttOffset === 1) { ttNextAt = Date.now(); loadNextWeek(); }
+  // 보는 주를 바꾼다 (기본 주 기준 정수, ±26 안). 조작마다 60초 복귀 시간을 새로 센다.
+  function setTimetableWeek(offset) {
+    if (!Number.isInteger(offset) || Math.abs(offset) > TT_MAX_OFFSET) return;
+    ttOffset = offset;
+    ttActAt = Date.now();
+    ttFailedOff = null; // 그 주로 다시 오면 다시 받아 본다
     renderTimetable();
+    ensureTimetableWeek();
   }
-  $('tt-this').addEventListener('click', function () { showTimetableWeek(0); });
-  $('tt-next').addEventListener('click', function () { showTimetableWeek(1); });
+  function moveTimetableWeek(delta) { setTimetableWeek(ttOffset + delta); }
+  $('tt-prev').addEventListener('click', function () { moveTimetableWeek(-1); });
+  $('tt-next').addEventListener('click', function () { moveTimetableWeek(1); });
+  $('tt-this').addEventListener('click', function () { setTimetableWeek(0); });
+  // 시간표 영역 스와이프: 좌→우는 지난 주, 우→좌는 다음 주. 가로로 충분히(SWIPE_MIN_PX) 움직였고 세로보다 확실히 클 때만 센다 (세로 스크롤·기울어진 터치는 무시).
+  var SWIPE_MIN_PX = 80;
+  var swipeFrom = null;
+  function touchPoint(e, key) { var list = e && e[key]; return list && list.length ? list[0] : null; }
+  $('timetable').addEventListener('touchstart', function (e) {
+    var t = touchPoint(e, 'touches');
+    swipeFrom = t && e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null;
+  }, { passive: true });
+  $('timetable').addEventListener('touchend', function (e) {
+    var from = swipeFrom;
+    swipeFrom = null;
+    var t = touchPoint(e, 'changedTouches');
+    if (!from || !t) return;
+    var dx = t.clientX - from.x;
+    var dy = t.clientY - from.y;
+    if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < Math.abs(dy) * 2) return;
+    moveTimetableWeek(dx > 0 ? -1 : 1);
+  }, { passive: true });
+  $('timetable').addEventListener('touchcancel', function () { swipeFrom = null; }, { passive: true });
   function startInfo() {
     infoRun++;
     infoState = null;
     infoBusyId = 0; infoDirty = false; noticeRev = null; // 새로 시작하면 번호도 처음부터 (처음 받는 번호로 한 번 새로 받는다)
-    ttOffset = 0; ttWeeks = [null, null]; ttBusy = false; ttNextFailed = false;
+    ttOffset = 0; ttWeeks = {}; ttBusy = false; ttFailedOff = null; ttShown = null;
     renderInfo(null);
     renderNotices(null);
     var run = infoRun;
