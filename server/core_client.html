@@ -1388,11 +1388,13 @@ function listForTeacher(list, nowMs) {
   return activeNotices(list, nowMs).map((n) => ({ id: n.id, text: n.text, grade: n.grade, class: n.class, expiresAt: n.expiresAt, createdAt: n.createdAt }));
 }
 
-const targetLabel = (n) => (n.grade === null ? '학교 공통' : `${n.grade}학년 ${n.class}반`);
+// 구글 서버를 거치면 null 값이 빠져 undefined로 올 수 있어 null과 같게 본다
+const targetLabel = (n) => (n.grade === null || n.grade === undefined ? '학교 공통' : `${n.grade}학년 ${n.class}반`);
 
 function untilLabel(n) {
-  if (n.expiresAt === null) return '직접 지울 때까지';
-  return `${kstYmd(Date.parse(n.expiresAt) - 1)}까지`; // 만료 시각은 그날 끝이라 1ms 앞이 마지막 날
+  const end = typeof n.expiresAt === 'string' ? Date.parse(n.expiresAt) : NaN;
+  if (Number.isNaN(end)) return '직접 지울 때까지';
+  return `${kstYmd(end - 1)}까지`; // 만료 시각은 그날 끝이라 1ms 앞이 마지막 날
 }
 
 const NOTICE_ERROR_TEXT = Object.freeze({

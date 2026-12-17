@@ -182,6 +182,11 @@ test('listForTeacher·라벨', () => {
   assert.equal(targetLabel(b), '학교 공통');
   assert.equal(untilLabel(a), '2026-12-16까지');
   assert.equal(untilLabel(b), '직접 지울 때까지');
+  // 구글 서버를 거치면 null 값 필드가 빠져서 온다(실제 오류: Invalid time value)
+  assert.equal(untilLabel({ id: 'n1', text: 'x' }), '직접 지울 때까지');
+  assert.equal(untilLabel({ expiresAt: undefined }), '직접 지울 때까지');
+  assert.equal(untilLabel({ expiresAt: 'not a date' }), '직접 지울 때까지');
+  assert.equal(targetLabel({ id: 'n1', text: 'x' }), '학교 공통');
 });
 
 test('describeNoticeError: 모든 오류 코드에 문구가 있고 모르는 코드는 서버 오류', () => {

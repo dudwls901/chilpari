@@ -800,13 +800,13 @@
   function setNoticeBusy(busy) {
     noticeBusy = busy;
     $('notice-add-btn').disabled = busy;
-    renderNoticeList();
+    try { renderNoticeList(); } catch (e) { /* 목록을 못 그려도 버튼은 풀리게 한다 */ }
   }
 
   function takeNoticeList(result) {
     notices = result && Array.isArray(result.notices) ? result.notices.filter(function (n) { return n && typeof n.id === 'string' && typeof n.text === 'string'; }) : [];
     noticeLoaded = true;
-    renderNoticeList();
+    try { renderNoticeList(); } catch (e) { setNoticeMsg('공지 목록을 그리지 못했습니다. 페이지를 새로고침하세요.', true); }
   }
 
   function loadNotices() {
