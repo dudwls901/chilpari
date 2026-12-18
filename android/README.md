@@ -75,6 +75,7 @@ Android 클래스를 쓰지 않는 규칙들이다: 연결 코드(`ConnectionCod
 - **직접 부팅(잠금 저장소)**: `LOCKED_BOOT_COMPLETED`는 받지 않는다. 연결 코드는 `filesDir`(자격 증명 보호 저장소)와 Keystore 키로 풀어서 사용자 잠금 해제 전에는 읽을 수 없고, 직접 부팅용 저장소로 옮기면 잠긴 기기에서 토큰이 약한 보호로 놓인다. 수신기를 `directBootAware`로 두지 않으므로 시스템은 잠금 해제 뒤에 `BOOT_COMPLETED`를 보내고 그때 시작한다. 잠금 없는 보드는 부팅 직후 곧바로 풀린다. 방송이 잠금 해제 전에 와도(`isUserUnlocked`가 false) 읽지 않고 미룬다(`DEFERRED_LOCKED`). 잠금 해제 방송(`USER_UNLOCKED`)은 매니페스트로 받을 수 없어 따로 기다리지 않는다.
 - **수신기는 `exported=false`**: 방송은 시스템이 보내므로 외부에 열 필요가 없다. 권한은 `RECEIVE_BOOT_COMPLETED` 하나 늘었다.
 - **Android 11·13·15**: `BOOT_COMPLETED`는 백그라운드 포그라운드 서비스 시작 제한의 예외라 `startForegroundService`가 허락된다. 서비스 유형은 `specialUse`라 Android 15의 부팅 시작 제한 대상(`dataSync` 등)이 아니다. `MY_PACKAGE_REPLACED`에서도 시스템이 거부하면(`IllegalStateException`) `START_REFUSED`로 로그만 남기고 끝난다(사람이 앱을 열어야 한다).
+- **앱 화면이 새 프로세스로 뜰 때(#123)**: 앱이 화면(TOP)에 있을 때 프로세스가 죽으면 시스템이 `BoardService` 재시작을 예약했다가 '앱이 idle'이라며 취소하고(`Stopping service due to app idle`) 화면(`MainActivity`)만 새 프로세스로 띄우는 경우가 있다(API 33 에뮬레이터에서 약 15%). 그래서 `MainActivity.onCreate`가 `LaunchRevive`(JVM 시험)로, 이 프로세스에서 서비스가 한 번도 안 돌았고(`HostState.IDLE`) 연결 설정이 있으면 서비스를 시작한다. 서비스가 돌다 멈춘 경우(코드 삭제, `bad_token`)는 그 까닭을 존중해 건드리지 않는다. 화면이 앞에 있으므로 백그라운드 시작 제한에 걸리지 않는다. 화면이 없는 채 서비스만 죽는 경우(메모리 부족 종료)는 이 길이 닿지 않는다(실제 보드 확인 필요, `needs-device-test`).
 - **기기 시나리오**: `tools/android-boot-scenario.sh`(에뮬레이터 Android 11·13 전용, 개인 폰 제외, `needs-device-test`). `adb reboot` 뒤 서비스·알림 유무와 첫 폴링까지 걸린 시간을 기록한다. 이 저장소의 작업에서는 돌리지 않았다.
 
 ## 다리 객체 (`kr.chilpari.board.bridge`)
