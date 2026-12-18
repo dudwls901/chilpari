@@ -3,6 +3,10 @@
 // 에뮬레이터는 소리가 안 나므로(-no-audio) 소리는 가짜 TTS 엔진이 받은 문장 횟수로만 본다. 실제 소리·HDMI·보드 펌웨어는 보드에서 사람이 본다.
 import { CONFIG } from '../../../core/config.js';
 import { PKG, sleep, until } from './context.mjs';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createUi, findText, findTextStarting, findDesc, focusedOn } from './ui.mjs';
 import { FAKE_TOKEN, FAKE_NEIS_KEY, FAKE_PERIODS_PER_DAY, fakeSubject } from '../../fake-board-server.mjs';
 
 const DISPLAY_WAIT_MS = 20000;
@@ -82,6 +86,181 @@ function expectGrid(t, p, todayYmd, label) {
   t.check(`${label}: 칸마다 이 학급의 가짜 과목이 맞고(월~목 5교시, 금 4교시는 빈 칸) 교시 머리글이 1~${maxPeriod}이다`, badCells.length === 0, badCells.slice(0, 3).join('; '));
   t.check(`${label}: 시간표 아래에 출처·갱신 안내가 있다`, /NEIS 시간표/.test(p.ttNote) && /실제와 다를 수 있음/.test(p.ttNote), p.ttNote);
 }
+
+// ---- 시나리오 13: 연결 코드 파일 가져오기 (이슈 #81) ----
+// 시스템 파일 선택창(DocumentsUI)에서 에뮬레이터의 Download 폴더에 넣은 가짜 코드 파일을 골라 확인 단계, 입력칸 채우기, 취소·실패 안내까지 본다.
+// 가짜 서버가 https가 아니라 실제 저장·연결까지는 가지 않는다(저장 경로는 JVM 시험). 연결 테스트가 입력칸의 코드를 읽는지만 '서버에 닿지 않습니다' 안내로 본다.
+// 폰은 우리 앱이 아닌 시스템 창을 덤프하게 되므로 건너뛴다(사람이 보드에서 확인: needs-device-test).
+const IMPORT_FILES = {
+  ok: 'chilpari-code.txt',
+  two: 'chilpari-two.txt',
+  none: 'chilpari-none.txt',
+  big: 'chilpari-big.txt',
+};
+const IMPORT_REMOTE_DIR = '/sdcard/Download';
+const FILE_CODE = `https://script.example.test/macros/s/FAKEFILE/exec#${FAKE_TOKEN}`; // 가짜 주소: https라 연결 설정 화면이 받는 모양이다
+const FILE_CODE_2 = `https://script.example.test/macros/s/FAKEOTHER/exec#${'cd'.repeat(32)}`;
+
+async function expectNoFileTokenAnywhere(ctx, ui, t, label) {
+  const parts = [FAKE_TOKEN, FAKE_TOKEN.slice(0, 24), 'FAKEFILE/exec#'];
+  const has = (text) => parts.some((p) => String(text).includes(p));
+  const deviceLog = ctx.adb.run(['logcat', '-d', '-v', 'threadtime']).stdout.split('\n').filter((l) => !/^\S+\s+\S+\s+\d+\s+\d+\s+\w\s+adbd\s*:/.test(l)).join('\n');
+  t.check(`${label}: 토큰이 기기 전체 logcat에 없다(adbd 줄 제외)`, !has(deviceLog));
+  // 코드 입력칸(EditText)은 가린 입력이지만 이 에뮬레이터의 접근성 덤프에는 글자가 나온다. 붙여넣기 경로와 같은 입력칸이라 같은 수준이므로 제외하고, 그 밖의 화면 글자만 본다.
+  const leaking = ui.dump().filter((n) => n.cls !== 'android.widget.EditText' && has(`${n.text}\n${n.desc}`));
+  t.check(`${label}: 토큰이 입력칸 밖 화면 글자에 없다`, leaking.length === 0, leaking.map((n) => `${n.cls}(${n.text.length}자)`).join(', '));
+}
+
+// 설정 화면의 '파일에서 가져오기'를 누르고 파일 선택창에서 이름이 name인 파일을 키보드로 골라 설정 화면으로 돌아온다.
+async function pickCodeFile(ctx, ui, t, name, label) {
+  const front = await ui.waitFor((n) => !!findText(n, '파일에서 가져오기'), 20000);
+  if (!front) { t.check(`${label}: 설정 화면에 '파일에서 가져오기' 버튼이 있다`, false); return false; }
+  const btn = findText(front, '파일에서 가져오기');
+  ui.tap(btn);
+  const picker = await ctx.until(async () => /documentsui/.test(ui.focusPkg()), 15000, 500);
+  t.check(`${label}: 시스템 파일 선택창이 열린다`, !!picker, ui.focusPkg().replace(/.*Window\{\S+ \S+ /, '').slice(0, 80));
+  if (!picker) return false;
+  // 목록에 파일이 없으면 왼쪽 메뉴의 Downloads로 간다
+  let nodes = await ui.waitFor((n) => n.length > 5, 10000) ?? [];
+  if (!findText(nodes, name)) {
+    const roots = findDesc(nodes, 'Show roots');
+    if (roots) { ui.tap(roots); await sleep(1500); nodes = ui.dump(); }
+    const downloads = nodes.find((n) => n.text === 'Downloads' && n.id === 'android:id/title');
+    if (downloads) { ui.tap(downloads); await sleep(2000); }
+    nodes = await ui.waitFor((n) => !!findText(n, name), 10000) ?? [];
+  }
+  const title = findText(nodes, name);
+  t.check(`${label}: 선택창 목록에 ${name}가 보인다`, !!title);
+  if (!title) return false;
+  let picked = false;
+  for (let i = 0; i < 12 && !picked; i++) {
+    ctx.adb.sh('input', 'keyevent', 'KEYCODE_DPAD_DOWN');
+    await sleep(400);
+    const cur = ui.dump();
+    if (focusedOn(cur, findText(cur, name))) {
+      ctx.adb.sh('input', 'keyevent', 'KEYCODE_ENTER');
+      picked = true;
+    }
+  }
+  t.check(`${label}: 키보드 초점이 파일 항목에 닿아 골랐다`, picked);
+  const back = await ctx.until(async () => ctx.appInFront(), 15000, 500);
+  t.check(`${label}: 고른 뒤 설정 화면으로 돌아온다`, !!back);
+  return picked && !!back;
+}
+
+const importNotice = async (ui, ms = 10000) => {
+  const nodes = await ui.waitFor((n) => n.some((x) => /^(파일에서 연결 코드를|파일에 연결 코드가|파일이 너무|파일을 읽지|연결 코드를 입력칸)/.test(x.text)), ms);
+  return nodes ? nodes.find((x) => /^(파일에서 연결 코드를|파일에 연결 코드가|파일이 너무|파일을 읽지|연결 코드를 입력칸)/.test(x.text)).text : null;
+};
+
+export const SCENARIO_13 = {
+  id: 13,
+  name: '연결 코드 파일 가져오기: 시스템 파일 선택창, 확인 단계(토큰 없음), 입력칸 채우기·취소, 코드 없음·둘·너무 큼 안내',
+  async run(ctx, t) {
+    if (ctx.kind === 'phone') return t.skip('폰은 시스템 파일 선택창을 덤프하게 되어 제외한다(사람이 보드에서 확인: needs-device-test)');
+    const ui = createUi({ adb: ctx.adb, sleep, until });
+    const local = mkdtempSync(join(tmpdir(), 'chilpari-81-'));
+    const remote = (n) => `${IMPORT_REMOTE_DIR}/${n}`;
+    const rotationBefore = { auto: ctx.adb.shout('settings', 'get', 'system', 'accelerometer_rotation'), user: ctx.adb.shout('settings', 'get', 'system', 'user_rotation') };
+    try {
+      writeFileSync(join(local, IMPORT_FILES.ok), `\uFEFF연결 코드 안내\r\n${FILE_CODE}\r\n칠판에서만 쓰세요.\r\n`);
+      writeFileSync(join(local, IMPORT_FILES.two), `${FILE_CODE}\n${FILE_CODE_2}\n`);
+      writeFileSync(join(local, IMPORT_FILES.none), '이 파일에는 연결 코드가 없습니다.\n');
+      writeFileSync(join(local, IMPORT_FILES.big), `${FILE_CODE}\n${'x'.repeat(9000)}\n`);
+      for (const f of Object.values(IMPORT_FILES)) {
+        const r = ctx.adb.run(['push', join(local, f), remote(f)]);
+        t.check(`가짜 코드 파일 ${f}를 기기 Download 폴더에 넣었다`, r.code === 0, r.stderr.slice(0, 80));
+      }
+      // 연결 설정 화면: 저장된 코드가 없으면 첫 실행이 설정 화면을 연다
+      await ctx.setup({ connect: false });
+      ctx.adb.sh('am', 'start', '-n', `${PKG}/.MainActivity`);
+      const first = await ui.waitFor((n) => !!findText(n, '파일에서 가져오기'), 25000);
+      t.check("연결 설정 화면에 '파일에서 가져오기' 버튼이 있다", !!first);
+      const btn = first && findText(first, '파일에서 가져오기');
+      t.check('버튼 높이가 72dp 이상이다', !!btn && (btn.bounds[3] - btn.bounds[1]) >= Math.round(72 * (ctx.adb.shout('wm', 'density').match(/(\d+)\s*$/)?.[1] ?? 160) / 160) - 2, btn ? `${btn.bounds[3] - btn.bounds[1]}px` : '');
+
+      // (a) 정상 파일: 확인 단계(서버 앞부분만), 입력칸은 아직 비어 있다
+      if (await pickCodeFile(ctx, ui, t, IMPORT_FILES.ok, '(a)')) {
+        const shown = await ui.waitFor((n) => !!findText(n, '이 서버에 연결할까요?'), 10000);
+        t.check('(a) 확인 창 \'이 서버에 연결할까요?\'가 뜬다', !!shown);
+        const server = shown && findTextStarting(shown, 'script.example.test/');
+        t.check('(a) 서버 주소 앞부분(도메인·경로 앞쪽)만 보인다', !!server && !server.text.includes('#') && !server.text.includes('https://'), server ? server.text : '');
+        t.check('(a) 확인 창에 토큰이 없다', !!shown && !shown.some((n) => n.text.includes(FAKE_TOKEN.slice(0, 8)) || n.desc.includes(FAKE_TOKEN.slice(0, 8))));
+        t.check('(a) 확인 전에는 입력칸이 비어 있다(안내 글이 그대로)', !!shown && !!findText(shown, '관리자에게 받은 코드를 붙여넣으세요'));
+        t.check('(a) 예·취소 단추가 큰 터치 영역이다(72dp 이상)', !!shown && ['예, 가져오기', '취소'].every((tx) => shown.filter((n) => n.text === tx).some((n) => (n.bounds[3] - n.bounds[1]) >= 140)));
+        t.check('(a) 서버에 아무 요청도 가지 않았다', (await ctx.pollCount()) === 0 && (await ctx.reports()).length === 0);
+        await expectNoFileTokenAnywhere(ctx, ui, t, '(a) 확인 단계');
+
+        // 방향을 바꿨다 돌아와도 확인 창이 그대로다(configChanges: 화면을 다시 만들지 않아 상태가 남는다). 가로에서는 창이 접힌 곳에 있을 수 있어 세로로 돌아와 확인한다.
+        ctx.adb.sh('settings', 'put', 'system', 'accelerometer_rotation', '0');
+        ctx.adb.sh('settings', 'put', 'system', 'user_rotation', '1');
+        await sleep(2500);
+        t.check('(a) 가로로 돌려도 설정 화면이 앞에 있다', ctx.appInFront());
+        ctx.adb.sh('settings', 'put', 'system', 'user_rotation', '0');
+        await sleep(2500);
+        const rotated = await ui.waitFor((n) => !!findText(n, '이 서버에 연결할까요?'), 8000);
+        t.check('(a) 화면을 돌렸다 돌아와도 확인 창이 남아 있다(화면을 다시 만들지 않았다)', !!rotated);
+
+        // (b) 취소: 아무것도 채우거나 저장하지 않는다
+        const cur = await ui.waitFor((n) => !!findText(n, '이 서버에 연결할까요?'), 8000);
+        const cancels = (cur ?? []).filter((n) => n.text === '취소');
+        const cancel = cancels.sort((a, b) => a.bounds[1] - b.bounds[1])[0]; // 확인 창의 취소가 아래쪽 줄의 취소보다 위
+        t.check('(b) 확인 창의 취소 버튼이 있다', !!cancel);
+        if (cancel) ui.tap(cancel);
+        const gone = await ui.waitFor((n) => !findText(n, '이 서버에 연결할까요?'), 8000);
+        t.check('(b) 취소하면 확인 창이 사라진다', !!gone);
+        t.check('(b) 취소하면 입력칸이 비어 있고 저장된 코드도 없다', !!gone && !!findText(gone, '관리자에게 받은 코드를 붙여넣으세요') && !!findText(gone, '저장된 연결 코드가 없습니다.'));
+      }
+
+      // (c) 같은 파일을 다시 고르고 확인: 입력칸이 채워지고(저장 아님) 안내가 나온다
+      if (await pickCodeFile(ctx, ui, t, IMPORT_FILES.ok, '(c)')) {
+        const shown = await ui.waitFor((n) => !!findText(n, '이 서버에 연결할까요?'), 10000);
+        const yes = shown && findText(shown, '예, 가져오기');
+        t.check('(c) 확인 창의 예 버튼이 있다', !!yes);
+        if (yes) ui.tap(yes);
+        const notice = await importNotice(ui);
+        t.check('(c) 확인하면 입력칸에 넣었다는 안내가 나온다', /입력칸에 넣었습니다/.test(notice ?? ''), notice ?? '');
+        const after = ui.dump();
+        t.check('(c) 확인 창이 닫히고 저장된 코드는 아직 없다(저장은 연결 테스트 뒤)', !findText(after, '이 서버에 연결할까요?') && !!findText(after, '저장된 연결 코드가 없습니다.'));
+        t.check("(c) 입력칸의 안내 글(힌트)이 사라졌다 = 칸이 채워졌다", !findText(after, '관리자에게 받은 코드를 붙여넣으세요'));
+        // 학년·반을 넣고 연결 테스트: 입력칸 코드로 서버에 가려 한다(가짜 주소라 닿지 않는다는 안내가 나와야 한다. '코드를 입력하세요'면 안 채워진 것)
+        const edits = after.filter((n) => n.cls === 'android.widget.EditText');
+        t.check('(c) 입력칸 세 개(코드, 학년, 반)가 있다', edits.length === 3, String(edits.length));
+        if (edits.length === 3) {
+          ui.tap(edits[1]); await sleep(500); ctx.adb.sh('input', 'text', '1');
+          ui.tap(edits[2]); await sleep(500); ctx.adb.sh('input', 'text', '1');
+          ctx.adb.sh('input', 'keyevent', 'KEYCODE_BACK'); // 화면 키보드 닫기
+          await sleep(800);
+          const test = await ui.waitFor((n) => !!findText(n, '연결 테스트'), 8000);
+          if (test) ui.tap(findText(test, '연결 테스트'));
+          const result = await ui.waitFor((n) => n.some((x) => /^(서버에 닿지 않습니다|연결 코드가 맞지 않습니다|연결 코드 모양이|연결 코드를 입력하세요|연결되었습니다|연결하지 못했습니다|서버에 문제가)/.test(x.text)), 30000);
+          const line = result && result.find((x) => /^(서버에 닿지 않습니다|연결 코드가 맞지 않습니다|연결 코드 모양이|연결 코드를 입력하세요|연결되었습니다|연결하지 못했습니다|서버에 문제가)/.test(x.text)).text;
+          t.check('(c) 연결 테스트가 입력칸의 코드로 서버에 가려 했다(코드 없음·모양 오류 안내가 아님)', !!line && /서버에 닿지 않습니다|연결하지 못했습니다|연결 코드가 맞지 않습니다|서버에 문제가/.test(line), line ?? '30초 안에 결과 안내 없음');
+        }
+        await expectNoFileTokenAnywhere(ctx, ui, t, '(c) 채운 뒤');
+        t.check('(c) 가져오기와 테스트로 가짜 보드 서버에는 요청이 가지 않았다(코드의 주소는 다른 가짜 주소)', (await ctx.pollCount()) === 0);
+      }
+
+      // (d) 코드가 없는 파일, 코드가 둘인 파일, 너무 큰 파일: 안내만 나오고 확인 창이 뜨지 않는다
+      for (const [key, pattern, what] of [['none', /코드를 찾지 못했습니다/, '코드 없음'], ['two', /둘 이상/, '코드 둘'], ['big', /너무 큽니다/, '너무 큼']]) {
+        if (await pickCodeFile(ctx, ui, t, IMPORT_FILES[key], `(d) ${what}`)) {
+          const notice = await importNotice(ui);
+          t.check(`(d) ${what}: 안내가 나온다`, pattern.test(notice ?? ''), notice ?? '');
+          t.check(`(d) ${what}: 확인 창이 뜨지 않는다`, !findText(ui.dump(), '이 서버에 연결할까요?'));
+        }
+      }
+      await expectNoFileTokenAnywhere(ctx, ui, t, '(d) 실패 파일들');
+      t.check('(d) 시나리오 내내 앱이 죽지 않았다', !ctx.logcat().includes('FATAL EXCEPTION') && !!ctx.pidOf());
+      t.note('실제 칠판의 파일 선택창 모양과 USB 저장장치는 보드에서 사람이 확인한다(needs-device-test). 저장 경로(Keystore 암호화)는 JVM 시험이 보증한다.');
+    } finally {
+      for (const f of Object.values(IMPORT_FILES)) ctx.adb.sh('rm', '-f', remote(f));
+      ctx.adb.sh('settings', 'put', 'system', 'user_rotation', rotationBefore.user && rotationBefore.user !== 'null' ? rotationBefore.user : '0');
+      ctx.adb.sh('settings', 'put', 'system', 'accelerometer_rotation', rotationBefore.auto && rotationBefore.auto !== 'null' ? rotationBefore.auto : '1');
+      ui.cleanup();
+      rmSync(local, { recursive: true, force: true });
+    }
+  },
+};
 
 export const SCENARIOS = [
   {
@@ -506,4 +685,5 @@ export const SCENARIOS = [
       t.check('(e) 이번 주 버튼으로 기본 주로 돌아오고 버튼이 다시 비활성이다', !!e4 && e4.thisDisabled, e4 ? e4.week : '20초 안에 돌아오지 않음');
     },
   },
+  SCENARIO_13,
 ];

@@ -7,6 +7,10 @@
     <string name="settings_code_hint">관리자에게 받은 코드를 붙여넣으세요</string>
     <string name="settings_code_hint_keep">비워 두면 저장된 코드를 씁니다</string>
     <string name="settings_paste">붙여넣기</string>
+    <string name="settings_import_file">파일에서 가져오기</string>
+    <string name="settings_import_confirm_title">이 서버에 연결할까요?</string>
+    <string name="settings_import_yes">예, 가져오기</string>
+    <string name="settings_import_no">취소</string>
     <string name="settings_grade">학년</string>
     <string name="settings_class">반</string>
     <string name="settings_test">연결 테스트</string>
@@ -28,6 +32,13 @@
     <string name="notice_test_first">먼저 연결 테스트를 통과해야 저장할 수 있습니다.</string>
     <string name="notice_save_storage">이 기기에서 연결 코드를 안전하게 저장할 수 없습니다.</string>
     <string name="notice_service_not_started">저장했지만 호출 수신을 시작하지 못했습니다. 앱을 다시 열어 주세요.</string>
+
+    <string name="notice_import_not_found">파일에서 연결 코드를 찾지 못했습니다. 연결 코드 창에서 받은 chilpari-code.txt인지 확인하세요.</string>
+    <string name="notice_import_multiple">파일에 연결 코드가 둘 이상 있어 입력하지 않았습니다. 코드가 한 개만 든 파일을 고르세요.</string>
+    <string name="notice_import_too_large">파일이 너무 큽니다. 연결 코드만 든 작은 글 파일을 고르세요.</string>
+    <string name="notice_import_unreadable">파일을 읽지 못했습니다. 다른 파일을 고르세요.</string>
+    <string name="notice_import_unavailable">이 기기에는 파일 선택창이 없습니다. 연결 코드를 붙여넣거나 직접 입력하세요.</string>
+    <string name="notice_import_filled">연결 코드를 입력칸에 넣었습니다. 학년·반을 확인하고 연결 테스트를 누르세요.</string>
 
     <string name="permission_title">권한 안내</string>
     <string name="permission_status_ok">%1$s: 허용됨</string>

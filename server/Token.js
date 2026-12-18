@@ -4,6 +4,7 @@
 // - 토큰 평문과 연결 코드는 화면의 안내창에 한 번만 보여 주고, 로그·시트·속성 어디에도 남기지 않는다. 저장하는 것은 해시뿐이다.
 // - 해시는 Script Properties의 BOARD_TOKEN_HASH에 둔다. 다시 만들면 덮어써서 이전 코드는 쓸 수 없게 된다.
 // - 토큰은 요청 본문(인자)으로만 받는다.
+// - 연결 코드 창(ConnectionCodePage.html)에는 [파일로 받기]가 있다. 파일은 창 안(브라우저)에서만 만들어지고(chilpari-code.txt) 서버로 돌아오지 않는다.
 
 const TOKEN_HASH_KEY = 'BOARD_TOKEN_HASH';
 
@@ -35,7 +36,10 @@ function menuConnectionCode() {
     const token = token_.makeToken(Utilities.getUuid(), Utilities.getUuid());
     const code = token_.makeConnectionCode(url, token);
     props.setProperty(TOKEN_HASH_KEY, token_.hashToken(token, sha256Hex_));
-    ui.alert('연결 코드 (이 창을 닫으면 다시 볼 수 없습니다)', '아래 코드를 복사해서 보드에 붙여넣으세요.\n\n' + code, ui.ButtonSet.OK);
+    // 코드는 창에 한 번만 끼워 보여 준다. 창은 서버 함수를 부르지 않는다(공개 함수가 늘지 않는다). [파일로 받기]는 창 안에서만 일어난다.
+    const page = HtmlService.createTemplateFromFile('ConnectionCodePage');
+    page.code = code;
+    ui.showModalDialog(page.evaluate().setWidth(640).setHeight(420), '연결 코드');
   } catch (e) {
     ui.alert('연결 코드를 만들지 못했습니다', String(e && e.message ? e.message : e), ui.ButtonSet.OK);
   }

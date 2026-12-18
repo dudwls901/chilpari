@@ -157,9 +157,15 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
     // HtmlService: .html 파일을 읽고 <?!= include_('이름') ?>만 풀어 준다 (실제 템플릿 기능 중 쓰는 것만)
     HtmlService: {
       createHtmlOutputFromFile: (name) => htmlOutput(readFileSync(new URL(`${name}.html`, SERVER_DIR), 'utf8')),
-      createTemplateFromFile: (name) => ({
-        evaluate: () => htmlOutput(readFileSync(new URL(`${name}.html`, SERVER_DIR), 'utf8').replace(/<\?!= include_\('([^']+)'\) \?>/g, (_, inc) => vm.runInContext(`include_('${inc}')`, sandbox))),
-      }),
+      // 템플릿: tpl.이름 = 값 으로 정한 것을 <?= 이름 ?>에 HTML 이스케이프해서 끼운다 (진짜 Apps Script의 자동 이스케이프와 같은 모양)
+      createTemplateFromFile: (name) => {
+        const tpl = {
+          evaluate: () => htmlOutput(readFileSync(new URL(`${name}.html`, SERVER_DIR), 'utf8')
+            .replace(/<\?!= include_\('([^']+)'\) \?>/g, (_, inc) => vm.runInContext(`include_('${inc}')`, sandbox))
+            .replace(/<\?= (\w+) \?>/g, (_, key) => String(tpl[key] ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]))),
+        };
+        return tpl;
+      },
     },
   };
   vm.createContext(sandbox);

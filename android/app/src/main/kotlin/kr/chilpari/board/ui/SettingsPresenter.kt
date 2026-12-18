@@ -1,5 +1,6 @@
 package kr.chilpari.board.ui
 
+import kr.chilpari.board.logic.CodeFileResult
 import kr.chilpari.board.logic.ConnectionCode
 import kr.chilpari.board.logic.ConnectionCodeResult
 import kr.chilpari.board.settings.SaveResult
@@ -24,6 +25,12 @@ enum class Notice {
     TEST_FIRST,
     SAVE_STORAGE_UNAVAILABLE,
     SAVED_SERVICE_NOT_STARTED,
+    IMPORT_NOT_FOUND,
+    IMPORT_MULTIPLE,
+    IMPORT_TOO_LARGE,
+    IMPORT_UNREADABLE,
+    IMPORT_UNAVAILABLE,
+    IMPORT_FILLED,
 }
 
 enum class TestStatus { NOT_RUN, RUNNING, PASSED, FAILED }
@@ -38,11 +45,13 @@ data class SettingsUiState(
     val test: TestStatus = TestStatus.NOT_RUN,
     val notice: Notice? = null,
     val saving: Boolean = false,
+    /** 파일에서 찾은 코드를 입력칸에 넣기 전의 확인 단계. 서버 주소 앞부분만 있고 토큰은 없다(없으면 null). */
+    val importPreview: String? = null,
 ) {
-    val canTest: Boolean get() = test != TestStatus.RUNNING && !saving
+    val canTest: Boolean get() = test != TestStatus.RUNNING && !saving && importPreview == null
 
     /** 지금 입력 그대로 테스트를 통과했을 때만 저장할 수 있다. */
-    val canSave: Boolean get() = test == TestStatus.PASSED && !saving
+    val canSave: Boolean get() = test == TestStatus.PASSED && !saving && importPreview == null
 }
 
 interface SettingsView {
@@ -98,6 +107,9 @@ class SettingsPresenter(
     private var disposed = false
     private var previousClass: ScreenSettings? = null
 
+    /** 파일에서 찾아 확인을 기다리는 코드. 화면 상태에는 넣지 않고, 확인·취소·종료 때 버린다. */
+    private var pendingImport: String? = null
+
     /** 화면이 뜰 때 한 번. 저장된 값을 채운다. */
     fun start() {
         previousClass = gateway.currentClass()
@@ -113,6 +125,7 @@ class SettingsPresenter(
     fun dispose() {
         disposed = true
         ticket++
+        pendingImport = null
     }
 
     fun onCodeChanged(text: String) = changeInput { it.copy(code = text) }
@@ -125,6 +138,57 @@ class SettingsPresenter(
     fun onPaste(clip: String?) {
         if (clip.isNullOrBlank()) return
         onCodeChanged(clip.trim())
+    }
+
+    /**
+     * 파일 가져오기(#81): 선택한 파일을 읽은 결과. 코드가 한 개 있으면 바로 입력칸에 넣지 않고 확인 단계로 간다.
+     * 코드가 없거나 둘 이상이면 아무것도 입력하지 않고 안내만 한다.
+     */
+    fun onFileResult(result: CodeFileResult) {
+        if (state.saving || state.test == TestStatus.RUNNING) return
+        when (result) {
+            is CodeFileResult.Found -> {
+                val preview = ConnectionCode.preview(result.code)
+                if (preview == null) {
+                    importFailed(Notice.IMPORT_NOT_FOUND)
+                } else {
+                    pendingImport = result.code
+                    state = state.copy(importPreview = preview, notice = null)
+                    render()
+                }
+            }
+            CodeFileResult.NotFound -> importFailed(Notice.IMPORT_NOT_FOUND)
+            CodeFileResult.Multiple -> importFailed(Notice.IMPORT_MULTIPLE)
+            CodeFileResult.TooLarge -> importFailed(Notice.IMPORT_TOO_LARGE)
+            CodeFileResult.Unreadable -> importFailed(Notice.IMPORT_UNREADABLE)
+        }
+    }
+
+    /** 이 기기에 파일 선택창이 없다. */
+    fun onImportUnavailable() = importFailed(Notice.IMPORT_UNAVAILABLE)
+
+    /** '이 서버에 연결할까요?'에서 확인: 코드를 입력칸에 넣는다. 저장은 평소처럼 연결 테스트를 통과해야 한다. */
+    fun onImportConfirm() {
+        val code = pendingImport ?: return
+        pendingImport = null
+        state = state.copy(importPreview = null)
+        changeInput { it.copy(code = code) }
+        state = state.copy(notice = Notice.IMPORT_FILLED)
+        render()
+    }
+
+    /** 취소: 아무것도 입력하거나 저장하지 않는다. */
+    fun onImportCancel() {
+        pendingImport = null
+        if (state.importPreview == null) return
+        state = state.copy(importPreview = null)
+        render()
+    }
+
+    private fun importFailed(notice: Notice) {
+        pendingImport = null
+        state = state.copy(importPreview = null, notice = notice)
+        render()
     }
 
     fun onTestClicked() {

@@ -11,6 +11,7 @@ import { planTargets, parseOnly, labelFor, DEFAULT_AVDS } from './plan.mjs';
 import { renderReport, summarize } from './report.mjs';
 import { findDevtoolsSockets, pickSocket, parseArgs } from '../webview-eval.mjs';
 import { SCENARIOS } from './definitions.mjs';
+import { parseNodes, center, contains, findText, findDesc, focusedOn } from './ui.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -130,10 +131,10 @@ test('계획: 이상한 대상 이름은 거부', () => {
   assert.match(planTargets({ devices: ['a b;c'] }).errors[0], /모양/);
 });
 
-for (const [text, want] of [['', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]], ['1,3,5-7', [1, 3, 5, 6, 7]], ['7,1,1', [1, 7]]]) {
+for (const [text, want] of [['', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]], ['1,3,5-7', [1, 3, 5, 6, 7]], ['7,1,1', [1, 7]]]) {
   test(`시나리오 선택 '${text}'`, () => assert.deepEqual(parseOnly(text).ids, want));
 }
-for (const bad of ['0', '13', 'x', '3-1', '1,,2', '1-']) {
+for (const bad of ['0', '14', 'x', '3-1', '1,,2', '1-']) {
   test(`시나리오 선택 오류 '${bad}'`, () => assert.ok(parseOnly(bad).error));
 }
 
@@ -165,8 +166,8 @@ test('결과표: 시나리오 x 대상 표와 실패 상세, 요약', () => {
 });
 
 // ---- 시나리오 정의 ----
-test('시나리오 12개가 1~12번으로 있고 이름이 있다', () => {
-  assert.deepEqual(SCENARIOS.map((s) => s.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+test('시나리오 13개가 1~13번으로 있고 이름이 있다', () => {
+  assert.deepEqual(SCENARIOS.map((s) => s.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
   for (const s of SCENARIOS) { assert.ok(s.name.length > 5); assert.equal(typeof s.run, 'function'); }
 });
 
@@ -187,4 +188,33 @@ test('webview-eval 인자 검사', () => {
   assert.ok(parseArgs(['--port', '19222', '--timeout-ms', '1']).error);
   assert.ok(parseArgs(['--port', '19222', '--x']).error);
   assert.equal(parseArgs(['--port', '19222']).port, 19222);
+});
+
+// ---- 화면 조작 도우미 (이슈 #81) ----
+const XML = `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">
+<node index="0" text="" resource-id="" class="android.widget.LinearLayout" content-desc="" focused="true" bounds="[0,688][1080,886]">
+<node index="0" text="chilpari-code.txt" resource-id="android:id/title" class="android.widget.TextView" content-desc="" focused="false" bounds="[198,735][512,794]" />
+</node>
+<node index="1" text="Tom &amp; &lt;b&gt;" resource-id="" class="android.widget.TextView" content-desc="Show roots" focused="false" bounds="[22,105][176,237]" />
+<node index="2" text="" resource-id="" class="android.view.View" content-desc="" focused="false" />
+</hierarchy>`;
+
+test('덤프 읽기: 글자·설명·초점·경계를 읽고 이스케이프를 풀며 경계 없는 노드는 건너뛴다', () => {
+  const nodes = parseNodes(XML);
+  assert.equal(nodes.length, 3);
+  assert.equal(findText(nodes, 'Tom & <b>').desc, 'Show roots');
+  assert.deepEqual(findDesc(nodes, 'Show roots').bounds, [22, 105, 176, 237]);
+  assert.deepEqual(center(findText(nodes, 'chilpari-code.txt')), [355, 765]);
+  assert.equal(findText(nodes, '없는 글자'), null);
+});
+
+test('파일 항목 선택: 글자를 품은 노드에 초점이 있을 때만 참이다', () => {
+  const nodes = parseNodes(XML);
+  const title = findText(nodes, 'chilpari-code.txt');
+  assert.ok(contains(nodes[0], title));
+  assert.equal(focusedOn(nodes, title), true);
+  assert.equal(focusedOn(nodes.map((n) => ({ ...n, focused: false })), title), false);
+  assert.equal(focusedOn(nodes, null), false);
+  const other = nodes.map((n) => (n.focused ? { ...n, bounds: [0, 0, 100, 100] } : n));
+  assert.equal(focusedOn(other, title), false, '다른 곳에 초점이 있으면 거짓');
 });
