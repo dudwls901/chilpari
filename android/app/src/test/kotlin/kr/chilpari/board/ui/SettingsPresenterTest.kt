@@ -1,5 +1,6 @@
 package kr.chilpari.board.ui
 
+import kr.chilpari.board.logic.CodeFileResult
 import kr.chilpari.board.settings.SaveResult
 import kr.chilpari.board.settings.ScreenSettings
 import kr.chilpari.board.settings.TEST_CODE
@@ -407,5 +408,103 @@ class SettingsPresenterTest {
         presenter.onPaste("   ")
         assertEquals(TEST_CODE, view.last.code)
         assertNull(view.last.notice)
+    }
+
+    // ---- 파일에서 가져오기(#81) ----
+    private val fileCode = CodeFileResult.Found(TEST_CODE)
+
+    @Test
+    fun foundFileCodeWaitsForConfirmationAndShowsOnlyThePreview() {
+        presenter.start()
+        presenter.onFileResult(fileCode)
+        assertEquals("script.example.test/macros/s/FAKE/ex…", view.last.importPreview)
+        assertEquals("", view.last.code) // 확인 전에는 입력칸에 넣지 않는다
+        assertTrue(gateway.saves.isEmpty())
+        assertFalse(view.last.toString().contains(TEST_CODE.substringAfter('#')))
+        assertFalse(view.last.canTest)
+        assertFalse(view.last.canSave)
+    }
+
+    @Test
+    fun confirmFillsTheCodeButStillNeedsTestAndSave() {
+        presenter.start()
+        presenter.onGradeChanged("1")
+        presenter.onClassChanged("3")
+        presenter.onFileResult(fileCode)
+        presenter.onImportConfirm()
+        assertEquals(TEST_CODE, view.last.code)
+        assertNull(view.last.importPreview)
+        assertEquals(Notice.IMPORT_FILLED, view.last.notice)
+        assertTrue(gateway.saves.isEmpty()) // 아직 저장하지 않았다
+        assertFalse(view.last.canSave)
+        testAndPass()
+        assertEquals(listOf(Triple<String?, Int, Int>(TEST_CODE, 1, 3)), tester.calls)
+        presenter.onSaveClicked()
+        assertEquals(listOf(Triple<String?, Long, Long>(TEST_CODE, 1L, 3L)), gateway.saves) // 기존 저장 경로
+    }
+
+    @Test
+    fun cancelStoresAndFillsNothing() {
+        presenter.start()
+        presenter.onFileResult(fileCode)
+        presenter.onImportCancel()
+        assertNull(view.last.importPreview)
+        assertEquals("", view.last.code)
+        assertTrue(gateway.saves.isEmpty())
+        presenter.onImportConfirm() // 취소한 뒤 확인은 아무 일도 하지 않는다
+        assertEquals("", view.last.code)
+    }
+
+    @Test
+    fun failedResultsOnlyShowANoticeAndFillNothing() {
+        val table = listOf(
+            CodeFileResult.NotFound to Notice.IMPORT_NOT_FOUND,
+            CodeFileResult.Multiple to Notice.IMPORT_MULTIPLE,
+            CodeFileResult.TooLarge to Notice.IMPORT_TOO_LARGE,
+            CodeFileResult.Unreadable to Notice.IMPORT_UNREADABLE,
+        )
+        presenter.start()
+        for ((result, notice) in table) {
+            presenter.onFileResult(result)
+            assertEquals(notice, view.last.notice)
+            assertEquals("", view.last.code)
+            assertNull(view.last.importPreview)
+        }
+        presenter.onImportUnavailable()
+        assertEquals(Notice.IMPORT_UNAVAILABLE, view.last.notice)
+        presenter.onImportConfirm()
+        assertEquals("", view.last.code)
+        assertTrue(gateway.saves.isEmpty())
+    }
+
+    @Test
+    fun aFailedPickDiscardsAnEarlierPendingCode() {
+        presenter.start()
+        presenter.onFileResult(fileCode)
+        presenter.onFileResult(CodeFileResult.NotFound)
+        presenter.onImportConfirm()
+        assertEquals("", view.last.code)
+    }
+
+    @Test
+    fun disposeDropsThePendingCode() {
+        presenter.start()
+        presenter.onFileResult(fileCode)
+        presenter.dispose()
+        val before = view.states.size
+        presenter.onImportConfirm()
+        assertEquals(before, view.states.size)
+    }
+
+    @Test
+    fun importCodeReplacesAnEarlierPassedTest() {
+        presenter.start()
+        fill()
+        testAndPass()
+        assertEquals(TestStatus.PASSED, view.last.test)
+        presenter.onFileResult(CodeFileResult.Found(OTHER_CODE))
+        presenter.onImportConfirm()
+        assertEquals(OTHER_CODE, view.last.code)
+        assertEquals(TestStatus.NOT_RUN, view.last.test) // 코드가 바뀌었으니 다시 테스트해야 한다
     }
 }

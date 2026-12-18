@@ -18,6 +18,7 @@ object ConnectionCode {
     private const val MASK_URL_CHARS = 24
     private const val MASK_TOKEN_CHARS = 4
     private const val MASK_DOTS = 8
+    private const val PREVIEW_CHARS = 36
 
     // JS의 \s와 trim()에 맞춘다: 유니코드 공백과 BOM
     private fun isSpace(c: Char): Boolean = c.isWhitespace() || c == '﻿'
@@ -50,5 +51,17 @@ object ConnectionCode {
         is ConnectionCodeResult.Ok ->
             "${r.serverUrl.take(MASK_URL_CHARS)}…#${r.token.take(MASK_TOKEN_CHARS)}${"•".repeat(MASK_DOTS)}"
         is ConnectionCodeResult.Error -> "(올바르지 않은 코드)"
+    }
+
+    /**
+     * 연결 확인 창에 보여 줄 서버 주소의 앞부분(도메인과 경로 앞쪽). `https://`는 떼고 토큰은 어떤 모양으로도 넣지 않는다.
+     * 올바른 코드가 아니면 null.
+     */
+    fun preview(code: String?): String? = when (val r = parse(code)) {
+        is ConnectionCodeResult.Ok -> {
+            val bare = r.serverUrl.removePrefix("https://")
+            if (bare.length > PREVIEW_CHARS) bare.take(PREVIEW_CHARS) + "…" else bare
+        }
+        is ConnectionCodeResult.Error -> null
     }
 }

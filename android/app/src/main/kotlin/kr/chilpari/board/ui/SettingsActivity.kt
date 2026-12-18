@@ -1,6 +1,7 @@
 package kr.chilpari.board.ui
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -24,6 +25,8 @@ import android.widget.TextView
 import java.util.concurrent.Executors
 import kr.chilpari.board.BoardService
 import kr.chilpari.board.R
+import kr.chilpari.board.logic.CodeFileResult
+import kr.chilpari.board.logic.ConnectionCodeFile
 import kr.chilpari.board.host.AndroidSettingsOpener
 import kr.chilpari.board.platform.AndroidPermissions
 import kr.chilpari.board.platform.PermissionGuidePresenter
@@ -80,6 +83,10 @@ class SettingsActivity : Activity(), SettingsView {
     private lateinit var noticeText: TextView
     private lateinit var testButton: Button
     private lateinit var saveButton: Button
+    private lateinit var importButton: Button
+    private lateinit var importPanel: LinearLayout
+    private lateinit var importServer: TextView
+    private val fileReader = MainThreadBackground()
     private var rendering = false
     private lateinit var permissionPresenter: PermissionGuidePresenter
     private val permissionRows = mutableMapOf<PermissionKind, PermissionRowViews>()
@@ -165,6 +172,9 @@ class SettingsActivity : Activity(), SettingsView {
             codeInput.hint = getString(if (state.storedMask != null) R.string.settings_code_hint_keep else R.string.settings_code_hint)
             val running = state.test == TestStatus.RUNNING
             testButton.isEnabled = state.canTest
+            importButton.isEnabled = state.canTest
+            importPanel.visibility = if (state.importPreview != null) View.VISIBLE else View.GONE
+            importServer.text = state.importPreview ?: ""
             saveButton.isEnabled = state.canSave
             testButton.setText(if (running) R.string.settings_testing else R.string.settings_test)
             noticeText.text = state.notice?.let { getString(noticeRes(it)) } ?: ""
@@ -193,6 +203,12 @@ class SettingsActivity : Activity(), SettingsView {
         Notice.TEST_FIRST -> R.string.notice_test_first
         Notice.SAVE_STORAGE_UNAVAILABLE -> R.string.notice_save_storage
         Notice.SAVED_SERVICE_NOT_STARTED -> R.string.notice_service_not_started
+        Notice.IMPORT_NOT_FOUND -> R.string.notice_import_not_found
+        Notice.IMPORT_MULTIPLE -> R.string.notice_import_multiple
+        Notice.IMPORT_TOO_LARGE -> R.string.notice_import_too_large
+        Notice.IMPORT_UNREADABLE -> R.string.notice_import_unreadable
+        Notice.IMPORT_UNAVAILABLE -> R.string.notice_import_unavailable
+        Notice.IMPORT_FILLED -> R.string.notice_import_filled
     }
 
     private fun buildContent(): View {
@@ -213,6 +229,23 @@ class SettingsActivity : Activity(), SettingsView {
         codeRow.addView(codeInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         codeRow.addView(pasteButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_HEIGHT_DP)))
         column.addView(codeRow)
+
+        // 파일에서 가져오기(#81): 화면 키보드로 긴 코드를 치기 어려운 보드용. 시스템 파일 선택창으로 글 파일 하나만 읽는다(저장소 권한 없음).
+        importButton = button(R.string.settings_import_file) { openFilePicker() }
+        column.addView(importButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(8), 0, 0) })
+        importPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setBackgroundColor(0xFFEFF4FF.toInt())
+        }
+        importPanel.addView(label(R.string.settings_import_confirm_title, TEXT_BODY))
+        importServer = label(0, TEXT_BODY)
+        importPanel.addView(importServer)
+        // 좁은 화면에서도 글자가 잘리지 않도록 단추를 위아래로 쌓는다.
+        importPanel.addView(button(R.string.settings_import_yes) { presenter.onImportConfirm() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(8), 0, 0) })
+        importPanel.addView(button(R.string.settings_import_no) { presenter.onImportCancel() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(8), 0, 0) })
+        column.addView(importPanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(8), 0, 0) })
 
         val classRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         gradeInput = editText(InputType.TYPE_CLASS_NUMBER).apply { minEms = 3 }
@@ -287,6 +320,37 @@ class SettingsActivity : Activity(), SettingsView {
         }
     }
 
+    private fun openFilePicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*" // 보드의 파일 앱이 .txt를 다른 종류로 표시해도 고를 수 있게 한다. 내용은 코드 모양으로만 거른다.
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
+        }
+        try {
+            startActivityForResult(intent, REQUEST_PICK_CODE_FILE)
+        } catch (e: ActivityNotFoundException) {
+            presenter.onImportUnavailable()
+        } catch (e: SecurityException) {
+            presenter.onImportUnavailable()
+        }
+    }
+
+    @Deprecated("Activity 기반 화면이라 이 방식을 쓴다(저장소 권한 없이 선택창 결과만 받는다)")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_PICK_CODE_FILE || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        val resolver = contentResolver
+        // 파일은 8KB까지만 읽고 바로 닫는다. 내용은 결과(코드 한 개)만 남기고 버리며, 파일은 바꾸거나 지우지 않는다.
+        fileReader.run({
+            try {
+                resolver.openInputStream(uri)?.use { ConnectionCodeFile.read(it) } ?: CodeFileResult.Unreadable
+            } catch (e: Exception) {
+                CodeFileResult.Unreadable
+            }
+        }) { result -> if (!isFinishing && !isDestroyed) presenter.onFileResult(result) }
+    }
+
     private fun clipboardText(): String? {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clip = cm.primaryClip ?: return null
@@ -302,6 +366,7 @@ class SettingsActivity : Activity(), SettingsView {
         private const val TEXT_SMALL = 20f
         private const val TEXT_INPUT = 28f
         private const val BUTTON_HEIGHT_DP = 72
+        private const val REQUEST_PICK_CODE_FILE = 81
         private const val COLOR_OK = 0xFF1B6E2D.toInt()
         private const val COLOR_ERROR = 0xFFB3261E.toInt()
 
