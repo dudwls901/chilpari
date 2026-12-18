@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<!--
+  U1 연결 코드 창. 시트 메뉴 `칠팔이 > 연결 코드 만들기`가 연다 (server/Token.js).
+  규칙
+  - 이 창은 서버 함수를 부르지 않고 외부 주소로 아무것도 보내지 않는다(google.script.run·fetch·XMLHttpRequest 없음).
+  - [파일로 받기]는 이 창(브라우저) 안에서 Blob으로 만든 chilpari-code.txt(코드 한 줄)를 내려받게 할 뿐이다. 서버로 다시 보내지 않는다.
+    칠판처럼 화면 키보드로 긴 코드를 치기 어려운 보드를 위한 것이다. 파일은 USB 등으로 옮겨 보드 앱의 [파일에서 가져오기]로 읽는다.
+  - 코드는 안내창이 열릴 때 한 번만 끼워지고(자동 이스케이프), 화면 글자는 textContent로만 다룬다.
+  - 내려받은 파일에는 토큰이 들어 있다. 옮긴 뒤에는 지우라고 안내한다.
+-->
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: 'Noto Sans KR', 'Malgun Gothic', sans-serif; font-size: 14px; margin: 0; padding: 16px; color: #1f2937; }
+  p { margin: 8px 0; }
+  textarea { width: 100%; height: 96px; font: 13px monospace; padding: 8px; word-break: break-all; }
+  button { font: inherit; padding: 8px 14px; border-radius: 6px; border: 1px solid #9ca3af; background: #fff; cursor: pointer; margin-right: 6px; }
+  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+  .warn { color: #92400e; }
+  #message { min-height: 1.6em; font-weight: 600; }
+</style>
+</head>
+<body>
+<p><b>연결 코드</b> (이 창을 닫으면 다시 볼 수 없습니다)</p>
+<p>아래 코드를 복사해서 보드에 붙여넣거나, 키보드로 입력하기 어려운 보드는 [파일로 받기]로 받은 파일을 USB로 옮기세요.</p>
+<textarea id="code" readonly><?= code ?></textarea>
+<p>
+  <button type="button" class="primary" id="download">파일로 받기</button>
+  <button type="button" id="close">닫기</button>
+</p>
+<p id="message" aria-live="polite"></p>
+<p class="warn">받은 파일에는 보드 연결에 쓰는 비밀 값이 들어 있습니다. 보드에 연결한 뒤에는 파일을 지우세요.</p>
+<script>
+(function () {
+  var FILE_NAME = 'chilpari-code.txt';
+  var box = document.getElementById('code');
+  var message = document.getElementById('message');
+  box.addEventListener('focus', function () { box.select(); });
+  document.getElementById('close').addEventListener('click', function () { google.script.host.close(); });
+  document.getElementById('download').addEventListener('click', function () {
+    try {
+      var blob = new Blob([box.value.trim() + '\n'], { type: 'text/plain;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = FILE_NAME;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      message.textContent = FILE_NAME + ' 파일을 받았습니다. 받은 곳(다운로드 폴더)을 확인하세요.';
+    } catch (e) {
+      message.textContent = '파일을 만들지 못했습니다. 위 코드를 복사해서 쓰세요.';
+    }
+  });
+})();
+</script>
+</body>
+</html>
