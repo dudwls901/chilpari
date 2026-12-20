@@ -163,6 +163,7 @@ class OverlayWebViewHost(
         val wv = WebView(ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault))
         val s = wv.settings
         s.javaScriptEnabled = true
+        s.domStorageEnabled = true // 화면 모양(테마) 선택을 localStorage에 저장한다
         s.allowFileAccess = false
         s.allowContentAccess = false
         s.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW

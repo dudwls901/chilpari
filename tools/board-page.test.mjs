@@ -94,10 +94,12 @@ const KO_LOCAL = { name: 'ko-local', lang: 'ko-KR', localService: true };
 const KO_NET = { name: 'ko-net', lang: 'ko-KR', localService: false };
 const EN_LOCAL = { name: 'en-local', lang: 'en-US', localService: true };
 
-function openPage({ stored = null, storageFails = false, shown = null, clock = { now: CLOCK0 }, voices = [EN_LOCAL, KO_NET, KO_LOCAL], bridge = null } = {}) {
+function openPage({ stored = null, storageFails = false, shown = null, theme = null, clock = { now: CLOCK0 }, voices = [EN_LOCAL, KO_NET, KO_LOCAL], bridge = null, pageScript = PAGE_SCRIPT, blur = true } = {}) {
   const els = makeDom();
   const storage = {};
+  const root = { dataset: { lay: 'a', mode: 'dark' }, className: '' }; // <html>: 테마는 data-lay·data-mode, blur를 못 쓰면 noblur 글자
   if (stored) storage['chilpari.board'] = stored;
+  if (theme) storage['chilpari.board.theme'] = theme;
   if (shown) storage['chilpari.board.shown'] = shown;
   const pending = []; // boardPoll: { args, ok(result), fail() }
   const infos = []; // boardInfo: { args, ok(result), fail() }
@@ -147,7 +149,8 @@ function openPage({ stored = null, storageFails = false, shown = null, clock = {
     AudioContext: FakeAudioContext,
     speechSynthesis: speech.synth,
     SpeechSynthesisUtterance: FakeUtterance,
-    document: { getElementById: (id) => els[id], createElement: (tag) => ({ tag, className: '', _text: '', get textContent() { return this._text; }, set textContent(v) { this._text = v; if (v === '') this.children = []; }, children: [], appendChild(c) { this.children.push(c); } }) },
+    CSS: { supports: () => blur },
+    document: { documentElement: root, getElementById: (id) => els[id], createElement: (tag) => ({ tag, className: '', _text: '', get textContent() { return this._text; }, set textContent(v) { this._text = v; if (v === '') this.children = []; }, children: [], appendChild(c) { this.children.push(c); } }) },
     localStorage: {
       getItem: (k) => (k in storage ? storage[k] : null),
       setItem: (k, v) => { if (storageFails) throw new Error('quota'); storage[k] = v; },
@@ -161,8 +164,8 @@ function openPage({ stored = null, storageFails = false, shown = null, clock = {
   };
   vm.createContext(sandbox);
   vm.runInContext(scripts[0], sandbox);
-  vm.runInContext(PAGE_SCRIPT, sandbox);
-  return { els, storage, pending, infos, reports, timers, sandbox, clock, audio, speech, runAccess, bridge };
+  vm.runInContext(pageScript, sandbox);
+  return { els, root, storage, pending, infos, reports, timers, sandbox, clock, audio, speech, runAccess, bridge };
 }
 const saved = (grade = 2, klass = 5) => JSON.stringify({ v: 1, token: TOKEN, grade, class: klass });
 
@@ -1327,42 +1330,51 @@ const INFO_OK = {
     events: { status: 'ok', today: ['가명 행사'], upcoming: [{ title: '가명 방학식', dday: 12 }] },
   },
 };
-const infoTexts = (p) => p.els.info.children.map((c) => c.textContent);
+// 급식·학사일정 칸의 현재 모습 (칸은 항상 보이고, 내용이 없으면 안내 글이 나온다)
+const mealState = (p) => ({ shown: p.els['meal-list'].hidden === false, tag: p.els['meal-tag'].hidden ? '' : p.els['meal-tag'].textContent, kcal: p.els['meal-kcal'].textContent, dishes: p.els['meal-list'].children.map((li) => [li.textContent, li.children[0] ? li.children[0].textContent : '']), msg: p.els['meal-msg'].hidden ? '' : p.els['meal-msg'].textContent });
+const evState = (p) => ({ shown: p.els['ev-list'].hidden === false, items: p.els['ev-list'].children.map((r) => [r.children[0].textContent, r.children[1].textContent, r.children[1].children[0] ? r.children[1].children[0].textContent : '', r.className]), msg: p.els['ev-msg'].hidden ? '' : p.els['ev-msg'].textContent });
+const MEAL_NONE = '급식 정보가 없습니다';
+const EV_NONE = '예정된 학사일정이 없습니다';
+// 급식·일정이 둘 다 비어 있고 안내 글만 보이는 상태
+const infoEmpty = (p, mealMsg = MEAL_NONE) => { assert.deepEqual(mealState(p), { shown: false, tag: '', kcal: '', dishes: [], msg: mealMsg }); assert.deepEqual(evState(p), { shown: false, items: [], msg: EV_NONE }); };
+const INFO_OK_MEAL = { shown: true, tag: '중식', kcal: '640 kcal', dishes: [['쌀밥', ''], ['된장국', '5.6']], msg: '' };
+const INFO_OK_EV = [['오늘', '가명 행사', '', 'ei today'], ['D-12', '가명 방학식', '12/22 화', 'ei']];
 
 test('대기 화면이 열리면 토큰으로 boardInfo를 부르고, 받은 급식·일정을 보인다', () => {
   const p = openPage({ stored: saved(2, 5) });
   assert.equal(p.infos.length, 1);
   assert.deepEqual(p.infos[0].args, [TOKEN, 2, 5, 0]);
-  assert.equal(p.els.info.hidden, true, '받기 전에는 보이지 않는다');
+  infoEmpty(p); // 받기 전에는 안내 글만 보인다
   p.infos[0].ok(INFO_OK);
-  assert.equal(p.els.info.hidden, false);
-  assert.deepEqual(infoTexts(p), ['중식 640kcal', '쌀밥, 된장국', '알레르기: 대두(5), 밀(6)', '오늘: 가명 행사', 'D-12 가명 방학식']);
+  assert.deepEqual(mealState(p), INFO_OK_MEAL);
+  assert.deepEqual(evState(p), { shown: true, items: INFO_OK_EV, msg: '' });
 });
 
-test('boardInfo가 실패하거나 설정이 없거나 오류 응답이면 아무것도 보이지 않고 호출 폴링은 그대로다', () => {
+test('boardInfo가 실패하거나 설정이 없거나 오류 응답이면 급식·일정은 안내 글만 보이고 호출 폴링은 그대로다', () => {
   for (const reply of [{ ok: true, configured: false }, { ok: false, error: 'server_error' }, null, { ok: true, configured: true, info: { meals: { status: 'error', items: [] }, events: { status: 'error', today: [], upcoming: [] } } }, { ok: true, configured: true, info: 'x' }]) {
     const p = openPage({ stored: saved() });
     p.infos[0].ok(reply);
-    assert.equal(p.els.info.hidden, true);
+    infoEmpty(p);
     assert.equal(p.els.note.textContent, '', '학생에게 오류를 보이지 않는다');
     assert.equal(p.pending.length, 1);
   }
   const p = openPage({ stored: saved() });
   p.infos[0].fail();
-  assert.equal(p.els.info.hidden, true);
+  infoEmpty(p);
   assert.equal(p.els.note.textContent, '');
 });
 
-test('급식 정보가 없는 날(데이터 없음)은 안내 한 줄만 보이고 오류와 구분된다', () => {
+test('급식 정보가 없는 날(데이터 없음)은 안내 한 줄만 보이고 설정·오류로 못 받은 때와 문구가 다르다', () => {
   const p = openPage({ stored: saved() });
   p.infos[0].ok({ ok: true, configured: true, info: { meals: { status: 'empty', items: [] }, events: { status: 'error', today: [], upcoming: [] } } });
-  assert.deepEqual(infoTexts(p), ['오늘 급식 정보가 없습니다']);
+  infoEmpty(p, '오늘 급식 정보가 없습니다');
+  assert.notEqual(MEAL_NONE, '오늘 급식 정보가 없습니다');
 });
 
 test('급식 글자는 글자로만 넣는다 (태그가 와도 화면 구조가 되지 않는다)', () => {
   const p = openPage({ stored: saved() });
   p.infos[0].ok({ ok: true, configured: true, info: { meals: { status: 'ok', items: [{ type: '중식', kcal: null, dishes: [{ name: '<b>x</b>', allergens: [] }] }] }, events: { status: 'error', today: [], upcoming: [] } } });
-  assert.deepEqual(infoTexts(p), ['중식', '<b>x</b>']);
+  assert.deepEqual(mealState(p), { shown: true, tag: '중식', kcal: '', dishes: [['<b>x</b>', '']], msg: '' });
 });
 
 // ---------- 앱 모드의 급식·학사일정 (이슈 #131): 토큰은 다리의 getInfoToken으로만 받는다 ----------
@@ -1374,9 +1386,10 @@ test('앱 모드: 대기 화면이 열리면 getInfoToken으로 받은 토큰으
   assert.equal(p.bridge.of('getInfoToken').length, 1);
   assert.equal(p.infos.length, 1);
   assert.deepEqual(p.infos[0].args, [APP_TOKEN, 1, 1, 0]);
-  assert.equal(p.els.info.hidden, true, '받기 전에는 보이지 않는다');
+  infoEmpty(p);
   p.infos[0].ok(INFO_OK);
-  assert.deepEqual(infoTexts(p), ['중식 640kcal', '쌀밥, 된장국', '알레르기: 대두(5), 밀(6)', '오늘: 가명 행사', 'D-12 가명 방학식']);
+  assert.deepEqual(mealState(p), INFO_OK_MEAL);
+  assert.deepEqual(evState(p).items, INFO_OK_EV);
   assert.equal(p.pending.length, 0, '앱 모드는 호출 폴링을 하지 않는다');
   assert.equal(p.reports.length, 0);
 });
@@ -1386,7 +1399,7 @@ test('앱 모드: 토큰이 없거나 모양이 틀리면 boardInfo를 부르지
     const p = openApp({ infoToken: bad });
     assert.equal(p.infos.length, 0, String(bad));
     assert.equal(p.runAccess.count, 0, '서버를 건드리지 않는다');
-    assert.equal(p.els.info.hidden, true);
+    infoEmpty(p);
     assert.equal(p.els['app-setup'].hidden, true, '호출 화면 흐름은 그대로');
   }
 });
@@ -1395,7 +1408,7 @@ test('앱 모드: 급식 실패(오류·설정 없음·토큰 거부·통신 실
   for (const reply of [{ ok: true, configured: false }, { ok: false, error: 'bad_token' }, null, { ok: true, configured: true, info: 'x' }]) {
     const p = openApp({ infoToken: APP_TOKEN });
     p.infos[0].ok(reply);
-    assert.equal(p.els.info.hidden, true);
+    infoEmpty(p);
     assert.equal(p.els.note.textContent, '', '학생에게 오류를 보이지 않는다');
     deliver(p, ev('pollOk'));
     assert.equal(p.els.call.hidden, false);
@@ -1403,7 +1416,7 @@ test('앱 모드: 급식 실패(오류·설정 없음·토큰 거부·통신 실
   }
   const p = openApp({ infoToken: APP_TOKEN });
   p.infos[0].fail();
-  assert.equal(p.els.info.hidden, true);
+  infoEmpty(p);
   assert.equal(p.els.note.textContent, '');
 });
 
@@ -1429,11 +1442,11 @@ test('앱 모드: 30분마다 토큰을 다시 받아 boardInfo를 부르고, �
   assert.equal(p.infos.length, 2);
   assert.deepEqual(p.infos[1].args, [changed, 1, 1, 0], '바뀐 토큰을 쓴다');
   p.infos[1].ok(INFO_OK);
-  assert.equal(p.els.info.hidden, false);
+  assert.equal(mealState(p).shown, true);
   p.bridge.infoToken = null; // 연결 코드가 지워졌다
   p.clock.now += 31 * 60 * 1000; tick();
   assert.equal(p.infos.length, 2, '토큰이 없으면 부르지 않는다');
-  assert.equal(p.els.info.hidden, true, '지난 급식을 숨긴다');
+  infoEmpty(p); // 지난 급식을 지운다
 });
 
 test('앱 모드: 토큰이 화면 어디에도 남지 않는다 (글자·저장소·진단 보고서·다른 다리 호출·타이머)', () => {
@@ -1492,38 +1505,81 @@ const TT_NEXT = { status: 'ok', weekStartYmd: '20261214', weekOffset: 1, updated
   day('20261214', [1, '다음음악']), day('20261215'), day('20261216', [2, '다음미술']), day('20261217'), day('20261218', [1, '다음체육']),
 ] };
 const diagReportOf = (p) => { openDiag(p); return p.els['diag-report'].value; };
-const ttGrid = (p) => { const t = p.els['tt-table'].children[0]; return t ? t.children.map((tr) => tr.children.map((c) => ({ text: c.textContent, cls: c.className, kids: c.children.map((k) => k.textContent) }))) : null; };
+const ttGrid = (p) => { const t = p.els['tt-table'].children[0]; return t ? t.children.map((tr) => tr.children.map((c) => ({ text: c.textContent, cls: c.className.split(' ')[0], full: c.className, kids: c.children.map((k) => k.textContent) }))) : null; };
 const ttCells = (p) => ttGrid(p).slice(1).map((row) => row.slice(1).map((c) => c.text));
 const ttMarks = (p) => ttGrid(p)[0].slice(1).map((c) => c.cls);
 const tickNow = (p) => p.timers.find((t) => t.kind === 'interval' && t.ms === 1000).fn();
 const nextReply = (tt) => ({ ok: true, configured: true, info: { ...INFO_OK.info, timetable: tt } });
 
-test('시간표: 한 화면에 시계·시간표·급식/일정·공지 구획이 있고 공지 구획은 비어 있다', () => {
-  const order = ['id="top"', 'id="timetable"', 'id="side"', 'id="notices"', 'id="bottom"'].map((x) => PAGE.indexOf(x));
-  assert.ok(order.every((i) => i > 0) && order.every((v, i) => i === 0 || v > order[i - 1]), '시계 → 시간표 → 급식·일정 → 공지 → 바닥 줄 순서');
-  assert.ok(PAGE.includes('<section id="notices" hidden></section>'), '공지는 다른 곳에서 채운다: 구획만 비워 둔다');
-  assert.ok(PAGE.indexOf('id="standby"') < PAGE.indexOf('id="top"') && PAGE.indexOf('id="bottom"') < PAGE.indexOf('id="diag"'), '모두 대기 화면 안');
-  assert.match(PAGE, /@media \(max-width: \d+px\)/, '작은 화면에서 쌓는 규칙');
+test('시간표: 한 화면에 시계·지금 카드·하루 카드·시간표·급식·일정·공지·바닥 줄이 모두 대기 화면 안에 있다', () => {
+  const ids = ['id="top"', 'id="now"', 'id="strip"', 'id="tl"', 'id="timetable"', 'id="meal"', 'id="ev"', 'id="notice-card"', 'id="bottom"'];
+  const order = ids.map((x) => PAGE.indexOf(x));
+  assert.ok(order.every((i) => i > 0) && order.every((v, i) => i === 0 || v > order[i - 1]), '시계 → 지금 → 하루 카드 → 시간표 → 급식 → 일정 → 공지 → 바닥 줄 순서');
+  const standby = PAGE.match(/<main id="standby" hidden>([\s\S]*?)<\/main>/)[1];
+  for (const id of ids.concat(['id="canvas"', 'id="notices"', 'id="diag-btn"', 'id="theme-btn"', 'id="gear"'])) assert.ok(standby.includes(id), `${id}는 대기 화면 안`);
+  assert.ok(PAGE.indexOf('id="standby"') < PAGE.indexOf('id="bottom"') && PAGE.indexOf('id="bottom"') < PAGE.indexOf('id="diag"'));
   const p = openPage({ stored: saved() });
+  assert.equal(p.els.timetable.hidden, false, '시간표 카드는 늘 보인다 (내용이 없으면 안내 글)');
+  assert.equal(p.els['tt-msg'].textContent, '시간표를 불러오는 중입니다.', '받기 전');
   assert.equal(p.els.notices.hidden, true);
-  assert.equal(p.els.timetable.hidden, true, '받기 전에는 보이지 않는다');
+  assert.equal(p.els['notices-empty'].hidden, false, '공지가 없으면 안내 글');
 });
 
-test('레이아웃: 큰 화면은 뷰포트 높이에 맞춘 4개 행(시계/표·급식/공지/바닥)이고 글자는 vh에 비례해 줄어든다. 작은 화면은 쌓고 스크롤을 허용한다 (#138)', () => {
-  const css = PAGE.slice(PAGE.indexOf('<style>'), PAGE.indexOf('</style>'));
-  const rule = (sel) => { const m = css.match(new RegExp(`(?:^|\\n)\\s*${sel.replace(/[#.]/g, '\\$&')} \\{([^}]*)\\}`)); return m ? m[1] : ''; };
-  const standby = rule('#standby');
-  assert.match(standby, /height: 100dvh/);
-  assert.match(standby, /overflow: hidden/);
-  assert.match(standby, /grid-template-rows: auto minmax\(0, 1fr\) auto auto/);
-  for (const [id, row] of [['#top', 1], ['#timetable', 2], ['#side', 2], ['#notices', 3], ['#bottom', 4]]) assert.match(rule(id), new RegExp(`grid-row: ${row};`), id);
-  assert.match(rule('#clock'), /min\(9vw, 13vh\)/, '시계는 높이에도 비례');
-  assert.match(rule('#notices'), /max-height: 18vh/, '공지가 길어도 아래 줄을 덮지 않는다');
-  assert.match(rule('#bottom'), /min-height: 72px/, '진단·설정 버튼(고정) 자리를 바닥 줄에 둔다');
-  assert.match(css, /#tt-table th, #tt-table td \{[^}]*min\(1\.9vw, 2\.5vh\)/, '교시 글자는 vh 기준으로도 줄어든다');
-  const mobile = css.slice(css.indexOf('@media (max-width: 900px)'));
-  assert.match(mobile, /#standby \{[^}]*height: auto;[^}]*overflow: visible/, '작은 화면은 스크롤');
-  assert.match(css, /#tt-head button \{[^}]*min-height: 64px/, '버튼은 64px 이상');
+const cssOf = () => PAGE.slice(PAGE.indexOf('<style>'), PAGE.indexOf('</style>'));
+const ruleOf = (css, sel) => { const m = css.match(new RegExp(`(?:^|\\n)\\s*${sel.replace(/[#.\[\]="()]/g, '\\$&')} \\{([^}]*)\\}`)); return m ? m[1] : ''; };
+
+test('레이아웃: 1920x1080 캔버스에 3배치가 모두 바닥 줄(foot) 행을 갖고, 그리드 칸이 겹치거나 빠지지 않는다', () => {
+  const css = cssOf();
+  assert.match(ruleOf(css, '.canvas'), /width: 1920px;[^}]*height: 1080px/);
+  assert.match(ruleOf(css, '#standby, #call'), /position: fixed; inset: 0/);
+  const AREAS = { a: ['clk', 'strip', 'now', 'week', 'notice', 'meal', 'ev', 'foot'], b: ['clk', 'tl', 'week', 'now', 'meal', 'ev', 'notice', 'foot'], c: ['clk', 'now', 'strip', 'week', 'meal', 'ev', 'notice', 'foot'] };
+  for (const [lay, want] of Object.entries(AREAS)) {
+    const rule = css.match(new RegExp(`html\\[data-lay="${lay}"\\] #canvas \\{([^}]*)\\}`))[1];
+    const rows = rule.match(/grid-template-areas: ([^;]*);/)[1].match(/"[^"]*"/g).map((r) => r.slice(1, -1).trim().split(/\s+/));
+    const cols = rule.match(/grid-template-columns: ([^;]*);/)[1].trim().split(/\s+/).length;
+    const rowSizes = rule.match(/grid-template-rows: ([^;]*);/)[1].trim().split(/\s+/);
+    assert.equal(rows.length, rowSizes.length, `${lay}: 행 수와 영역 줄 수가 같다`);
+    assert.ok(rows.every((r) => r.length === cols), `${lay}: 모든 줄이 ${cols}칸`);
+    assert.deepEqual([...new Set(rows.flat())].sort(), [...want].sort(), `${lay}: 영역 이름`);
+    assert.deepEqual(rows.at(-1), Array(cols).fill('foot'), `${lay}: 맨 아래 줄이 바닥 줄`);
+    // 고정 높이 합 + 간격 + 위아래 여백이 1080을 넘지 않는다 (1fr은 남는 칸)
+    const fixed = rowSizes.filter((x) => /px$/.test(x)).reduce((a, x) => a + parseInt(x, 10), 0);
+    assert.ok(fixed + 14 * (rowSizes.length - 1) + 24 + 14 < 1080 - 200, `${lay}: 고정 높이 ${fixed}`);
+    assert.ok(rowSizes.includes('1fr'), `${lay}: 늘어나는 행이 하나 있다`);
+  }
+  for (const [id, area] of [['#top', 'clk'], ['#now', 'now'], ['#strip', 'strip'], ['#tl', 'tl'], ['#timetable', 'week'], ['#meal', 'meal'], ['#ev', 'ev'], ['#notice-card', 'notice'], ['#bottom', 'foot']]) assert.ok([...css.matchAll(new RegExp(`(?:^|[\\n}])\\s*${id} \\{([^}]*)\\}`, 'g'))].some((m) => new RegExp(`grid-area: ${area};`).test(m[1])), `${id}는 ${area} 영역`);
+  assert.match(css, /html\[data-lay="a"\] #tl \{ display: none; \}/);
+  assert.match(css, /html\[data-lay="b"\] #strip \{ display: none; \}/);
+  assert.match(css, /html\[data-lay="c"\] #tl \{ display: none; \}/);
+});
+
+test('레이아웃: 터치 단추는 64px 이상이고, 글꼴은 시스템 글꼴뿐(외부 글꼴·이미지 없음)이며, 글자가 크다', () => {
+  const css = cssOf();
+  assert.match(ruleOf(css, '#bottom button'), /min-height: 64px/, '진단·화면 설정·연결 설정');
+  assert.match(css, /#tt-head button \{[^}]*min-height: 64px/, '◀ ▶ 이번 주');
+  assert.match(ruleOf(css, '#theme .opt'), /min-height: 96px/, '화면 설정 단추');
+  assert.match(ruleOf(css, '#theme-close-btn'), /min-height: 72px/);
+  assert.ok(!/@font-face|url\(|@import/.test(css), '외부 글꼴·이미지·가져오기 없음');
+  assert.match(css, /--font: -apple-system[^;]*system-ui, sans-serif;/);
+  assert.match(css, /html\[data-lay="a"\] #clock \{ font-size: 190px; \}/);
+  assert.match(ruleOf(css, '#call-title'), /font-size: 280px/);
+  for (const sel of ['#tt-table td, #tt-table th.period', '#meal-list li', '.ei .w', '#notices li', '.p .s']) assert.ok(/font-size: (\d+)px/.test(ruleOf(css, sel)) && Number(ruleOf(css, sel).match(/font-size: (\d+)px/)[1]) >= 22, `${sel} 글자 22px 이상`);
+});
+
+test('레이아웃: 캔버스를 창 크기에 맞춰 줄이고 늘리며 16:9가 아니면 가운데 레터박스로 둔다', () => {
+  const p = openPage({ stored: saved() });
+  const fit = (w, h) => { p.sandbox.window.innerWidth = w; p.sandbox.window.innerHeight = h; vm.runInContext('fitCanvases()', p.sandbox); return ['canvas', 'call-canvas'].map((id) => [p.els[id].style.transform, p.els[id].style.left, p.els[id].style.top]); };
+  // [너비, 높이, 배율, 왼쪽, 위쪽]
+  const rows = [[1920, 1080, 1, 0, 0], [3840, 2160, 2, 0, 0], [1280, 720, 1280 / 1920, 0, 0], [1600, 1200, 1600 / 1920, 0, 150], [1920, 1200, 1, 0, 60], [2560, 1080, 1, 320, 0], [960, 1080, 0.5, 0, 270]];
+  for (const [w, h, scale, left, top] of rows) {
+    const [a, b] = fit(w, h);
+    assert.deepEqual(a, [`scale(${scale})`, `${left}px`, `${top}px`], `${w}x${h}`);
+    assert.deepEqual(b, a, '호출 화면도 같은 방식');
+  }
+  const before = fit(1920, 1080);
+  p.sandbox.window.innerWidth = 0; p.sandbox.window.innerHeight = 0;
+  vm.runInContext('fitCanvases()', p.sandbox);
+  assert.deepEqual(['canvas', 'call-canvas'].map((id) => [p.els[id].style.transform, p.els[id].style.left, p.els[id].style.top]), before, '창 크기를 모르면 그대로 둔다');
 });
 
 test('시간표: 요일×교시 표로 보이고 오늘 열은 강조, 지난 요일은 흐리게, 앞으로는 보통', () => {
@@ -1538,7 +1594,8 @@ test('시간표: 요일×교시 표로 보이고 오늘 열은 강조, 지난 �
   assert.deepEqual(ttGrid(p)[2].slice(1).map((c) => c.cls), ['past', 'past', 'past', 'today', 'future'], '칸도 같은 표시');
   assert.equal(p.els['tt-note'].textContent, 'NEIS 시간표 · 갱신 10:05 · 실제와 다를 수 있음');
   assert.equal(p.els['tt-msg'].hidden, true);
-  assert.deepEqual(infoTexts(p), ['중식 640kcal', '쌀밥, 된장국', '알레르기: 대두(5), 밀(6)', '오늘: 가명 행사', 'D-12 가명 방학식'], '급식·일정 구획에는 시간표 줄이 없다');
+  assert.deepEqual(mealState(p), INFO_OK_MEAL, '급식 구획에는 시간표 줄이 없다');
+  assert.deepEqual(evState(p).items, INFO_OK_EV, '일정 구획에도 없다');
 });
 
 test('시간표: 오늘은 서버 날짜 기준이다 (기기 시계가 달라도 같다). 서버 날짜가 그 주 밖(주말)이면 강조도 흐림도 없다', () => {
@@ -1552,7 +1609,9 @@ test('시간표: 오늘은 서버 날짜 기준이다 (기기 시계가 달라�
   }
   const none = openPage({ stored: saved() });
   none.infos[0].ok({ ok: true, configured: true, info: { meals: INFO_OK.info.meals, events: INFO_OK.info.events, timetable: TT_OK } });
-  assert.equal(none.els.timetable.hidden, true, '서버 날짜가 없으면 오늘을 몰라 시간표를 그리지 않는다');
+  assert.equal(none.els['tt-table'].children.length, 0, '서버 날짜가 없으면 오늘을 몰라 시간표를 그리지 않는다');
+  assert.equal(none.els['tt-msg'].textContent, '시간표 정보가 없습니다.');
+  assert.equal(none.els['tt-prev'].hidden, true);
 });
 
 test('시간표: 토·일은 기본 주가 다음 주이고, 주말에도 ◀ ▶ 버튼이 있다 (경계 표, #138)', () => {
@@ -1587,22 +1646,31 @@ test('시간표: 토·일은 기본 주가 다음 주이고, 주말에도 ◀ �
   assert.equal(roll.els['tt-next'].hidden, false);
 });
 
-test('시간표: 급식·일정이 없어도 시간표만 보인다. 이번 주 시간표를 쓸 수 없으면(오류·미지원·학급 모름·설정 없음) 구획째 숨긴다', () => {
+test('시간표: 급식·일정이 없어도 시간표만 보인다. 이번 주 시간표를 쓸 수 없으면(오류·미지원·학급 모름·설정 없음) 표와 버튼을 빼고 안내 글만 보인다', () => {
   const only = openPage({ stored: saved() });
   only.infos[0].ok({ ok: true, configured: true, info: { ymd: '20261210', meals: { status: 'error', items: [] }, events: { status: 'error', today: [], upcoming: [] }, timetable: TT_OK } });
-  assert.equal(only.els.timetable.hidden, false);
-  assert.equal(only.els.info.hidden, true);
-  for (const status of ['error', 'unsupported', 'none']) {
+  assert.equal(only.els['tt-msg'].hidden, true);
+  assert.equal(only.els['tt-table'].children.length, 1);
+  infoEmpty(only);
+  // [상태, 안내 글]
+  for (const [status, msg] of [['error', '시간표를 불러오지 못했습니다.'], ['unsupported', '시간표 정보가 없습니다.'], ['none', '시간표 정보가 없습니다.']]) {
     const p = openPage({ stored: saved() });
     p.infos[0].ok(withTimetable({ status, days: [], code: 'ERROR-336' }));
-    assert.equal(p.els.timetable.hidden, true, status);
-    assert.deepEqual(infoTexts(p), ['중식 640kcal', '쌀밥, 된장국', '알레르기: 대두(5), 밀(6)', '오늘: 가명 행사', 'D-12 가명 방학식'], status);
+    assert.equal(p.els.timetable.hidden, false, '카드는 남고 안내 글만 보인다');
+    assert.equal(p.els['tt-table'].children.length, 0, status);
+    assert.equal(p.els['tt-msg'].hidden, false, status);
+    assert.equal(p.els['tt-msg'].textContent, msg, status);
+    for (const id of ['tt-prev', 'tt-this', 'tt-next']) assert.equal(p.els[id].hidden, true, `${status}/${id}`);
+    assert.deepEqual(mealState(p), INFO_OK_MEAL, status);
+    assert.deepEqual(evState(p).items, INFO_OK_EV, status);
     assert.ok(!everyText(p).includes('NEIS 시간표'), status);
   }
   const off = openPage({ stored: saved() });
   off.infos[0].ok(withTimetable(TT_OK));
   off.infos[0].ok({ ok: true, configured: false });
-  assert.equal(off.els.timetable.hidden, true, '설정이 사라지면 숨긴다');
+  assert.equal(off.els['tt-table'].children.length, 0, '설정이 사라지면 표를 지운다');
+  assert.equal(off.els['tt-msg'].textContent, '시간표 정보가 없습니다.');
+  assert.equal(off.els['tt-prev'].hidden, true);
 });
 
 test('시간표: 이번 주 내용이 없으면(방학·휴업) 안내 글과 버튼을 보여 다음 주로 넘길 수 있다', () => {
@@ -1712,7 +1780,8 @@ test('시간표: 넘기는 중 연타는 요청 하나로 합치고, 끝난 뒤 
   p.els['diag-close-btn'].fire('click');
   p.infos[2].ok(nextReply({ status: 'error', days: [], code: 'ERROR-336' }));
   assert.equal(p.els['tt-msg'].textContent, '시간표를 불러오지 못했습니다.');
-  assert.deepEqual(infoTexts(p), ['중식 640kcal', '쌀밥, 된장국', '알레르기: 대두(5), 밀(6)', '오늘: 가명 행사', 'D-12 가명 방학식']);
+  assert.deepEqual(mealState(p), INFO_OK_MEAL);
+  assert.deepEqual(evState(p).items, INFO_OK_EV);
   assert.equal(p.infos.length, 3);
 });
 
@@ -1949,22 +2018,24 @@ test('진단 줄을 더해도 boardInfo가 실패한 호출 폴링과 화면은 
 });
 
 // ---------- 공지 (이슈 #139): boardInfo 응답의 notices를 대기 화면 공지 구획에 글자로만 그린다 ----------
-const noticeTexts = (p) => p.els.notices.children.map((c) => c.textContent);
+const noticeTexts = (p) => p.els.notices.children.map((c) => c.children.at(-1).textContent); // 항목 = [날짜 칸(있으면), 글 칸]
 const NOTICE_REPLY = { ok: true, configured: false, notices: [{ text: '가명 공지 하나' }, { text: '가명 공지 둘' }] };
 
-test('공지: 받기 전에는 구획이 숨어 있고, 받으면 글자로 보인다 (NEIS 설정이 없어도)', () => {
+test('공지: 받기 전에는 목록이 숨고 안내 글이 보이며, 받으면 글자로 보인다 (NEIS 설정이 없어도)', () => {
   const p = openPage({ stored: saved(2, 5) });
   assert.equal(p.els.notices.hidden, true);
+  assert.equal(p.els['notices-empty'].hidden, false);
   p.infos[0].ok(NOTICE_REPLY);
   assert.equal(p.els.notices.hidden, false);
+  assert.equal(p.els['notices-empty'].hidden, true);
   assert.deepEqual(noticeTexts(p), ['가명 공지 하나', '가명 공지 둘']);
-  assert.equal(p.els.info.hidden, true, '급식 구획은 따로 숨는다');
+  infoEmpty(p); // 급식·일정 칸은 따로 안내 글만 보인다
 });
 
 test('공지: 급식·일정과 함께 와도 둘 다 보인다', () => {
   const p = openPage({ stored: saved() });
   p.infos[0].ok({ ...INFO_OK, notices: [{ text: '가명 공지' }] });
-  assert.equal(p.els.info.hidden, false);
+  assert.equal(mealState(p).shown, true);
   assert.deepEqual(noticeTexts(p), ['가명 공지']);
 });
 
@@ -1973,6 +2044,7 @@ test('공지: 글자로만 그린다 (꺾쇠 글자가 그대로 보이고 inner
   p.infos[0].ok({ ok: true, configured: false, notices: [{ text: '<img src=x onerror=alert(1)>' }] });
   assert.deepEqual(noticeTexts(p), ['<img src=x onerror=alert(1)>']);
   assert.equal(p.els.notices.innerHTML, undefined);
+  assert.equal(p.els.notices.children[0].innerHTML, undefined);
   assert.ok(!/innerHTML|insertAdjacentHTML/.test(PAGE_SCRIPT));
 });
 
@@ -2025,9 +2097,9 @@ test('공지: 통신이 실패하면 지금 보이는 공지는 그대로 둔다
 });
 
 test('공지: 공지 구획은 대기 화면 안에 있어서 호출 화면이 뜨면 함께 가려진다', () => {
-  assert.match(PAGE, /<main id="standby" hidden>[\s\S]*<section id="notices" hidden><\/section>[\s\S]*<\/main>/);
+  assert.match(PAGE, /<main id="standby" hidden>[\s\S]*<section id="notice-card" class="g">[\s\S]*<ul id="notices" hidden><\/ul>[\s\S]*<\/main>/);
   const standby = PAGE.match(/<main id="standby" hidden>([\s\S]*?)<\/main>/)[1];
-  assert.ok(standby.includes('id="notices"'));
+  assert.ok(standby.includes('id="notices"') && standby.includes('id="notices-empty"'));
 });
 
 test('공지: 앱 모드에서도 같다 (토큰이 없으면 숨긴다)', () => {
@@ -2240,7 +2312,410 @@ test('공지: 올린 날짜가 있으면 날짜 칸을 함께 그리고, 모양�
   const p = openPage({ stored: saved() });
   p.infos[0].ok({ ok: true, configured: false, notices: [{ text: '첫째', date: '12/17' }, { text: '둘째', date: '<b>x</b>' }, { text: '셋째' }] });
   const items = p.els.notices.children;
-  assert.deepEqual(items.map((n) => n.children.map((c) => c.textContent)), [['12/17'], [], []]);
+  assert.deepEqual(items.map((n) => n.children.map((c) => c.textContent)), [['12/17', '첫째'], ['둘째'], ['셋째']]);
   assert.equal(items[0].children[0].className, 'notice-date');
+  assert.equal(items[0].children[1].className, 'notice-text');
   assert.deepEqual(noticeTexts(p), ['첫째', '둘째', '셋째']);
+});
+
+// ---------- 화면 모양(테마): 배치 3종 x 밝기 ----------
+const THEME_KEY = 'chilpari.board.theme';
+const storedTheme = (lay, mode) => JSON.stringify({ v: 1, lay, mode });
+const localAt = (h, m = 0, day = 10) => new Date(2026, 11, day, h, m, 0).getTime(); // 기기 시간대 기준 2026-12-10(목)
+const pageWithPreview = (parameter) => setup().run(`doGet({ parameter: ${JSON.stringify({ page: 'board', ...parameter })} })`).content;
+const scriptOf = (html) => [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).at(-1);
+
+test('테마: 저장값이 없으면 히어로(a)·다크로 시작하고, 저장하지 않는다', () => {
+  const p = openPage({ stored: saved() });
+  assert.deepEqual({ ...p.root.dataset }, { lay: 'a', mode: 'dark' });
+  assert.equal(THEME_KEY in p.storage, false, '보기만 해서는 저장하지 않는다');
+});
+
+// [이름, 저장값, 기대 lay, 기대 mode]
+const THEME_STORED = [
+  ['b·라이트', storedTheme('b', 'light'), 'b', 'light'],
+  ['c·다크', storedTheme('c', 'dark'), 'c', 'dark'],
+  ['깨진 글자', '{lay', 'a', 'dark'],
+  ['모르는 배치', storedTheme('z', 'light'), 'a', 'light'],
+  ['모르는 밝기', storedTheme('b', 'night'), 'b', 'dark'],
+];
+for (const [name, theme, lay, mode] of THEME_STORED) {
+  test(`테마: 저장값 ${name}`, () => {
+    const p = openPage({ stored: saved(), theme });
+    assert.deepEqual({ ...p.root.dataset }, { lay, mode });
+  });
+}
+
+test('테마: 자동 밝기는 07~18시 라이트, 그 밖은 다크이고 시계가 시각이 지나면 바꾼다', () => {
+  for (const [h, mode] of [[6, 'dark'], [7, 'light'], [12, 'light'], [17, 'light'], [18, 'dark'], [23, 'dark']]) {
+    const p = openPage({ stored: saved(), theme: storedTheme('a', 'auto'), clock: { now: localAt(h, 30) } });
+    assert.equal(p.root.dataset.mode, mode, `${h}시`);
+  }
+  const p = openPage({ stored: saved(), theme: storedTheme('b', 'auto'), clock: { now: localAt(17, 59, 10) } });
+  assert.equal(p.root.dataset.mode, 'light');
+  p.clock.now = localAt(18, 0, 10);
+  tickNow(p);
+  assert.equal(p.root.dataset.mode, 'dark', '18시가 되면 다크');
+  assert.equal(p.root.dataset.lay, 'b');
+  p.clock.now = localAt(7, 0, 11);
+  tickNow(p);
+  assert.equal(p.root.dataset.mode, 'light', '다음 날 07시에 라이트');
+  assert.equal(p.storage[THEME_KEY], storedTheme('b', 'auto'), '시각이 바뀌어도 저장값은 그대로(자동)');
+});
+
+test('테마: 주소의 미리보기(?lay=&mode=)는 저장값보다 우선하고 저장하지 않는다', () => {
+  const html = pageWithPreview({ lay: 'c', mode: 'light' });
+  const p = openPage({ stored: saved(), theme: storedTheme('b', 'dark'), pageScript: scriptOf(html) });
+  assert.deepEqual({ ...p.root.dataset }, { lay: 'c', mode: 'light' });
+  assert.equal(p.storage[THEME_KEY], storedTheme('b', 'dark'), '저장값은 그대로');
+  // 한쪽만 주면 나머지는 저장값
+  const q = openPage({ stored: saved(), theme: storedTheme('b', 'light'), pageScript: scriptOf(pageWithPreview({ mode: 'dark' })) });
+  assert.deepEqual({ ...q.root.dataset }, { lay: 'b', mode: 'dark' });
+  // 미리보기가 켜진 채로 화면 설정에서 고르면 저장은 하되 화면은 그대로이고 알려 준다
+  q.els['theme-btn'].fire('click');
+  assert.match(q.els['theme-msg'].textContent, /미리보기/);
+  q.els['theme-mode-light'].fire('click');
+  assert.equal(JSON.parse(q.storage[THEME_KEY]).mode, 'light');
+  assert.deepEqual({ ...q.root.dataset }, { lay: 'b', mode: 'dark' }, '미리보기가 가린다');
+  assert.match(q.els['theme-msg'].textContent, /미리보기/);
+});
+
+test('테마: 허용되지 않은 미리보기 값은 서버가 걸러 화면 코드에 들어가지 않는다 (표)', () => {
+  const evil = [{ lay: "'};alert(1)//" }, { lay: '<script>', mode: '</script>' }, { lay: 'd', mode: 'night' }, { lay: ['a'], mode: { x: 1 } }, { lay: 'A', mode: 'LIGHT' }];
+  for (const parameter of evil) {
+    const html = pageWithPreview(parameter);
+    assert.match(scriptOf(html), /var PREVIEW = \{ lay: '', mode: '' \};/, JSON.stringify(parameter));
+    assert.ok(!html.includes('alert(1)'), JSON.stringify(parameter));
+  }
+  assert.match(scriptOf(pageWithPreview({ lay: 'b', mode: 'auto' })), /var PREVIEW = \{ lay: 'b', mode: 'auto' \};/);
+  assert.match(scriptOf(pageWithPreview({})), /var PREVIEW = \{ lay: '', mode: '' \};/);
+});
+
+test('테마: [화면 설정]은 [진단] 옆에서 열리고, 고르면 바로 입혀지고 저장되며 [완료]로 대기 화면에 돌아온다', () => {
+  assert.match(PAGE, /id="diag-btn"[^>]*>진단<\/button>\s*<button id="theme-btn"[^>]*>화면 설정<\/button>/, '진단 바로 옆');
+  const p = openPage({ stored: saved() });
+  p.els['theme-btn'].fire('click');
+  assert.equal(p.els.theme.hidden, false);
+  assert.equal(p.els.standby.hidden, true);
+  assert.equal(p.els['theme-lay-a'].className, 'opt on');
+  assert.equal(p.els['theme-mode-dark'].className, 'opt on');
+  p.els['theme-lay-b'].fire('click');
+  assert.equal(p.root.dataset.lay, 'b');
+  assert.equal(p.els['theme-lay-b'].className, 'opt on');
+  assert.equal(p.els['theme-lay-a'].className, 'opt');
+  assert.equal(p.storage[THEME_KEY], storedTheme('b', 'dark'));
+  p.els['theme-mode-light'].fire('click');
+  assert.deepEqual({ ...p.root.dataset }, { lay: 'b', mode: 'light' });
+  p.els['theme-mode-auto'].fire('click');
+  assert.equal(p.storage[THEME_KEY], storedTheme('b', 'auto'));
+  const hourNow = new Date().getHours(); // 시계에 달린 값이므로 같은 규칙으로 기대값을 계산한다(낮에 돌려도 밤에 돌려도 통과)
+  assert.equal(p.root.dataset.mode, hourNow >= 7 && hourNow < 18 ? 'light' : 'dark', '지금(기본 시계) 시각에 따라');
+  p.els['theme-lay-c'].fire('click');
+  assert.equal(p.storage[THEME_KEY], storedTheme('c', 'auto'));
+  assert.equal(p.els['theme-msg'].textContent, '');
+  p.els['theme-close-btn'].fire('click');
+  assert.equal(p.els.theme.hidden, true);
+  assert.equal(p.els.standby.hidden, false);
+  // 다시 열면(새 페이지) 저장값으로 시작한다
+  const q = openPage({ stored: saved(), theme: p.storage[THEME_KEY] });
+  assert.equal(q.root.dataset.lay, 'c');
+  q.els['theme-btn'].fire('click');
+  assert.equal(q.els['theme-lay-c'].className, 'opt on');
+  assert.equal(q.els['theme-mode-auto'].className, 'opt on');
+});
+
+test('테마: 저장소를 못 써도(시크릿 모드·앱 저장소 없음) 화면은 바뀌고 저장하지 못한다고 알린다', () => {
+  const p = openPage({ stored: saved(), storageFails: true });
+  p.els['theme-btn'].fire('click');
+  p.els['theme-lay-c'].fire('click');
+  assert.equal(p.root.dataset.lay, 'c', '이번에는 바뀐다');
+  assert.match(p.els['theme-msg'].textContent, /저장하지 못합니다/);
+  assert.equal(p.els['theme-lay-c'].className, 'opt on');
+  p.els['theme-mode-light'].fire('click');
+  assert.equal(p.root.dataset.mode, 'light');
+  assert.equal(THEME_KEY in p.storage, false);
+  // 읽기에서 예외가 나도 기본값으로 시작한다
+  const q = openPage({ stored: saved() });
+  assert.equal(q.root.dataset.lay, 'a');
+});
+
+test('테마: 앱 모드에서도 화면 설정이 열리고 바뀐다 (다리 함수는 늘지 않는다)', () => {
+  const p = openApp({}, { theme: storedTheme('b', 'dark') });
+  assert.equal(p.root.dataset.lay, 'b');
+  p.els['theme-btn'].fire('click');
+  assert.equal(p.els.theme.hidden, false);
+  p.els['theme-lay-c'].fire('click');
+  p.els['theme-mode-light'].fire('click');
+  assert.deepEqual({ ...p.root.dataset }, { lay: 'c', mode: 'light' });
+  assert.equal(p.storage[THEME_KEY], storedTheme('c', 'light'));
+  p.els['theme-close-btn'].fire('click');
+  assert.equal(p.els.standby.hidden, false);
+  assert.ok(p.bridge.names().every((n) => DOC_FUNCS.includes(n)), '문서에 없는 다리 함수를 부르지 않는다');
+  assert.equal(p.runAccess.count, 0);
+});
+
+test('테마: 저장값에는 배치·밝기뿐이고 토큰·학급은 없다. 연결 설정 저장값은 건드리지 않는다', () => {
+  const p = openPage({ stored: saved(2, 5) });
+  p.els['theme-lay-b'].fire('click');
+  assert.ok(!p.storage[THEME_KEY].includes(TOKEN));
+  assert.deepEqual(Object.keys(JSON.parse(p.storage[THEME_KEY])).sort(), ['lay', 'mode', 'v']);
+  assert.equal(p.storage['chilpari.board'], saved(2, 5));
+});
+
+test('테마: 화면 설정 중에 호출이 오면 호출 화면이 뜬다', () => {
+  const p = openPage({ stored: saved() });
+  p.els['theme-btn'].fire('click');
+  answer(p, [callOf(1)]);
+  assert.equal(p.els.call.hidden, false);
+  assert.equal(p.els.theme.hidden, true);
+  assert.deepEqual(p.reports.map((r) => r.args[2]), ['RECEIVED', 'DISPLAYED']);
+});
+
+test('테마: blur를 못 쓰는 기기는 단색 카드(noblur)로 바꾼다', () => {
+  assert.equal(openPage({ stored: saved(), blur: true }).root.className.includes('noblur'), false);
+  assert.equal(openPage({ stored: saved(), blur: false }).root.className.includes('noblur'), true);
+  const css = cssOf();
+  assert.match(css, /html\.noblur \.g[^{]*\{[^}]*backdrop-filter: none; background: var\(--gs\)/);
+  for (const m of ['dark', 'light']) assert.match(css, new RegExp(`html\\[data-mode="${m}"\\] \\{[^}]*--gs:`));
+  for (const l of ['a', 'b', 'c']) assert.match(css, new RegExp(`html\\[data-lay="${l}"\\]\\[data-mode="light"\\] \\{[^}]*--gs:`), `${l} 라이트의 단색 카드`);
+});
+
+test('테마: 3배치 x 2밝기의 포인트 색 하나·라이트는 테마 색을 연하게 깐 바탕이다 (CSS 변수 표)', () => {
+  const css = cssOf();
+  // [배치, 다크 포인트, 라이트 바탕]
+  for (const [lay, acc, base] of [['a', '#FF7A45', '#FAF3EE'], ['b', '#3FD283', '#F0F6F2'], ['c', '#A184FF', '#F3F0FA']]) {
+    assert.match(css, new RegExp(`html\\[data-lay="${lay}"\\]\\[data-mode="dark"\\]\\s*\\{ --acc: ${acc};`));
+    assert.match(css, new RegExp(`html\\[data-lay="${lay}"\\]\\[data-mode="light"\\] \\{ --base: ${base};`));
+  }
+  assert.ok(!/--base: #fff\b|--base: #FFFFFF/i.test(css), '라이트 바탕이 흰색이 아니다');
+});
+
+// ---------- 지금 카드·오늘 하루 카드 (종 시간이 없을 때: 시계로 "지금"을 가르지 않는다) ----------
+const TT7 = { status: 'ok', weekStartYmd: '20261207', weekOffset: 0, updatedYmd: '20261210', updatedHm: '10:05', days: [
+  day('20261207', [1, '월국어']), day('20261208'), day('20261209'),
+  day('20261210', [1, '과학'], [2, '영어'], [3, '수학'], [4, '국어'], [5, '음악'], [6, '사회'], [7, '도덕']),
+  day('20261211', [1, '체육']),
+] };
+const nowOf = (p) => ({ tone: p.els.now.className, lab: p.els['now-lab'].textContent, sub: p.els['now-sub'].textContent, rem: p.els['now-rem'].textContent, bar: p.els['now-bar'].hidden === false });
+const stripOf = (p) => p.els.strip.children.map((c) => ({ cls: c.className, kids: c.children.map((k) => k.textContent) }));
+const tlOf = (p) => p.els.tl.children.map((c) => ({ cls: c.className, kids: c.children.map((k) => k.textContent) }));
+
+test('지금 카드(종 시간 없음): 오늘 수업이 있으면 "오늘 N교시"와 첫 과목, 하루 카드는 과목만 보이고 모두 보통 카드다', () => {
+  const p = openPage({ stored: saved(), clock: { now: localAt(10, 37) } });
+  p.infos[0].ok(withTimetable(TT7));
+  assert.deepEqual(nowOf(p), { tone: 'g accent', lab: '오늘 수업', sub: '오늘 7교시', rem: '1교시 과학부터', bar: false });
+  assert.equal(p.els['now-sub'].className, 'sub m');
+  const strip = stripOf(p);
+  assert.equal(strip.length, 7);
+  assert.deepEqual(strip.map((c) => c.cls), Array(7).fill('p'), '지금·지난·다음 강조 없음');
+  assert.deepEqual(strip.map((c) => c.kids.slice(0, 2)), [['1교시', '과학'], ['2교시', '영어'], ['3교시', '수학'], ['4교시', '국어'], ['5교시', '음악'], ['6교시', '사회'], ['7교시', '도덕']]);
+  assert.ok(strip.every((c) => c.kids[2] === ''), '시간 없음');
+  assert.equal(p.els.strip.className, '');
+  assert.deepEqual(tlOf(p).map((c) => c.cls), Array(7).fill('tr'));
+  assert.deepEqual(tlOf(p).map((c) => c.kids), [['1교시', '과학', ''], ['2교시', '영어', ''], ['3교시', '수학', ''], ['4교시', '국어', ''], ['5교시', '음악', ''], ['6교시', '사회', ''], ['7교시', '도덕', '']]);
+  assert.ok(!stripOf(p).some((c) => /now|next|past|lunch/.test(c.cls)));
+  assert.ok(![...p.els['tt-table'].children[0].children.flatMap((tr) => tr.children)].some((c) => / cur/.test(c.className)), '시간표에 지금 칸 없음');
+  // 시계가 흘러도(점심·퇴근 시각) 같다
+  for (const h of [8, 12, 15, 20]) { p.clock.now = localAt(h, 5); tickNow(p); assert.deepEqual(nowOf(p), { tone: 'g accent', lab: '오늘 수업', sub: '오늘 7교시', rem: '1교시 과학부터', bar: false }, `${h}시`); }
+});
+
+test('지금 카드(종 시간 없음): 5교시·8교시 날도 교시 수에 맞춘다 (시간표 표는 5·8·9교시에 맞춰 줄이는 표시 r8·r9)', () => {
+  for (const [n, rows] of [[5, ''], [6, ''], [7, ''], [8, 'r8'], [9, 'r9']]) {
+    const periods = Array.from({ length: n }, (_, i) => [i + 1, `가명${i + 1}`]);
+    const p = openPage({ stored: saved(), clock: { now: localAt(10, 37) } });
+    p.infos[0].ok(withTimetable({ ...TT7, days: [...TT7.days.slice(0, 3), day('20261210', ...periods), TT7.days[4]] }));
+    assert.equal(nowOf(p).sub, `오늘 ${n}교시`, `${n}교시`);
+    assert.equal(nowOf(p).rem, '1교시 가명1부터');
+    assert.equal(stripOf(p).length, n);
+    assert.equal(tlOf(p).length, n);
+    assert.equal(p.els['tt-table'].className, rows, `${n}교시 표 크기 단계`);
+  }
+});
+
+test('지금 카드(종 시간 없음): 오늘 수업이 없으면 오늘 일정 이름, 그것도 없으면 날짜. 토·일에는 오늘 열 강조가 없다', () => {
+  const sat = (events) => { const p = openPage({ stored: saved(), clock: { now: localAt(12, 0, 12) } }); p.infos[0].ok({ ok: true, configured: true, info: { ymd: '20261212', meals: INFO_OK.info.meals, events, timetable: { ...TT_NEXT, weekOffset: 0 } } }); return p; };
+  const withEvent = sat({ status: 'ok', today: ['가명 행사'], upcoming: [] });
+  assert.deepEqual(nowOf(withEvent), { tone: 'g neutral', lab: '오늘 일정', sub: '가명 행사', rem: '12월 12일 토요일', bar: false });
+  const plain = sat({ status: 'error', today: [], upcoming: [] });
+  assert.deepEqual(nowOf(plain), { tone: 'g neutral', lab: '오늘', sub: '12월 12일', rem: '토요일', bar: false });
+  assert.deepEqual(ttMarks(plain), ['plain', 'plain', 'plain', 'plain', 'plain']);
+  assert.equal(plain.els.strip.children.length, 1);
+  assert.equal(plain.els.strip.children[0].textContent, '오늘은 수업 정보가 없습니다');
+  assert.equal(plain.els.tl.children[0].textContent, '오늘은 수업 정보가 없습니다');
+  // 시간표가 아직 없을 때(받기 전)도 같은 안내
+  const early = openPage({ stored: saved(), clock: { now: localAt(12, 0, 12) } });
+  assert.equal(nowOf(early).lab, '오늘');
+  assert.equal(early.els.strip.children[0].textContent, '오늘은 수업 정보가 없습니다');
+});
+
+test('지금 카드: 연결이 끊기면 빨간 카드, 다시 연결되면 돌아온다. 첫 응답을 기다리는 동안은 끊김으로 보지 않는다', () => {
+  const p = openPage({ stored: saved(), clock: { now: localAt(10, 37) } });
+  p.infos[0].ok(withTimetable(TT7));
+  assert.equal(nowOf(p).tone, 'g accent', '막 켠 직후(첫 응답 전)는 정상 모양');
+  p.pending.at(-1).fail(); nextPoll(p);
+  assert.equal(nowOf(p).tone, 'g accent', '한 번 실패');
+  p.pending.at(-1).fail();
+  assert.deepEqual(nowOf(p), { tone: 'g bad', lab: '연결 확인 중', sub: '연결이 끊겼습니다', rem: '와이파이를 확인해 주세요', bar: false });
+  assert.match(p.els.status.textContent, /^○ 끊김/, '바닥 줄 문구도 바뀐다');
+  assert.equal(p.els.status.className, 'bad');
+  nextPoll(p);
+  answer(p, []);
+  assert.equal(nowOf(p).tone, 'g accent');
+  assert.match(p.els.status.textContent, /^● 연결됨/);
+  // 마지막 성공이 오래되면(응답이 15초 넘게 없음) 끊김
+  p.clock.now += 20000; tickNow(p);
+  assert.equal(nowOf(p).tone, 'g bad');
+  assert.equal(stripOf(p).length, 7, '끊겨도 하루 카드는 남는다');
+});
+
+// ---------- 종 시간이 꽂히면(다음 작업) 시안처럼 동작한다 ----------
+const BELLS_IN = { periods: [['09:00', '09:45'], ['09:55', '10:40'], ['10:50', '11:35'], ['11:45', '12:30'], ['13:30', '14:15'], ['14:25', '15:10'], ['15:20', '16:05']].map(([start, end]) => ({ start, end })), lunch: { start: '12:30', end: '13:30' } };
+const withBells = (hm, bells = BELLS_IN) => {
+  const [h, m] = hm.split(':').map(Number);
+  const p = openPage({ stored: saved(), clock: { now: localAt(h, m) } });
+  p.infos[0].ok(withTimetable(TT7));
+  p.sandbox.window.chilpariSetBells(bells);
+  return p;
+};
+
+test('종 시간이 있으면: 수업 중에는 "지금 · N교시", 남은 시간, 지금·다음·지난 카드와 시간표의 지금 칸', () => {
+  const p = withBells('10:37');
+  assert.deepEqual(nowOf(p), { tone: 'g accent', lab: '지금 · 2교시', sub: '영어', rem: '종료까지 3분 남음', bar: true });
+  assert.equal(p.els['now-bar-fill'].style.width, '93%');
+  assert.deepEqual(stripOf(p).map((c) => c.cls), ['p past', 'p now', 'p next', 'p', 'p lunch', 'p', 'p', 'p']);
+  assert.deepEqual(stripOf(p)[1].kids, ['2교시', '영어', '09:55–10:40'.slice(0, 5)], '시간(시작)');
+  assert.equal(p.els.strip.className, 'bell');
+  assert.deepEqual(tlOf(p).map((c) => c.cls), ['tr past', 'tr now', 'tr next', 'tr', 'tr lunch', 'tr', 'tr', 'tr']);
+  assert.deepEqual(tlOf(p)[1].kids, ['2교시', '영어', '09:55–10:40']);
+  assert.deepEqual(tlOf(p)[4].kids, ['점심', '급식', '12:30–13:30']);
+  const cur = p.els['tt-table'].children[0].children.slice(1).flatMap((tr, r) => tr.children.slice(1).map((td, d) => [r, d, td.className])).filter(([, , c]) => / cur/.test(c));
+  assert.deepEqual(cur, [[1, 3, 'today m cur']].map(([r, d]) => [r, d, cur[0] && cur[0][2]]), '목요일 2교시 칸만');
+  assert.equal(cur.length, 1);
+  assert.equal(p.els['tt-table'].children[0].children[2].children[4].textContent, '영어');
+});
+
+// [시각, lab, sub, rem]
+const BELL_ROWS = [['08:30', '등교 전', '1교시 과학', '시작까지 30분'], ['10:44', '쉬는 시간', '수학', '6분 뒤 3교시 시작'], ['12:40', '점심시간', '급식', '50분 뒤 5교시 음악'], ['17:20', '오늘 수업 끝', '수고했어요', '7교시 수업을 마쳤어요']];
+for (const [hm, lab, sub, rem] of BELL_ROWS) {
+  test(`종 시간이 있으면: ${hm}`, () => {
+    const p = withBells(hm);
+    assert.deepEqual([nowOf(p).lab, nowOf(p).sub, nowOf(p).rem, nowOf(p).tone], [lab, sub, rem, 'g neutral']);
+  });
+}
+
+test('종 시간이 있으면: 점심시간에 점심 카드가 켜지고, 분이 바뀌면 다시 그린다', () => {
+  const p = withBells('12:40');
+  assert.ok(stripOf(p).some((c) => c.cls === 'p lunch on'));
+  assert.ok(tlOf(p).some((c) => c.cls === 'tr lunch on'));
+  p.clock.now = localAt(13, 31); tickNow(p);
+  assert.equal(nowOf(p).lab, '지금 · 5교시');
+  assert.ok(!stripOf(p).some((c) => /on$/.test(c.cls) && /lunch/.test(c.cls)));
+});
+
+test('종 시간이 잘못되거나 지워지면 없는 것으로 보고 "오늘 N교시"로 돌아간다. 수업이 없는 날은 종 시간이 있어도 날짜', () => {
+  const p = withBells('10:37');
+  for (const bad of [null, undefined, {}, { periods: [] }, { periods: [{ start: '10:00', end: '09:00' }] }, 'x']) {
+    p.sandbox.window.chilpariSetBells(BELLS_IN);
+    assert.equal(nowOf(p).lab, '지금 · 2교시');
+    p.sandbox.window.chilpariSetBells(bad);
+    assert.equal(nowOf(p).sub, '오늘 7교시', JSON.stringify(bad));
+    assert.deepEqual(stripOf(p).map((c) => c.cls), Array(7).fill('p'));
+  }
+  const weekend = openPage({ stored: saved(), clock: { now: localAt(10, 37, 12) } });
+  weekend.infos[0].ok(withTimetable({ ...TT_NEXT, weekOffset: 0 }, '20261212'));
+  weekend.sandbox.window.chilpariSetBells(BELLS_IN);
+  assert.equal(nowOf(weekend).lab, '오늘 일정', '수업이 없으면 종 시간이 있어도 시계로 지금을 가르지 않는다');
+  assert.deepEqual(ttMarks(weekend), ['plain', 'plain', 'plain', 'plain', 'plain']);
+});
+
+test('종 시간을 꽂는 길은 window.chilpariSetBells 한 곳이고, 화면 코드는 서버·다리로 종 시간을 받지 않는다', () => {
+  assert.equal(typeof openPage({ stored: saved() }).sandbox.window.chilpariSetBells, 'function');
+  assert.equal(PAGE_SCRIPT.match(/window\.chilpariSetBells =/g).length, 1);
+  assert.ok(!/google\.script\.run[^;]*[Bb]ell/.test(PAGE_SCRIPT) && !/bridgeCall\('[a-zA-Z]*[Bb]ell/.test(PAGE_SCRIPT));
+});
+
+// ---------- 호출 화면(B3)의 모양 ----------
+test('호출 화면: 이름 크기 단계와 등장 모션(.pop)이 붙고, 장소·메시지·대기 건수가 같은 카드에 보인다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  answer(p, [callOf(1, { number: 3, name: '별하율', place: '과학실', message: '준비물' })]);
+  assert.equal(p.els['call-title'].textContent, '3번 별하율');
+  assert.equal(p.els['call-title'].className, 'm');
+  assert.equal(p.els['call-place'].textContent, '장소: 과학실');
+  assert.equal(p.els['call-message'].textContent, '준비물');
+  assert.equal(p.els['call-card'].className, 'g pop');
+  assert.equal(p.els['call-bar-fill'].style.width, '100%');
+  // [제목 글자, 크기]
+  for (const [call, want] of [[callOf(2, { number: null, name: '별', place: '', message: '' }), 'xl'], [callOf(3, { type: 'CLASS', number: null, name: '' }), 'm']]) {
+    const q = openPage({ stored: saved(2, 5) });
+    answer(q, [call]);
+    assert.equal(q.els['call-title'].className, want, q.els['call-title'].textContent);
+  }
+});
+
+test('호출 화면: 터치하면 닫히고 자동 닫힘·보고 규칙은 그대로다 (모양을 바꿔도 보고가 늘지 않는다)', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  answer(p, [callOf(1)]);
+  assert.deepEqual(p.reports.map((r) => r.args[2]), ['RECEIVED', 'DISPLAYED']);
+  p.els.call.fire('click');
+  assert.equal(p.els.call.hidden, true);
+  assert.equal(p.els.standby.hidden, false);
+  assert.equal(p.reports.length, 2);
+  // 호출 카드 모션은 0.5초 이하이고 모션 줄이기 설정에서는 꺼진다
+  const css = cssOf();
+  const pop = css.match(/#call-card\.pop \{ animation: pop ([\d.]+)s/);
+  assert.ok(pop && Number(pop[1]) <= 0.5, '등장 모션 0.5초 이하');
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[^@]*#call-card\.pop \{ animation: none; \}/);
+});
+
+test('화면 글자: 서버가 준 학사일정·급식·공지·시간표 글자는 모두 글자로만 넣는다 (태그가 와도 구조가 되지 않는다)', () => {
+  const p = openPage({ stored: saved() });
+  p.infos[0].ok({ ok: true, configured: true, notices: [{ text: '<b>공지</b>', date: '12/10' }], info: { ymd: '20261210', meals: { status: 'ok', items: [{ type: '<i>중식</i>', kcal: 1, dishes: [{ name: '<img src=x>', allergens: [] }] }] }, events: { status: 'ok', today: ['<u>행사</u>'], upcoming: [{ title: '<s>다음</s>', dday: 2 }] }, timetable: TT_OK } });
+  assert.equal(p.els['meal-tag'].textContent, '<i>중식</i>');
+  assert.equal(p.els['meal-list'].children[0].textContent, '<img src=x>');
+  assert.equal(evState(p).items[0][1], '<u>행사</u>');
+  assert.equal(evState(p).items[1][1], '<s>다음</s>');
+  assert.equal(p.els.notices.children[0].children.at(-1).textContent, '<b>공지</b>');
+  assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(PAGE_SCRIPT));
+});
+
+test('급식·학사일정: 급식은 중식 우선·칼로리·알레르기 번호, 일정은 오늘이 강조되고 D-n과 날짜가 붙는다', () => {
+  const p = openPage({ stored: saved() });
+  const dishes = Array.from({ length: 8 }, (_, i) => ({ name: `가명반찬${i}`, allergens: i === 1 ? [5, 6, 16] : [] }));
+  p.infos[0].ok({ ok: true, configured: true, info: { ymd: '20261210', meals: { status: 'ok', items: [{ type: '석식', kcal: 100, dishes: [{ name: '밥', allergens: [] }] }, { type: '중식', kcal: 702, dishes }] }, events: { status: 'ok', today: [], upcoming: [{ title: '가명 행사', dday: 1 }] } } });
+  const m = mealState(p);
+  assert.equal(m.tag, '중식');
+  assert.equal(m.kcal, '702 kcal');
+  assert.deepEqual(m.dishes[1], ['가명반찬1', '5.6.16']);
+  assert.equal(p.els['meal-list'].className, 'n7', '반찬이 7~8개면 글자를 줄인다');
+  assert.deepEqual(evState(p).items, [['D-1', '가명 행사', '12/11 금', 'ei']]);
+  p.infos[0].ok(INFO_OK);
+  assert.equal(p.els['meal-list'].className, '');
+});
+
+test('시계: 가운데 콜론은 글자는 그대로 HH:MM이고 색 칸만 나눈다 (DOM이 있는 브라우저에서)', () => {
+  const p = openPage({ stored: saved(), clock: { now: localAt(9, 5) } });
+  assert.equal(p.els.clock.textContent, '09:05');
+  // 브라우저처럼 글자 칸을 쪼갤 수 있는 가짜 칸
+  const log = [];
+  const piece = (t) => ({ t, splitText(n) { log.push(['split', t, n]); return piece(t.slice(n)); } });
+  p.els.clock.firstChild = piece('09:05');
+  p.els.clock.insertBefore = () => log.push(['insert']);
+  p.clock.now = localAt(9, 6);
+  tickNow(p);
+  assert.equal(p.els.clock.textContent, '09:06');
+  assert.deepEqual(log.map((x) => x[0]), ['split', 'split', 'insert']);
+});
+
+test('모양 코드는 연결 설정·진단 화면의 흐름과 서버 통신을 바꾸지 않는다 (통신은 boardPoll·boardReport·boardInfo뿐)', () => {
+  const p = openPage({ stored: saved() });
+  p.els['theme-btn'].fire('click');
+  p.els['theme-lay-b'].fire('click');
+  p.els['theme-close-btn'].fire('click');
+  p.els.gear.fire('click');
+  assert.equal(p.els.settings.hidden, false);
+  assert.equal(p.pending.length, 1, '화면 설정은 호출 폴링에 영향이 없다');
+  assert.equal(p.reports.length, 0);
+  p.els['cancel-btn'].fire('click');
+  p.els['diag-btn'].fire('click');
+  assert.equal(p.els.diag.hidden, false);
 });

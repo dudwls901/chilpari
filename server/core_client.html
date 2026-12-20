@@ -112,6 +112,83 @@ function seqWentBack(serverLastSeq, rememberedSeq) {
 return { createQueue, receive, advance, dismiss, remainingFraction, waitingCount, clockOffsetMs, reportPolicy, callTitle, seqWentBack };
 })();
 
+const boardTheme_ = (() => {
+// 보드 대기 화면의 테마(배치 3종 × 밝기 3종)의 순수 로직. 시계·저장소는 인자로 받는다.
+// 원칙: 한 화면에 포인트 색 하나. 배치마다 포인트 색이 정해져 있다(a 주황, b 초록, c 보라).
+// 선택은 이 보드의 브라우저 저장소에만 둔다(서버로 보내지 않는다).
+
+const LAYOUTS = Object.freeze(['a', 'b', 'c']);
+const MODES = Object.freeze(['dark', 'light', 'auto']);
+const DEFAULT_THEME = Object.freeze({ lay: 'a', mode: 'dark' });
+
+// 설정 화면에 보일 이름. 색 이름도 함께 보여 준다.
+const LAYOUT_INFO = Object.freeze([
+  Object.freeze({ lay: 'a', name: '히어로', color: '주황', hint: '큰 시계와 오늘 수업' }),
+  Object.freeze({ lay: 'b', name: '타임라인', color: '초록', hint: '오늘 수업을 세로로' }),
+  Object.freeze({ lay: 'c', name: '센터', color: '보라', hint: '시계가 가운데' }),
+]);
+const MODE_INFO = Object.freeze([
+  Object.freeze({ mode: 'dark', name: '다크' }),
+  Object.freeze({ mode: 'light', name: '라이트' }),
+  Object.freeze({ mode: 'auto', name: '자동', hint: '07~18시 라이트, 그 밖은 다크' }),
+]);
+
+// 자동 밝기: 07시 이상 18시 미만이면 라이트, 아니면 다크 (해 뜨는 시간은 쓰지 않는다)
+const AUTO_LIGHT_FROM_HOUR = 7;
+const AUTO_LIGHT_UNTIL_HOUR = 18;
+
+const isLayout = (v) => typeof v === 'string' && LAYOUTS.includes(v);
+const isMode = (v) => typeof v === 'string' && MODES.includes(v);
+
+// 저장하거나 고른 값을 다듬는다: 틀린 칸은 기본값으로 (두 칸이 따로 검사된다)
+function normalizeTheme(t) {
+  const o = t && typeof t === 'object' ? t : {};
+  return { lay: isLayout(o.lay) ? o.lay : DEFAULT_THEME.lay, mode: isMode(o.mode) ? o.mode : DEFAULT_THEME.mode };
+}
+
+function serializeTheme(t) {
+  const n = normalizeTheme(t);
+  return JSON.stringify({ v: 1, lay: n.lay, mode: n.mode });
+}
+
+// 저장된 글자를 읽는다. 없거나 깨졌거나 모양이 다르면 기본값. 어느 한 칸만 틀리면 그 칸만 기본값.
+function parseStoredTheme(text) {
+  if (typeof text !== 'string' || text === '') return { ...DEFAULT_THEME };
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    return { ...DEFAULT_THEME };
+  }
+  if (!data || typeof data !== 'object' || data.v !== 1) return { ...DEFAULT_THEME };
+  return normalizeTheme(data);
+}
+
+// 밝기를 '다크' 또는 '라이트'로 정한다. hour는 0~23 정수(아니면 다크).
+function resolveMode(mode, hour) {
+  if (mode === 'light') return 'light';
+  if (mode === 'auto') return Number.isInteger(hour) && hour >= AUTO_LIGHT_FROM_HOUR && hour < AUTO_LIGHT_UNTIL_HOUR ? 'light' : 'dark';
+  return 'dark';
+}
+
+// 주소의 미리보기 값(?lay=&mode=)을 읽는다: 허용된 값만, 아니면 빈 글자. 저장하지 않는다.
+function parsePreview(params) {
+  const p = params && typeof params === 'object' ? params : {};
+  return { lay: isLayout(p.lay) ? p.lay : '', mode: isMode(p.mode) ? p.mode : '' };
+}
+
+// 화면에 입힐 테마. 미리보기 값이 저장값보다 우선한다. mode는 '다크'/'라이트'로 정해진 값, rawMode는 사람이 고른 값(자동 포함).
+function effectiveTheme(stored, preview, hour) {
+  const s = normalizeTheme(stored);
+  const p = parsePreview(preview);
+  const lay = p.lay || s.lay;
+  const rawMode = p.mode || s.mode;
+  return { lay, rawMode, mode: resolveMode(rawMode, hour), preview: p.lay !== '' || p.mode !== '' };
+}
+
+return { LAYOUTS, MODES, DEFAULT_THEME, LAYOUT_INFO, MODE_INFO, AUTO_LIGHT_FROM_HOUR, AUTO_LIGHT_UNTIL_HOUR, isLayout, isMode, normalizeTheme, serializeTheme, parseStoredTheme, resolveMode, parsePreview, effectiveTheme };
+})();
+
 const token_ = (() => {
 // 보드 토큰과 연결 코드 (docs/spec-poc1.md 5-2, 5-4). 해시 함수는 인자로 받는다(환경에 의존하지 않기 위해).
 // 토큰 평문은 저장하지 않는다. 저장하는 것은 해시뿐이다.
@@ -299,364 +376,6 @@ function parseShown(text, grade, klass) {
 }
 
 return { formatClock, formatClockSeconds, formatDate, className, BOARD_LIMITS, validateSettings, serializeSettings, parseStoredSettings, MASKED_CODE, CONNECTED_WITHIN_MS, connectionState, nextPollDelayMs, describePollResult, serializeShown, parseShown };
-})();
-
-const state_ = (() => {
-// 호출 상태 전이 규칙 (docs/spec-poc1.md 4장).
-// 순수 함수만 둔다. 시계는 `now`(ISO 8601 문자열)로 받는다.
-//
-// 전이표 (행: 현재 상태, 열: 입력)
-//                      수신 보고         표시 시도 보고        만료 시각 경과
-//  ACCEPTED            → BOARD_RECEIVED  → DISPLAY_ATTEMPTED   → EXPIRED
-//  BOARD_RECEIVED      변화 없음         → DISPLAY_ATTEMPTED   → EXPIRED
-//  DISPLAY_ATTEMPTED   변화 없음         변화 없음             변화 없음 (만료로 바꾸지 않는다)
-//  EXPIRED             거부(expired)     거부(expired)         변화 없음
-
-const STATUS = Object.freeze({
-  ACCEPTED: 'ACCEPTED', // 접수
-  BOARD_RECEIVED: 'BOARD_RECEIVED', // 보드 수신
-  DISPLAY_ATTEMPTED: 'DISPLAY_ATTEMPTED', // 표시 시도 (학생이 봤다는 뜻이 아니다)
-  EXPIRED: 'EXPIRED', // 표시 시도 전에 만료
-});
-
-const STAGE = Object.freeze({
-  RECEIVED: 'RECEIVED',
-  DISPLAYED: 'DISPLAYED',
-});
-
-const DISPLAY_STATES = Object.freeze(['ANDROID', 'EXTERNAL', 'UNKNOWN']);
-
-const toMs = (iso) => Date.parse(iso);
-
-// 만료 시각이 지났는지. 정각은 아직 만료가 아니다(지나야 만료).
-function isPastExpiry(call, now) {
-  return toMs(now) > toMs(call.expiresAt);
-}
-
-// 저장된 상태에 시간을 반영한 "지금의 상태". 읽는 쪽이 계산해도 된다(규칙 5).
-// 표시 시도는 만료 뒤에도 그대로 둔다(규칙 6).
-function resolveStatus(call, now) {
-  if (call.status === STATUS.DISPLAY_ATTEMPTED || call.status === STATUS.EXPIRED) return call.status;
-  return isPastExpiry(call, now) ? STATUS.EXPIRED : call.status;
-}
-
-// 보드의 보고를 호출에 반영한다. 호출을 바꾸지 않고 새 객체를 돌려준다.
-// 성공: { ok: true, changed: boolean, call }
-// 실패: { ok: false, error: 'expired' | 'bad_stage' | 'bad_display_state' }
-function applyReport(call, stage, now, displayState) {
-  if (stage !== STAGE.RECEIVED && stage !== STAGE.DISPLAYED) return { ok: false, error: 'bad_stage' };
-  if (stage === STAGE.DISPLAYED && !DISPLAY_STATES.includes(displayState)) return { ok: false, error: 'bad_display_state' };
-
-  const current = resolveStatus(call, now);
-  if (current === STATUS.EXPIRED) return { ok: false, error: 'expired' };
-
-  if (stage === STAGE.RECEIVED) {
-    if (current !== STATUS.ACCEPTED) return { ok: true, changed: false, call };
-    return { ok: true, changed: true, call: { ...call, status: STATUS.BOARD_RECEIVED, receivedAt: now } };
-  }
-
-  // DISPLAYED
-  if (current === STATUS.DISPLAY_ATTEMPTED) return { ok: true, changed: false, call };
-  return {
-    ok: true,
-    changed: true,
-    call: {
-      ...call,
-      status: STATUS.DISPLAY_ATTEMPTED,
-      receivedAt: call.receivedAt ? call.receivedAt : now, // 수신 보고가 유실돼도 상태가 맞도록 채운다
-      displayedAt: now,
-      displayState,
-    },
-  };
-}
-
-return { STATUS, STAGE, DISPLAY_STATES, isPastExpiry, resolveStatus, applyReport };
-})();
-
-const callStatus_ = (() => {
-// 교사 화면의 호출 상태 조회(getCallStatuses)의 순수 로직 (docs/spec-poc1.md 5-3a). 시트·캐시는 읽지 않는다.
-const { resolveStatus } = state_;
-
-const MAX_STATUS_IDS = 50;
-
-const ID_RE = /^[0-9a-f]{32}$/;
-
-// 인자 검사: 호출ID 배열(소문자 16진수 32자), 최대 MAX_STATUS_IDS개. 같은 ID는 한 번만 남긴다(처음 나온 순서).
-// 오류: bad_request(배열이 아님·형식이 틀린 ID), too_many(50개 초과; 형식 검사보다 먼저 거른다)
-function validateStatusIds(ids) {
-  if (!Array.isArray(ids)) return { ok: false, error: 'bad_request' };
-  if (ids.length > MAX_STATUS_IDS) return { ok: false, error: 'too_many' };
-  for (const id of ids) {
-    if (typeof id !== 'string' || !ID_RE.test(id)) return { ok: false, error: 'bad_request' };
-  }
-  return { ok: true, ids: [...new Set(ids)] };
-}
-
-// 학년-반 키: boardPoll이 캐시에 쓰는 BOARD_SEEN:{학년}-{반}의 뒷부분과 같다
-const classKey = (grade, klass) => `${grade}-${klass}`;
-
-// 요청한 ID에 해당하는 기록만 골라 교사 화면용 필드로 줄인다. 없는 ID는 뺀다. 요청한 순서를 지킨다.
-// 저장된 상태가 접수·보드 수신인데 만료 시각이 지났으면 EXPIRED로 계산해 돌려준다(시트는 바꾸지 않는다).
-// 반환 boardKeys: 찾은 호출들의 반(학년-반) 목록. 중복 없음.
-function selectCallStatuses(records, ids, now) {
-  const byId = new Map();
-  for (const r of records) if (!byId.has(r.id)) byId.set(r.id, r);
-  const calls = [];
-  const keys = new Set();
-  for (const id of ids) {
-    const r = byId.get(id);
-    if (r === undefined) continue;
-    calls.push({ id: r.id, status: resolveStatus(r, now), receivedAt: r.receivedAt, displayedAt: r.displayedAt, displayState: r.displayState });
-    keys.add(classKey(r.grade, r.class));
-  }
-  return { calls, boardKeys: [...keys] };
-}
-
-// 보드 마지막 신호 모음: 키마다 값이 있으면 그 시각, 한 번도 신호가 없으면 null
-function buildBoards(boardKeys, lastSeen) {
-  const boards = {};
-  for (const key of boardKeys) {
-    const v = lastSeen[key];
-    boards[key] = typeof v === 'string' && v !== '' ? v : null;
-  }
-  return boards;
-}
-
-return { MAX_STATUS_IDS, validateStatusIds, classKey, selectCallStatuses, buildBoards };
-})();
-
-const cell_ = (() => {
-// 시트에 쓰는 글을 준비한다 (docs/spec-poc1.md 2장 "쓰기 규칙", 근거: docs/spike-sheet-text-write.md).
-// 사용자가 넣은 글(보낸사람, 메시지, 장소, 이름)은 맨 앞에 작은따옴표를 붙여 setValues로 쓴다.
-// 시트가 그 작은따옴표를 "글자로 취급" 표시로 쓰고 저장값에는 남기지 않아서, `=`로 시작하는 글도 수식이 되지 않는다.
-// 빈 글은 붙이지 않는다.
-
-function toCellText(text) {
-  const s = typeof text === 'string' ? text : '';
-  return s === '' ? '' : "'" + s;
-}
-
-return { toCellText };
-})();
-
-const config_ = (() => {
-// 설정 상수. 설정 탭은 두지 않고 코드 상수로 둔다(docs/spec-poc1.md 3장).
-// 값은 이 한 곳에서만 정한다. 학교별로 다르게 쓰려면 이 파일을 복사본에서 고치지 말고 여기서 바꾼다.
-
-const CONFIG = Object.freeze({
-  SCHOOL_NAME: '샘플학교', // 저장소에는 가명 값만 둔다
-  AUTO_CLOSE_SEC: 20, // 보드의 호출 화면이 자동으로 닫히는 시간 (최소 MIN_AUTO_CLOSE_SEC)
-  MIN_AUTO_CLOSE_SEC: 5,
-  CALL_TTL_SEC: 600, // 호출 만료까지 10분
-  BODY_RETENTION_SEC: 86400, // 호출 본문(보낸사람, 이름, 메시지, 장소)을 남겨 두는 시간: 24시간 (정리 작업이 지운다)
-  POLL_INTERVAL_SEC: 3,
-  NO_RESPONSE_SEC: 20, // 접수 후 보드 수신이 없으면 "응답 없음"으로 보는 시간
-  ALERT_REPEAT: 2, // 알림음 뒤 음성 반복 횟수
-  TTS_INCLUDE_MESSAGE: false, // 음성에 메시지 본문을 넣을지
-  RATE_LIMIT_PER_MIN: null, // 학교 전체 분당 호출 한도. 값은 부하 측정 뒤에 정한다(null이면 검사하지 않음)
-  SENDER_MAX_LEN: 20,
-  MESSAGE_MAX_LEN: 40,
-  PLACE_MAX_LEN: 20,
-});
-
-// 설정이 규칙에 맞는지 검사한다. 문제가 없으면 빈 배열, 있으면 사람이 읽을 수 있는 메시지 목록.
-function validateConfig(config) {
-  const errors = [];
-  const positiveInt = (key) => {
-    if (!Number.isInteger(config[key]) || config[key] <= 0) errors.push(`${key}는 1 이상의 정수여야 합니다`);
-  };
-  for (const key of [
-    'MIN_AUTO_CLOSE_SEC',
-    'CALL_TTL_SEC',
-    'BODY_RETENTION_SEC',
-    'POLL_INTERVAL_SEC',
-    'NO_RESPONSE_SEC',
-    'ALERT_REPEAT',
-    'SENDER_MAX_LEN',
-    'MESSAGE_MAX_LEN',
-    'PLACE_MAX_LEN',
-  ]) {
-    positiveInt(key);
-  }
-  if (!Number.isInteger(config.AUTO_CLOSE_SEC) || config.AUTO_CLOSE_SEC < config.MIN_AUTO_CLOSE_SEC) {
-    errors.push(`AUTO_CLOSE_SEC는 ${config.MIN_AUTO_CLOSE_SEC}초 이상의 정수여야 합니다`);
-  }
-  if (config.RATE_LIMIT_PER_MIN !== null && (!Number.isInteger(config.RATE_LIMIT_PER_MIN) || config.RATE_LIMIT_PER_MIN <= 0)) {
-    errors.push('RATE_LIMIT_PER_MIN은 null(검사 안 함) 또는 1 이상의 정수여야 합니다');
-  }
-  if (typeof config.TTS_INCLUDE_MESSAGE !== 'boolean') errors.push('TTS_INCLUDE_MESSAGE는 true/false여야 합니다');
-  if (typeof config.SCHOOL_NAME !== 'string' || config.SCHOOL_NAME.trim() === '') errors.push('SCHOOL_NAME이 비어 있습니다');
-  return errors;
-}
-
-return { CONFIG, validateConfig };
-})();
-
-const csvRead_ = (() => {
-// csv·텍스트 파일 읽기 (이슈 #17). 환경에 의존하지 않는다(TextDecoder는 브라우저와 Node에 모두 있다).
-//
-// 글자 인코딩 판별(decodeBytes): BOM이 있으면 그것(UTF-8, UTF-16). 없으면 UTF-8로 엄격하게 읽어 보고(잘못된 바이트가 있으면 실패),
-// 실패하면 한국어 윈도 엑셀이 저장하는 CP949로 읽는다. 브라우저의 'euc-kr' 디코더는 CP949(확장 완성형)를 포함한다.
-// 칸 나누기(parseDelimited): 탭이 있으면 탭, 없고 쉼표가 있으면 쉼표, 둘 다 없으면 줄마다 한 칸. 큰따옴표로 감싼 칸을 지원한다.
-
-const CSV_LIMITS = Object.freeze({ MAX_ROWS: 5000 });
-
-// 바이트 → { text, encoding, lossy }
-function decodeBytes(bytes) {
-  const b = bytes;
-  const has = (...sig) => sig.every((v, i) => b[i] === v);
-  if (has(0xef, 0xbb, 0xbf)) return { text: new TextDecoder('utf-8').decode(b.subarray(3)), encoding: 'utf-8', lossy: false };
-  if (has(0xff, 0xfe)) return { text: new TextDecoder('utf-16le').decode(b.subarray(2)), encoding: 'utf-16le', lossy: false };
-  if (has(0xfe, 0xff)) return { text: new TextDecoder('utf-16be').decode(b.subarray(2)), encoding: 'utf-16be', lossy: false };
-  try {
-    return { text: new TextDecoder('utf-8', { fatal: true }).decode(b), encoding: 'utf-8', lossy: false };
-  } catch (e) {
-    const text = new TextDecoder('euc-kr').decode(b);
-    return { text, encoding: 'cp949', lossy: text.includes(String.fromCharCode(0xFFFD)) };
-  }
-}
-
-// 글 → 줄마다 칸 배열. 칸 앞뒤 공백은 그대로 둔다(정리는 명단 파서가 한다).
-function parseDelimited(text) {
-  const src = String(text ?? '').replace(new RegExp("^" + String.fromCharCode(0xFEFF)), '');
-  const probe = src.split(/\r\n|\n|\r/).slice(0, 30).join('\n');
-  const delimiter = probe.includes('\t') ? '\t' : probe.includes(',') ? ',' : null;
-  const rows = [];
-  if (delimiter === null) {
-    for (const line of src.split(/\r\n|\n|\r/)) rows.push([line]);
-  } else {
-    let row = [];
-    let cell = '';
-    let quoted = false;
-    let touched = false; // 이 줄에 글자나 구분자가 있었나
-    const endRow = () => {
-      row.push(cell);
-      rows.push(row);
-      row = [];
-      cell = '';
-      touched = false;
-    };
-    for (let i = 0; i < src.length; i++) {
-      const ch = src[i];
-      if (quoted) {
-        if (ch === '"') {
-          if (src[i + 1] === '"') { cell += '"'; i++; } else quoted = false;
-        } else cell += ch;
-      } else if (ch === '"' && cell === '') {
-        quoted = true;
-        touched = true;
-      } else if (ch === delimiter) {
-        row.push(cell);
-        cell = '';
-        touched = true;
-      } else if (ch === '\n' || ch === '\r') {
-        if (ch === '\r' && src[i + 1] === '\n') i++;
-        endRow();
-      } else {
-        cell += ch;
-        touched = true;
-      }
-      if (rows.length > CSV_LIMITS.MAX_ROWS) break;
-    }
-    if (touched || cell !== '' || row.length > 0) endRow();
-  }
-  while (rows.length > 0 && rows[rows.length - 1].every((c) => c.trim() === '')) rows.pop();
-  return rows.slice(0, CSV_LIMITS.MAX_ROWS);
-}
-
-return { CSV_LIMITS, decodeBytes, parseDelimited };
-})();
-
-const diag_ = (() => {
-// 웹 보드 진단(B4)의 기록과 리포트 (docs/spec-poc1.md 7장, docs/decisions.md '보드 진단값').
-// 진단값은 서버로 보내지 않고 보드 화면 안에서만 쓴다. 상태는 바꾸지 않고 새 객체를 돌려준다.
-//
-// 규칙
-// - 리포트에는 정해 둔 항목만 넣는다(허용 목록). 연결 코드·토큰·학생 이름·메시지·장소는 기록에도 리포트에도 들어가지 않는다.
-//   호출은 ID의 앞 8자만 남긴다. 오류는 영문 소문자 코드(bad_token 등)만 남기고 그 밖의 글은 "unknown"으로 바꾼다.
-// - 응답 시간은 최근 20번만 기억한다.
-const { formatClockSeconds } = boardUi_;
-
-const MAX_SAMPLES = 20;
-
-function createDiag() {
-  return { samples: [], okCount: 0, failCount: 0, lastOk: null, lastFail: null, lastCallId: null };
-}
-
-const safeError = (e) => (typeof e === 'string' && /^[a-z_]{1,30}$/.test(e) ? e : 'unknown');
-
-// 폴링 한 번의 결과를 기록한다. at: 끝난 시각(ms), ms: 걸린 시간, ok: 성공 여부, error: 실패 코드(네트워크 실패는 'network')
-function recordPoll(diag, { ok, at, ms, error }) {
-  const duration = Number.isFinite(ms) && ms >= 0 ? Math.round(ms) : null;
-  const samples = duration === null ? diag.samples : [...diag.samples, duration].slice(-MAX_SAMPLES);
-  if (ok) return { ...diag, samples, okCount: diag.okCount + 1, lastOk: { at, ms: duration } };
-  return { ...diag, samples, failCount: diag.failCount + 1, lastFail: { at, error: safeError(error) } };
-}
-
-// 마지막으로 받은 호출. ID의 앞 8자만 남긴다.
-function recordCall(diag, id) {
-  return typeof id === 'string' && id ? { ...diag, lastCallId: id.slice(0, 8) } : diag;
-}
-
-const seconds = (ms) => `${(ms / 1000).toFixed(1)}초`;
-const clock = (ms) => formatClockSeconds(new Date(ms));
-
-// 응답 시간 통계: { count, avg, max } (기록이 없으면 count 0)
-function responseStats(diag) {
-  const s = diag.samples;
-  if (s.length === 0) return { count: 0, avg: null, max: null };
-  return { count: s.length, avg: s.reduce((a, b) => a + b, 0) / s.length, max: Math.max(...s) };
-}
-
-// 시간표 상태 한 줄 (이슈 #93). t: { status, code } 또는 null(아직 받지 못했거나 NEIS 설정이 없다)
-function timetableLabel(t) {
-  if (!t || typeof t !== 'object') return '확인 못 함 (NEIS 설정이 없거나 아직 받지 못함)';
-  switch (t.status) {
-    case 'ok': return '표시 중';
-    case 'empty': return '내용 없음 (이번 주 데이터 없음)';
-    case 'unsupported': return '학교급 미지원';
-    case 'none': return '설정 없음 (학년·반 확인 불가)';
-    case 'error': return `오류${typeof t.code === 'string' && /^(INFO|ERROR)-\d{3}$/.test(t.code) ? ` (${t.code})` : ''}`;
-    default: return '확인 못 함 (NEIS 설정이 없거나 아직 받지 못함)';
-  }
-}
-
-// env: { now(ms), grade, klass, connected(bool), failures, soundOn, hasSynth, voiceLang(없으면 null), info(infoOutcome 결과, 없으면 확인 전), timetable(선택) } — 이 항목만 읽는다
-const PART_TEXT = { ok: '있음', empty: '자료 없음', error: '오류' };
-// 급식·학사일정 한 줄 (이슈 #92). state: core/neis.js infoOutcome의 결과 (없으면 아직 확인 전). 토큰·키·학교 정보는 받지도 쓰지도 않는다.
-function infoDiagText(state) {
-  const kind = state && typeof state === 'object' ? state.kind : null;
-  if (kind === 'shown') return '표시 중';
-  if (kind === 'not_configured') return '서버에 NEIS 설정 없음 (시트 메뉴 `NEIS 급식·일정 설정`)';
-  if (kind === 'server_error') return `서버가 오류 응답 (${safeError(state.code)})`;
-  if (kind === 'network') return '요청 실패 (통신)';
-  if (kind === 'no_token') return '토큰 없음 (연결 코드를 확인)';
-  if (kind === 'empty') return `받았으나 오늘 표시할 내용 없음 (급식 ${PART_TEXT[state.meals] ?? '?'}, 일정 ${PART_TEXT[state.events] ?? '?'})`;
-  return '아직 확인 전';
-}
-
-function buildReport(diag, env) {
-  const stats = responseStats(diag);
-  const lines = [
-    '칠팔이 웹 보드 진단 리포트',
-    `시각: ${clock(env.now)}`,
-    `반: ${Number.isInteger(env.grade) && Number.isInteger(env.klass) ? `${env.grade}학년 ${env.klass}반` : '설정 없음'}`,
-    `연결: ${env.connected ? '연결됨' : '끊김'} (연속 실패 ${Number.isInteger(env.failures) ? env.failures : 0}번)`,
-    `마지막 성공: ${diag.lastOk ? `${clock(diag.lastOk.at)}${diag.lastOk.ms === null ? '' : `, 응답 ${seconds(diag.lastOk.ms)}`}` : '없음'}`,
-    `마지막 실패: ${diag.lastFail ? `${clock(diag.lastFail.at)}, ${diag.lastFail.error}` : '없음'}`,
-    `응답 시간(최근 ${stats.count}번): ${stats.count === 0 ? '기록 없음' : `평균 ${seconds(stats.avg)}, 최대 ${seconds(stats.max)}`}`,
-    `폴링 횟수: 성공 ${diag.okCount}번, 실패 ${diag.failCount}번`,
-    `마지막 수신 호출ID: ${diag.lastCallId ?? '없음'}`,
-    `소리: ${env.soundOn ? '켜짐' : '꺼짐 ([시작하기]를 누르기 전)'}`,
-    `음성 엔진: ${env.hasSynth ? '있음' : '없음'}`,
-    `한국어 기기 음성: ${env.voiceLang ? `있음 (${/^[A-Za-z_-]{2,12}$/.test(env.voiceLang) ? env.voiceLang : '?'})` : '없음 (알림음만 낸다)'}`,
-    `급식·일정: ${infoDiagText(env.info)}`,
-  ];
-  if ('timetable' in env) lines.push(`시간표: ${timetableLabel(env.timetable)}`);
-  return lines.join('\n');
-}
-
-return { MAX_SAMPLES, createDiag, recordPoll, recordCall, responseStats, timetableLabel, infoDiagText, buildReport };
 })();
 
 const neis_ = (() => {
@@ -1210,6 +929,561 @@ function neisStatusText(s) {
 }
 
 return { MAX_SCHOOL_CANDIDATES, MAX_SCHOOL_QUERY, UPCOMING_DAYS, MAX_PERIODS, TIMETABLE_PAGE_SIZE, TIMETABLE_MAX_PAGES, WEEK_DAYS, MAX_GRADE, MAX_CLASS, TIMETABLE_ENDPOINTS, MAX_UPCOMING, ALLERGENS, isOfficeCode, isSchoolCode, isNeisKey, ymdKst, addDaysYmd, daysBetween, weekStartYmd, isMondayYmd, MAX_WEEK_OFFSET, normalizeWeekOffset, weekStartFor, isGradeClass, hmKst, isWeekendYmd, buildMealUrl, buildScheduleUrl, timetableEndpoint, buildTimetableUrl, timetableNeedsNextPage, buildSchoolKindUrl, buildSchoolSearchUrl, normalizeSchoolQuery, parseDish, parseMealResponse, parseScheduleResponse, parseTimetableResponse, buildWeekTimetable, parseSchoolKind, parseSchoolResponse, schoolCandidateLine, schoolCandidateText, parseSchoolChoice, SCHOOL_SEARCH_NOTICE, summarizeEvents, usablePart, buildInfo, TIMETABLE_STATUSES, buildTimetable, weekRangeLabel, dayMark, timetableGrid, timetableState, timetableNote, formatDday, allergenNames, mealText, infoLines, infoOutcome, probeStatus, neisStatusText };
+})();
+
+const boardView_ = (() => {
+// 보드 대기 화면에 그릴 내용을 정하는 순수 로직 (시계·화면에 의존하지 않는다).
+// - 현재 교시 계산(종 시간이 있을 때만): currentPeriod. 종 시간이 없으면 null이고 화면은 "오늘 N교시" 모양으로 동작한다.
+// - "지금 카드", 오늘 하루 카드, 급식·학사일정 보이기.
+const { buildTimetable, formatDday, addDaysYmd } = neis_;
+
+const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+
+// ---------- 종 시간(교시 시간표) ----------
+// 입력: { periods: [{ start: 'HH:MM', end: 'HH:MM' }, ...] (1교시부터), lunch?: { start, end } | null }
+// 모양이 틀렸거나 시간이 거꾸로면 null (없는 것으로 본다). 돌려주는 값은 분 단위.
+const hmToMin = (s) => {
+  const m = typeof s === 'string' ? /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(s.trim()) : null;
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+
+function parseBells(bells) {
+  if (!bells || typeof bells !== 'object' || !Array.isArray(bells.periods) || bells.periods.length === 0 || bells.periods.length > 12) return null;
+  const periods = [];
+  let last = -1;
+  for (const p of bells.periods) {
+    const s = p && hmToMin(p.start);
+    const e = p && hmToMin(p.end);
+    if (s === null || e === null || s === undefined || e === undefined || e <= s || s < last) return null;
+    periods.push({ start: s, end: e });
+    last = e;
+  }
+  let lunch = null;
+  if (bells.lunch !== undefined && bells.lunch !== null) {
+    const s = hmToMin(bells.lunch && bells.lunch.start);
+    const e = hmToMin(bells.lunch && bells.lunch.end);
+    if (s === null || e === null || e <= s) return null;
+    lunch = { start: s, end: e };
+  }
+  return { periods, lunch };
+}
+
+// 점심이 몇 교시 뒤에 오는지 (그 교시 번호; 0이면 1교시 앞). 점심이 없으면 null.
+function lunchAfter(parsed, count) {
+  if (!parsed || !parsed.lunch) return null;
+  const n = Math.min(count, parsed.periods.length);
+  let k = 0;
+  for (let i = 0; i < n; i++) if (parsed.periods[i].end <= parsed.lunch.start) k = i + 1;
+  return k;
+}
+
+// 지금(nowMin: 하루 중 분, 소수 가능)이 몇 교시·쉬는 시간·점심인지. 종 시간이 없으면 null.
+// count: 오늘 수업이 있는 교시 수 (그 뒤 교시는 보지 않는다).
+// 돌려주는 값: { k: 'class', i, remain, frac } | { k: 'lunch', remain, frac, next } | { k: 'before', remain, next: 0 } | { k: 'break', remain, frac, next } | { k: 'off' }
+//   i·next는 0부터 센 교시 번호, remain은 남은 분(올림), frac은 지나온 비율(0~1)
+function currentPeriod(bells, nowMin, count) {
+  const b = parseBells(bells);
+  if (!b || typeof nowMin !== 'number' || !Number.isFinite(nowMin)) return null;
+  const n = Math.min(Number.isInteger(count) && count > 0 ? count : b.periods.length, b.periods.length);
+  const ps = b.periods.slice(0, n);
+  const m = nowMin;
+  for (let i = 0; i < ps.length; i++) {
+    if (m >= ps[i].start && m < ps[i].end) return { k: 'class', i, remain: Math.ceil(ps[i].end - m), frac: (m - ps[i].start) / (ps[i].end - ps[i].start) };
+  }
+  const nextAfter = (t) => { const j = ps.findIndex((p) => p.start >= t); return j < 0 ? null : j; };
+  if (b.lunch && m >= b.lunch.start && m < b.lunch.end) {
+    return { k: 'lunch', remain: Math.ceil(b.lunch.end - m), frac: (m - b.lunch.start) / (b.lunch.end - b.lunch.start), next: nextAfter(b.lunch.end) };
+  }
+  if (m < ps[0].start) return { k: 'before', remain: Math.ceil(ps[0].start - m), next: 0, frac: 0 };
+  for (let j = 0; j < ps.length - 1; j++) {
+    if (m >= ps[j].end && m < ps[j + 1].start) return { k: 'break', remain: Math.ceil(ps[j + 1].start - m), frac: (m - ps[j].end) / (ps[j + 1].start - ps[j].end), next: j + 1 };
+  }
+  return { k: 'off' };
+}
+
+// ---------- 오늘 수업 ----------
+// 이번(기본) 주 시간표(boardInfo의 timetable)에서 오늘 날짜의 교시 과목을 뽑는다.
+// 돌려주는 값: { count, subjects: ['과학', '', ...] }  count는 가장 늦은 교시 번호(수업이 없으면 0), subjects[i]는 i+1교시(빈 칸은 '')
+function todaySubjects(timetable, todayYmd) {
+  const tt = buildTimetable(timetable);
+  if (tt.status !== 'ok' || typeof todayYmd !== 'string') return { count: 0, subjects: [] };
+  const day = tt.days.find((d) => d.ymd === todayYmd);
+  if (!day || day.periods.length === 0) return { count: 0, subjects: [] };
+  const count = Math.max(...day.periods.map((p) => p.period));
+  const subjects = [];
+  for (let i = 1; i <= count; i++) subjects.push((day.periods.find((p) => p.period === i) || { subject: '' }).subject);
+  return { count, subjects };
+}
+
+// 날짜 글자를 둘로: '12월 20일' / '일요일' (보드의 formatDate 결과 모양)
+function dateParts(date) {
+  return { md: `${date.getMonth() + 1}월 ${date.getDate()}일`, dow: `${DOW[date.getDay()]}요일` };
+}
+
+// ---------- 지금 카드 ----------
+// input: { state (currentPeriod의 결과 또는 null), count, subjects, todayEvent (오늘 일정 이름 또는 ''), date: {md, dow}, offline }
+// 돌려주는 값: { tone: 'accent' | 'neutral' | 'bad', lab, sub, rem, frac, bar }  bar: 진행 막대를 보일지
+function nowCard({ state, count, subjects, todayEvent, date, offline }) {
+  const subj = (i) => (subjects && subjects[i]) || '';
+  const withSubj = (i) => (subj(i) ? `${i + 1}교시 ${subj(i)}` : `${i + 1}교시`);
+  if (offline) return { tone: 'bad', lab: '연결 확인 중', sub: '연결이 끊겼습니다', rem: '와이파이를 확인해 주세요', frac: 0, bar: false };
+  if (state && count > 0) {
+    switch (state.k) {
+      case 'class': return { tone: 'accent', lab: `지금 · ${state.i + 1}교시`, sub: subj(state.i) || `${state.i + 1}교시`, rem: `종료까지 ${state.remain}분 남음`, frac: state.frac, bar: true };
+      case 'break': return { tone: 'neutral', lab: '쉬는 시간', sub: subj(state.next) || `${state.next + 1}교시`, rem: `${state.remain}분 뒤 ${state.next + 1}교시 시작`, frac: state.frac, bar: true };
+      case 'lunch': return { tone: 'neutral', lab: '점심시간', sub: '급식', rem: state.next === null ? `${state.remain}분 뒤 점심 끝` : `${state.remain}분 뒤 ${withSubj(state.next)}`, frac: state.frac, bar: true };
+      case 'before': return { tone: 'neutral', lab: '등교 전', sub: withSubj(0), rem: `시작까지 ${state.remain}분`, frac: 0, bar: true };
+      default: return { tone: 'neutral', lab: '오늘 수업 끝', sub: '수고했어요', rem: `${count}교시 수업을 마쳤어요`, frac: 1, bar: true };
+    }
+  }
+  // 종 시간이 없으면 시계로 "지금"을 가르지 않는다: 오늘 수업 수와 첫 과목을 알려 준다
+  if (count > 0) {
+    const first = (subjects || []).findIndex((s) => s);
+    return { tone: 'accent', lab: '오늘 수업', sub: `오늘 ${count}교시`, rem: first < 0 ? '시간표를 확인하세요' : `${first + 1}교시 ${subjects[first]}부터`, frac: 0, bar: false };
+  }
+  if (todayEvent) return { tone: 'neutral', lab: '오늘 일정', sub: todayEvent, rem: `${date.md} ${date.dow}`, frac: 0, bar: false };
+  return { tone: 'neutral', lab: '오늘', sub: date.md, rem: date.dow, frac: 0, bar: false };
+}
+
+// ---------- 오늘 하루 카드(가로 카드 / 세로 타임라인) ----------
+const mmText = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+// 교시 카드 목록. 종 시간(bells)이 없거나 state가 없으면 시간 없이 모두 같은 보통 카드('')다.
+// 항목: { lunch: false, n: 1, subject, cls, start, end } | { lunch: true, on, cls, start, end }   start·end는 'HH:MM' 또는 ''
+function periodCards({ count, subjects, bells, state }) {
+  const parsed = state ? parseBells(bells) : null;
+  const items = [];
+  const lunchK = parsed ? lunchAfter(parsed, count) : null;
+  const lunchRow = () => ({ lunch: true, on: state.k === 'lunch', cls: 'lunch' + (state.k === 'lunch' ? ' on' : ''), start: mmText(parsed.lunch.start), end: mmText(parsed.lunch.end) });
+  const clsOf = (i) => {
+    if (!state) return '';
+    if (state.k === 'class' && state.i === i) return 'now';
+    if ((state.k === 'class' && i < state.i) || (state.k === 'lunch' && (state.next === null || i < state.next)) || (state.k === 'break' && i < state.next) || state.k === 'off') return 'past';
+    if (((state.k === 'break' || state.k === 'before' || state.k === 'lunch') && state.next === i) || (state.k === 'class' && state.i + 1 === i)) return 'next';
+    return '';
+  };
+  if (lunchK === 0) items.push(lunchRow());
+  for (let i = 0; i < count; i++) {
+    const p = parsed && parsed.periods[i];
+    items.push({ lunch: false, n: i + 1, subject: (subjects && subjects[i]) || '', cls: clsOf(i), start: p ? mmText(p.start) : '', end: p ? mmText(p.end) : '' });
+    if (lunchK === i + 1) items.push(lunchRow());
+  }
+  return items;
+}
+
+// 글자 길이에 따른 크기 단계: 3자 이하 '', 4~5자 'm', 6자 이상 's' (칸 안에 들어가게 글자를 줄이는 데 쓴다)
+function sizeClass(text) {
+  const n = typeof text === 'string' ? [...text].length : 0;
+  return n <= 3 ? '' : n <= 5 ? 'm' : 's';
+}
+
+// 지금 카드의 큰 글자 크기 단계: 3자 이하 'xl', 4자 '', 5~6자 'm', 7자 이상 's'
+function nowSizeClass(text) {
+  const n = typeof text === 'string' ? [...text].length : 0;
+  return n <= 3 ? 'xl' : n === 4 ? '' : n <= 6 ? 'm' : 's';
+}
+
+// 호출 화면의 큰 글자(이름) 크기 단계: 글자가 길수록 작게 (칸을 넘지 않게). xl 3자 이하, l 4~5자, m 6자, s 7~8자, xs 9자 이상
+function callSize(text) {
+  const n = typeof text === 'string' ? [...text].length : 0;
+  return n <= 3 ? 'xl' : n <= 5 ? 'l' : n === 6 ? 'm' : n <= 8 ? 's' : 'xs';
+}
+
+// ---------- 급식·학사일정 ----------
+// 급식: { state: 'ok' | 'empty' | 'none', tag, kcal, dishes: [{ name, nums }] }
+//   ok: 급식이 있다(중식이 있으면 중식, 아니면 첫 끼), empty: 급식이 없는 날, none: 받지 못했거나 설정이 없다
+function mealView(info) {
+  const meals = info && typeof info === 'object' ? info.meals : null;
+  if (meals && meals.status === 'ok' && Array.isArray(meals.items)) {
+    const valid = meals.items.filter((it) => it && Array.isArray(it.dishes) && it.dishes.length > 0);
+    const item = valid.find((it) => it.type === '중식') || valid[0];
+    if (item) {
+      const dishes = item.dishes.map((d) => ({ name: String(d && d.name), nums: (Array.isArray(d && d.allergens) ? d.allergens.filter(Number.isInteger) : []).join('.') })).filter((d) => d.name !== '');
+      if (dishes.length > 0) return { state: 'ok', tag: String(item.type), kcal: Number.isFinite(item.kcal) ? `${Math.round(item.kcal)} kcal` : '', dishes };
+    }
+    return { state: 'empty', tag: '', kcal: '', dishes: [] };
+  }
+  if (meals && meals.status === 'empty') return { state: 'empty', tag: '', kcal: '', dishes: [] };
+  return { state: 'none', tag: '', kcal: '', dishes: [] };
+}
+
+// 학사일정 칸: [{ d: '오늘' | 'D-3', title, sub, today }] (오늘 것이 먼저). 모양이 틀리면 빈 배열.
+function eventItems(info, todayYmd) {
+  const ev = info && typeof info === 'object' ? info.events : null;
+  const out = [];
+  if (!ev || ev.status !== 'ok') return out;
+  for (const t of Array.isArray(ev.today) ? ev.today : []) out.push({ d: '오늘', title: String(t), sub: '', today: true });
+  for (const u of Array.isArray(ev.upcoming) ? ev.upcoming : []) {
+    if (!u || !Number.isInteger(u.dday)) continue;
+    let sub = '';
+    if (typeof todayYmd === 'string' && /^\d{8}$/.test(todayYmd) && u.dday >= 0 && u.dday < 400) {
+      const ymd = addDaysYmd(todayYmd, u.dday);
+      sub = `${Number(ymd.slice(4, 6))}/${Number(ymd.slice(6, 8))} ${DOW[new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8))).getUTCDay()]}`;
+    }
+    out.push({ d: formatDday(u.dday), title: String(u.title), sub, today: false });
+  }
+  return out;
+}
+
+return { parseBells, lunchAfter, currentPeriod, todaySubjects, dateParts, nowCard, periodCards, sizeClass, nowSizeClass, callSize, mealView, eventItems };
+})();
+
+const state_ = (() => {
+// 호출 상태 전이 규칙 (docs/spec-poc1.md 4장).
+// 순수 함수만 둔다. 시계는 `now`(ISO 8601 문자열)로 받는다.
+//
+// 전이표 (행: 현재 상태, 열: 입력)
+//                      수신 보고         표시 시도 보고        만료 시각 경과
+//  ACCEPTED            → BOARD_RECEIVED  → DISPLAY_ATTEMPTED   → EXPIRED
+//  BOARD_RECEIVED      변화 없음         → DISPLAY_ATTEMPTED   → EXPIRED
+//  DISPLAY_ATTEMPTED   변화 없음         변화 없음             변화 없음 (만료로 바꾸지 않는다)
+//  EXPIRED             거부(expired)     거부(expired)         변화 없음
+
+const STATUS = Object.freeze({
+  ACCEPTED: 'ACCEPTED', // 접수
+  BOARD_RECEIVED: 'BOARD_RECEIVED', // 보드 수신
+  DISPLAY_ATTEMPTED: 'DISPLAY_ATTEMPTED', // 표시 시도 (학생이 봤다는 뜻이 아니다)
+  EXPIRED: 'EXPIRED', // 표시 시도 전에 만료
+});
+
+const STAGE = Object.freeze({
+  RECEIVED: 'RECEIVED',
+  DISPLAYED: 'DISPLAYED',
+});
+
+const DISPLAY_STATES = Object.freeze(['ANDROID', 'EXTERNAL', 'UNKNOWN']);
+
+const toMs = (iso) => Date.parse(iso);
+
+// 만료 시각이 지났는지. 정각은 아직 만료가 아니다(지나야 만료).
+function isPastExpiry(call, now) {
+  return toMs(now) > toMs(call.expiresAt);
+}
+
+// 저장된 상태에 시간을 반영한 "지금의 상태". 읽는 쪽이 계산해도 된다(규칙 5).
+// 표시 시도는 만료 뒤에도 그대로 둔다(규칙 6).
+function resolveStatus(call, now) {
+  if (call.status === STATUS.DISPLAY_ATTEMPTED || call.status === STATUS.EXPIRED) return call.status;
+  return isPastExpiry(call, now) ? STATUS.EXPIRED : call.status;
+}
+
+// 보드의 보고를 호출에 반영한다. 호출을 바꾸지 않고 새 객체를 돌려준다.
+// 성공: { ok: true, changed: boolean, call }
+// 실패: { ok: false, error: 'expired' | 'bad_stage' | 'bad_display_state' }
+function applyReport(call, stage, now, displayState) {
+  if (stage !== STAGE.RECEIVED && stage !== STAGE.DISPLAYED) return { ok: false, error: 'bad_stage' };
+  if (stage === STAGE.DISPLAYED && !DISPLAY_STATES.includes(displayState)) return { ok: false, error: 'bad_display_state' };
+
+  const current = resolveStatus(call, now);
+  if (current === STATUS.EXPIRED) return { ok: false, error: 'expired' };
+
+  if (stage === STAGE.RECEIVED) {
+    if (current !== STATUS.ACCEPTED) return { ok: true, changed: false, call };
+    return { ok: true, changed: true, call: { ...call, status: STATUS.BOARD_RECEIVED, receivedAt: now } };
+  }
+
+  // DISPLAYED
+  if (current === STATUS.DISPLAY_ATTEMPTED) return { ok: true, changed: false, call };
+  return {
+    ok: true,
+    changed: true,
+    call: {
+      ...call,
+      status: STATUS.DISPLAY_ATTEMPTED,
+      receivedAt: call.receivedAt ? call.receivedAt : now, // 수신 보고가 유실돼도 상태가 맞도록 채운다
+      displayedAt: now,
+      displayState,
+    },
+  };
+}
+
+return { STATUS, STAGE, DISPLAY_STATES, isPastExpiry, resolveStatus, applyReport };
+})();
+
+const callStatus_ = (() => {
+// 교사 화면의 호출 상태 조회(getCallStatuses)의 순수 로직 (docs/spec-poc1.md 5-3a). 시트·캐시는 읽지 않는다.
+const { resolveStatus } = state_;
+
+const MAX_STATUS_IDS = 50;
+
+const ID_RE = /^[0-9a-f]{32}$/;
+
+// 인자 검사: 호출ID 배열(소문자 16진수 32자), 최대 MAX_STATUS_IDS개. 같은 ID는 한 번만 남긴다(처음 나온 순서).
+// 오류: bad_request(배열이 아님·형식이 틀린 ID), too_many(50개 초과; 형식 검사보다 먼저 거른다)
+function validateStatusIds(ids) {
+  if (!Array.isArray(ids)) return { ok: false, error: 'bad_request' };
+  if (ids.length > MAX_STATUS_IDS) return { ok: false, error: 'too_many' };
+  for (const id of ids) {
+    if (typeof id !== 'string' || !ID_RE.test(id)) return { ok: false, error: 'bad_request' };
+  }
+  return { ok: true, ids: [...new Set(ids)] };
+}
+
+// 학년-반 키: boardPoll이 캐시에 쓰는 BOARD_SEEN:{학년}-{반}의 뒷부분과 같다
+const classKey = (grade, klass) => `${grade}-${klass}`;
+
+// 요청한 ID에 해당하는 기록만 골라 교사 화면용 필드로 줄인다. 없는 ID는 뺀다. 요청한 순서를 지킨다.
+// 저장된 상태가 접수·보드 수신인데 만료 시각이 지났으면 EXPIRED로 계산해 돌려준다(시트는 바꾸지 않는다).
+// 반환 boardKeys: 찾은 호출들의 반(학년-반) 목록. 중복 없음.
+function selectCallStatuses(records, ids, now) {
+  const byId = new Map();
+  for (const r of records) if (!byId.has(r.id)) byId.set(r.id, r);
+  const calls = [];
+  const keys = new Set();
+  for (const id of ids) {
+    const r = byId.get(id);
+    if (r === undefined) continue;
+    calls.push({ id: r.id, status: resolveStatus(r, now), receivedAt: r.receivedAt, displayedAt: r.displayedAt, displayState: r.displayState });
+    keys.add(classKey(r.grade, r.class));
+  }
+  return { calls, boardKeys: [...keys] };
+}
+
+// 보드 마지막 신호 모음: 키마다 값이 있으면 그 시각, 한 번도 신호가 없으면 null
+function buildBoards(boardKeys, lastSeen) {
+  const boards = {};
+  for (const key of boardKeys) {
+    const v = lastSeen[key];
+    boards[key] = typeof v === 'string' && v !== '' ? v : null;
+  }
+  return boards;
+}
+
+return { MAX_STATUS_IDS, validateStatusIds, classKey, selectCallStatuses, buildBoards };
+})();
+
+const cell_ = (() => {
+// 시트에 쓰는 글을 준비한다 (docs/spec-poc1.md 2장 "쓰기 규칙", 근거: docs/spike-sheet-text-write.md).
+// 사용자가 넣은 글(보낸사람, 메시지, 장소, 이름)은 맨 앞에 작은따옴표를 붙여 setValues로 쓴다.
+// 시트가 그 작은따옴표를 "글자로 취급" 표시로 쓰고 저장값에는 남기지 않아서, `=`로 시작하는 글도 수식이 되지 않는다.
+// 빈 글은 붙이지 않는다.
+
+function toCellText(text) {
+  const s = typeof text === 'string' ? text : '';
+  return s === '' ? '' : "'" + s;
+}
+
+return { toCellText };
+})();
+
+const config_ = (() => {
+// 설정 상수. 설정 탭은 두지 않고 코드 상수로 둔다(docs/spec-poc1.md 3장).
+// 값은 이 한 곳에서만 정한다. 학교별로 다르게 쓰려면 이 파일을 복사본에서 고치지 말고 여기서 바꾼다.
+
+const CONFIG = Object.freeze({
+  SCHOOL_NAME: '샘플학교', // 저장소에는 가명 값만 둔다
+  AUTO_CLOSE_SEC: 20, // 보드의 호출 화면이 자동으로 닫히는 시간 (최소 MIN_AUTO_CLOSE_SEC)
+  MIN_AUTO_CLOSE_SEC: 5,
+  CALL_TTL_SEC: 600, // 호출 만료까지 10분
+  BODY_RETENTION_SEC: 86400, // 호출 본문(보낸사람, 이름, 메시지, 장소)을 남겨 두는 시간: 24시간 (정리 작업이 지운다)
+  POLL_INTERVAL_SEC: 3,
+  NO_RESPONSE_SEC: 20, // 접수 후 보드 수신이 없으면 "응답 없음"으로 보는 시간
+  ALERT_REPEAT: 2, // 알림음 뒤 음성 반복 횟수
+  TTS_INCLUDE_MESSAGE: false, // 음성에 메시지 본문을 넣을지
+  RATE_LIMIT_PER_MIN: null, // 학교 전체 분당 호출 한도. 값은 부하 측정 뒤에 정한다(null이면 검사하지 않음)
+  SENDER_MAX_LEN: 20,
+  MESSAGE_MAX_LEN: 40,
+  PLACE_MAX_LEN: 20,
+});
+
+// 설정이 규칙에 맞는지 검사한다. 문제가 없으면 빈 배열, 있으면 사람이 읽을 수 있는 메시지 목록.
+function validateConfig(config) {
+  const errors = [];
+  const positiveInt = (key) => {
+    if (!Number.isInteger(config[key]) || config[key] <= 0) errors.push(`${key}는 1 이상의 정수여야 합니다`);
+  };
+  for (const key of [
+    'MIN_AUTO_CLOSE_SEC',
+    'CALL_TTL_SEC',
+    'BODY_RETENTION_SEC',
+    'POLL_INTERVAL_SEC',
+    'NO_RESPONSE_SEC',
+    'ALERT_REPEAT',
+    'SENDER_MAX_LEN',
+    'MESSAGE_MAX_LEN',
+    'PLACE_MAX_LEN',
+  ]) {
+    positiveInt(key);
+  }
+  if (!Number.isInteger(config.AUTO_CLOSE_SEC) || config.AUTO_CLOSE_SEC < config.MIN_AUTO_CLOSE_SEC) {
+    errors.push(`AUTO_CLOSE_SEC는 ${config.MIN_AUTO_CLOSE_SEC}초 이상의 정수여야 합니다`);
+  }
+  if (config.RATE_LIMIT_PER_MIN !== null && (!Number.isInteger(config.RATE_LIMIT_PER_MIN) || config.RATE_LIMIT_PER_MIN <= 0)) {
+    errors.push('RATE_LIMIT_PER_MIN은 null(검사 안 함) 또는 1 이상의 정수여야 합니다');
+  }
+  if (typeof config.TTS_INCLUDE_MESSAGE !== 'boolean') errors.push('TTS_INCLUDE_MESSAGE는 true/false여야 합니다');
+  if (typeof config.SCHOOL_NAME !== 'string' || config.SCHOOL_NAME.trim() === '') errors.push('SCHOOL_NAME이 비어 있습니다');
+  return errors;
+}
+
+return { CONFIG, validateConfig };
+})();
+
+const csvRead_ = (() => {
+// csv·텍스트 파일 읽기 (이슈 #17). 환경에 의존하지 않는다(TextDecoder는 브라우저와 Node에 모두 있다).
+//
+// 글자 인코딩 판별(decodeBytes): BOM이 있으면 그것(UTF-8, UTF-16). 없으면 UTF-8로 엄격하게 읽어 보고(잘못된 바이트가 있으면 실패),
+// 실패하면 한국어 윈도 엑셀이 저장하는 CP949로 읽는다. 브라우저의 'euc-kr' 디코더는 CP949(확장 완성형)를 포함한다.
+// 칸 나누기(parseDelimited): 탭이 있으면 탭, 없고 쉼표가 있으면 쉼표, 둘 다 없으면 줄마다 한 칸. 큰따옴표로 감싼 칸을 지원한다.
+
+const CSV_LIMITS = Object.freeze({ MAX_ROWS: 5000 });
+
+// 바이트 → { text, encoding, lossy }
+function decodeBytes(bytes) {
+  const b = bytes;
+  const has = (...sig) => sig.every((v, i) => b[i] === v);
+  if (has(0xef, 0xbb, 0xbf)) return { text: new TextDecoder('utf-8').decode(b.subarray(3)), encoding: 'utf-8', lossy: false };
+  if (has(0xff, 0xfe)) return { text: new TextDecoder('utf-16le').decode(b.subarray(2)), encoding: 'utf-16le', lossy: false };
+  if (has(0xfe, 0xff)) return { text: new TextDecoder('utf-16be').decode(b.subarray(2)), encoding: 'utf-16be', lossy: false };
+  try {
+    return { text: new TextDecoder('utf-8', { fatal: true }).decode(b), encoding: 'utf-8', lossy: false };
+  } catch (e) {
+    const text = new TextDecoder('euc-kr').decode(b);
+    return { text, encoding: 'cp949', lossy: text.includes(String.fromCharCode(0xFFFD)) };
+  }
+}
+
+// 글 → 줄마다 칸 배열. 칸 앞뒤 공백은 그대로 둔다(정리는 명단 파서가 한다).
+function parseDelimited(text) {
+  const src = String(text ?? '').replace(new RegExp("^" + String.fromCharCode(0xFEFF)), '');
+  const probe = src.split(/\r\n|\n|\r/).slice(0, 30).join('\n');
+  const delimiter = probe.includes('\t') ? '\t' : probe.includes(',') ? ',' : null;
+  const rows = [];
+  if (delimiter === null) {
+    for (const line of src.split(/\r\n|\n|\r/)) rows.push([line]);
+  } else {
+    let row = [];
+    let cell = '';
+    let quoted = false;
+    let touched = false; // 이 줄에 글자나 구분자가 있었나
+    const endRow = () => {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+      touched = false;
+    };
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if (quoted) {
+        if (ch === '"') {
+          if (src[i + 1] === '"') { cell += '"'; i++; } else quoted = false;
+        } else cell += ch;
+      } else if (ch === '"' && cell === '') {
+        quoted = true;
+        touched = true;
+      } else if (ch === delimiter) {
+        row.push(cell);
+        cell = '';
+        touched = true;
+      } else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && src[i + 1] === '\n') i++;
+        endRow();
+      } else {
+        cell += ch;
+        touched = true;
+      }
+      if (rows.length > CSV_LIMITS.MAX_ROWS) break;
+    }
+    if (touched || cell !== '' || row.length > 0) endRow();
+  }
+  while (rows.length > 0 && rows[rows.length - 1].every((c) => c.trim() === '')) rows.pop();
+  return rows.slice(0, CSV_LIMITS.MAX_ROWS);
+}
+
+return { CSV_LIMITS, decodeBytes, parseDelimited };
+})();
+
+const diag_ = (() => {
+// 웹 보드 진단(B4)의 기록과 리포트 (docs/spec-poc1.md 7장, docs/decisions.md '보드 진단값').
+// 진단값은 서버로 보내지 않고 보드 화면 안에서만 쓴다. 상태는 바꾸지 않고 새 객체를 돌려준다.
+//
+// 규칙
+// - 리포트에는 정해 둔 항목만 넣는다(허용 목록). 연결 코드·토큰·학생 이름·메시지·장소는 기록에도 리포트에도 들어가지 않는다.
+//   호출은 ID의 앞 8자만 남긴다. 오류는 영문 소문자 코드(bad_token 등)만 남기고 그 밖의 글은 "unknown"으로 바꾼다.
+// - 응답 시간은 최근 20번만 기억한다.
+const { formatClockSeconds } = boardUi_;
+
+const MAX_SAMPLES = 20;
+
+function createDiag() {
+  return { samples: [], okCount: 0, failCount: 0, lastOk: null, lastFail: null, lastCallId: null };
+}
+
+const safeError = (e) => (typeof e === 'string' && /^[a-z_]{1,30}$/.test(e) ? e : 'unknown');
+
+// 폴링 한 번의 결과를 기록한다. at: 끝난 시각(ms), ms: 걸린 시간, ok: 성공 여부, error: 실패 코드(네트워크 실패는 'network')
+function recordPoll(diag, { ok, at, ms, error }) {
+  const duration = Number.isFinite(ms) && ms >= 0 ? Math.round(ms) : null;
+  const samples = duration === null ? diag.samples : [...diag.samples, duration].slice(-MAX_SAMPLES);
+  if (ok) return { ...diag, samples, okCount: diag.okCount + 1, lastOk: { at, ms: duration } };
+  return { ...diag, samples, failCount: diag.failCount + 1, lastFail: { at, error: safeError(error) } };
+}
+
+// 마지막으로 받은 호출. ID의 앞 8자만 남긴다.
+function recordCall(diag, id) {
+  return typeof id === 'string' && id ? { ...diag, lastCallId: id.slice(0, 8) } : diag;
+}
+
+const seconds = (ms) => `${(ms / 1000).toFixed(1)}초`;
+const clock = (ms) => formatClockSeconds(new Date(ms));
+
+// 응답 시간 통계: { count, avg, max } (기록이 없으면 count 0)
+function responseStats(diag) {
+  const s = diag.samples;
+  if (s.length === 0) return { count: 0, avg: null, max: null };
+  return { count: s.length, avg: s.reduce((a, b) => a + b, 0) / s.length, max: Math.max(...s) };
+}
+
+// 시간표 상태 한 줄 (이슈 #93). t: { status, code } 또는 null(아직 받지 못했거나 NEIS 설정이 없다)
+function timetableLabel(t) {
+  if (!t || typeof t !== 'object') return '확인 못 함 (NEIS 설정이 없거나 아직 받지 못함)';
+  switch (t.status) {
+    case 'ok': return '표시 중';
+    case 'empty': return '내용 없음 (이번 주 데이터 없음)';
+    case 'unsupported': return '학교급 미지원';
+    case 'none': return '설정 없음 (학년·반 확인 불가)';
+    case 'error': return `오류${typeof t.code === 'string' && /^(INFO|ERROR)-\d{3}$/.test(t.code) ? ` (${t.code})` : ''}`;
+    default: return '확인 못 함 (NEIS 설정이 없거나 아직 받지 못함)';
+  }
+}
+
+// env: { now(ms), grade, klass, connected(bool), failures, soundOn, hasSynth, voiceLang(없으면 null), info(infoOutcome 결과, 없으면 확인 전), timetable(선택) } — 이 항목만 읽는다
+const PART_TEXT = { ok: '있음', empty: '자료 없음', error: '오류' };
+// 급식·학사일정 한 줄 (이슈 #92). state: core/neis.js infoOutcome의 결과 (없으면 아직 확인 전). 토큰·키·학교 정보는 받지도 쓰지도 않는다.
+function infoDiagText(state) {
+  const kind = state && typeof state === 'object' ? state.kind : null;
+  if (kind === 'shown') return '표시 중';
+  if (kind === 'not_configured') return '서버에 NEIS 설정 없음 (시트 메뉴 `NEIS 급식·일정 설정`)';
+  if (kind === 'server_error') return `서버가 오류 응답 (${safeError(state.code)})`;
+  if (kind === 'network') return '요청 실패 (통신)';
+  if (kind === 'no_token') return '토큰 없음 (연결 코드를 확인)';
+  if (kind === 'empty') return `받았으나 오늘 표시할 내용 없음 (급식 ${PART_TEXT[state.meals] ?? '?'}, 일정 ${PART_TEXT[state.events] ?? '?'})`;
+  return '아직 확인 전';
+}
+
+function buildReport(diag, env) {
+  const stats = responseStats(diag);
+  const lines = [
+    '칠팔이 웹 보드 진단 리포트',
+    `시각: ${clock(env.now)}`,
+    `반: ${Number.isInteger(env.grade) && Number.isInteger(env.klass) ? `${env.grade}학년 ${env.klass}반` : '설정 없음'}`,
+    `연결: ${env.connected ? '연결됨' : '끊김'} (연속 실패 ${Number.isInteger(env.failures) ? env.failures : 0}번)`,
+    `마지막 성공: ${diag.lastOk ? `${clock(diag.lastOk.at)}${diag.lastOk.ms === null ? '' : `, 응답 ${seconds(diag.lastOk.ms)}`}` : '없음'}`,
+    `마지막 실패: ${diag.lastFail ? `${clock(diag.lastFail.at)}, ${diag.lastFail.error}` : '없음'}`,
+    `응답 시간(최근 ${stats.count}번): ${stats.count === 0 ? '기록 없음' : `평균 ${seconds(stats.avg)}, 최대 ${seconds(stats.max)}`}`,
+    `폴링 횟수: 성공 ${diag.okCount}번, 실패 ${diag.failCount}번`,
+    `마지막 수신 호출ID: ${diag.lastCallId ?? '없음'}`,
+    `소리: ${env.soundOn ? '켜짐' : '꺼짐 ([시작하기]를 누르기 전)'}`,
+    `음성 엔진: ${env.hasSynth ? '있음' : '없음'}`,
+    `한국어 기기 음성: ${env.voiceLang ? `있음 (${/^[A-Za-z_-]{2,12}$/.test(env.voiceLang) ? env.voiceLang : '?'})` : '없음 (알림음만 낸다)'}`,
+    `급식·일정: ${infoDiagText(env.info)}`,
+  ];
+  if ('timetable' in env) lines.push(`시간표: ${timetableLabel(env.timetable)}`);
+  return lines.join('\n');
+}
+
+return { MAX_SAMPLES, createDiag, recordPoll, recordCall, responseStats, timetableLabel, infoDiagText, buildReport };
 })();
 
 const notice_ = (() => {
