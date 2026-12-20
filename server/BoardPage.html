@@ -31,11 +31,11 @@
     --sheen: rgba(255,255,255,.55); --sh: 0 14px 40px rgba(40,40,60,.12); --scrim: rgba(240,240,244,.55); --okc: #0B7A3A; --badc: #C4271C;
   }
   html[data-lay="a"][data-mode="dark"]  { --acc: #FF7A45; --acc-rgb: 255,122,69; --acc-ink: #1C0B02; --acc-text: #FF9C73; }
-  html[data-lay="a"][data-mode="light"] { --base: #F7D9C8; --glow2: rgba(255,236,224,.9); --gs: #FBEAE0; --acc: #F2531F; --acc-rgb: 242,83,31; --acc-ink: #fff; --acc-text: #C93C0A; }
+  html[data-lay="a"][data-mode="light"] { --base: #FAF3EE; --glow2: rgba(255,250,247,.9); --gs: #FBEAE0; --acc: #F2531F; --acc-rgb: 242,83,31; --acc-ink: #fff; --acc-text: #C93C0A; }
   html[data-lay="b"][data-mode="dark"]  { --acc: #3FD283; --acc-rgb: 63,210,131; --acc-ink: #03210F; --acc-text: #62E39C; }
-  html[data-lay="b"][data-mode="light"] { --base: #CFE8D8; --glow2: rgba(232,247,236,.9); --gs: #E6F3EA; --acc: #119A4C; --acc-rgb: 17,154,76; --acc-ink: #fff; --acc-text: #0B7A3A; }
+  html[data-lay="b"][data-mode="light"] { --base: #F0F6F2; --glow2: rgba(247,252,249,.9); --gs: #E6F3EA; --acc: #119A4C; --acc-rgb: 17,154,76; --acc-ink: #fff; --acc-text: #0B7A3A; }
   html[data-lay="c"][data-mode="dark"]  { --acc: #A184FF; --acc-rgb: 161,132,255; --acc-ink: #120726; --acc-text: #BBA6FF; }
-  html[data-lay="c"][data-mode="light"] { --base: #DDD3F6; --glow2: rgba(240,235,252,.9); --gs: #ECE6FB; --acc: #6A3CF2; --acc-rgb: 106,60,242; --acc-ink: #fff; --acc-text: #5A2BE0; }
+  html[data-lay="c"][data-mode="light"] { --base: #F3F0FA; --glow2: rgba(250,248,254,.9); --gs: #ECE6FB; --acc: #6A3CF2; --acc-rgb: 106,60,242; --acc-ink: #fff; --acc-text: #5A2BE0; }
 
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
@@ -43,7 +43,7 @@
   [hidden] { display: none !important; }
   main { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; }
   /* 설정·진단 같은 보조 화면도 같은 바탕과 글꼴, 유리 패널과 단추를 쓴다 */
-  main#settings, main#app-setup, main#diag, main#theme { background: radial-gradient(1100px 800px at 6% -6%, rgba(var(--acc-rgb),.26) 0, transparent 62%), radial-gradient(1000px 760px at 100% 104%, var(--glow2) 0, transparent 62%), var(--base); }
+  main#settings, main#app-setup, main#diag, main#theme { background: radial-gradient(1100px 800px at 6% -6%, rgba(var(--acc-rgb),.14) 0, transparent 62%), radial-gradient(1000px 760px at 100% 104%, var(--glow2) 0, transparent 62%), var(--base); }
   h1 { font-size: 30px; margin: 0 0 16px; letter-spacing: -.5px; }
   label { display: block; margin: 12px 0 4px; font-size: 18px; text-align: left; color: var(--ink2); }
   input, select, button, textarea { font: inherit; font-size: 22px; padding: 12px 16px; border-radius: 16px; border: 1px solid var(--line); background: var(--g); color: var(--ink); }
@@ -75,7 +75,7 @@
   .canvas { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; overflow: hidden; }
   #canvas { display: grid; gap: 14px; padding: 24px 44px 14px;
     background: radial-gradient(1100px 800px at 6% -6%, rgba(var(--acc-rgb),.30) 0, transparent 62%), radial-gradient(1000px 760px at 100% 104%, var(--glow2) 0, transparent 62%), var(--base); }
-  html[data-mode="light"] #canvas { background: radial-gradient(1100px 800px at 6% -6%, rgba(var(--acc-rgb),.26) 0, transparent 62%), radial-gradient(1000px 760px at 100% 104%, var(--glow2) 0, transparent 62%), var(--base); }
+  html[data-mode="light"] #canvas { background: radial-gradient(1100px 800px at 6% -6%, rgba(var(--acc-rgb),.08) 0, transparent 62%), radial-gradient(1000px 760px at 100% 104%, var(--glow2) 0, transparent 62%), var(--base); }
   #canvas > * { min-width: 0; min-height: 0; }
 
   /* 시계 */
@@ -138,13 +138,14 @@
   #tt-head button#tt-this:disabled { background: var(--g2); color: var(--ink3); border-color: var(--line); opacity: .8; }
   #tt-table { flex: 1; min-height: 0; }
   #tt-table.loading { opacity: .45; }
+  #tt-table:empty { display: none; }
   #tt-table table { width: 100%; height: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-variant-numeric: tabular-nums; }
-  #tt-table th { font-size: 24px; font-weight: 600; color: var(--ink3); padding: 6px 0 4px; height: 1px; }
+  #tt-table th { font-size: 24px; font-weight: 600; color: var(--ink3); padding: 6px 0 4px; height: 1px; text-align: center; }
   #tt-table th.period { width: 44px; }
   #tt-table .tt-dow { display: inline; } #tt-table .tt-md { display: inline; font-size: 22px; font-weight: 500; margin-left: 5px; }
   #tt-table td, #tt-table th.period { text-align: center; font-size: 30px; font-weight: 600; color: var(--ink2); border-top: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; }
   #tt-table th.period { font-size: 22px; color: var(--ink3); font-weight: 500; }
-  #tt-table td.m { font-size: 24px; } #tt-table td.s { font-size: 19px; }
+  #tt-table td.m { font-size: 24px; } #tt-table td.s { font-size: 19px; white-space: normal; line-height: 1.1; }
   #tt-table .past { color: var(--ink3); }
   #tt-table th.future, #tt-table td.future { color: var(--ink); }
   #tt-table th.today, #tt-table td.today { background: rgba(var(--acc-rgb), .16); }
@@ -240,7 +241,7 @@
   html[data-lay="b"] #tt-table.r8 td { font-size: 24px; }
   html[data-lay="b"] #tt-table th { font-size: 22px; } html[data-lay="b"] #tt-table .tt-md { display: none; }
   html[data-lay="b"] #meal, html[data-lay="b"] #ev { padding: 18px 22px; }
-  html[data-lay="b"] #meal-list li { font-size: 27px; } html[data-lay="b"] #meal-list.n7 li { font-size: 23px; } html[data-lay="b"] #meal-list.n9 li { font-size: 20px; }
+  html[data-lay="b"] #meal-list li { font-size: 24px; line-height: 1.25; } html[data-lay="b"] #meal-list.n7 li { font-size: 21px; } html[data-lay="b"] #meal-list.n9 li { font-size: 19px; }
   html[data-lay="b"] #meal-list.n7, html[data-lay="b"] #meal-list.n9 { columns: 2; column-gap: 20px; }
   html[data-lay="b"] .ei:nth-child(n+3) { display: none; }
   html[data-lay="b"] .ei .w { font-size: 26px; } html[data-lay="b"] .ei.today .w { font-size: 32px; }

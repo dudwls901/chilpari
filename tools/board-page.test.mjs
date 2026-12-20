@@ -2482,7 +2482,7 @@ test('테마: blur를 못 쓰는 기기는 단색 카드(noblur)로 바꾼다', 
 test('테마: 3배치 x 2밝기의 포인트 색 하나·라이트는 테마 색을 연하게 깐 바탕이다 (CSS 변수 표)', () => {
   const css = cssOf();
   // [배치, 다크 포인트, 라이트 바탕]
-  for (const [lay, acc, base] of [['a', '#FF7A45', '#F7D9C8'], ['b', '#3FD283', '#CFE8D8'], ['c', '#A184FF', '#DDD3F6']]) {
+  for (const [lay, acc, base] of [['a', '#FF7A45', '#FAF3EE'], ['b', '#3FD283', '#F0F6F2'], ['c', '#A184FF', '#F3F0FA']]) {
     assert.match(css, new RegExp(`html\\[data-lay="${lay}"\\]\\[data-mode="dark"\\]\\s*\\{ --acc: ${acc};`));
     assert.match(css, new RegExp(`html\\[data-lay="${lay}"\\]\\[data-mode="light"\\] \\{ --base: ${base};`));
   }
