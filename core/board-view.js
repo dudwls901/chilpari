@@ -1,0 +1,180 @@
+// 보드 대기 화면에 그릴 내용을 정하는 순수 로직 (시계·화면에 의존하지 않는다).
+// - 현재 교시 계산(종 시간이 있을 때만): currentPeriod. 종 시간이 없으면 null이고 화면은 "오늘 N교시" 모양으로 동작한다.
+// - "지금 카드", 오늘 하루 카드, 급식·학사일정 보이기.
+import { buildTimetable, formatDday, addDaysYmd } from './neis.js';
+
+const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+
+// ---------- 종 시간(교시 시간표) ----------
+// 입력: { periods: [{ start: 'HH:MM', end: 'HH:MM' }, ...] (1교시부터), lunch?: { start, end } | null }
+// 모양이 틀렸거나 시간이 거꾸로면 null (없는 것으로 본다). 돌려주는 값은 분 단위.
+const hmToMin = (s) => {
+  const m = typeof s === 'string' ? /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(s.trim()) : null;
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+
+export function parseBells(bells) {
+  if (!bells || typeof bells !== 'object' || !Array.isArray(bells.periods) || bells.periods.length === 0 || bells.periods.length > 12) return null;
+  const periods = [];
+  let last = -1;
+  for (const p of bells.periods) {
+    const s = p && hmToMin(p.start);
+    const e = p && hmToMin(p.end);
+    if (s === null || e === null || s === undefined || e === undefined || e <= s || s < last) return null;
+    periods.push({ start: s, end: e });
+    last = e;
+  }
+  let lunch = null;
+  if (bells.lunch !== undefined && bells.lunch !== null) {
+    const s = hmToMin(bells.lunch && bells.lunch.start);
+    const e = hmToMin(bells.lunch && bells.lunch.end);
+    if (s === null || e === null || e <= s) return null;
+    lunch = { start: s, end: e };
+  }
+  return { periods, lunch };
+}
+
+// 점심이 몇 교시 뒤에 오는지 (그 교시 번호; 0이면 1교시 앞). 점심이 없으면 null.
+export function lunchAfter(parsed, count) {
+  if (!parsed || !parsed.lunch) return null;
+  const n = Math.min(count, parsed.periods.length);
+  let k = 0;
+  for (let i = 0; i < n; i++) if (parsed.periods[i].end <= parsed.lunch.start) k = i + 1;
+  return k;
+}
+
+// 지금(nowMin: 하루 중 분, 소수 가능)이 몇 교시·쉬는 시간·점심인지. 종 시간이 없으면 null.
+// count: 오늘 수업이 있는 교시 수 (그 뒤 교시는 보지 않는다).
+// 돌려주는 값: { k: 'class', i, remain, frac } | { k: 'lunch', remain, frac, next } | { k: 'before', remain, next: 0 } | { k: 'break', remain, frac, next } | { k: 'off' }
+//   i·next는 0부터 센 교시 번호, remain은 남은 분(올림), frac은 지나온 비율(0~1)
+export function currentPeriod(bells, nowMin, count) {
+  const b = parseBells(bells);
+  if (!b || typeof nowMin !== 'number' || !Number.isFinite(nowMin)) return null;
+  const n = Math.min(Number.isInteger(count) && count > 0 ? count : b.periods.length, b.periods.length);
+  const ps = b.periods.slice(0, n);
+  const m = nowMin;
+  for (let i = 0; i < ps.length; i++) {
+    if (m >= ps[i].start && m < ps[i].end) return { k: 'class', i, remain: Math.ceil(ps[i].end - m), frac: (m - ps[i].start) / (ps[i].end - ps[i].start) };
+  }
+  const nextAfter = (t) => { const j = ps.findIndex((p) => p.start >= t); return j < 0 ? null : j; };
+  if (b.lunch && m >= b.lunch.start && m < b.lunch.end) {
+    return { k: 'lunch', remain: Math.ceil(b.lunch.end - m), frac: (m - b.lunch.start) / (b.lunch.end - b.lunch.start), next: nextAfter(b.lunch.end) };
+  }
+  if (m < ps[0].start) return { k: 'before', remain: Math.ceil(ps[0].start - m), next: 0, frac: 0 };
+  for (let j = 0; j < ps.length - 1; j++) {
+    if (m >= ps[j].end && m < ps[j + 1].start) return { k: 'break', remain: Math.ceil(ps[j + 1].start - m), frac: (m - ps[j].end) / (ps[j + 1].start - ps[j].end), next: j + 1 };
+  }
+  return { k: 'off' };
+}
+
+// ---------- 오늘 수업 ----------
+// 이번(기본) 주 시간표(boardInfo의 timetable)에서 오늘 날짜의 교시 과목을 뽑는다.
+// 돌려주는 값: { count, subjects: ['과학', '', ...] }  count는 가장 늦은 교시 번호(수업이 없으면 0), subjects[i]는 i+1교시(빈 칸은 '')
+export function todaySubjects(timetable, todayYmd) {
+  const tt = buildTimetable(timetable);
+  if (tt.status !== 'ok' || typeof todayYmd !== 'string') return { count: 0, subjects: [] };
+  const day = tt.days.find((d) => d.ymd === todayYmd);
+  if (!day || day.periods.length === 0) return { count: 0, subjects: [] };
+  const count = Math.max(...day.periods.map((p) => p.period));
+  const subjects = [];
+  for (let i = 1; i <= count; i++) subjects.push((day.periods.find((p) => p.period === i) || { subject: '' }).subject);
+  return { count, subjects };
+}
+
+// 날짜 글자를 둘로: '12월 20일' / '일요일' (보드의 formatDate 결과 모양)
+export function dateParts(date) {
+  return { md: `${date.getMonth() + 1}월 ${date.getDate()}일`, dow: `${DOW[date.getDay()]}요일` };
+}
+
+// ---------- 지금 카드 ----------
+// input: { state (currentPeriod의 결과 또는 null), count, subjects, todayEvent (오늘 일정 이름 또는 ''), date: {md, dow}, offline }
+// 돌려주는 값: { tone: 'accent' | 'neutral' | 'bad', lab, sub, rem, frac, bar }  bar: 진행 막대를 보일지
+export function nowCard({ state, count, subjects, todayEvent, date, offline }) {
+  const subj = (i) => (subjects && subjects[i]) || '';
+  const withSubj = (i) => (subj(i) ? `${i + 1}교시 ${subj(i)}` : `${i + 1}교시`);
+  if (offline) return { tone: 'bad', lab: '연결 확인 중', sub: '연결이 끊겼습니다', rem: '와이파이를 확인해 주세요', frac: 0, bar: false };
+  if (state && count > 0) {
+    switch (state.k) {
+      case 'class': return { tone: 'accent', lab: `지금 · ${state.i + 1}교시`, sub: subj(state.i) || `${state.i + 1}교시`, rem: `종료까지 ${state.remain}분 남음`, frac: state.frac, bar: true };
+      case 'break': return { tone: 'neutral', lab: '쉬는 시간', sub: subj(state.next) || `${state.next + 1}교시`, rem: `${state.remain}분 뒤 ${state.next + 1}교시 시작`, frac: state.frac, bar: true };
+      case 'lunch': return { tone: 'neutral', lab: '점심시간', sub: '급식', rem: state.next === null ? `${state.remain}분 뒤 점심 끝` : `${state.remain}분 뒤 ${withSubj(state.next)}`, frac: state.frac, bar: true };
+      case 'before': return { tone: 'neutral', lab: '등교 전', sub: withSubj(0), rem: `시작까지 ${state.remain}분`, frac: 0, bar: true };
+      default: return { tone: 'neutral', lab: '오늘 수업 끝', sub: '수고했어요', rem: `${count}교시 수업을 마쳤어요`, frac: 1, bar: true };
+    }
+  }
+  // 종 시간이 없으면 시계로 "지금"을 가르지 않는다: 오늘 수업 수와 첫 과목을 알려 준다
+  if (count > 0) {
+    const first = (subjects || []).findIndex((s) => s);
+    return { tone: 'accent', lab: '오늘 수업', sub: `오늘 ${count}교시`, rem: first < 0 ? '시간표를 확인하세요' : `${first + 1}교시 ${subjects[first]}부터`, frac: 0, bar: false };
+  }
+  if (todayEvent) return { tone: 'neutral', lab: '오늘 일정', sub: todayEvent, rem: `${date.md} ${date.dow}`, frac: 0, bar: false };
+  return { tone: 'neutral', lab: '오늘', sub: date.md, rem: date.dow, frac: 0, bar: false };
+}
+
+// ---------- 오늘 하루 카드(가로 카드 / 세로 타임라인) ----------
+const mmText = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+// 교시 카드 목록. 종 시간(bells)이 없거나 state가 없으면 시간 없이 모두 같은 보통 카드('')다.
+// 항목: { lunch: false, n: 1, subject, cls, start, end } | { lunch: true, on, cls, start, end }   start·end는 'HH:MM' 또는 ''
+export function periodCards({ count, subjects, bells, state }) {
+  const parsed = state ? parseBells(bells) : null;
+  const items = [];
+  const lunchK = parsed ? lunchAfter(parsed, count) : null;
+  const lunchRow = () => ({ lunch: true, on: state.k === 'lunch', cls: 'lunch' + (state.k === 'lunch' ? ' on' : ''), start: mmText(parsed.lunch.start), end: mmText(parsed.lunch.end) });
+  const clsOf = (i) => {
+    if (!state) return '';
+    if (state.k === 'class' && state.i === i) return 'now';
+    if ((state.k === 'class' && i < state.i) || (state.k === 'lunch' && (state.next === null || i < state.next)) || (state.k === 'break' && i < state.next) || state.k === 'off') return 'past';
+    if (((state.k === 'break' || state.k === 'before' || state.k === 'lunch') && state.next === i) || (state.k === 'class' && state.i + 1 === i)) return 'next';
+    return '';
+  };
+  if (lunchK === 0) items.push(lunchRow());
+  for (let i = 0; i < count; i++) {
+    const p = parsed && parsed.periods[i];
+    items.push({ lunch: false, n: i + 1, subject: (subjects && subjects[i]) || '', cls: clsOf(i), start: p ? mmText(p.start) : '', end: p ? mmText(p.end) : '' });
+    if (lunchK === i + 1) items.push(lunchRow());
+  }
+  return items;
+}
+
+// 글자 길이에 따른 크기 단계: 3자 이하 '', 4~5자 'm', 6자 이상 's' (칸 안에 들어가게 글자를 줄이는 데 쓴다)
+export function sizeClass(text) {
+  const n = typeof text === 'string' ? [...text].length : 0;
+  return n <= 3 ? '' : n <= 5 ? 'm' : 's';
+}
+
+// ---------- 급식·학사일정 ----------
+// 급식: { state: 'ok' | 'empty' | 'none', tag, kcal, dishes: [{ name, nums }] }
+//   ok: 급식이 있다(중식이 있으면 중식, 아니면 첫 끼), empty: 급식이 없는 날, none: 받지 못했거나 설정이 없다
+export function mealView(info) {
+  const meals = info && typeof info === 'object' ? info.meals : null;
+  if (meals && meals.status === 'ok' && Array.isArray(meals.items)) {
+    const valid = meals.items.filter((it) => it && Array.isArray(it.dishes) && it.dishes.length > 0);
+    const item = valid.find((it) => it.type === '중식') || valid[0];
+    if (item) {
+      const dishes = item.dishes.map((d) => ({ name: String(d && d.name), nums: (Array.isArray(d && d.allergens) ? d.allergens.filter(Number.isInteger) : []).join('.') })).filter((d) => d.name !== '');
+      if (dishes.length > 0) return { state: 'ok', tag: String(item.type), kcal: Number.isFinite(item.kcal) ? `${Math.round(item.kcal)} kcal` : '', dishes };
+    }
+    return { state: 'empty', tag: '', kcal: '', dishes: [] };
+  }
+  if (meals && meals.status === 'empty') return { state: 'empty', tag: '', kcal: '', dishes: [] };
+  return { state: 'none', tag: '', kcal: '', dishes: [] };
+}
+
+// 학사일정 칸: [{ d: '오늘' | 'D-3', title, sub, today }] (오늘 것이 먼저). 모양이 틀리면 빈 배열.
+export function eventItems(info, todayYmd) {
+  const ev = info && typeof info === 'object' ? info.events : null;
+  const out = [];
+  if (!ev || ev.status !== 'ok') return out;
+  for (const t of Array.isArray(ev.today) ? ev.today : []) out.push({ d: '오늘', title: String(t), sub: '', today: true });
+  for (const u of Array.isArray(ev.upcoming) ? ev.upcoming : []) {
+    if (!u || !Number.isInteger(u.dday)) continue;
+    let sub = '';
+    if (typeof todayYmd === 'string' && /^\d{8}$/.test(todayYmd) && u.dday >= 0 && u.dday < 400) {
+      const ymd = addDaysYmd(todayYmd, u.dday);
+      sub = `${Number(ymd.slice(4, 6))}/${Number(ymd.slice(6, 8))} ${DOW[new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8))).getUTCDay()]}`;
+    }
+    out.push({ d: formatDday(u.dday), title: String(u.title), sub, today: false });
+  }
+  return out;
+}
