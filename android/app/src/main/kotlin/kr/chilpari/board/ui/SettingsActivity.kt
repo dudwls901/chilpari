@@ -88,6 +88,9 @@ class SettingsActivity : Activity(), SettingsView {
     private lateinit var importButton: Button
     private lateinit var importPanel: LinearLayout
     private lateinit var importServer: TextView
+    private lateinit var scroll: ScrollView
+    private var shownNotice: Notice? = null
+    private var panelWasVisible = false
     private val fileReader = MainThreadBackground()
     private var rendering = false
     private lateinit var permissionPresenter: PermissionGuidePresenter
@@ -180,6 +183,12 @@ class SettingsActivity : Activity(), SettingsView {
             saveButton.isEnabled = state.canSave
             testButton.setText(if (running) R.string.settings_testing else R.string.settings_test)
             noticeText.text = state.notice?.let { getString(noticeRes(it)) } ?: ""
+            // 화면이 길어 단추 아래 안내나 확인 창이 화면 밖에 있을 수 있어, 새로 나타나면 보이는 곳으로 끌어온다
+            val panelVisible = state.importPreview != null
+            if (panelVisible && !panelWasVisible) importPanel.post { importPanel.requestRectangleOnScreen(android.graphics.Rect(0, 0, importPanel.width, importPanel.height + dp(16)), false) }
+            panelWasVisible = panelVisible
+            if (state.notice != null && state.notice != shownNotice) noticeText.post { noticeText.requestRectangleOnScreen(android.graphics.Rect(0, 0, noticeText.width, noticeText.height + dp(16)), false) }
+            shownNotice = state.notice
             noticeText.setTextColor(color(if (state.test == TestStatus.PASSED) R.color.cp_ok else R.color.cp_bad))
         } finally {
             rendering = false
@@ -299,7 +308,7 @@ class SettingsActivity : Activity(), SettingsView {
             button(R.string.settings_open_experiment, primary = false) { startActivity(kr.chilpari.board.experiment.ExperimentActivity.intent(this)) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(4), 0, 0) },
         )
-        val scroll = ScrollView(this).apply { isFillViewport = true }
+        scroll = ScrollView(this).apply { isFillViewport = true }
         scroll.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
         return scroll
     }
