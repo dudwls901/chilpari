@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseBells, lunchAfter, currentPeriod, todaySubjects, dateParts, nowCard, periodCards, sizeClass, mealView, eventItems } from './board-view.js';
+import { parseBells, lunchAfter, currentPeriod, todaySubjects, dateParts, nowCard, periodCards, sizeClass, mealView, eventItems, callSize, nowSizeClass } from './board-view.js';
 
 // 가명 시안과 같은 종: 45분 수업, 10분 쉬는 시간, 4교시 뒤 점심 60분
 const BELLS = { periods: [['09:00', '09:45'], ['09:55', '10:40'], ['10:50', '11:35'], ['11:45', '12:30'], ['13:30', '14:15'], ['14:25', '15:10'], ['15:20', '16:05']].map(([start, end]) => ({ start, end })), lunch: { start: '12:30', end: '13:30' } };
@@ -184,4 +184,12 @@ test('학사일정: 오늘 것이 먼저, D-n과 날짜·요일', () => {
   assert.deepEqual(eventItems({ events: { status: 'ok', today: 'x', upcoming: [{ title: 't' }, null, { title: 'u', dday: 'x' }] } }, '20261217'), []);
   assert.deepEqual(eventItems(null, '20261217'), []);
   assert.equal(eventItems({ events: { status: 'ok', today: [], upcoming: [{ title: '당일', dday: 0 }] } }, '20261217')[0].d, 'D-day');
+});
+
+test('호출 화면 이름 크기 단계', () => {
+  for (const [t, want] of [['', 'xl'], ['별', 'xl'], ['별하율', 'xl'], ['3번 별', 'l'], ['별하율이', 'l'], ['3번 별하율', 'm'], ['12번 별하율', 's'], ['2학년 5반', 'm'], ['12번 별하율이', 's'], ['12번 가명 이름이다', 'xs'], [undefined, 'xl']]) assert.equal(callSize(t), want, String(t));
+});
+
+test('지금 카드 큰 글자 단계', () => {
+  for (const [t, want] of [['', 'xl'], ['영어', 'xl'], ['과학실', 'xl'], ['자율활동', ''], ['오늘 7교시', 'm'], ['점심시간', ''], ['창의적체험활동', 's'], [undefined, 'xl']]) assert.equal(nowSizeClass(t), want, String(t));
 });

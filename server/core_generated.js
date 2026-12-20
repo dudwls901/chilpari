@@ -1076,6 +1076,18 @@ function sizeClass(text) {
   return n <= 3 ? '' : n <= 5 ? 'm' : 's';
 }
 
+// 지금 카드의 큰 글자 크기 단계: 3자 이하 'xl', 4자 '', 5~6자 'm', 7자 이상 's'
+function nowSizeClass(text) {
+  const n = typeof text === 'string' ? [...text].length : 0;
+  return n <= 3 ? 'xl' : n === 4 ? '' : n <= 6 ? 'm' : 's';
+}
+
+// 호출 화면의 큰 글자(이름) 크기 단계: 글자가 길수록 작게 (칸을 넘지 않게). xl 3자 이하, l 4~5자, m 6자, s 7~8자, xs 9자 이상
+function callSize(text) {
+  const n = typeof text === 'string' ? [...text].length : 0;
+  return n <= 3 ? 'xl' : n <= 5 ? 'l' : n === 6 ? 'm' : n <= 8 ? 's' : 'xs';
+}
+
 // ---------- 급식·학사일정 ----------
 // 급식: { state: 'ok' | 'empty' | 'none', tag, kcal, dishes: [{ name, nums }] }
 //   ok: 급식이 있다(중식이 있으면 중식, 아니면 첫 끼), empty: 급식이 없는 날, none: 받지 못했거나 설정이 없다
@@ -1112,7 +1124,7 @@ function eventItems(info, todayYmd) {
   return out;
 }
 
-return { parseBells, lunchAfter, currentPeriod, todaySubjects, dateParts, nowCard, periodCards, sizeClass, mealView, eventItems };
+return { parseBells, lunchAfter, currentPeriod, todaySubjects, dateParts, nowCard, periodCards, sizeClass, nowSizeClass, callSize, mealView, eventItems };
 })();
 
 const call_ = (() => {
