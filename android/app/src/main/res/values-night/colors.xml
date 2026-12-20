@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cp_base">#0C0D11</color>
+    <color name="cp_card">#1A1C22</color>
+    <color name="cp_card_line">#29FFFFFF</color>
+    <color name="cp_field">#14FFFFFF</color>
+    <color name="cp_line">#33FFFFFF</color>
+    <color name="cp_ink">#F5F5F7</color>
+    <color name="cp_ink2">#C7F5F5F7</color>
+    <color name="cp_ink3">#99F5F5F7</color>
+    <color name="cp_acc">#FF7A45</color>
+    <color name="cp_acc_ink">#1C0B02</color>
+    <color name="cp_acc_text">#FF9C73</color>
+    <color name="cp_acc_tint">#26FF7A45</color>
+    <color name="cp_acc_off">#80FF7A45</color>
+    <color name="cp_btn2">#14FFFFFF</color>
+    <color name="cp_ok">#62E39C</color>
+    <color name="cp_bad">#FF8A80</color>
+</resources>
