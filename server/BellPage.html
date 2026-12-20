@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<!--
+  U1 종 시간(교시 시간) 설정 창. 시트 메뉴 `칠팔이 > 교시 시간 설정`이 연다 (server/Bell.js).
+  규칙
+  - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run(bellSave, bellClear)뿐이다.
+  - 계산·검사는 core/bell.js(bell_)가 한다(서버가 같은 코드로 다시 검사한다). 이 창은 입력을 받고 표와 오류를 보여 주는 일만 한다.
+  - 화면 글자는 textContent로만 넣는다. 저장된 값은 아래 숨은 글 칸에 HTML 이스케이프되어 들어온다.
+  - 가로 700px·세로 600px 대화상자 안에서 스크롤 없이 쓰도록 짰다(표만 넘치면 표 안에서 스크롤).
+-->
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: 'Noto Sans KR', 'Malgun Gothic', sans-serif; font-size: 14px; margin: 0; padding: 12px 18px 10px; color: #1f2937; display: flex; flex-direction: column; height: 100vh; }
+  [hidden] { display: none !important; }
+  p { margin: 0; }
+  #lead { color: #4b5563; line-height: 1.5; }
+  #state { margin-top: 2px; font-size: 13px; color: #6b7280; min-height: 1.4em; }
+  #state.saved { color: #166534; }
+  .params { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 16px; margin: 8px 0 6px; }
+  .field { min-height: 70px; }
+  .field > label { display: block; font-weight: 600; margin-bottom: 3px; }
+  .field .unit { color: #4b5563; margin-left: 4px; }
+  .field input { font: inherit; padding: 5px 8px; width: 78px; border: 1px solid #9ca3af; border-radius: 6px; text-align: center; }
+  .field input.wide { width: 90px; }
+  .err { color: #b91c1c; font-size: 12.5px; line-height: 1.35; margin-top: 3px; }
+  input.bad { border-color: #b91c1c; background: #fef2f2; }
+  .tablebox { flex: 1; min-height: 0; border: 1px solid #d1d5db; border-radius: 8px; overflow: auto; }
+  .tablebox.stale { opacity: 0.5; }
+  table { border-collapse: collapse; width: 100%; }
+  th { position: sticky; top: 0; background: #f3f4f6; text-align: left; font-size: 13px; padding: 5px 10px; border-bottom: 1px solid #d1d5db; z-index: 1; }
+  td { padding: 2px 10px; border-bottom: 1px solid #eef0f3; height: 29px; }
+  tr:last-child td { border-bottom: 0; }
+  td.n { width: 84px; font-weight: 600; }
+  td.t { width: 112px; }
+  td input { font: inherit; padding: 2px 6px; width: 84px; border: 1px solid #d1d5db; border-radius: 6px; text-align: center; font-variant-numeric: tabular-nums; }
+  td.msg { color: #b91c1c; font-size: 12.5px; line-height: 1.3; }
+  tr.lunch td { background: #f9fafb; color: #4b5563; }
+  tr.lunch td.msg { color: #b91c1c; }
+  tr.lunch td.n { font-weight: 600; }
+  .hint { color: #6b7280; font-size: 12.5px; margin-top: 5px; }
+  #message { min-height: 1.4em; margin: 4px 0 2px; font-weight: 600; }
+  .good { color: #166534; } .bad { color: #b91c1c; } .warn { color: #92400e; }
+  .actions { display: flex; gap: 8px; margin-top: 4px; align-items: center; }
+  .actions .spacer { flex: 1; }
+  button { font: inherit; padding: 8px 16px; border-radius: 6px; border: 1px solid #9ca3af; background: #fff; cursor: pointer; }
+  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  input:focus-visible, button:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
+</style>
+</head>
+<body>
+<p id="lead">저장하면 보드 대기 화면에 <b>지금 몇 교시인지, 종료까지 몇 분 남았는지</b>가 나옵니다.</p>
+<p id="state"></p>
+
+<div class="params">
+  <div class="field"><label for="firstStart">1교시 시작</label><input id="firstStart" class="wide" type="text" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="09:00"><div class="err" id="e-firstStart"></div></div>
+  <div class="field"><label for="classMin">수업 시간</label><input id="classMin" type="text" inputmode="numeric" maxlength="3" autocomplete="off"><span class="unit">분</span><div class="err" id="e-classMin"></div></div>
+  <div class="field"><label for="breakMin">쉬는 시간</label><input id="breakMin" type="text" inputmode="numeric" maxlength="2" autocomplete="off"><span class="unit">분</span><div class="err" id="e-breakMin"></div></div>
+  <div class="field"><label for="count">교시 수 (5~8)</label><input id="count" type="text" inputmode="numeric" maxlength="1" autocomplete="off"><span class="unit">교시</span><div class="err" id="e-count"></div></div>
+  <div class="field"><label for="lunchAfter">점심은</label><input id="lunchAfter" type="text" inputmode="numeric" maxlength="1" autocomplete="off"><span class="unit">교시 뒤</span><div class="err" id="e-lunchAfter"></div></div>
+  <div class="field"><label for="lunchMin">점심 길이 (0이면 없음)</label><input id="lunchMin" type="text" inputmode="numeric" maxlength="3" autocomplete="off"><span class="unit">분</span><div class="err" id="e-lunchMin"></div></div>
+</div>
+
+<div class="tablebox" id="tablebox">
+  <table>
+    <thead><tr><th>교시</th><th>시작</th><th>끝</th><th>확인</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</div>
+<p class="hint">위 숫자를 바꾸면 표가 새로 계산됩니다. 쉬는 시간이 교시마다 다르면 표의 시각을 직접 고치세요.</p>
+
+<div id="message"></div>
+<div class="actions">
+  <button id="save" class="primary" type="button">저장</button>
+  <button id="clear" type="button">초기화 (종 시간 없음)</button>
+  <span class="spacer"></span>
+  <button id="close" type="button">닫기</button>
+</div>
+
+<textarea id="initial" hidden><?= initial ?></textarea>
+<textarea id="defaults" hidden><?= defaults ?></textarea>
+
+<?!= include_('core_client') ?>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var PARAM_FIELDS = ['firstStart', 'classMin', 'breakMin', 'count', 'lunchAfter', 'lunchMin'];
+  var ERRORS = {
+    forbidden: '이 시트의 편집자만 쓸 수 있습니다.',
+    bad_request: '입력을 읽지 못했습니다. 창을 닫고 다시 여세요.',
+    server_error: '저장하지 못했습니다. 잠시 뒤에 다시 시도하세요.'
+  };
+  var NETWORK = '서버에 닿지 않았습니다. 다시 시도하세요.';
+
+  var working = false;
+  var confirmingClear = false;
+  var periods = [];      // [{ start, end }] 표에 있는 글자 그대로 (직접 고친 값 포함)
+  var lunch = null;      // { start, end } | null
+  var lunchAfter = 0;    // 점심 줄이 어느 교시 뒤에 보이는지 (입력 칸에서 온 값)
+  var paramsValid = true;
+  var inputs = {};       // 표의 칸: 'p1.start' → input
+
+  function readJson(id) { try { var t = $(id).value; return t ? JSON.parse(t) : null; } catch (e) { return null; } }
+  function say(text, kind) { var m = $('message'); m.textContent = text; m.className = kind || ''; }
+  function setState(text, saved) { var s = $('state'); s.textContent = text; s.className = saved ? 'saved' : ''; }
+
+  function currentParams() {
+    var raw = {};
+    PARAM_FIELDS.forEach(function (f) { raw[f] = $(f).value; });
+    return raw;
+  }
+  function fillParams(p) { PARAM_FIELDS.forEach(function (f) { $(f).value = String(p[f]); }); }
+
+  // ---------- 표 그리기 ----------
+  function cell(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+  function timeInput(field, value) {
+    var i = document.createElement('input');
+    i.type = 'text'; i.value = value; i.maxLength = 5; i.setAttribute('inputmode', 'numeric'); i.setAttribute('autocomplete', 'off');
+    i.setAttribute('aria-label', field);
+    i.addEventListener('input', onCellInput);
+    i.addEventListener('blur', function () { var hm = bell_.normalizeHm(i.value); if (hm !== null && hm !== i.value) { i.value = hm; onCellInput(); } });
+    inputs[field] = i;
+    return i;
+  }
+  function renderTable() {
+    var body = $('rows');
+    body.textContent = '';
+    inputs = {};
+    periods.forEach(function (p, idx) {
+      var n = idx + 1;
+      var tr = cell('tr');
+      tr.appendChild(cell('td', 'n', n + '교시'));
+      var s = cell('td', 't'); s.appendChild(timeInput('p' + n + '.start', p.start)); tr.appendChild(s);
+      var e = cell('td', 't'); e.appendChild(timeInput('p' + n + '.end', p.end)); tr.appendChild(e);
+      var m = cell('td', 'msg'); m.id = 'm-p' + n; tr.appendChild(m);
+      body.appendChild(tr);
+      if (lunch && n === lunchAfter) {
+        var lt = cell('tr', 'lunch');
+        lt.appendChild(cell('td', 'n', '점심'));
+        var ls = cell('td', 't'); ls.appendChild(timeInput('lunch.start', lunch.start)); lt.appendChild(ls);
+        var le = cell('td', 't'); le.appendChild(timeInput('lunch.end', lunch.end)); lt.appendChild(le);
+        var lm = cell('td', 'msg'); lm.id = 'm-lunch'; lt.appendChild(lm);
+        body.appendChild(lt);
+      }
+    });
+    showCellErrors(bell_.validateSchedule({ periods: periods, lunch: lunch }).errors);
+  }
+  function showCellErrors(errors) {
+    Object.keys(inputs).forEach(function (f) { inputs[f].classList.remove('bad'); });
+    var rows = document.querySelectorAll('td.msg');
+    for (var r = 0; r < rows.length; r++) rows[r].textContent = '';
+    errors.forEach(function (er) {
+      if (inputs[er.field]) inputs[er.field].classList.add('bad');
+      var row = er.field.split('.')[0]; // p3 | lunch
+      var target = $('m-' + row);
+      if (target) target.textContent = target.textContent ? target.textContent + ' ' + er.message : er.message;
+    });
+  }
+  function onCellInput() {
+    confirmingClear = false; $('clear').textContent = '초기화 (종 시간 없음)';
+    periods.forEach(function (p, idx) { var n = idx + 1; p.start = inputs['p' + n + '.start'].value; p.end = inputs['p' + n + '.end'].value; });
+    if (lunch) { lunch.start = inputs['lunch.start'].value; lunch.end = inputs['lunch.end'].value; }
+    var res = bell_.validateSchedule({ periods: periods, lunch: lunch });
+    showCellErrors(res.errors);
+    say('', '');
+  }
+
+  // ---------- 입력 칸 → 표 계산 ----------
+  function showParamErrors(errors) {
+    PARAM_FIELDS.forEach(function (f) { $('e-' + f).textContent = ''; $(f).classList.remove('bad'); });
+    errors.forEach(function (er) { $('e-' + er.field).textContent = er.message; $(er.field).classList.add('bad'); });
+  }
+  function recompute() {
+    var params = bell_.readParams(currentParams());
+    var errors = bell_.checkParams(params);
+    showParamErrors(errors);
+    paramsValid = errors.length === 0;
+    $('tablebox').classList.toggle('stale', !paramsValid);
+    if (!paramsValid) return; // 표는 마지막으로 맞게 계산된 것을 그대로 두고, 저장은 막는다
+    var sch = bell_.computeSchedule(params);
+    periods = sch.periods;
+    lunch = sch.lunch;
+    lunchAfter = params.lunchAfter;
+    renderTable();
+  }
+  PARAM_FIELDS.forEach(function (f) {
+    $(f).addEventListener('input', function () { confirmingClear = false; $('clear').textContent = '초기화 (종 시간 없음)'; say('', ''); recompute(); });
+  });
+  $('firstStart').addEventListener('blur', function () { var hm = bell_.normalizeHm($('firstStart').value); if (hm !== null && hm !== $('firstStart').value) { $('firstStart').value = hm; recompute(); } });
+
+  // ---------- 저장·초기화 ----------
+  function setWorking(on) { working = on; $('save').disabled = on; $('clear').disabled = on; }
+  function errorText(code) { return ERRORS[code] || ERRORS.server_error; }
+
+  $('save').addEventListener('click', function () {
+    if (working) return;
+    if (!paramsValid) { say('위 입력 칸의 빨간 글자를 먼저 고쳐 주세요.', 'bad'); return; }
+    var res = bell_.validateSchedule({ periods: periods, lunch: lunch });
+    showCellErrors(res.errors);
+    if (!res.ok) { say('표에 고칠 곳이 ' + res.errors.length + '곳 있습니다. 빨간 글자를 확인하세요.', 'bad'); return; }
+    var req = { params: currentParams(), periods: res.value.periods, lunch: res.value.lunch };
+    setWorking(true);
+    say('저장하는 중입니다...', '');
+    google.script.run
+      .withSuccessHandler(function (r) {
+        setWorking(false);
+        if (!r || !r.ok) {
+          if (r && r.error === 'invalid' && r.errors) { showCellErrors(r.errors); say('표에 고칠 곳이 있습니다. 빨간 글자를 확인하세요.', 'bad'); return; }
+          say(errorText(r && r.error), 'bad');
+          return;
+        }
+        setState('저장했습니다. 보드는 몇 분 안에 새 시간으로 바뀝니다.', true);
+        say('', '');
+      })
+      .withFailureHandler(function () { setWorking(false); say(NETWORK, 'bad'); })
+      .bellSave(req);
+  });
+
+  $('clear').addEventListener('click', function () {
+    if (working) return;
+    if (!confirmingClear) {
+      confirmingClear = true;
+      $('clear').textContent = '정말 지웁니다';
+      say('저장한 종 시간을 지우고 보드를 \'오늘 N교시\' 모양으로 되돌립니다. 한 번 더 누르면 지웁니다.', 'warn');
+      return;
+    }
+    setWorking(true);
+    say('지우는 중입니다...', '');
+    google.script.run
+      .withSuccessHandler(function (r) {
+        setWorking(false);
+        confirmingClear = false;
+        $('clear').textContent = '초기화 (종 시간 없음)';
+        if (!r || !r.ok) { say(errorText(r && r.error), 'bad'); return; }
+        setState('저장된 종 시간이 없습니다. 보드는 \'오늘 N교시\'로 보입니다.', false);
+        say('지웠습니다.', 'good');
+      })
+      .withFailureHandler(function () { setWorking(false); say(NETWORK, 'bad'); })
+      .bellClear();
+  });
+
+  $('close').addEventListener('click', function () { google.script.host.close(); });
+
+  // ---------- 시작 ----------
+  var defaults = readJson('defaults') || { firstStart: '09:00', classMin: 40, breakMin: 10, count: 6, lunchAfter: 4, lunchMin: 60 };
+  var initial = readJson('initial');
+  if (initial && initial.periods) {
+    fillParams(initial.params || defaults);
+    periods = initial.periods.map(function (p) { return { start: p.start, end: p.end }; });
+    lunch = initial.lunch ? { start: initial.lunch.start, end: initial.lunch.end } : null;
+    lunchAfter = initial.params ? initial.params.lunchAfter : 0;
+    if (lunch && !initial.params) { // 입력 칸 값이 없는 저장값: 점심이 시작하기 전에 끝나는 마지막 교시 뒤에 둔다
+      periods.forEach(function (p, i) { if (bell_.hmToMin(p.end) <= bell_.hmToMin(lunch.start)) lunchAfter = i + 1; });
+    }
+    paramsValid = true;
+    setState('저장된 종 시간을 불러왔습니다.', true);
+    renderTable();
+  } else {
+    fillParams(defaults);
+    setState('저장된 종 시간이 없습니다. 보드는 \'오늘 N교시\'로 보입니다.', false);
+    recompute();
+  }
+})();
+</script>
+</body>
+</html>
