@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 연결 설정 화면의 색. 보드 대기 화면과 같은 언어: 포인트 색(주황) 하나, 나머지는 무채색 유리 느낌의 카드.
+     라이트는 하얗지 않고 포인트 색을 아주 연하게 깐 바탕. 다크는 기기 설정(values-night)을 따른다. -->
+<resources>
+    <color name="cp_base">#FAF3EE</color>
+    <color name="cp_card">#F3FFFFFF</color>
+    <color name="cp_card_line">#CCFFFFFF</color>
+    <color name="cp_field">#FFFFFFFF</color>
+    <color name="cp_line">#33283040</color>
+    <color name="cp_ink">#1D1D1F</color>
+    <color name="cp_ink2">#C71D1D1F</color>
+    <color name="cp_ink3">#9E1D1D1F</color>
+    <color name="cp_acc">#DE4616</color>
+    <color name="cp_acc_ink">#FFFFFF</color>
+    <color name="cp_acc_text">#B93508</color>
+    <color name="cp_acc_tint">#1FF2531F</color>
+    <color name="cp_acc_off">#80DE4616</color>
+    <color name="cp_btn2">#99FFFFFF</color>
+    <color name="cp_ok">#0B7A3A</color>
+    <color name="cp_bad">#C4271C</color>
+</resources>

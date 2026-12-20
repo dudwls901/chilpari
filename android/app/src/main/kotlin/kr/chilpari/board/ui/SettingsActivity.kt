@@ -6,7 +6,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
-import android.graphics.Color
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.widget.FrameLayout
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -95,7 +97,7 @@ class SettingsActivity : Activity(), SettingsView {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setTitle(R.string.settings_title)
+        setTitle(R.string.settings_title) // 제목 막대는 없지만 최근 앱 목록 이름으로 쓰인다
         setContentView(buildContent())
 
         val store = SettingsStores.create(applicationContext)
@@ -137,7 +139,7 @@ class SettingsActivity : Activity(), SettingsView {
                 if (row.granted) R.string.permission_status_ok else R.string.permission_status_missing,
                 getString(labelRes),
             )
-            v.status.setTextColor(if (row.granted) COLOR_OK else COLOR_ERROR)
+            v.status.setTextColor(color(if (row.granted) R.color.cp_ok else R.color.cp_bad))
             v.guide.text = when {
                 row.granted -> ""
                 row.noScreen -> getString(R.string.permission_no_screen)
@@ -178,7 +180,7 @@ class SettingsActivity : Activity(), SettingsView {
             saveButton.isEnabled = state.canSave
             testButton.setText(if (running) R.string.settings_testing else R.string.settings_test)
             noticeText.text = state.notice?.let { getString(noticeRes(it)) } ?: ""
-            noticeText.setTextColor(if (state.test == TestStatus.PASSED) COLOR_OK else COLOR_ERROR)
+            noticeText.setTextColor(color(if (state.test == TestStatus.PASSED) R.color.cp_ok else R.color.cp_bad))
         } finally {
             rendering = false
         }
@@ -212,87 +214,111 @@ class SettingsActivity : Activity(), SettingsView {
     }
 
     private fun buildContent(): View {
-        val column = LinearLayout(this).apply {
+        val column = MaxWidthColumn(this, dp(CONTENT_MAX_WIDTH_DP)).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(32), dp(24), dp(32), dp(24))
+            setPadding(dp(24), dp(28), dp(24), dp(32))
         }
-        column.addView(label(R.string.settings_title, TEXT_TITLE))
-        storedLabel = label(0, TEXT_BODY)
-        column.addView(storedLabel)
+        // 제목: 포인트 색 점 하나와 큰 글씨
+        val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        titleRow.addView(View(this).apply { setBackgroundResource(R.drawable.dot_accent) }, LinearLayout.LayoutParams(dp(14), dp(14)).apply { setMargins(dp(8), 0, dp(8), 0) })
+        titleRow.addView(label(R.string.settings_title, TEXT_TITLE, bold = true))
+        column.addView(titleRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, 0, dp(16)) })
 
-        column.addView(label(R.string.settings_code_label, TEXT_BODY))
+        // 연결 카드
+        val connect = card()
+        storedLabel = label(0, TEXT_BODY, secondary = true)
+        connect.addView(storedLabel)
+
+        connect.addView(label(R.string.settings_code_label, TEXT_BODY, bold = true))
         codeInput = editText(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
         codeInput.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         codeInput.addTextChangedListener(watcher { presenter.onCodeChanged(it) })
-        val pasteButton = button(R.string.settings_paste) { presenter.onPaste(clipboardText()) }
-        val codeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        codeRow.addView(codeInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        codeRow.addView(pasteButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_HEIGHT_DP)))
-        column.addView(codeRow)
+        val pasteButton = button(R.string.settings_paste, primary = false) { presenter.onPaste(clipboardText()) }
+        // 폭이 좁은 화면(폰)에서도 글자가 잘리지 않도록 입력칸과 단추를 위아래로 쌓는다.
+        connect.addView(codeInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        connect.addView(pasteButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(12), 0, 0) })
 
         // 파일에서 가져오기(#81): 화면 키보드로 긴 코드를 치기 어려운 보드용. 시스템 파일 선택창으로 글 파일 하나만 읽는다(저장소 권한 없음).
-        importButton = button(R.string.settings_import_file) { openFilePicker() }
-        column.addView(importButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(8), 0, 0) })
+        importButton = button(R.string.settings_import_file, primary = false) { openFilePicker() }
+        connect.addView(importButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(12), 0, 0) })
         importPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-            setBackgroundColor(0xFFEFF4FF.toInt())
+            setPadding(dp(20), dp(12), dp(20), dp(16))
+            setBackgroundResource(R.drawable.bg_panel)
         }
-        importPanel.addView(label(R.string.settings_import_confirm_title, TEXT_BODY))
+        importPanel.addView(label(R.string.settings_import_confirm_title, TEXT_BODY, bold = true))
         importServer = label(0, TEXT_BODY)
         importPanel.addView(importServer)
         // 좁은 화면에서도 글자가 잘리지 않도록 단추를 위아래로 쌓는다.
-        importPanel.addView(button(R.string.settings_import_yes) { presenter.onImportConfirm() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(8), 0, 0) })
-        importPanel.addView(button(R.string.settings_import_no) { presenter.onImportCancel() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(8), 0, 0) })
-        column.addView(importPanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(8), 0, 0) })
+        importPanel.addView(button(R.string.settings_import_yes, primary = true) { presenter.onImportConfirm() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(8), 0, 0) })
+        importPanel.addView(button(R.string.settings_import_no, primary = false) { presenter.onImportCancel() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(8), 0, 0) })
+        connect.addView(importPanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(12), 0, 0) })
 
         val classRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         gradeInput = editText(InputType.TYPE_CLASS_NUMBER).apply { minEms = 3 }
         gradeInput.addTextChangedListener(watcher { presenter.onGradeChanged(it) })
         classInput = editText(InputType.TYPE_CLASS_NUMBER).apply { minEms = 3 }
         classInput.addTextChangedListener(watcher { presenter.onClassChanged(it) })
-        classRow.addView(label(R.string.settings_grade, TEXT_BODY))
-        classRow.addView(gradeInput)
-        classRow.addView(label(R.string.settings_class, TEXT_BODY).apply { setPadding(dp(24), 0, 0, 0) })
-        classRow.addView(classInput)
-        column.addView(classRow)
+        classRow.addView(label(R.string.settings_grade, TEXT_BODY, bold = true))
+        classRow.addView(gradeInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(12), 0, 0, 0) })
+        classRow.addView(label(R.string.settings_class, TEXT_BODY, bold = true).apply { setPadding(dp(28), 0, 0, 0) })
+        classRow.addView(classInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(12), 0, 0, 0) })
+        connect.addView(classRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(12), 0, 0) })
 
-        testButton = button(R.string.settings_test) { presenter.onTestClicked() }
-        saveButton = button(R.string.settings_save) { presenter.onSaveClicked() }
-        val cancelButton = button(R.string.settings_cancel) { presenter.onCancelClicked() }
+        testButton = button(R.string.settings_test, primary = false) { presenter.onTestClicked() }
+        saveButton = button(R.string.settings_save, primary = true) { presenter.onSaveClicked() }
+        val cancelButton = button(R.string.settings_cancel, primary = false) { presenter.onCancelClicked() }
         val buttonRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (b in listOf(testButton, saveButton, cancelButton)) {
-            buttonRow.addView(b, LinearLayout.LayoutParams(0, dp(BUTTON_HEIGHT_DP), 1f).apply { setMargins(0, dp(16), dp(12), 0) })
+        for (b in listOf(testButton, saveButton)) {
+            buttonRow.addView(b, LinearLayout.LayoutParams(0, dp(BUTTON_HEIGHT_DP), 1f).apply { setMargins(0, 0, dp(12), 0) })
         }
-        column.addView(buttonRow)
+        connect.addView(buttonRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(20), 0, 0) })
+        connect.addView(cancelButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(12), 0, 0) })
 
-        noticeText = label(0, TEXT_BODY).apply { setPadding(0, dp(16), 0, 0) }
-        column.addView(noticeText)
+        noticeText = label(0, TEXT_BODY, bold = true).apply { setPadding(0, dp(16), 0, 0) }
+        connect.addView(noticeText)
+        column.addView(connect, cardParams())
 
-        column.addView(label(R.string.permission_title, TEXT_TITLE).apply { setPadding(0, dp(32), 0, dp(4)) })
+        // 권한 안내 카드
+        val perms = card()
+        perms.addView(label(R.string.permission_title, TEXT_TITLE_SMALL, bold = true))
         for (kind in PermissionKind.entries) {
-            val status = label(0, TEXT_BODY)
-            val guide = label(0, TEXT_SMALL)
-            val open = button(R.string.permission_open) { permissionPresenter.onOpenClicked(kind) }
-            column.addView(status)
-            column.addView(guide)
-            column.addView(open, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_HEIGHT_DP)))
+            val status = label(0, TEXT_BODY, bold = true)
+            val guide = label(0, TEXT_SMALL, secondary = true)
+            val open = button(R.string.permission_open, primary = false) { permissionPresenter.onOpenClicked(kind) }
+            perms.addView(status)
+            perms.addView(guide)
+            perms.addView(open, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_HEIGHT_DP)))
             permissionRows[kind] = PermissionRowViews(status, guide, open)
         }
+        column.addView(perms, cardParams())
 
         // U4 측정 화면(#72). 일부러 눌러야 열리는 작은 버튼이다.
-        column.addView(button(R.string.settings_open_experiment) { startActivity(kr.chilpari.board.experiment.ExperimentActivity.intent(this)) })
-        return ScrollView(this).apply {
-            isFillViewport = true
-            addView(column)
-        }
+        column.addView(
+            button(R.string.settings_open_experiment, primary = false) { startActivity(kr.chilpari.board.experiment.ExperimentActivity.intent(this)) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(4), 0, 0) },
+        )
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        scroll.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
+        return scroll
     }
 
-    private fun label(res: Int, sp: Float): TextView = TextView(this).apply {
+    private fun color(res: Int): Int = getColor(res)
+
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(28), dp(20), dp(28), dp(28))
+        setBackgroundResource(R.drawable.bg_card)
+    }
+
+    private fun cardParams() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, 0, dp(20)) }
+
+    private fun label(res: Int, sp: Float, bold: Boolean = false, secondary: Boolean = false): TextView = TextView(this).apply {
         if (res != 0) setText(res)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
-        setTextColor(Color.BLACK)
+        setTextColor(color(if (secondary) R.color.cp_ink2 else R.color.cp_ink))
+        if (bold) setTypeface(typeface, Typeface.BOLD)
         setPadding(0, dp(8), 0, dp(4))
     }
 
@@ -300,13 +326,30 @@ class SettingsActivity : Activity(), SettingsView {
         inputType = type
         setSingleLine(true)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, TEXT_INPUT)
+        setTextColor(color(R.color.cp_ink))
+        setHintTextColor(color(R.color.cp_ink3))
+        setBackgroundResource(R.drawable.bg_field)
+        setPadding(dp(18), dp(8), dp(18), dp(8))
         minimumHeight = dp(BUTTON_HEIGHT_DP)
     }
 
-    private fun button(res: Int, onClick: () -> Unit): Button = Button(this).apply {
+    /** 큰 알약 모양 단추. primary는 포인트 색(주요 행동), 아니면 무채색 유리. */
+    private fun button(res: Int, primary: Boolean, onClick: () -> Unit): Button = Button(this).apply {
         setText(res)
+        isAllCaps = false
+        stateListAnimator = null
         setTextSize(TypedValue.COMPLEX_UNIT_SP, TEXT_BODY)
+        setTypeface(typeface, Typeface.BOLD)
         minHeight = dp(BUTTON_HEIGHT_DP)
+        setPadding(dp(12), 0, dp(12), 0)
+        setSingleLine(true)
+        if (primary) {
+            setBackgroundResource(R.drawable.bg_btn_primary)
+            setTextColor(color(R.color.cp_acc_ink))
+        } else {
+            setBackgroundResource(R.drawable.bg_btn_secondary)
+            setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(color(R.color.cp_ink3), color(R.color.cp_ink))))
+        }
         setOnClickListener { onClick() }
     }
 
@@ -361,16 +404,25 @@ class SettingsActivity : Activity(), SettingsView {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     companion object {
-        private const val TEXT_TITLE = 32f
+        private const val TEXT_TITLE = 36f
+        private const val TEXT_TITLE_SMALL = 30f
         private const val TEXT_BODY = 24f
         private const val TEXT_SMALL = 20f
         private const val TEXT_INPUT = 28f
         private const val BUTTON_HEIGHT_DP = 72
         private const val REQUEST_PICK_CODE_FILE = 81
-        private const val COLOR_OK = 0xFF1B6E2D.toInt()
-        private const val COLOR_ERROR = 0xFFB3261E.toInt()
+        private const val CONTENT_MAX_WIDTH_DP = 880
 
         /** 이 화면을 여는 intent. 보드 화면의 ⚙️(`openSettings`)와 첫 실행이 쓴다. */
         fun intent(context: Context): Intent = Intent(context, SettingsActivity::class.java)
+    }
+}
+
+/** 넓은 화면(보드)에서 내용이 끝없이 늘어나지 않게 폭을 제한하는 세로 칸. */
+private class MaxWidthColumn(context: Context, private val maxWidthPx: Int) : LinearLayout(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = View.MeasureSpec.getSize(widthMeasureSpec)
+        val spec = if (w > maxWidthPx) View.MeasureSpec.makeMeasureSpec(maxWidthPx, View.MeasureSpec.EXACTLY) else widthMeasureSpec
+        super.onMeasure(spec, heightMeasureSpec)
     }
 }

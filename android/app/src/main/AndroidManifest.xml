@@ -46,6 +46,7 @@
         <!-- B1 연결 설정. 앱 안에서만 연다(exported=false). 방향이 바뀌어도 다시 만들지 않아 입력을 유지한다. -->
         <activity
             android:name=".ui.SettingsActivity"
+            android:theme="@style/Theme.Chilpari.Settings"
             android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|smallestScreenSize"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />

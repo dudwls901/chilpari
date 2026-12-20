@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 연결 설정 화면 테마: 제목 막대 없이 우리 바탕색을 쓰고, 기기의 밝기 설정을 따른다(값은 values-night에서 다크) -->
+    <style name="Theme.Chilpari.Settings" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/cp_base</item>
+        <item name="android:statusBarColor">@color/cp_base</item>
+        <item name="android:navigationBarColor">@color/cp_base</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">@color/cp_acc</item>
+        <item name="android:textColorHint">@color/cp_ink3</item>
+    </style>
+</resources>
