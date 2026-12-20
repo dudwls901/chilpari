@@ -1,6 +1,6 @@
 // U1 학교 서버 진입점. 웹앱 주소로 들어오면 doGet이 응답한다.
 //   (기본)        'chilpari server: ok'  (서버가 살아 있고 설정이 맞는지 확인하는 글자)
-//   ?page=board   웹 보드 화면 (이슈 #21~)
+//   ?page=board   웹 보드 화면 (이슈 #21~). &lay=a|b|c&mode=dark|light|auto는 화면 모양 미리보기(저장하지 않음)
 //   ?page=teacher 교사용 웹 호출 화면 (이슈 #18~)
 //   doPost        JSON 본문 {action, token, ...}. 화면이 없는 보드(안드로이드 서비스)용 (이슈 #53)
 // 화면에서 부를 수 있는 함수는 9개(sendCall, boardPoll, boardReport, listNotices 등)이고 각각 자기 파일에 있다.
@@ -11,7 +11,12 @@
 function doGet(e) {
   const page = e && e.parameter ? e.parameter.page : '';
   if (page === 'board') {
-    return HtmlService.createTemplateFromFile('BoardPage')
+    // 미리보기 값(?lay=a|b|c&mode=dark|light|auto)은 허용된 값만 화면에 넘긴다 (저장하지 않는다)
+    const tpl = HtmlService.createTemplateFromFile('BoardPage');
+    const preview = boardTheme_.parsePreview(e.parameter);
+    tpl.previewLay = preview.lay;
+    tpl.previewMode = preview.mode;
+    return tpl
       .evaluate()
       .setTitle('칠팔이 보드')
       .addMetaTag('viewport', 'width=device-width, initial-scale=1');
