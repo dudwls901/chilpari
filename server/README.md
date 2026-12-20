@@ -21,6 +21,8 @@
 | `ConnectionCodePage.html` | 연결 코드 창. `파일로 받기`는 창 안(브라우저)에서 Blob으로 `chilpari-code.txt`(코드 한 줄)를 만들어 내려받게 한다. 서버 함수를 부르지 않는다(공개 함수 9개 그대로). 키보드로 치기 어려운 칠판용(앱의 `파일에서 가져오기`, 이슈 #81). 실제 구글 창에서 내려받아지는지는 사람이 확인한다 |
 | `BoardPage.html` | 웹 보드 화면(B1 연결 설정, B2 대기, B3 호출). `Code.js`의 `doGet`이 `?page=board`로 내려 준다 |
 | `TeacherPage.html` | 교사용 웹 화면(T1 호출 화면: 이름 기억, 학급·학생 선택, 호출 보내기, 최근 호출 / T2: 상태 상세, 다시 호출, 오류 배너). `doGet`이 `?page=teacher`로 내려 준다. 부르는 서버 함수는 `listClasses`, `listStudents`, `sendCall`, `getCallStatuses` 네 개뿐 |
+| `Bell.js` | 관리 메뉴 `칠팔이 > 교시 시간 설정`과 창이 부르는 `bellSave`·`bellClear`(편집자만, 서버가 표를 다시 검사, Script Properties `BELL_SCHEDULE`). `boardInfo`가 `bellsField_`로 `bells`를 싣는다 (공개 함수 9개 그대로) |
+| `BellPage.html` | 종 시간 설정 창(700x600): 입력 칸 → 계산된 표(직접 수정 가능) → 오류 표시 → 저장·초기화 |
 | `core_client.html` | 자동 생성. 화면에서 쓰는 core 로직(`npm run sync:core`) |
 | `Board.js` | 보드용 서버 함수 `boardPoll`(토큰 검사 → 마지막 신호 갱신 → 새 호출 돌려주기), `boardReport`(수신·표시 시도 보고를 전이표대로 반영) |
 | `Status.js` | 교사용 서버 함수 `getCallStatuses`(호출 상태와 보드 마지막 신호를 읽기만 한다. 토큰 없음) |

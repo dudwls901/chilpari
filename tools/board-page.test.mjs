@@ -2628,10 +2628,72 @@ test('종 시간이 잘못되거나 지워지면 없는 것으로 보고 "오늘
   assert.deepEqual(ttMarks(weekend), ['plain', 'plain', 'plain', 'plain', 'plain']);
 });
 
-test('종 시간을 꽂는 길은 window.chilpariSetBells 한 곳이고, 화면 코드는 서버·다리로 종 시간을 받지 않는다', () => {
+test('종 시간을 꽂는 길은 window.chilpariSetBells 한 곳이고, 화면 코드는 boardInfo 응답 말고 다리로 종 시간을 받지 않는다', () => {
   assert.equal(typeof openPage({ stored: saved() }).sandbox.window.chilpariSetBells, 'function');
   assert.equal(PAGE_SCRIPT.match(/window\.chilpariSetBells =/g).length, 1);
   assert.ok(!/google\.script\.run[^;]*[Bb]ell/.test(PAGE_SCRIPT) && !/bridgeCall\('[a-zA-Z]*[Bb]ell/.test(PAGE_SCRIPT));
+});
+
+// ---------- 종 시간 공급 (boardInfo 응답의 bells) ----------
+const BELL_ROWS_SERVER = { periods: BELLS_IN.periods, lunch: BELLS_IN.lunch };
+const infoAt = (hm, day) => { const [h, m] = hm.split(':').map(Number); return openPage({ stored: saved(), clock: { now: localAt(h, m, day) } }); };
+
+test('종 시간 공급: boardInfo 응답의 bells가 오면 "지금 · N교시"로 바뀐다 (NEIS 설정이 있는 응답)', () => {
+  const p = infoAt('10:37');
+  p.infos[0].ok({ ...withTimetable(TT7), bells: BELL_ROWS_SERVER });
+  assert.equal(nowOf(p).lab, '지금 · 2교시');
+});
+
+test('종 시간 공급: NEIS 설정이 없는 응답(configured: false)의 bells도 받는다 (시간표가 늦게 와도 지금이 나온다)', () => {
+  const p = infoAt('10:37');
+  p.infos[0].ok({ ok: true, configured: false, bells: BELL_ROWS_SERVER });
+  assert.equal(nowOf(p).lab, '오늘', '시간표가 없으면 지금 카드는 날짜 모양');
+  const n = p.infos.length;
+  p.clock.now += 31 * 60000; tickNow(p);
+  p.infos.at(-1).ok({ ...withTimetable(TT7), bells: BELL_ROWS_SERVER });
+  assert.match(nowOf(p).lab, /^지금 · \d교시$/);
+  assert.ok(p.infos.length > n);
+});
+
+test('종 시간 공급: 30분 뒤 새로 받을 때 bells가 바뀌었으면 따라 바뀌고, 없으면(삭제) "오늘 N교시"로 돌아간다', () => {
+  const p = infoAt('10:37');
+  p.infos[0].ok({ ...withTimetable(TT7), bells: BELL_ROWS_SERVER });
+  assert.equal(nowOf(p).lab, '지금 · 2교시');
+  const n = p.infos.length;
+  p.clock.now += 31 * 60000; tickNow(p); // 11:08, 30분이 지나 다시 받는다
+  assert.equal(p.infos.length, n + 1);
+  assert.deepEqual([nowOf(p).lab, nowOf(p).rem], ['지금 · 3교시', '종료까지 27분 남음'], '옛 종 시간으로 계속 센다');
+  const edited = { periods: BELL_ROWS_SERVER.periods.map((x) => ({ ...x })), lunch: BELL_ROWS_SERVER.lunch };
+  edited.periods[2] = { start: '10:50', end: '11:20' };
+  p.infos.at(-1).ok({ ...withTimetable(TT7), bells: edited });
+  assert.deepEqual([nowOf(p).lab, nowOf(p).rem], ['지금 · 3교시', '종료까지 12분 남음'], '고친 종 시간이 반영된다');
+  p.clock.now += 31 * 60000; tickNow(p);
+  p.infos.at(-1).ok(withTimetable(TT7)); // bells 칸 없음 = 삭제
+  assert.equal(nowOf(p).sub, '오늘 7교시');
+  assert.deepEqual(stripOf(p).map((c) => c.cls), Array(7).fill('p'));
+});
+
+test('종 시간 공급: 요청이 실패하면(통신 오류) 지금 종 시간을 그대로 둔다', () => {
+  const p = infoAt('10:37');
+  p.infos[0].ok({ ...withTimetable(TT7), bells: BELL_ROWS_SERVER });
+  p.clock.now += 31 * 60000; tickNow(p);
+  p.infos.at(-1).fail();
+  assert.match(nowOf(p).lab, /^지금 · \d교시$/);
+});
+
+test('종 시간 공급: 모양이 틀린 bells는 없는 것으로 본다', () => {
+  for (const bad of [{ periods: [] }, { periods: [{ start: '10:00', end: '09:00' }] }, 'x', 5, [], { periods: 'x' }]) {
+    const p = infoAt('10:37');
+    p.infos[0].ok({ ...withTimetable(TT7), bells: bad });
+    assert.equal(nowOf(p).sub, '오늘 7교시', JSON.stringify(bad));
+  }
+});
+
+test('종 시간 공급: 주말에는 종 시간이 와도 지금 없이 오늘 열 강조가 없다', () => {
+  const p = infoAt('10:37', 12);
+  p.infos[0].ok({ ...withTimetable({ ...TT_NEXT, weekOffset: 0 }, '20261212'), bells: BELL_ROWS_SERVER });
+  assert.equal(nowOf(p).lab, '오늘 일정');
+  assert.deepEqual(ttMarks(p), ['plain', 'plain', 'plain', 'plain', 'plain']);
 });
 
 // ---------- 호출 화면(B3)의 모양 ----------

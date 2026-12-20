@@ -759,11 +759,20 @@
   }
   var lastInfo = null;          // 마지막으로 받은 info (급식·학사일정을 그리는 데 쓴다)
   var todayEventName = '';      // 오늘 학사일정 이름 (지금 카드가 수업이 없는 날 보인다)
-  var bells = null;             // 종 시간(교시 시간표). 아직 공급하지 않는다: window.chilpariSetBells(...)로 나중에 꽂는다. null이면 "오늘 N교시" 모양
+  var bells = null;             // 종 시간(교시 시간표). boardInfo 응답의 bells(시트 메뉴 `교시 시간 설정`)가 공급한다(applyBells). null이면 "오늘 N교시" 모양
   function setBells(b) {
     bells = boardView_.parseBells(b) ? b : null;
     renderedKey = '';
     renderStandby();
+  }
+  // boardInfo가 성공으로 왔을 때만 부른다. bells가 없으면 종 시간이 없는 것(삭제 포함)이라 "오늘 N교시" 모양으로 돌아간다. 실패한 요청은 이 함수를 부르지 않아 지금 값을 그대로 둔다.
+  // 바뀐 것이 없으면 다시 그리지 않는다(30분마다 오는 같은 값으로 화면이 깜빡이지 않게).
+  function applyBells(result) {
+    try {
+      if (!result || result.ok !== true) return;
+      var next = boardView_.parseBells(result.bells) ? result.bells : null;
+      if (JSON.stringify(next) !== JSON.stringify(bells)) setBells(next);
+    } catch (e) { /* 종 시간은 꾸밈이다: 호출에는 영향이 없다 */ }
   }
   try { if (typeof window !== 'undefined' && window) window.chilpariSetBells = setBells; } catch (e) { /* 종 시간을 꽂을 길이 없을 뿐이다 */ }
 
@@ -1017,6 +1026,7 @@
           infoState = neis_.infoOutcome({ result: result });
           if (result && result.ok === true && result.configured === true) renderInfo(result.info); else renderInfo(null);
           renderNotices(result);
+          applyBells(result);
           finish();
         })
         .withFailureHandler(function () { if (run === infoRun) { infoState = neis_.infoOutcome({ failed: true }); /* 지금 보이는 것은 그대로 둔다 */ finish(); } else if (infoBusyId === id) infoBusyId = 0; })
