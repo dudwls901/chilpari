@@ -16,15 +16,18 @@ export const CALL_PROBE = `(() => {
   return JSON.stringify({ visible, title: text('call-title'), place: text('call-place'), message: text('call-message'), standby: text('class-name') });
 })()`;
 
-// 대기 화면의 급식·학사일정 구획(#info)과 화면 전체 글자. 숨겨진 것은 빈 글자로 본다(가짜 급식·일정 글자만 나오는 시험용).
+// 대기 화면의 급식·학사일정 구획(#meal, #ev)과 화면 전체 글자. 숨겨진 것은 빈 글자로 본다(가짜 급식·일정 글자만 나오는 시험용).
+// infoVisible: 급식 목록(#meal-list) 또는 학사일정 목록(#ev-list)이 보인다. infoText: 두 구획의 글자.
 export const INFO_PROBE = `(() => {
-  const standby = document.getElementById('standby');
-  const info = document.getElementById('info');
-  const shown = !!standby && !standby.hidden && !!info && !info.hidden && getComputedStyle(info).display !== 'none';
-  return JSON.stringify({ standbyVisible: !!standby && !standby.hidden, infoVisible: shown, infoText: shown ? info.innerText : '', bodyText: document.body ? document.body.innerText : '' });
+  const shown = (e) => !!e && !e.closest('[hidden]') && e.getClientRects().length > 0;
+  const byId = (id) => document.getElementById(id);
+  const meal = shown(byId('meal-list'));
+  const ev = shown(byId('ev-list'));
+  const text = (id, on) => (on ? byId(id).innerText : '');
+  return JSON.stringify({ standbyVisible: shown(byId('standby')), infoVisible: meal || ev, mealVisible: meal, evVisible: ev, infoText: (text('meal-list', meal) + '\\n' + text('ev-list', ev)).trim(), bodyText: document.body ? document.body.innerText : '' });
 })()`;
 
-// 대기 화면 한 화면(시계·주간 시간표·급식·일정·공지)의 DOM 점검 (이슈 #138). 보이는지는 숨김 속성·렌더 여부로, 오늘 열 강조는 th·td의 class(today/past/future/plain)로 본다.
+// 대기 화면 한 화면(시계·지금 카드·오늘 하루 카드·주간 시간표·급식·일정·공지)의 DOM 점검 (이슈 #138). 보이는지는 숨김 속성·렌더 여부로, 오늘 열 강조는 th·td의 class(today/past/future/plain)로 본다.
 // 숨겨진 구획의 글자는 빈 글자로 돌려준다. 학생 정보는 없고 가짜 과목·가짜 공지 글자뿐이다.
 export const STANDBY_PROBE = `(() => {
   const shown = (e) => !!e && !e.closest('[hidden]') && e.getClientRects().length > 0;
@@ -33,26 +36,45 @@ export const STANDBY_PROBE = `(() => {
   const table = shown(tt) ? byId('tt-table').querySelector('table') : null;
   const rows = table ? [...table.querySelectorAll('tr')] : [];
   const head = rows.length ? [...rows[0].querySelectorAll('th')].slice(1) : [];
-  const info = byId('info');
   const notices = byId('notices');
+  const mealOn = shown(byId('meal-list'));
+  const evOn = shown(byId('ev-list'));
+  const t = (e) => (e ? e.textContent : '');
+  const tx = (e, sel) => t(e.querySelector(sel));
+  const dayCards = (id) => [...byId(id).children].map((c) => ({ cls: c.className, text: c.textContent, n: tx(c, '.n'), s: tx(c, '.s'), t: tx(c, '.t') }));
   return JSON.stringify({
     standbyVisible: shown(byId('standby')),
     clockVisible: shown(byId('clock')),
+    now: shown(byId('now')) ? { lab: t(byId('now-lab')), sub: t(byId('now-sub')), rem: t(byId('now-rem')), barVisible: shown(byId('now-bar')), tone: byId('now').className } : null,
+    strip: dayCards('strip'),
+    stripCls: byId('strip').className,
+    tl: dayCards('tl'),
     timetableVisible: shown(tt),
     week: shown(tt) ? byId('tt-week').textContent : '',
     thisBtn: shown(byId('tt-this')),
     nextBtn: shown(byId('tt-next')),
     prevBtn: shown(byId('tt-prev')),
     thisDisabled: !!byId('tt-this') && byId('tt-this').disabled,
-    tableDim: shown(tt) && byId('tt-table').className === 'loading',
+    tableDim: shown(tt) && byId('tt-table').classList.contains('loading'),
     head: head.map((th) => ({ dow: (th.querySelector('.tt-dow') || {}).textContent || '', md: (th.querySelector('.tt-md') || {}).textContent || '', cls: th.className })),
     rows: rows.slice(1).map((tr) => ({ period: (tr.querySelector('th') || {}).textContent || '', cells: [...tr.querySelectorAll('td')].map((td) => ({ text: td.textContent, cls: td.className })) })),
     ttNote: shown(tt) ? byId('tt-note').textContent : '',
     ttMsg: shown(byId('tt-msg')) ? byId('tt-msg').textContent : '',
-    infoVisible: shown(info),
-    infoText: shown(info) ? info.innerText : '',
+    mealVisible: mealOn,
+    mealTag: shown(byId('meal-tag')) ? byId('meal-tag').textContent : '',
+    mealKcal: mealOn ? byId('meal-kcal').textContent : '',
+    mealItems: mealOn ? [...byId('meal-list').children].map((li) => ({ name: [...li.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(''), nums: tx(li, 'small') })) : [],
+    mealMsg: shown(byId('meal-msg')) ? byId('meal-msg').textContent : '',
+    evVisible: evOn,
+    events: evOn ? [...byId('ev-list').children].map((r) => ({ d: tx(r, '.d'), title: [...(r.querySelector('.w') || { childNodes: [] }).childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(''), sub: tx(r, '.w small'), today: /\\btoday\\b/.test(r.className) })) : [],
+    evMsg: shown(byId('ev-msg')) ? byId('ev-msg').textContent : '',
+    infoVisible: mealOn || evOn,
+    infoText: ((mealOn ? byId('meal-list').innerText : '') + '\\n' + (evOn ? byId('ev-list').innerText : '')).trim(),
+    noticeCardVisible: shown(byId('notice-card')),
     noticesVisible: shown(notices),
+    noticesEmptyVisible: shown(byId('notices-empty')),
     notices: shown(notices) ? [...notices.querySelectorAll('.notice')].map((n) => n.textContent) : [],
+    noticeDates: shown(notices) ? [...notices.querySelectorAll('.notice')].map((n) => tx(n, '.notice-date')) : [],
     bodyText: document.body ? document.body.innerText : ''
   });
 })()`;

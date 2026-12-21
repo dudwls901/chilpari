@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { fakeSheet, plain, setup } from './fake-apps-script.mjs';
 import { generateRoster } from '../core/pseudonym.js';
 import { addDaysYmd, ymdKst } from '../core/neis.js';
+import { serializeBells, validateSchedule } from '../core/bell.js';
 import { FAKE_TOKEN, FAKE_URL } from './make-board-fixtures.mjs';
 
 export { FAKE_TOKEN };
@@ -373,6 +374,13 @@ export function createFakeBoardServer(options = {}) {
         for (const k of Object.keys(env.cache)) if (k.startsWith('NEIS_TT')) delete env.cache[k]; // 시간표 캐시·쉬는 중 표시
         env.run('neisClearCache_()'); // 실제 Info.js의 캐시 지우기
         return json(res, 200, { ok: true, neis: { ...state.neis } });
+      }
+      case 'POST /admin/bells': { // 가짜 종 시간(교시 시간): { periods: [{ start, end }], lunch?: { start, end } }를 실제 저장 모양(Script Properties)으로 넣는다. { clear: true }면 지운다. 가짜 시각이다.
+        if (body.clear === true) { delete env.props.BELL_SCHEDULE; return json(res, 200, { ok: true, bells: null }); }
+        const checked = validateSchedule({ periods: body.periods, lunch: body.lunch ?? null });
+        if (!checked.ok) return bad();
+        env.props.BELL_SCHEDULE = serializeBells({ periods: checked.value.periods, lunch: checked.value.lunch });
+        return json(res, 200, { ok: true, bells: { periods: checked.value.periods, lunch: checked.value.lunch } });
       }
       case 'POST /admin/notice': { // 공지 저장·삭제 (실제 Notice.js의 saveNotices를 그대로 부른다). 공지 번호가 바뀌어 boardPoll 응답의 noticeRev도 바뀐다
         const result = plain(env.run('(r) => saveNotices(r)')(JSON.parse(JSON.stringify(body))));

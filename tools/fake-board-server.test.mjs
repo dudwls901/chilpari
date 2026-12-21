@@ -601,3 +601,12 @@ test('로그·응답: 시간표·학교급 조회에도 토큰과 가짜 NEIS �
   const all = t.lines.join('\n') + JSON.stringify(v);
   assert.ok(!all.includes(FAKE_TOKEN) && !all.includes(FAKE_NEIS_KEY));
 }));
+
+test('관리: 종 시간(/admin/bells)은 검사를 거쳐 저장 모양으로 들어가고 지우면 사라진다', () => withServer({}, async (t) => {
+  assert.equal((await t.admin('/bells', { periods: [{ start: '09:00', end: '08:00' }] })).error, 'bad_request');
+  const good = [['09:00', '09:40'], ['09:45', '10:25'], ['10:30', '11:10'], ['11:15', '11:55'], ['12:00', '12:40']].map(([start, end]) => ({ start, end }));
+  const ok = await t.admin('/bells', { periods: good });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.bells.periods[1].start, '09:45');
+  assert.equal((await t.admin('/bells', { clear: true })).bells, null);
+}));

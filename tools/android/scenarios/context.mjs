@@ -168,12 +168,14 @@ export async function createContext({ adb, apk, log = () => {} }) {
   }
   // 시나리오 시작 상태: 서버 초기화, 앱 데이터 지움, 권한, 연결. 연결 코드는 디버그 입구로 넣는다.
   // neis: 가짜 서버의 급식·학사일정·시간표 설정({ configured, meal, schedule, timetable, schoolKind }). 화면이 처음 불러 가기 전에(연결 전에) 정한다.
+  // bells: 가짜 서버의 종 시간({ periods: [{ start, end }], lunch? }, 'HH:MM' 가짜 시각). 보드는 기기 시계로 지금 교시를 가른다.
   // serverNow: 가짜 서버의 시계를 이 시각(ISO)으로 옮긴다(기기 시계는 그대로). 주말·평일 시간표처럼 서버가 말하는 '오늘'을 시험할 때만 쓴다.
-  async function setup({ overlay = 'allow', notifications = 'grant', connect = true, token, neis, serverNow } = {}) {
+  async function setup({ overlay = 'allow', notifications = 'grant', connect = true, token, neis, serverNow, bells } = {}) {
     install();
     await admin('POST', '/admin/reset', {});
     if (neis) await admin('POST', '/admin/neis', neis);
     if (serverNow) await admin('POST', '/admin/clock', { setIso: serverNow });
+    if (bells) await admin('POST', '/admin/bells', bells);
     serverLog.length = 0;
     calls.length = 0;
     observations.length = 0;
