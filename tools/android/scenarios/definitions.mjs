@@ -589,7 +589,7 @@ export const SCENARIOS = [
       const text = shown?.infoText ?? '';
       t.check('급식 글자(가짜)가 보인다', /가짜밥/.test(text) && /가짜국/.test(text), text.replace(/\s+/g, ' ').slice(0, 80));
       const sp = await ctx.probeStandby();
-      t.check('급식 칸: 중식 태그와 칼로리가 보인다', !!sp && sp.mealTag === '중식' && /650/.test(sp.mealKcal), sp ? `${sp.mealTag} ${sp.mealKcal}` : '화면 점검 실패');
+      t.check('급식 칸: 중식 태그와 칼로리가 보인다', !!sp && sp.mealTag === '중식' && sp.mealKcal === '651 kcal', sp ? `${sp.mealTag} ${sp.mealKcal}` : '화면 점검 실패');
       t.check('급식 칸: 알레르기 번호가 메뉴 옆에 보인다(가짜국 5.6, 가짜반찬 1.2.13)', !!sp && sp.mealItems.some((d) => d.name === '가짜국' && d.nums === '5.6') && sp.mealItems.some((d) => d.name === '가짜반찬' && d.nums === '1.2.13'), sp ? JSON.stringify(sp.mealItems) : '');
       t.check('학사일정 칸(가짜): 오늘 일정이 먼저 오고 D-5 일정이 뒤따른다', !!sp && sp.events.length === 2 && sp.events[0].d === '오늘' && sp.events[0].today && sp.events[0].title === '가짜 체험학습' && sp.events[1].d === 'D-5' && sp.events[1].title === '가짜 방학식' && !sp.events[1].today, sp ? JSON.stringify(sp.events) : '');
       t.check('화면이 boardInfo를 서버에 불렀다', (await ctx.infoCount()) >= 1);
