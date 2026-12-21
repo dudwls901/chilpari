@@ -157,8 +157,10 @@ async function pickCodeFile(ctx, ui, t, name, label) {
   t.check(`${label}: 선택창 목록에 ${name}가 보인다`, !!title);
   if (!title) return false;
   let picked = false;
-  for (let i = 0; i < 12 && !picked; i++) {
-    ctx.adb.sh('input', 'keyevent', 'KEYCODE_DPAD_DOWN');
+  // 선택창은 목록 보기일 때도, 격자(2열) 보기일 때도 있다(기기에 남은 보기 설정). 목록은 아래로만 가면 닿지만 격자는 열이 다르면 닿지 않으므로 아래 → 오른쪽 → 위 → 왼쪽 순으로 훑는다.
+  const SWEEP = ['DOWN', 'DOWN', 'DOWN', 'DOWN', 'RIGHT', 'UP', 'UP', 'UP', 'UP', 'UP', 'LEFT', 'DOWN', 'DOWN', 'DOWN'];
+  for (let i = 0; i < SWEEP.length && !picked; i++) {
+    ctx.adb.sh('input', 'keyevent', `KEYCODE_DPAD_${SWEEP[i]}`);
     await sleep(400);
     const cur = ui.dump();
     if (focusedOn(cur, findText(cur, name))) {
