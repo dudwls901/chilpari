@@ -80,11 +80,35 @@ function expectGrid(t, p, todayYmd, label) {
     r.cells.forEach((c, i) => {
       const want = ri < FAKE_PERIODS_PER_DAY[i] ? fakeSubject(1, 1, i, ri + 1) : '';
       if (c.text !== want) badCells.push(`${DOW_NAMES[i]}${ri + 1}교시 '${c.text}' (기대 '${want}')`);
-      if (c.cls.trim() !== mark(i)) badCells.push(`${DOW_NAMES[i]}${ri + 1}교시 강조 '${c.cls}' (기대 ${mark(i)})`);
+      if (c.cls.split(/\s+/)[0] !== mark(i)) badCells.push(`${DOW_NAMES[i]}${ri + 1}교시 강조 '${c.cls}' (기대 ${mark(i)})`); // 뒤에 글자 크기 단계(m·s)가 붙을 수 있다
     });
   });
   t.check(`${label}: 칸마다 이 학급의 가짜 과목이 맞고(월~목 5교시, 금 4교시는 빈 칸) 교시 머리글이 1~${maxPeriod}이다`, badCells.length === 0, badCells.slice(0, 3).join('; '));
+  expectToday(t, p, todayYmd, label);
   t.check(`${label}: 시간표 아래에 출처·갱신 안내가 있다`, /NEIS 시간표/.test(p.ttNote) && /실제와 다를 수 있음/.test(p.ttNote), p.ttNote);
+}
+
+// 지금 카드와 오늘 하루 카드(가로 strip, 세로 timeline). 종 시간이 없으면 시계로 지금을 가르지 않고 "오늘 N교시"를 보인다.
+// 평일: 오늘 수업 수·첫 과목, 하루 카드는 교시마다 과목(보통 카드, 강조 없음). 주말: 수업 없음, 오늘 학사일정(가짜 체험학습)이 지금 카드에 오고 하루 카드에는 안내 글.
+function expectToday(t, p, todayYmd, label) {
+  const dow = dowMon0(todayYmd);
+  const subjects = dow < 5 ? Array.from({ length: FAKE_PERIODS_PER_DAY[dow] }, (_, i) => fakeSubject(1, 1, dow, i + 1)) : [];
+  if (!p.now) { t.check(`${label}: 지금 카드가 보인다`, false); return; }
+  if (subjects.length > 0) {
+    t.check(`${label}: 종 시간이 없으면 지금 카드가 '오늘 ${subjects.length}교시'와 첫 과목을 보인다`, p.now.lab === '오늘 수업' && p.now.sub === `오늘 ${subjects.length}교시` && p.now.rem === `1교시 ${subjects[0]}부터` && !p.now.barVisible, JSON.stringify(p.now));
+  } else {
+    t.check(`${label}: 수업이 없는 날 지금 카드가 오늘 학사일정(가짜 체험학습)을 보인다`, p.now.lab === '오늘 일정' && p.now.sub === '가짜 체험학습' && !p.now.barVisible, JSON.stringify(p.now));
+  }
+  const bad = [];
+  for (const [name, list] of [['가로 카드', p.strip], ['세로 타임라인', p.tl]]) {
+    if (subjects.length === 0) { if (list.length !== 1 || list[0].cls !== 'empty' || !/수업 정보가 없습니다/.test(list[0].text)) bad.push(`${name}: 안내 글 아님 ${JSON.stringify(list).slice(0, 80)}`); continue; }
+    if (list.length !== subjects.length) bad.push(`${name} ${list.length}개 (기대 ${subjects.length})`);
+    list.forEach((c, i) => {
+      if (c.n !== `${i + 1}교시` || c.s !== subjects[i]) bad.push(`${name} ${i + 1}: '${c.n}' '${c.s}' (기대 ${subjects[i]})`);
+      if (c.cls.split(/\s+/).some((k) => ['now', 'past', 'next'].includes(k))) bad.push(`${name} ${i + 1}: 종 시간이 없는데 강조 '${c.cls}'`);
+    });
+  }
+  t.check(`${label}: 오늘 하루 카드(가로·세로)가 교시마다 가짜 과목을 보인다${subjects.length === 0 ? '(수업이 없으면 안내 글)' : ''}`, bad.length === 0, bad.slice(0, 3).join('; '));
 }
 
 // ---- 시나리오 13: 연결 코드 파일 가져오기 (이슈 #81) ----
@@ -564,8 +588,10 @@ export const SCENARIOS = [
       t.check('대기 화면에 급식·일정 구획이 보인다', !!shown);
       const text = shown?.infoText ?? '';
       t.check('급식 글자(가짜)가 보인다', /가짜밥/.test(text) && /가짜국/.test(text), text.replace(/\s+/g, ' ').slice(0, 80));
-      t.check('알레르기 안내가 보인다', /알레르기/.test(text));
-      t.check('학사일정(가짜)이 보인다: 오늘 일정과 D-5', /오늘: 가짜 체험학습/.test(text) && /D-5 가짜 방학식/.test(text));
+      const sp = await ctx.probeStandby();
+      t.check('급식 칸: 중식 태그와 칼로리가 보인다', !!sp && sp.mealTag === '중식' && /650/.test(sp.mealKcal), sp ? `${sp.mealTag} ${sp.mealKcal}` : '화면 점검 실패');
+      t.check('급식 칸: 알레르기 번호가 메뉴 옆에 보인다(가짜국 5.6, 가짜반찬 1.2.13)', !!sp && sp.mealItems.some((d) => d.name === '가짜국' && d.nums === '5.6') && sp.mealItems.some((d) => d.name === '가짜반찬' && d.nums === '1.2.13'), sp ? JSON.stringify(sp.mealItems) : '');
+      t.check('학사일정 칸(가짜): 오늘 일정이 먼저 오고 D-5 일정이 뒤따른다', !!sp && sp.events.length === 2 && sp.events[0].d === '오늘' && sp.events[0].today && sp.events[0].title === '가짜 체험학습' && sp.events[1].d === 'D-5' && sp.events[1].title === '가짜 방학식' && !sp.events[1].today, sp ? JSON.stringify(sp.events) : '');
       t.check('화면이 boardInfo를 서버에 불렀다', (await ctx.infoCount()) >= 1);
       const a = await ctx.seed(2, 'with-info');
       await expectFullDisplay(ctx, t, a, '급식이 떠 있는 중 호출 A');
@@ -586,6 +612,8 @@ export const SCENARIOS = [
       const idle = await ctx.probeInfo();
       t.check('(b) 대기 화면이다', !!idle && idle.standbyVisible);
       t.check('(b) 급식·일정 구획이 숨겨져 있다', !!idle && !idle.infoVisible && idle.infoText === '');
+      const idleSp = await ctx.probeStandby();
+      t.check('(b) 급식·일정 칸에는 목록 대신 안내 글(급식 정보가 없습니다 / 예정된 학사일정이 없습니다)이 보인다', !!idleSp && !idleSp.mealVisible && !idleSp.evVisible && /급식 정보가 없습니다/.test(idleSp.mealMsg) && /학사일정이 없습니다/.test(idleSp.evMsg), idleSp ? `${idleSp.mealMsg} / ${idleSp.evMsg}` : '');
       t.check('(b) 급식·일정 글자가 화면 어디에도 없다', !!idle && !/가짜밥|가짜 체험학습|가짜 방학식/.test(idle.bodyText));
       const b = await ctx.seed(3, 'no-info');
       await expectFullDisplay(ctx, t, b, '급식이 없을 때 호출 B');
@@ -604,10 +632,10 @@ export const SCENARIOS = [
       t.check('(a) 대기 화면에 시계·주간 시간표·급식·일정 구획이 같이 보인다', !!first && first.clockVisible, first ? '' : '45초 안에 시간표와 급식·일정이 함께 보이지 않음');
       if (!first) return;
       expectGrid(t, first, serverToday, '(a)');
-      t.check('(a) 급식·일정(가짜)이 시간표와 같은 화면에 있다', /가짜밥/.test(first.infoText) && /오늘: 가짜 체험학습/.test(first.infoText) && /D-5 가짜 방학식/.test(first.infoText), first.infoText.replace(/\s+/g, ' ').slice(0, 60));
+      t.check('(a) 급식·일정(가짜)이 시간표와 같은 화면에 있다', first.mealVisible && first.mealItems.some((d) => d.name === '가짜밥') && first.events.some((e) => e.d === '오늘' && e.title === '가짜 체험학습') && first.events.some((e) => e.d === 'D-5' && e.title === '가짜 방학식'), first.infoText.replace(/\s+/g, ' ').slice(0, 60));
       const fetchState = await ctx.admin('GET', '/admin/state');
       t.check('(a) 서버가 학교급을 조회하고(schoolInfo) 중학교 시간표 주소로 시간표를 받았다', fetchState.neisFetch.schoolInfo === 1 && fetchState.neisFetch.timetable >= 1, JSON.stringify(fetchState.neisFetch));
-      t.check('(a) 공지가 없으면 공지 구획이 숨어 있다', !first.noticesVisible && first.notices.length === 0);
+      t.check('(a) 공지가 없으면 공지 목록은 숨고 "등록된 공지가 없습니다" 안내가 보인다', !first.noticesVisible && first.notices.length === 0 && first.noticesEmptyVisible);
 
       // (b) 공지 번호 방식: 바뀌지 않으면 boardInfo를 다시 부르지 않고, 바뀌면 곧바로(수 초 안에) 다시 받는다
       const info0 = await ctx.infoCount();
@@ -627,6 +655,8 @@ export const SCENARIOS = [
       const both = await ctx.admin('POST', '/admin/notice', { action: 'add', text: '가짜 전교 알림' });
       const shown = await ctx.until(async () => { const p = await ctx.probeStandby(); return p && p.noticesVisible && p.notices.some((n) => n.includes('가짜 우리반 알림')) && p.notices.some((n) => n.includes('가짜 전교 알림')) ? p : null; }, 10000, 500);
       t.check('(b) 우리 학급 공지와 학교 공통 공지가 10초 안에 공지 구획에 나타난다', !!shown, shown ? `${Date.now() - t0}ms` : '10초 안에 나타나지 않음');
+      const serverMd = mdOf(kstYmdOf((await ctx.admin('GET', '/admin/state')).now));
+      t.check('(b) 공지마다 올린 날짜 chip(M/D, 서버 오늘)이 붙고 안내 글은 사라진다', !!shown && shown.noticeDates.length === shown.notices.length && shown.noticeDates.every((d) => d === serverMd) && !shown.noticesEmptyVisible, shown ? JSON.stringify(shown.noticeDates) : '');
       t.check('(b) 공지가 나타나도 다른 학급 공지는 안 보이고 시간표·급식·일정은 같이 보인다', !!shown && !shown.bodyText.includes('가짜 다른반 안내') && shown.timetableVisible && shown.infoVisible);
       const ownId = (both.notices ?? []).find((n) => n.text === '가짜 우리반 알림')?.id;
       const t1 = Date.now();
@@ -683,6 +713,46 @@ export const SCENARIOS = [
       await press('tt-this');
       const e4 = await weekHead(base);
       t.check('(e) 이번 주 버튼으로 기본 주로 돌아오고 버튼이 다시 비활성이다', !!e4 && e4.thisDisabled, e4 ? e4.week : '20초 안에 돌아오지 않음');
+
+      // (f) 종 시간(bells)이 있으면 지금 카드가 '지금 · N교시'와 종료까지 남은 분을 보이고, 하루 카드의 지금·지난·다음 칸이 바뀐다.
+      // 화면은 기기 시계로 지금 교시를 가르므로, 가짜 종 시간(5교시 45분 간격)을 기기의 지금 시각에 맞춰 만든다. 서버가 말하는 오늘은 평일(수요일)로 옮긴다(주말은 수업이 없어 지금 카드가 안 선다).
+      const hm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+      const [dh, dm] = ctx.adb.shout('date', '+%H:%M').trim().split(':').map(Number);
+      const devMin = dh * 60 + dm;
+      const inDay = devMin >= 50 && devMin < 1260; // 밤·새벽이면 종 시간을 낮으로 두고 '등교 전'·'수업 끝'을 본다
+      const start0 = inDay ? devMin - 50 : 9 * 60;
+      const periods = Array.from({ length: 5 }, (_, i) => ({ start: hm(start0 + i * 45), end: hm(start0 + i * 45 + 40) }));
+      await ctx.setup({ neis: { configured: true }, serverNow: '2026-12-16T03:00:00Z', bells: { periods } });
+            const wedSubj = (i) => fakeSubject(1, 1, 2, i + 1);
+      const f = await ctx.until(async () => { const p = await ctx.probeStandby(); return p && p.timetableVisible && p.now && /교시|등교 전|수업 끝/.test(p.now.lab + p.now.sub) && p.now.barVisible ? p : null; }, 45000, 700);
+      t.check('(f) 종 시간이 있으면 지금 카드에 진행 막대가 선다', !!f, f ? '' : '45초 안에 지금 카드가 바뀌지 않음');
+      if (f) {
+        if (inDay) {
+          t.check(`(f) 지금 카드: '지금 · 2교시', 2교시 과목, 종료까지 N분 남음`, f.now.lab === '지금 · 2교시' && f.now.sub === wedSubj(1) && /^종료까지 \d+분 남음$/.test(f.now.rem) && f.now.tone.includes('accent'), JSON.stringify(f.now));
+          const marks = ['past', 'now', 'next', '', ''];
+          const bad = [];
+          for (const [name, list] of [['가로 카드', f.strip], ['세로 타임라인', f.tl]]) {
+            if (list.length !== 5) { bad.push(`${name} ${list.length}개`); continue; }
+            list.forEach((c, i) => {
+              const cls = c.cls.split(/\s+/).filter((k) => k !== 'p' && k !== 'tr').join(' ');
+              if (cls !== marks[i]) bad.push(`${name} ${i + 1}교시 '${cls}' (기대 '${marks[i]}')`);
+              if (c.s !== wedSubj(i) || c.t === '') bad.push(`${name} ${i + 1}교시 과목 '${c.s}' 시각 '${c.t}'`);
+            });
+          }
+          t.check('(f) 하루 카드: 1교시는 지난(past), 2교시는 지금(now), 3교시는 다음(next)이고 모든 칸에 시각이 붙는다', bad.length === 0 && f.stripCls === 'bell', bad.slice(0, 3).join('; ') + ` strip='${f.stripCls}'`);
+          const curCells = f.rows.map((r, ri) => ({ ri, c: r.cells[2] })).filter((x) => /\bcur\b/.test(x.c.cls));
+          t.check('(f) 시간표 표에서 오늘(수) 열의 2교시 칸만 지금(cur)으로 칠해진다', curCells.length === 1 && curCells[0].ri === 1, JSON.stringify(curCells.map((x) => x.ri)));
+        } else {
+          const early = devMin < 9 * 60;
+          t.check(`(f) 지금 카드: ${early ? '등교 전' : '오늘 수업 끝'}(기기 시각 ${hm(devMin)}이 낮 밖이라 이 쪽을 본다)`, early ? f.now.lab === '등교 전' : f.now.lab === '오늘 수업 끝', JSON.stringify(f.now));
+        }
+      }
+      // 종 시간을 지우면(저장값 삭제) 다시 '오늘 N교시' 모양이다. boardInfo가 다시 불리는 주기(공지 번호 변화)를 이용해 곧바로 받게 한다.
+      await ctx.admin('POST', '/admin/bells', { clear: true });
+      await ctx.admin('POST', '/admin/notice', { action: 'add', text: '가짜 갱신용 공지' });
+      const g = await ctx.until(async () => { const p = await ctx.probeStandby(); return p && p.now && p.now.lab === '오늘 수업' && !p.now.barVisible ? p : null; }, 15000, 500);
+      t.check('(f) 종 시간을 지우면 지금 카드가 다시 \'오늘 5교시\' 모양으로 돌아온다', !!g && g.now.sub === '오늘 5교시', g ? JSON.stringify(g.now) : '15초 안에 돌아오지 않음');
+      await expectNoTokenAnywhere(ctx, t, '종 시간 구간', { extra: [FAKE_NEIS_KEY], noun: '토큰·가짜 NEIS 키가' });
     },
   },
   SCENARIO_13,

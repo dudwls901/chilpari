@@ -41,7 +41,7 @@ export const STANDBY_PROBE = `(() => {
   const evOn = shown(byId('ev-list'));
   const t = (e) => (e ? e.textContent : '');
   const tx = (e, sel) => t(e.querySelector(sel));
-  const dayCards = (id) => [...byId(id).children].map((c) => ({ cls: c.className, n: tx(c, '.n'), s: tx(c, '.s'), t: tx(c, '.t') }));
+  const dayCards = (id) => [...byId(id).children].map((c) => ({ cls: c.className, text: c.textContent, n: tx(c, '.n'), s: tx(c, '.s'), t: tx(c, '.t') }));
   return JSON.stringify({
     standbyVisible: shown(byId('standby')),
     clockVisible: shown(byId('clock')),
