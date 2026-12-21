@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<style>
+  body { font: 18px/1.5 system-ui, sans-serif; margin: 16px; }
+  .row { margin: 6px 0; }
+  b { font-family: ui-monospace, monospace; }
+  button { font-size: 18px; min-height: 48px; padding: 0 16px; margin: 6px 6px 6px 0; }
+</style>
+</head>
+<body>
+<h2>승인 시험 (버릴 실험)</h2>
+<p>서버가 본 사람</p>
+<div id="who">확인 중…</div>
+<p>이 기기의 저장소(localStorage) 유지 시험</p>
+<div id="ls"></div>
+<p>두 배포가 같은 캐시·속성을 보는지</p>
+<button id="put">임의 숫자 쓰기</button><button id="get">읽기</button>
+<div id="shared"></div>
+<script>
+  function show(id, html) { document.getElementById(id).innerHTML = html; }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  google.script.run
+    .withSuccessHandler(function (r) {
+      show('who',
+        '<div class="row">이메일을 받음: <b>' + r.activeEmailPresent + '</b> ' + esc(r.activeMasked) + '</div>' +
+        '<div class="row">실행 계정과 같음: <b>' + r.sameAsEffective + '</b></div>' +
+        '<div class="row">시트 편집자: <b>' + esc(r.editor) + '</b> ' + esc(r.sheetError) + '</div>' +
+        '<div class="row">서비스 주소 끝: <b>' + esc(r.serviceUrlTail) + '</b></div>');
+    })
+    .withFailureHandler(function () { show('who', '서버 함수를 부르지 못했습니다(권한 화면을 거쳤는지 확인).'); })
+    .whoAmI();
+
+  // 처음 연 시각과 연 횟수를 이 기기 저장소에 남긴다. 브라우저를 완전히 껐다 켜거나 며칠 뒤 다시 열어 남아 있는지 본다.
+  (function () {
+    try {
+      var first = localStorage.getItem('spike.first');
+      var count = Number(localStorage.getItem('spike.count') || '0') + 1;
+      if (!first) { first = new Date().toISOString(); localStorage.setItem('spike.first', first); }
+      localStorage.setItem('spike.count', String(count));
+      show('ls', '<div class="row">처음 연 시각: <b>' + esc(first) + '</b></div><div class="row">연 횟수: <b>' + count + '</b> (1이면 저장이 지워졌거나 처음)</div>');
+    } catch (e) {
+      show('ls', '저장소를 쓸 수 없음');
+    }
+  })();
+
+  document.getElementById('put').onclick = function () {
+    var v = String(Math.floor(Math.random() * 9000) + 1000);
+    google.script.run.withSuccessHandler(function (w) { show('shared', '썼음: <b>' + esc(w) + '</b>'); }).sharedPut(v);
+  };
+  document.getElementById('get').onclick = function () {
+    google.script.run.withSuccessHandler(function (r) { show('shared', '캐시: <b>' + esc(r.cache) + '</b> / 속성: <b>' + esc(r.prop) + '</b>'); }).sharedGet();
+  };
+</script>
+</body>
+</html>
