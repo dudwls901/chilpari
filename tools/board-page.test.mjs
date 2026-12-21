@@ -2408,7 +2408,7 @@ test('테마: [화면 설정]은 [진단] 옆에서 열리고, 고르면 바로 
   assert.deepEqual({ ...p.root.dataset }, { lay: 'b', mode: 'light' });
   p.els['theme-mode-auto'].fire('click');
   assert.equal(p.storage[THEME_KEY], storedTheme('b', 'auto'));
-  const hourNow = new Date().getHours(); // 시계에 달린 값이므로 같은 규칙으로 기대값을 계산한다(낮에 돌려도 밤에 돌려도 통과)
+  const hourNow = new Date(p.clock.now).getHours(); // 화면은 하니스의 가짜 시계를 보므로 기대값도 같은 시계로 계산한다(실제 시계·시간대와 무관하게 통과)
   assert.equal(p.root.dataset.mode, hourNow >= 7 && hourNow < 18 ? 'light' : 'dark', '지금(기본 시계) 시각에 따라');
   p.els['theme-lay-c'].fire('click');
   assert.equal(p.storage[THEME_KEY], storedTheme('c', 'auto'));
