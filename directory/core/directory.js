@@ -20,6 +20,19 @@ export const CACHE_CHUNK_BYTES = 90000; // 캐시 값 하나 100KB 제한보다 
 const HASH_RE = /^[0-9a-f]{64}$/;
 const text = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 
+// 한국 시간 ISO 문자열: '2026-12-22T09:05:03+09:00'
+export function kstIso(ms) {
+  const d = new Date(ms + 9 * 3600 * 1000);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}+09:00`;
+}
+
+// 한국 날짜 YYYYMMDD (빈도 제한의 하루)
+export const kstYmd = (ms) => kstIso(ms).slice(0, 10).replace(/-/g, '');
+
+// 빈도 제한 열쇠 중 오늘 것이 아닌 것(지울 것)
+export const staleRateKeys = (keys, ymd) => keys.filter((k) => /^RATE_[WN]_\d{8}/.test(k) && k.slice(7, 15) !== ymd);
+
 // ---------- 시트 한 줄 ↔ 항목 ----------
 
 // 시트 값(맨 앞 작은따옴표는 시트가 빼고 준다) → 항목. 코드·상태 모양이 틀린 줄은 null(검색·규칙에서 빠진다)

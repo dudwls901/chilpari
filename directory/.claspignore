@@ -1,0 +1,5 @@
+# clasp push에 올릴 것: appsscript.json과 이 폴더 바로 아래의 .js만.
+# directory/core(원본·시험), README.md는 올리지 않는다(묶음 core_generated.js가 대신 올라간다).
+**/**
+!appsscript.json
+!*.js

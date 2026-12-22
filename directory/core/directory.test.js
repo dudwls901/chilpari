@@ -280,3 +280,10 @@ test('buildSchoolByCodeUrl / parseNeisSchools', () => {
   assert.equal(d.parseNeisSchools({ RESULT: { CODE: 'INFO-200' } }).status, 'empty');
   assert.equal(d.parseNeisSchools({ RESULT: { CODE: 'ERROR-290' } }).status, 'bad_key');
 });
+
+test('kstIso / kstYmd / staleRateKeys', () => {
+  const ms = Date.UTC(2026, 11, 21, 15, 5, 3); // 한국 12월 22일 0시 5분
+  assert.equal(d.kstIso(ms), '2026-12-22T00:05:03+09:00');
+  assert.equal(d.kstYmd(ms), '20261222');
+  assert.deepEqual(d.staleRateKeys(['RATE_W_20261221_1234567', 'RATE_W_20261222', 'RATE_N_20261220', 'NEIS_API_KEY'], '20261222'), ['RATE_W_20261221_1234567', 'RATE_N_20261220']);
+});
