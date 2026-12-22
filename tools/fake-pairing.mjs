@@ -32,7 +32,7 @@ export function createFakePairing({ token, nowMs, classes }) {
   let counts;
 
   function reset() {
-    mode = { classes: 'roster', notReady: false, claimNotReady: false, claimBusy: 0, unsupported: false, directory: 'ok', expiresInSec: PAIR_EXPIRES_SEC, autoApprove: false };
+    mode = { classes: 'roster', notReady: false, claimNotReady: false, claimBusy: 0, unsupported: false, directory: 'ok', directoryLimit: 20, expiresInSec: PAIR_EXPIRES_SEC, autoApprove: false };
     pairs = new Map();
     starts = [];
     counts = { classes: 0, start: 0, claim: 0, search: 0 };
@@ -113,11 +113,14 @@ export function createFakePairing({ token, nowMs, classes }) {
   function search(q, host) {
     counts.search++;
     if (mode.directory === 'error') return { status: 500, body: { ok: false, error: 'server_error' } };
+    if (q === null || q === undefined) return { status: 200, body: { ok: true, service: 'chilpari-directory' } }; // q 없이 부르면 서비스 확인
     const query = typeof q === 'string' ? q.trim() : '';
     if (query.length < 2 || query.length > 20) return { status: 200, body: { ok: false, error: 'bad_request' } };
     // 가짜만: 학교 코드(영문)로도 찾는다. 에뮬레이터의 `adb shell input text`가 한글을 칠 수 없어서다.
-    const schools = mode.directory === 'empty' ? [] : FAKE_SCHOOLS.filter((s) => s.name.includes(query) || s.code.toLowerCase().startsWith(query.toLowerCase())).slice(0, 20).map((s) => ({ ...s, url: `http://${host}/exec` }));
-    return { status: 200, body: { ok: true, schools } };
+    const found = mode.directory === 'empty' ? [] : FAKE_SCHOOLS.filter((s) => s.name.includes(query) || s.code.toLowerCase().startsWith(query.toLowerCase()));
+    const limit = mode.directoryLimit;
+    const schools = found.slice(0, limit).map((s) => ({ ...s, url: `http://${host}/exec` }));
+    return { status: 200, body: { ok: true, schools, more: found.length > limit } }; // more: 잘렸으면 true(8-2)
   }
 
   function setMode(m) {
@@ -125,7 +128,8 @@ export function createFakePairing({ token, nowMs, classes }) {
       && (m.directory === undefined || ['ok', 'empty', 'error'].includes(m.directory))
       && ['notReady', 'claimNotReady', 'unsupported', 'autoApprove'].every((k) => m[k] === undefined || typeof m[k] === 'boolean')
       && (m.claimBusy === undefined || isInt(m.claimBusy, 0, 100))
-      && (m.expiresInSec === undefined || isInt(m.expiresInSec, 5, 3600));
+      && (m.expiresInSec === undefined || isInt(m.expiresInSec, 5, 3600))
+      && (m.directoryLimit === undefined || isInt(m.directoryLimit, 1, 20));
     if (!ok) return null;
     for (const k of Object.keys(mode)) if (m[k] !== undefined) mode[k] = m[k];
     return { ...mode };

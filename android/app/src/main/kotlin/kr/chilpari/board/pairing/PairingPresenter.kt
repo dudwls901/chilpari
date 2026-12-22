@@ -39,6 +39,8 @@ data class PairingUi(
     val query: String = "",
     val search: SearchStatus = SearchStatus.IDLE,
     val schools: List<School> = emptyList(),
+    /** 검색 결과가 20개를 넘어 잘렸다. */
+    val moreSchools: Boolean = false,
     val school: School? = null,
     val classesLoading: Boolean = false,
     val choices: ClassChoices? = null,
@@ -153,9 +155,9 @@ class PairingPresenter(
             if (disposed || mine != searchGen || ui.step != PairingStep.SCHOOL) return@run
             set(
                 when (result) {
-                    is SearchResult.Ok -> ui.copy(search = if (result.schools.isEmpty()) SearchStatus.EMPTY else SearchStatus.RESULTS, schools = result.schools)
-                    SearchResult.Unavailable -> ui.copy(search = SearchStatus.UNAVAILABLE, schools = emptyList())
-                    SearchResult.Failed -> ui.copy(search = SearchStatus.ERROR, schools = emptyList())
+                    is SearchResult.Ok -> ui.copy(search = if (result.schools.isEmpty()) SearchStatus.EMPTY else SearchStatus.RESULTS, schools = result.schools, moreSchools = result.more)
+                    SearchResult.Unavailable -> ui.copy(search = SearchStatus.UNAVAILABLE, schools = emptyList(), moreSchools = false)
+                    SearchResult.Failed -> ui.copy(search = SearchStatus.ERROR, schools = emptyList(), moreSchools = false)
                 },
             )
         }

@@ -145,6 +145,9 @@ class PairingWireTest {
         val schools = (r as SearchResult.Ok).schools
         assertEquals(listOf("샘플중학교", "샘플고등학교"), schools.map { it.name })
         assertEquals("", schools[1].region)
+        assertFalse((r as SearchResult.Ok).more)
+        val more = PairingWire.parseSearch(ok("""{"ok":true,"schools":[],"more":true}"""), https) as SearchResult.Ok
+        assertTrue(more.more)
         assertEquals(SearchResult.Failed, PairingWire.parseSearch(err("server_error"), https))
         assertEquals(SearchResult.Failed, PairingWire.parseSearch(ok("""{"ok":true}"""), https))
     }

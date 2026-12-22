@@ -160,6 +160,9 @@ class PairingPresenterTest {
             SearchResult.Unavailable to SearchStatus.UNAVAILABLE,
             SearchResult.Ok(listOf(FakeNet.SAMPLE)) to SearchStatus.RESULTS,
         )
+        net.searchResult = SearchResult.Ok(listOf(FakeNet.SAMPLE), more = true)
+        p.startFresh(); p.onQueryChanged("샘플"); p.onSearch()
+        assertTrue(p.state.moreSchools)
         for ((result, want) in cases) {
             net.searchResult = result
             p.startFresh()

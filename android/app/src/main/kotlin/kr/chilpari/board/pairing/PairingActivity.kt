@@ -230,7 +230,8 @@ class PairingActivity : Activity() {
 
     private fun updateSchool(s: PairingUi) {
         searchStatus?.text = when (s.search) {
-            SearchStatus.IDLE, SearchStatus.RESULTS -> ""
+            SearchStatus.IDLE -> ""
+            SearchStatus.RESULTS -> if (s.moreSchools) getString(R.string.pairing_school_more) else ""
             SearchStatus.LOADING -> getString(R.string.pairing_school_loading)
             SearchStatus.EMPTY -> getString(R.string.pairing_school_empty)
             SearchStatus.ERROR -> getString(R.string.pairing_school_error)

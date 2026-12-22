@@ -88,9 +88,16 @@ test('가짜 공개 학교 목록: 이름 포함 검색, 2자 미만 거부, 비
   assert.equal(r.body.schools[0].url, `http://127.0.0.1:${port}/exec`);
   assert.deepEqual(Object.keys(r.body.schools[0]).sort(), ['code', 'kind', 'name', 'region', 'url']);
   assert.equal((await get('샘')).body.ok, false);
-  assert.equal((await get('fake')).body.schools.length, 4); // 가짜만: 코드 앞부분(adb가 한글을 못 친다)
+  assert.equal((await get('fake')).body.schools.length, 4);
+  assert.equal(r.body.more, false);
+  assert.deepEqual(await (await fetch(`${base}/directory`)).json(), { ok: true, service: 'chilpari-directory' });
+  await admin('/pair-mode', { directoryLimit: 2 });
+  const cut = await get('샘플');
+  assert.equal(cut.body.schools.length, 2);
+  assert.equal(cut.body.more, true);
+  await admin('/pair-mode', { directoryLimit: 20 }); // 가짜만: 코드 앞부분(adb가 한글을 못 친다)
   await admin('/pair-mode', { directory: 'empty' });
-  assert.deepEqual((await get('샘플')).body, { ok: true, schools: [] });
+  assert.deepEqual((await get('샘플')).body, { ok: true, schools: [], more: false });
   await admin('/pair-mode', { directory: 'error' });
   assert.equal((await get('샘플')).status, 500);
 }));

@@ -18,7 +18,8 @@ data class School(
 )
 
 sealed interface SearchResult {
-    data class Ok(val schools: List<School>) : SearchResult
+    /** [more]: 20개가 넘어 잘렸다(목록 서비스 `more`, 8-2). 이름을 더 입력하라고 안내한다. */
+    data class Ok(val schools: List<School>, val more: Boolean = false) : SearchResult
 
     /** 이 빌드에 목록 서비스 주소가 없다(8-2a: 운영자 배포 전). */
     data object Unavailable : SearchResult
@@ -110,7 +111,7 @@ object PairingWire {
             out += School(name, text(o, "region") ?: "", text(o, "kind") ?: "", url)
             if (out.size >= MAX_SCHOOLS) break
         }
-        return SearchResult.Ok(out)
+        return SearchResult.Ok(out, more = result.body?.opt("more") == true)
     }
 
     /** 학급 목록. 실패·모양 틀림은 null(숫자 단추로 간다). */
