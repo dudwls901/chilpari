@@ -5,7 +5,7 @@
 // - 연결 요청은 스크립트 캐시(PAIR:<R>)에만 둔다. 시트를 건드리지 않는다(시트 탭 2개 그대로). S 평문은 어디에도 없다.
 // - 승인·거절은 화면 안 google.script.run(pairDecide)으로만 바뀐다. doGet·doPost는 승인 상태를 바꾸지 않는다(CSRF, 설계 7장).
 // - pairInfo·pairDecide는 교사용 링크 열쇠를 맨 먼저 검사한다. 열쇠가 없는 서버(이행 중)에서도 늘 bad_key다(승인은 열쇠가 생긴 뒤에만).
-// - 토큰은 S를 보인 칠판(pairClaim)만 받는다. 토큰 평문은 Script Properties BOARD_TOKEN(연결 코드 만들기 메뉴가 둔다).
+// - 토큰은 S를 보인 칠판(pairClaim)만 받는다. 토큰 평문은 Script Properties BOARD_TOKEN(server/Token.js makeBoardToken_가 둔다: `학교 등록` 준비, `칠판 토큰 새로 만들기`).
 // - 승인·거절마다 연결 기록 한 줄을 Script Properties PAIR_LOG에 남긴다(학생 정보·토큰·열쇠·S·R 없음). 기록이 실패해도 결정은 성공.
 // - 응답은 { ok: true, ... } 또는 { ok: false, error }. 예외 문구는 내보내지 않는다.
 // - 형식·전이·상한은 core/pairing.js(pairing_)가 정한다. 여기서는 캐시·Properties·잠금만 다룬다. 도우미는 밑줄로 끝난다.
@@ -256,7 +256,7 @@ function menuPairLog() {
     const ready = pairReadiness_();
     const notes = {
       teacher_key: "· 교사용 링크가 아직 없습니다. 메뉴 '교사용 링크 복사'를 먼저 하세요.",
-      board_token: "· 칠판 토큰이 QR 연결용으로 준비되지 않았습니다. 메뉴 '연결 코드 만들기'를 한 번 하세요. (연결 코드로 연결한 칠판은 다시 연결해야 합니다)",
+      board_token: "· 칠판 토큰이 QR 연결용으로 준비되지 않았습니다. 메뉴 '학교 등록'을 하면 알아서 준비합니다. (연결 코드로 연결한 칠판은 QR로 다시 연결해야 합니다)",
       url: "· 웹앱 주소를 모릅니다. 메뉴 '교사용 링크 복사'에서 웹앱 주소를 한 번 알려 주세요.",
     };
     const head = ready.ok ? 'QR 연결 준비: 됨' : 'QR 연결 준비: 아직 안 됨\n' + ready.missing.map((m) => notes[m]).join('\n');
