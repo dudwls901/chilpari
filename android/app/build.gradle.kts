@@ -77,9 +77,11 @@ dependencies {
 fun directoryUrl(): String {
     val override = providers.gradleProperty("chilpariDirectoryUrl").orNull?.trim()
     val fromFile = rootProject.file("../server/Directory.js").takeIf { it.isFile }?.readText()?.let { text ->
-        Regex("""DIRECTORY_URL\s*=\s*['"]([^'"]*)['"]""").find(text)?.groupValues?.get(1)
+        // 줄 맨 앞의 `const` 선언만 읽는다(주석 속 예시 `DIRECTORY_URL = '<주소>'`를 잡지 않게)
+        Regex("""(?m)^const DIRECTORY_URL\s*=\s*'([^']*)';""").find(text)?.groupValues?.get(1)
     }
     val value = (override?.takeIf { it.isNotEmpty() } ?: fromFile ?: "").trim()
+    if (value.isNotEmpty() && !Regex("""^https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec$""").matches(value) && override.isNullOrEmpty()) throw GradleException("server/Directory.js의 DIRECTORY_URL이 웹앱 주소 모양이 아니다: 빈 값이거나 https://script.google.com/macros/s/…/exec")
     if (value.any { it == '"' || it == '\\' || it == '$' || it.isWhitespace() }) throw GradleException("목록 서비스 주소에 쓸 수 없는 글자가 있다")
     return value
 }
