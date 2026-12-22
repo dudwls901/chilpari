@@ -53,11 +53,59 @@ class SettingsStore(
             val plain = loadPlain()
             plain.put(KEY_GRADE, grade)
             plain.put(KEY_CLASS, klass)
+            if (newSecret != null) plain.remove(KEY_SCHOOL) // 연결 코드로 바꾸면 QR로 고른 학교 이름은 더 맞지 않는다
             plainFile.write(plain.toString().toByteArray(Charsets.UTF_8))
             SaveResult.Saved
         } catch (e: IOException) {
             SaveResult.StorageUnavailable
         }
+    }
+
+    /**
+     * 칠판 QR 연결(spec-board-pairing 4장)로 받은 서버 주소·토큰·학년·반과 표시용 학교 이름을 저장한다.
+     * 주소·토큰은 연결 코드와 같은 모양 검사를 거쳐 같은 암호화 파일에 둔다(평문 대체 저장 없음).
+     */
+    fun savePaired(serverUrl: String, token: String, grade: Long, klass: Long, schoolName: String): SaveResult = synchronized(lock) {
+        if (grade < 1 || klass < 1) return SaveResult.BadClass
+        val parsed = ConnectionCode.parse("$serverUrl#$token", allowLocalCleartext) as? ConnectionCodeResult.Ok ?: return SaveResult.BadCode
+        val secret = try {
+            cipher.encrypt(encodeSecret(parsed.serverUrl, parsed.token))
+        } catch (e: CryptoException) {
+            return SaveResult.StorageUnavailable
+        }
+        try {
+            secretFile.write(secret)
+            val plain = loadPlain()
+            plain.put(KEY_GRADE, grade)
+            plain.put(KEY_CLASS, klass)
+            plain.put(KEY_SCHOOL, schoolName.take(SCHOOL_NAME_MAX))
+            plainFile.write(plain.toString().toByteArray(Charsets.UTF_8))
+            SaveResult.Saved
+        } catch (e: IOException) {
+            SaveResult.StorageUnavailable
+        }
+    }
+
+    /**
+     * bad_token 뒤 다시 연결(2-4)에 쓸 저장된 학교 서버 주소·학교 이름·학년·반. 토큰은 주지 않는다.
+     * 주소를 풀 수 없거나 학년·반이 없으면 null(학교 고르기부터).
+     */
+    fun readPairingTarget(): PairingTarget? = synchronized(lock) {
+        val blob = try {
+            secretFile.read()
+        } catch (e: IOException) {
+            null
+        } ?: return null
+        val secret = try {
+            decodeSecret(cipher.decrypt(blob))
+        } catch (e: CryptoException) {
+            null
+        } ?: return null
+        val plain = loadPlain()
+        val grade = plain.optLong(KEY_GRADE, 0)
+        val klass = plain.optLong(KEY_CLASS, 0)
+        if (grade < 1 || klass < 1) return null
+        PairingTarget(secret.first, plain.optString(KEY_SCHOOL, ""), grade, klass)
     }
 
     /** 폴러(서비스) 전용. 토큰이 들어 있다. */
@@ -178,5 +226,7 @@ class SettingsStore(
         const val KEY_GRADE = "grade"
         const val KEY_CLASS = "class"
         const val KEY_SEQ = "seq"
+        const val KEY_SCHOOL = "school"
+        const val SCHOOL_NAME_MAX = 40
     }
 }

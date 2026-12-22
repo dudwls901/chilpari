@@ -14,6 +14,9 @@ class PollerSettings(
     override fun toString(): String = "PollerSettings(grade=$grade, class=$klass, shownSeq=$shownSeq)"
 }
 
+/** QR로 다시 연결할 곳(spec-board-pairing 2-4). 토큰 필드가 없다. [schoolName]은 표시용이고 연결 코드로 연결했으면 비어 있다. */
+data class PairingTarget(val serverUrl: String, val schoolName: String, val grade: Long, val klass: Long)
+
 /** 화면(WebView)용 설정. 토큰·주소 필드가 타입에 없다. */
 data class ScreenSettings(val grade: Long, val klass: Long, val shownSeq: Long)
 
