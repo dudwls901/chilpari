@@ -7,7 +7,8 @@
 //   POST /exec                  doPost와 같은 JSON 계약 (--redirect면 302 뒤 /macros/echo에서 JSON)
 //   GET  /exec[?page=board]     doGet과 같은 결과. 보드 화면은 &wrap=iframe이면 srcdoc iframe으로 한 번 감싼다
 //   POST /gas/call              (runShim 옵션을 켰을 때만) 화면의 google.script.run 대역이 부르는 길. boardInfo만 실제 server/Info.js로 돌린다
-//   /admin/*                    제어용 관리 경로 (루프백에서 온 요청만)
+//   GET  /directory?q=          가짜 공개 학교 목록 검색 (칠판 QR 연결, tools/fake-pairing.mjs)
+//   /admin/*                    제어용 관리 경로 (루프백에서 온 요청만). QR 연결 승인은 POST /admin/approve
 //
 // 규칙: 토큰·호출 본문은 콘솔에 찍지 않는다 (호출 ID 앞 8자와 단계만).
 import http from 'node:http';
@@ -18,6 +19,7 @@ import { generateRoster } from '../core/pseudonym.js';
 import { addDaysYmd, ymdKst } from '../core/neis.js';
 import { serializeBells, validateSchedule } from '../core/bell.js';
 import { FAKE_TOKEN, FAKE_URL } from './make-board-fixtures.mjs';
+import { createFakePairing, PAIR_ACTIONS } from './fake-pairing.mjs';
 
 export { FAKE_TOKEN };
 
@@ -141,6 +143,7 @@ export function createFakeBoardServer(options = {}) {
 
   let env;
   let state;
+  let pairing;
   const timers = new Set();
   const hanging = new Set();
   const sockets = new Set();
@@ -181,6 +184,7 @@ export function createFakeBoardServer(options = {}) {
     hanging.clear();
     state = freshState();
     env = buildEnv();
+    pairing = createFakePairing({ token, nowMs: () => nowMs(), classes: () => classSummary(env.roster) });
   }
   reset();
 
@@ -242,18 +246,23 @@ export function createFakeBoardServer(options = {}) {
       return applyInjection(kind, res);
     }
 
-    let out;
-    try {
-      out = env.run('(e) => doPost(e)')({ postData: { contents, type: 'application/json', length: raw.length } });
-    } catch (e) {
-      out = null;
+    let body;
+    if (PAIR_ACTIONS.includes(action)) {
+      body = JSON.stringify(pairing.handle(action, parsed, req.headers.host)); // 칠판 QR 연결은 가짜(fake-pairing.mjs)가 답한다
+    } else {
+      let out;
+      try {
+        out = env.run('(e) => doPost(e)')({ postData: { contents, type: 'application/json', length: raw.length } });
+      } catch (e) {
+        out = null;
+      }
+      body = out ? out.getContent() : JSON.stringify({ ok: false, error: 'server_error' });
     }
-    const body = out ? out.getContent() : JSON.stringify({ ok: false, error: 'server_error' });
     let result = null;
     try { result = JSON.parse(body); } catch (e) { result = null; }
     if (entry) entry.outcome = result?.ok ? 'ok:' + safeWord(result.status) : 'error:' + safeWord(result?.error);
     if (action === 'boardPoll') state.pollCount++;
-    log(entry ? `boardReport ${entry.id} ${entry.stage} -> ${entry.outcome}` : `${action === 'boardPoll' ? 'boardPoll' : 'post'} -> ${result?.ok ? 'ok' : 'error:' + safeWord(result?.error)}`);
+    log(entry ? `boardReport ${entry.id} ${entry.stage} -> ${entry.outcome}` : `${action === 'boardPoll' || PAIR_ACTIONS.includes(action) ? action : 'post'} -> ${result?.ok ? 'ok' + (result.state ? ':' + safeWord(result.state) : '') : 'error:' + safeWord(result?.error)}`);
 
     if (!state.redirect) return sendJsonText(res, body);
     // Apps Script처럼: 실행은 POST에서 끝나고, 응답은 다른 주소(echo)에서 가져가게 302로 보낸다
@@ -386,6 +395,18 @@ export function createFakeBoardServer(options = {}) {
         const result = plain(env.run('(r) => saveNotices(r)')(JSON.parse(JSON.stringify(body))));
         return json(res, 200, result);
       }
+      case 'POST /admin/approve': { // 교사 폰의 승인·거절 대신: { r?, decision?: 'approve'|'reject' } (r이 없으면 가장 최근 대기 요청)
+        if ((body.r !== undefined && typeof body.r !== 'string') || (body.decision !== undefined && typeof body.decision !== 'string')) return bad();
+        const out = pairing.decide(body.r, body.decision ?? 'approve');
+        log(`pair decide -> ${out.ok ? out.decision : 'error:' + out.error}`);
+        return json(res, 200, out);
+      }
+      case 'GET /admin/pairs': // 연결 요청 목록(r·확인 숫자·학년·반·상태, h·S·토큰 없음)
+        return json(res, 200, { ok: true, pairs: pairing.list(), counts: pairing.counts(), mode: pairing.mode() });
+      case 'POST /admin/pair-mode': { // { classes?: 'roster'|'empty'|'error', directory?: 'ok'|'empty'|'error', notReady?, unsupported?, autoApprove?, expiresInSec? }
+        const m = pairing.setMode(body);
+        return m ? json(res, 200, { ok: true, mode: m }) : bad();
+      }
       case 'POST /admin/mode': {
         if (typeof body.redirect !== 'boolean') return bad();
         state.redirect = body.redirect;
@@ -407,6 +428,7 @@ export function createFakeBoardServer(options = {}) {
       if (url.pathname === '/exec' && req.method === 'GET') return handleExecGet(req, res, url);
       if (url.pathname === '/gas/call' && req.method === 'POST') return handleGasCall(req, res);
       if (url.pathname === '/macros/echo' && req.method === 'GET') return handleEcho(req, res, url);
+      if (url.pathname === '/directory' && req.method === 'GET') { const r = pairing.search(url.searchParams.get('q'), req.headers.host); return json(res, r.status, r.body); }
       return json(res, 404, { ok: false, error: 'not_found' });
     };
     run().catch(() => { if (!res.headersSent) json(res, 500, { ok: false, error: 'server_error' }); else res.destroy(); });
