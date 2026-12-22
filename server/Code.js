@@ -1,9 +1,10 @@
 // U1 학교 서버 진입점. 웹앱 주소로 들어오면 doGet이 응답한다.
 //   (기본)        'chilpari server: ok'  (서버가 살아 있고 설정이 맞는지 확인하는 글자)
 //   ?page=board   웹 보드 화면 (이슈 #21~). &lay=a|b|c&mode=dark|light|auto는 화면 모양 미리보기(저장하지 않음)
-//   ?page=teacher 교사용 웹 호출 화면 (이슈 #18~)
+//   ?page=teacher 교사용 웹 호출 화면 (이슈 #18~). &k=<열쇠>는 교사용 링크 열쇠 (server/TeacherKey.js)
 //   doPost        JSON 본문 {action, token, ...}. 화면이 없는 보드(안드로이드 서비스)용 (이슈 #53)
 // 화면에서 부를 수 있는 함수는 9개(sendCall, boardPoll, boardReport, listNotices 등)이고 각각 자기 파일에 있다.
+// 교사용 6개는 첫 인자로 교사용 링크 열쇠를 받는다(server/TeacherKey.js).
 //
 // 규칙: 화면(google.script.run)에서 부를 함수가 아니면 이름을 밑줄(_)로 끝낸다.
 // core_generated.js와 core_client.html은 직접 고치지 않는다 (npm run sync:core).
@@ -22,7 +23,12 @@ function doGet(e) {
       .addMetaTag('viewport', 'width=device-width, initial-scale=1');
   }
   if (page === 'teacher') {
-    return HtmlService.createTemplateFromFile('TeacherPage')
+    // 교사용 링크 열쇠(&k=): 모양이 맞을 때만 화면에 끼워 준다. 서버에 열쇠가 있는지도 알려 준다(없으면 이행 중이라 열쇠 없이 쓴다)
+    const keyInfo = teacherPageKeyInfo_(e.parameter);
+    const tpl = HtmlService.createTemplateFromFile('TeacherPage');
+    tpl.teacherKey = keyInfo.urlKey;
+    tpl.keyRequired = keyInfo.required ? 'yes' : 'no';
+    return tpl
       .evaluate()
       .setTitle('칠팔이 호출')
       .addMetaTag('viewport', 'width=device-width, initial-scale=1');

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { fakeSheet, plain, setup } from './fake-apps-script.mjs';
+import { fakeSheet, plain, setup, TEST_TEACHER_KEY } from './fake-apps-script.mjs';
 
 const STUDENT_HEADER = ['학년', '반', '번호', '이름', '표시여부'];
 const CALL_HEADER = ['순번', '호출ID', '생성시각', '만료시각', '보낸사람', '학년', '반', '유형', '번호', '이름', '메시지', '장소', '상태', '수신시각', '표시시각', '표시상태'];
@@ -20,7 +20,7 @@ function env() {
   const t = setup({ sheets: [students, calls], props: { BOARD_TOKEN_HASH: HASH } });
   t.run(`nowIso_ = () => '${T0}'`);
   t.calls = calls;
-  t.send = (req) => plain(t.run('(r) => sendCall(r)')({ sender: '가명교사', type: 'STUDENT', message: '준비물', place: '과학실', grade: 1, class: 1, number: 1, ...req }));
+  t.send = (req) => plain(t.run(`(r) => sendCall('${TEST_TEACHER_KEY}', r)`)({ sender: '가명교사', type: 'STUDENT', message: '준비물', place: '과학실', grade: 1, class: 1, number: 1, ...req }));
   // doPost를 부르고 응답 객체의 JSON과 형식을 돌려준다
   t.post = (body, extra = {}) => {
     const contents = typeof body === 'string' ? body : JSON.stringify(body);

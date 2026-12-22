@@ -2,7 +2,7 @@
 // 트리거가 실제로 도는지, 오래된 본문이 실제 시트에서 지워지는지는 사람이 확인한다 (needs-device-test).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fakeSheet, plain, setup } from './fake-apps-script.mjs';
+import { fakeSheet, plain, setup, TEST_TEACHER_KEY } from './fake-apps-script.mjs';
 
 const STUDENT_HEADER = ['학년', '반', '번호', '이름', '표시여부'];
 const CALL_HEADER = ['순번', '호출ID', '생성시각', '만료시각', '보낸사람', '학년', '반', '유형', '번호', '이름', '메시지', '장소', '상태', '수신시각', '표시시각', '표시상태'];
@@ -178,7 +178,7 @@ test('호출이 하나도 없으면 아무것도 하지 않는다', () => {
 
 test('보낸 호출을 시간 순서대로 정리한다 (sendCall로 쓴 줄, 작은따옴표 접두 포함)', () => {
   const t = env();
-  const send = (n) => plain(t.run('(r) => sendCall(r)')({ sender: '가명교사', grade: 1, class: 1, type: 'STUDENT', number: 1, message: `=메모${n}`, place: '교무실' }));
+  const send = (n) => plain(t.run(`(r) => sendCall('${TEST_TEACHER_KEY}', r)`)({ sender: '가명교사', grade: 1, class: 1, type: 'STUDENT', number: 1, message: `=메모${n}`, place: '교무실' }));
   t.at(0);
   send(1);
   t.at(MIN);
