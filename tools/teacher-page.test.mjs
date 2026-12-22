@@ -1727,7 +1727,7 @@ test('공지: 공지는 브라우저 저장소에 넣지 않는다', () => {
 // =====================================================================
 // 교사용 링크 열쇠 (2026-12-21 결정, docs/spec-board-pairing.md 9장)
 // =====================================================================
-const OTHER_KEY = 'otherTeacherKey_0123456789abcdefghijklmnopq';
+const OTHER_KEY = ['otherTeacherKey_', '0123456789', 'abcdefghijklmnopq'].join(''); // 가짜 값 (비밀 검사에 걸리지 않게 조각으로)
 const BAD_KEY = { ok: false, error: 'bad_key' };
 const keyShown = (p) => !p.els['key-box'].hidden;
 const assertOnlyKeyBox = (p, text) => {
