@@ -4,6 +4,8 @@ agp = "8.6.0"
 kotlin = "2.1.20"
 junit = "4.13.2"
 orgjson = "20240303"
+# QR 만들기(MIT, 의존성 없음, 약 41KB). 칠판 QR 연결 화면(spec-board-pairing 10-3).
+qrcodegen = "1.8.0"
 compileSdk = "35"
 minSdk = "30"
 targetSdk = "35"
@@ -14,6 +16,7 @@ versionName = "0.1.0"
 [libraries]
 junit = { module = "junit:junit", version.ref = "junit" }
 orgjson = { module = "org.json:json", version.ref = "orgjson" }
+qrcodegen = { module = "io.nayuki:qrcodegen", version.ref = "qrcodegen" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

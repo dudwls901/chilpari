@@ -13,6 +13,13 @@ android {
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = libs.versions.versionCode.get().toInt()
         versionName = libs.versions.versionName.get()
+        // 공개 학교 목록 서비스 주소(spec-board-pairing 8-2a). 값은 저장소 한 곳(server/Directory.js의 DIRECTORY_URL)에서만 읽는다.
+        // Gradle 속성 chilpariDirectoryUrl이 있으면 그것이 우선한다(시험·가짜 목록용). 둘 다 없으면 빈 값이고 앱은 '목록 준비 안 됨'을 보인다.
+        buildConfigField("String", "DIRECTORY_URL", "\"" + directoryUrl() + "\"")
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     // 릴리스 서명(#70): 값이 모두 있을 때만 서명하고, 없으면 서명하지 않은 APK를 만든다(CI 디버그·로컬 빌드는 비밀이 필요 없다).
@@ -59,8 +66,20 @@ kotlin {
 }
 
 dependencies {
-    // 외부 의존성은 시험용 JUnit뿐이다(WebView는 시스템 것을 쓴다).
+    // 앱 의존성은 QR 만들기(qrcodegen, MIT) 하나뿐이다(WebView는 시스템 것을 쓴다). 고지: android/NOTICE.md
+    implementation(libs.qrcodegen)
     testImplementation(libs.junit)
     // JVM 시험에서는 android.jar의 org.json이 빈 껍데기라 실제 구현을 시험에만 쓴다(앱에는 플랫폼 것을 쓴다).
     testImplementation(libs.orgjson)
+}
+
+/** server/Directory.js의 `DIRECTORY_URL` 상수(8-2a). 속성 chilpariDirectoryUrl이 우선. 따옴표·역슬래시가 든 값은 받지 않는다. */
+fun directoryUrl(): String {
+    val override = providers.gradleProperty("chilpariDirectoryUrl").orNull?.trim()
+    val fromFile = rootProject.file("../server/Directory.js").takeIf { it.isFile }?.readText()?.let { text ->
+        Regex("""DIRECTORY_URL\s*=\s*['"]([^'"]*)['"]""").find(text)?.groupValues?.get(1)
+    }
+    val value = (override?.takeIf { it.isNotEmpty() } ?: fromFile ?: "").trim()
+    if (value.any { it == '"' || it == '\\' || it == '$' || it.isWhitespace() }) throw GradleException("목록 서비스 주소에 쓸 수 없는 글자가 있다")
+    return value
 }
