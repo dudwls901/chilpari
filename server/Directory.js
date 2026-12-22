@@ -5,7 +5,7 @@
 // - 목록 서비스에 가는 것은 NEIS 학교 코드, 이 서버의 웹앱 주소, 1회용 확인값, 등록 비밀뿐이다(core/directory-link.js).
 //   학생 정보·보드 토큰·교사 열쇠·연결 코드는 보내지 않는다(절대 규칙 2).
 // - 등록 비밀은 Script Properties DIRECTORY_SECRET에만 둔다. 안내창·로그에 쓰지 않는다. 목록은 해시만 둔다.
-// - 1회용 확인값은 스크립트 캐시에 5분만 둔다. ?page=listcheck는 그 값과 같은지만 답하고 아무것도 바꾸지 않는다.
+// - 1회용 확인값은 Script Properties에 5분 기한과 함께 둔다(스크립트 캐시는 메뉴 실행과 웹앱 실행 사이에 바로 보이지 않아 실제 시트에서 등록이 실패했다, 2026-12-22). ?page=listcheck는 그 값과 같은지만 답하고 아무것도 바꾸지 않는다.
 // - 메뉴 함수는 편집자만(assertEditor_). 화면용 공개 함수는 늘지 않는다.
 
 // 공개 학교 목록 서비스 주소 (8-2a). 저장소 전체에서 웹앱 주소를 쓸 수 있는 곳은 이 한 줄뿐이다(위생 검사가 확인한다).
@@ -21,11 +21,29 @@ const DIRECTORY_NONCE_KEY = 'DIR_NONCE';
 const directoryReady_ = () => directoryLink_.isWebAppUrl(DIRECTORY_URL);
 
 // ---- ?page=listcheck (Code.js doGet) ----
-// 목록 서비스가 "이 주소의 서버가 지금 등록을 요청했나"를 묻는다. 캐시의 확인값과 같으면 'chilpari-listcheck:<n>', 아니면 'chilpari-listcheck:no'.
+// 목록 서비스가 "이 주소의 서버가 지금 등록을 요청했나"를 묻는다. 저장된 확인값(기한 안)과 같으면 'chilpari-listcheck:<n>', 아니면 'chilpari-listcheck:no'.
+// 저장 모양: '<확인값>|<기한 ms>'
+function directoryNonceRead_() {
+  const raw = PropertiesService.getScriptProperties().getProperty(DIRECTORY_NONCE_KEY);
+  if (typeof raw !== 'string') return null;
+  const i = raw.indexOf('|');
+  if (i < 0) return null;
+  const exp = Number(raw.slice(i + 1));
+  return Number.isFinite(exp) && Date.now() <= exp ? raw.slice(0, i) : null;
+}
+
+function directoryNonceWrite_(nonce) {
+  PropertiesService.getScriptProperties().setProperty(DIRECTORY_NONCE_KEY, nonce + '|' + (Date.now() + directoryLink_.LISTCHECK_NONCE_SEC * 1000));
+}
+
+function directoryNonceClear_() {
+  PropertiesService.getScriptProperties().deleteProperty(DIRECTORY_NONCE_KEY);
+}
+
 function directoryListcheck_(param) {
   let stored = null;
   try {
-    stored = CacheService.getScriptCache().get(DIRECTORY_NONCE_KEY);
+    stored = directoryNonceRead_();
   } catch (e) {
     stored = null;
   }
@@ -219,8 +237,7 @@ function menuDirectoryRegister() {
     const props = PropertiesService.getScriptProperties();
     const savedSecret = props.getProperty(DIRECTORY_SECRET_PROP);
     const nonce = directoryLink_.makeNonce(Utilities.getUuid());
-    const cache = CacheService.getScriptCache();
-    cache.put(DIRECTORY_NONCE_KEY, nonce, directoryLink_.LISTCHECK_NONCE_SEC);
+    directoryNonceWrite_(nonce);
     let res;
     try {
       const body = { action: 'register', code: school.code, url, nonce };
@@ -229,9 +246,9 @@ function menuDirectoryRegister() {
       res = directoryPost_(body);
     } finally {
       try {
-        cache.remove(DIRECTORY_NONCE_KEY);
+        directoryNonceClear_();
       } catch (e) {
-        // 5분 뒤 저절로 사라진다
+        // 기한(5분)이 지나면 읽어도 무효다
       }
     }
     if (res && res.ok === true) {
