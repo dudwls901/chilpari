@@ -3,7 +3,7 @@
 학교 관리자의 구글 계정에서 도는 Apps Script 웹앱과 구글 시트(학생, 호출 두 탭). 학생 정보는 여기에만 있다.
 
 - 화면에서 부를 수 있는 함수 9개: `listClasses`, `listStudents`, `sendCall`, `getCallStatuses`, `boardPoll`, `boardReport`, 보드용 `boardInfo`(이슈 #92·#93), 교사용 공지 `listNotices`·`saveNotices`(이슈 #139) (docs/decisions.md)
-- 명단 등록 창(붙여넣기, xlsx/csv 올리기), 가명 명단 만들기, 연결 코드 만들기 메뉴
+- 명단 등록 창(붙여넣기, xlsx/csv 올리기), 가명 명단 만들기, 연결 코드 만들기, 학교 등록·학교 등록 해제(공개 학교 목록) 메뉴
 - 배포: `clasp push` (사용자 Mac에서, 테스트 계정으로). `.clasp.json`은 커밋하지 않고 `.clasp.json.example`만 둔다
 - 실제 학교의 값(NEIS 키, 보드 토큰)은 Script Properties에만 둔다
 
@@ -17,6 +17,7 @@
 | `Calls.js` | 화면에서 부르는 서버 함수 `sendCall`(호출 보내기). 잠금 안에서 순번을 정하고 한 줄을 쓴다 |
 | `Classes.js` | 화면에서 부르는 서버 함수 `listClasses`(학급 목록), `listStudents`(한 학급의 학생 목록). 읽기만 한다 |
 | `Info.js` | 보드용 `boardInfo`(오늘 급식·학사일정, NEIS)와 메뉴 `NEIS 급식·일정 설정`(인증키 → 학교 이름 → 후보에서 번호 선택, 코드는 직접 입력하지 않음)·`NEIS 상태 확인`(설정 저장 여부와 NEIS 응답 종류를 고정 문구로 보여 줌, 키·코드 값은 보이지 않음)·`NEIS 설정 지우기`. 키·학교 코드는 Script Properties에만 둔다 |
+| `Directory.js` | 관리 메뉴 `학교 등록`·`학교 등록 해제`(공개 학교 목록, `docs/spec-board-pairing.md` 8장)와 `doGet ?page=listcheck`(목록 서비스의 등록 확인에 캐시의 1회용 확인값으로만 답함). 목록 서비스 주소 `DIRECTORY_URL`은 **저장소에서 웹앱 주소를 쓸 수 있는 유일한 한 줄**(8-2a, 위생 검사)이고 비어 있으면 메뉴가 `목록 서비스 준비 중`을 보인다. 등록 비밀은 Script Properties `DIRECTORY_SECRET`·`DIRECTORY_CODE`에만. 교사 열쇠가 없으면 등록을 막는다 |
 | `Token.js` | 관리 메뉴 `칠팔이 > 연결 코드 만들기`와 보드 요청의 토큰 검사 `checkBoardToken_`. 해시만 Script Properties에 저장. 코드는 `ConnectionCodePage.html` 창에 한 번만 끼워 보여 준다 |
 | `ConnectionCodePage.html` | 연결 코드 창. `파일로 받기`는 창 안(브라우저)에서 Blob으로 `chilpari-code.txt`(코드 한 줄)를 만들어 내려받게 한다. 서버 함수를 부르지 않는다(공개 함수 9개 그대로). 키보드로 치기 어려운 칠판용(앱의 `파일에서 가져오기`, 이슈 #81). 실제 구글 창에서 내려받아지는지는 사람이 확인한다 |
 | `BoardPage.html` | 웹 보드 화면(B1 연결 설정, B2 대기, B3 호출). `Code.js`의 `doGet`이 `?page=board`로 내려 준다 |
@@ -38,6 +39,17 @@
 
 - 메뉴에서 부르는 함수(`menuInit` 등)는 이름으로 불려서 전역 함수가 된다. 전역 함수는 교사용 웹 화면에서도 부를 수 있으므로 **편집자가 아니면 거부**한다(`assertEditor_`). 그 밖의 도우미는 이름을 밑줄(`_`)로 끝낸다.
 - 시트 스키마(열 이름·순서)와 점검 규칙은 `core/schema.js`, 편집자 판정은 `core/permission.js`에 있고 Node에서 시험한다. `Setup.js` 자체는 `tools/setup-menu.test.mjs`가 가짜 `SpreadsheetApp`으로 시험한다. 진짜 Apps Script에서 도는지는 사람이 확인한다.
+
+## 공개 학교 목록에 올리기 (설치 뒤 한 번)
+
+칠판 앱의 QR 연결(`docs/spec-board-pairing.md`)에서 칠판이 학교 이름으로 이 서버를 찾으려면 학교를 공개 학교 목록에 올린다. 목록에는 학교 이름·NEIS 학교 코드·교육청·학교급·이 서버 주소만 올라간다.
+
+1. 웹앱을 배포한다(배포 > 새 배포 > 웹 앱, 실행: 나, 액세스: 모든 사용자). 코드를 바꿨으면 배포 관리 > 수정 > 새 버전.
+2. 시트 메뉴 `칠팔이 > 교사용 링크 복사`로 교사용 링크(열쇠)를 먼저 만든다. 주소가 공개되므로 열쇠가 없으면 `학교 등록`이 막힌다.
+3. 시트 메뉴 `칠팔이 > 학교 등록` → (NEIS 설정이 있으면 그 학교, 없으면) 학교 이름 → 후보 번호 → 확인 → `등록했습니다`. 이미 다른 주소로 등록된 학교면 `운영자 확인 뒤 공개됩니다`.
+4. 목록에서 내리려면 `칠팔이 > 학교 등록 해제`. 이미 연결된 칠판은 영향이 없다.
+
+목록 서비스가 아직 준비되지 않았으면(`DIRECTORY_URL`이 빈 값) `목록 서비스 준비 중`이 뜨고, 칠판은 `연결 코드 만들기`로 연결한다. 실제 학교 등록은 교사용 링크 열쇠(1단계)와 칠판 연결 승인(2단계)이 배포된 뒤에 한다.
 
 ## core 복사본
 

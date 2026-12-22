@@ -29,6 +29,7 @@
 | `board-queue.js` | 웹 보드의 호출 큐: 받기, 하나씩 띄우기, 자동 닫힘, 터치, 남은 시간, 서버 시계 차이, 보고 재시도 판단 | 7 |
 | `cleanup.js` | 정리 작업의 대상 선정(`planCleanup`: 만료 처리할 줄, 24시간 지나 본문을 비울 줄), 본문 열 묶음 | 2-2, 4-2 |
 | `permission.js` | 관리 함수 실행자가 시트 편집자인지(`isSheetEditor`) | 5-4 |
+| `directory-link.js` | 학교 서버와 공개 학교 목록 서비스(`directory/`)가 함께 쓰는 약속: 웹앱 주소·확인값·등록 비밀 모양, `?page=listcheck` 답, 검색어 정리, 메뉴 안내 문구. 목록 서비스의 순수 로직은 `directory/core/directory.js` | spec-board-pairing 8장 |
 
 - 시각은 ISO 8601 문자열로 주고받고, 현재 시각(`now`)은 항상 인자로 받는다.
 - 파일은 ES 모듈(`export`)이다. Apps Script용으로는 `npm run sync:core`가 `server/core_generated.js`로 묶는다. `core/`를 고치면 복사본도 같은 커밋에 올린다. 쓸 수 있는 문법은 `server/README.md`에 있다.
