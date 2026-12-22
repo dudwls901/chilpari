@@ -43,11 +43,16 @@ import kr.chilpari.board.settings.SettingsStores
 
 /** 저장소를 [SettingsGateway]로 보이게 하는 어댑터. */
 class StoreSettingsGateway(private val store: SettingsStore) : SettingsGateway {
+    /** 이 화면에서 한 번이라도 저장했나(QR 연결 화면이 '연결 코드로 연결' 뒤 돌아왔을 때 보드로 넘어갈지 정한다). */
+    var savedOnce = false
+        private set
+
     override fun maskedCode(): String? = store.maskedCode()
 
     override fun currentClass(): ScreenSettings? = store.readForScreen()
 
-    override fun save(code: String?, grade: Long, klass: Long): SaveResult = store.save(code, grade, klass)
+    override fun save(code: String?, grade: Long, klass: Long): SaveResult =
+        store.save(code, grade, klass).also { if (it == SaveResult.Saved) savedOnce = true }
 }
 
 /** 네트워크 일은 스레드 하나에서 하고 결과는 주 스레드로 돌려준다. */
@@ -78,6 +83,7 @@ class ServiceStarter(private val context: Context) : ServiceRestarter {
  */
 class SettingsActivity : Activity(), SettingsView {
     private lateinit var presenter: SettingsPresenter
+    private lateinit var gateway: StoreSettingsGateway
     private lateinit var storedLabel: TextView
     private lateinit var codeInput: EditText
     private lateinit var gradeInput: EditText
@@ -105,8 +111,9 @@ class SettingsActivity : Activity(), SettingsView {
 
         val store = SettingsStores.create(applicationContext)
         val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        gateway = StoreSettingsGateway(store)
         presenter = SettingsPresenter(
-            gateway = StoreSettingsGateway(store),
+            gateway = gateway,
             tester = PollConnectionTester(
                 stored = { store.readForPoller() },
                 transportFor = { url, token -> HttpBoardTransport(url, token, { }, allowLocalCleartext = debuggable) },
@@ -164,7 +171,10 @@ class SettingsActivity : Activity(), SettingsView {
         super.onDestroy()
     }
 
-    override fun close() = finish()
+    override fun close() {
+        if (gateway.savedOnce) setResult(RESULT_OK)
+        finish()
+    }
 
     override fun render(state: SettingsUiState) {
         rendering = true
@@ -303,10 +313,23 @@ class SettingsActivity : Activity(), SettingsView {
         }
         column.addView(perms, cardParams())
 
+        // 칠판 QR 연결(학교 고르기부터). 다른 학교로 옮기거나 토큰이 바뀌었을 때.
+        column.addView(
+            button(R.string.settings_open_pairing, primary = false) {
+                startActivity(kr.chilpari.board.pairing.PairingActivity.intent(this))
+                finish()
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(4), 0, dp(12)) },
+        )
         // U4 측정 화면(#72). 일부러 눌러야 열리는 작은 버튼이다.
         column.addView(
             button(R.string.settings_open_experiment, primary = false) { startActivity(kr.chilpari.board.experiment.ExperimentActivity.intent(this)) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(4), 0, 0) },
+        )
+        // 앱에 들어간 외부 코드의 라이선스 고지(qrcodegen, MIT). 글은 res/values/open_source_notice.xml
+        column.addView(
+            button(R.string.settings_open_source, primary = false) { showOpenSourceNotice() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(12), 0, 0) },
         )
         scroll = ScrollView(this).apply { isFillViewport = true }
         scroll.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
@@ -401,6 +424,21 @@ class SettingsActivity : Activity(), SettingsView {
                 CodeFileResult.Unreadable
             }
         }) { result -> if (!isFinishing && !isDestroyed) presenter.onFileResult(result) }
+    }
+
+    private fun showOpenSourceNotice() {
+        val text = getString(R.string.open_source_notice_text)
+        val body = TextView(this).apply {
+            this.text = text
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(dp(24), dp(16), dp(24), dp(16))
+            setTextIsSelectable(true)
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.settings_open_source)
+            .setView(ScrollView(this).apply { addView(body) })
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     private fun clipboardText(): String? {

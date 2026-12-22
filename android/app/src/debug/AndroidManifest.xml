@@ -30,6 +30,11 @@
             android:name="kr.chilpari.board.debug.DebugConnectionReceiver"
             android:exported="true" />
 
+        <!-- 칠판 QR 연결: adb로 가짜 공개 학교 목록 주소를 넣는 입구. debug 빌드에만 있다. -->
+        <receiver
+            android:name="kr.chilpari.board.debug.DebugDirectoryReceiver"
+            android:exported="true" />
+
         <!-- #69: 기기 시나리오 ③이 앱 프로세스를 죽이는 입구. debug 빌드에만 있다. -->
         <receiver
             android:name="kr.chilpari.board.debug.DebugKillReceiver"

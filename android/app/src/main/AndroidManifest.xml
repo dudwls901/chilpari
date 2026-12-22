@@ -43,6 +43,15 @@
             </intent-filter>
         </activity>
 
+        <!-- 칠판 QR 연결(docs/spec-board-pairing.md). 연결 안 된 앱의 첫 화면. 앱 안에서만 연다(exported=false).
+             방향·크기가 바뀌면 화면이 스스로 다시 그린다(진행 중인 요청과 S를 잃지 않게 다시 만들지 않는다). -->
+        <activity
+            android:name=".pairing.PairingActivity"
+            android:theme="@style/Theme.Chilpari.Settings"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|smallestScreenSize|density|uiMode"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- B1 연결 설정. 앱 안에서만 연다(exported=false). 방향이 바뀌어도 다시 만들지 않아 입력을 유지한다. -->
         <activity
             android:name=".ui.SettingsActivity"

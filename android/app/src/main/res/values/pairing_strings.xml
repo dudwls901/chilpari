@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 칠판 QR 연결 화면(docs/spec-board-pairing.md 3-1의 문구). 학교 이름·학년·반 말고는 서버가 준 글을 쓰지 않는다. -->
+<resources>
+    <string name="pairing_title">칠판 연결</string>
+    <!-- 학교 고르기 -->
+    <string name="pairing_school_title">칠판을 학교에 연결합니다</string>
+    <string name="pairing_school_hint">학교 이름 두 글자 이상 (예: 샘플)</string>
+    <string name="pairing_school_find">찾기</string>
+    <string name="pairing_school_loading">학교를 찾는 중…</string>
+    <string name="pairing_school_empty">찾는 학교가 없습니다. 학교 관리자가 시트 메뉴의 \'학교 등록\'을 먼저 해야 합니다.</string>
+    <string name="pairing_school_error">학교 목록을 불러오지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.</string>
+    <string name="pairing_school_unavailable">학교 목록 서비스가 아직 준비되지 않았습니다. 연결 코드로 연결하세요.</string>
+    <string name="pairing_school_row_sub">%1$s · %2$s</string>
+    <string name="pairing_retry">다시 시도</string>
+    <string name="pairing_use_code">연결 코드로 연결</string>
+    <!-- 학년·반 -->
+    <string name="pairing_class_title">%1$s · 이 칠판은 몇 학년 몇 반인가요?</string>
+    <string name="pairing_class_loading">학급 목록을 불러오는 중…</string>
+    <string name="pairing_class_pick_grade">학년을 고르세요</string>
+    <string name="pairing_class_pick_class">%1$d학년 · 반을 고르세요</string>
+    <string name="pairing_class_fallback">학교 서버의 학급 목록이 없어 숫자 단추를 보입니다.</string>
+    <string name="pairing_grade_button">%1$d학년</string>
+    <string name="pairing_class_button">%1$d반</string>
+    <string name="pairing_back_grades">학년 다시 고르기</string>
+    <string name="pairing_other_school">다른 학교 고르기</string>
+    <!-- QR -->
+    <string name="pairing_qr_title">%1$s %2$d학년 %3$d반 · 선생님 폰으로 찍어 주세요</string>
+    <string name="pairing_check_label">확인 숫자</string>
+    <string name="pairing_qr_guide">폰 카메라로 찍고, 폰에 뜬 숫자가 이 숫자와 같을 때만 승인하세요.</string>
+    <string name="pairing_remaining">남은 시간 %1$s</string>
+    <string name="pairing_change_class">학년·반 바꾸기</string>
+    <string name="pairing_qr_starting">연결 요청을 만드는 중…</string>
+    <string name="pairing_qr_busy">잠시 뒤 다시 시도하세요.</string>
+    <string name="pairing_qr_rejected">연결이 거절됐습니다.</string>
+    <string name="pairing_qr_rejected_again">다시 요청</string>
+    <string name="pairing_qr_timed_out">시간이 지났습니다</string>
+    <string name="pairing_qr_restart">다시 시작</string>
+    <string name="pairing_qr_saving">연결하는 중…</string>
+    <string name="pairing_repair_note">연결이 끊어졌습니다. 선생님 폰으로 다시 승인하면 이어집니다.</string>
+    <!-- 연결됨 -->
+    <string name="pairing_connected">연결됐습니다</string>
+    <string name="pairing_connected_class">%1$d학년 %2$d반</string>
+    <!-- 실패 -->
+    <string name="pairing_fail_unreachable">학교 서버에 닿지 못했습니다. 잠시 뒤 다시 시도하세요.</string>
+    <string name="pairing_fail_unsupported">이 학교 서버는 QR 연결을 아직 지원하지 않습니다. 관리자에게 서버 업데이트를 요청하거나 연결 코드로 연결하세요.</string>
+    <string name="pairing_fail_not_ready">학교 관리자가 시트 메뉴에서 준비를 마쳐야 합니다(\'학교 등록\').</string>
+    <string name="pairing_fail_save">이 칠판에 연결 정보를 저장하지 못했습니다. 다시 시도하세요.</string>
+    <string name="pairing_school_unknown">이 학교</string>
+    <!-- 설정 화면에서 여는 단추 -->
+    <string name="settings_open_pairing">QR로 연결</string>
+    <string name="settings_open_source">오픈소스 고지</string>
+</resources>

@@ -21,6 +21,9 @@ import kr.chilpari.board.host.ActivitySlot
 import kr.chilpari.board.host.ActivityWebViewPort
 import kr.chilpari.board.host.AndroidOverlayPermission
 import kr.chilpari.board.host.AndroidSettingsOpener
+import kr.chilpari.board.host.OpenStep
+import kr.chilpari.board.host.SettingsOpenPlan
+import kr.chilpari.board.service.StopReason
 import kr.chilpari.board.host.AndroidScreenState
 import kr.chilpari.board.host.BoardHostParts
 import kr.chilpari.board.host.HostController
@@ -102,7 +105,27 @@ class BoardService : Service() {
                 PollWorker(PollLoop(poller, waiter, log), waiter, onEnded)
             },
             log = log,
+            onStopped = { reason -> if (reason == StopReason.BAD_TOKEN) main.post { openReconnect(log) } },
         )
+    }
+
+    /**
+     * 연결 코드(토큰)가 서버에서 거부됐다: 저장된 학교·학년·반으로 QR 다시 연결 화면을 연다(spec-board-pairing 2-4).
+     * 앱 화면이 앞이면 곧바로, 아니면 알림으로(백그라운드에서 화면을 여는 것이 막힐 수 있다, [SettingsOpenPlan]).
+     */
+    private fun openReconnect(log: BoardLog) {
+        val opener = AndroidSettingsOpener(applicationContext, log)
+        val steps = SettingsOpenPlan.plan(
+            activityInFront = ActivitySlot.container() != null,
+            overlayVisible = false,
+            notificationsAllowed = opener.notificationsAllowed(),
+        )
+        for (step in steps) {
+            when (step) {
+                OpenStep.START_DIRECT -> opener.startDirect()
+                OpenStep.POST_NOTIFICATION -> opener.postNotification()
+            }
+        }
     }
 
     /**

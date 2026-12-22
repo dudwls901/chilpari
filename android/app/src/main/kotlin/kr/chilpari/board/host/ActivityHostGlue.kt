@@ -9,7 +9,7 @@ import android.view.View
 import android.view.ViewGroup
 import kr.chilpari.board.R
 import kr.chilpari.board.net.BoardLog
-import kr.chilpari.board.ui.SettingsActivity
+import kr.chilpari.board.pairing.PairingActivity
 
 /**
  * 앱 화면(MainActivity)이 앞에 있을 때 WebView를 붙일 틀을 서비스에 건네는 자리(얇은 글루, 같은 프로세스, 메인 스레드 전용).
@@ -90,12 +90,13 @@ class ActivityWebViewPort(private val host: OverlayWebViewHost) : ActivityPort {
 
 /**
  * [SettingsOpener]의 Android 구현. 알림에는 연결 설정 화면을 여는 PendingIntent만 있고 호출 내용·이름은 없다.
+ * 어느 화면을 열지는 [PairingActivity.setupIntent]가 정한다(bad_token이면 QR 다시 연결, 연결 없음이면 QR 처음 연결, 아니면 연결 설정).
  * 알림은 설정 화면이 열릴 때 [cancelNotification]으로 지운다.
  */
 class AndroidSettingsOpener(private val context: Context, private val log: BoardLog) : SettingsOpener {
     override fun startDirect() {
         try {
-            context.startActivity(SettingsActivity.intent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            context.startActivity(PairingActivity.setupIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Exception) {
             log.log("open settings direct failed kind=${e.javaClass.simpleName}")
         }
@@ -110,7 +111,7 @@ class AndroidSettingsOpener(private val context: Context, private val log: Board
             val tap = PendingIntent.getActivity(
                 context,
                 0,
-                SettingsActivity.intent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PairingActivity.setupIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val n = android.app.Notification.Builder(context, CHANNEL)
