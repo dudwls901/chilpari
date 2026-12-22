@@ -160,7 +160,7 @@
  │── pairStart(h, g, c) ─────────▶ 요청번호 R(16자), 확인숫자 C(4자리) 생성
  │                                 캐시 PAIR:R = {h, C, g, c, 상태 대기} 10분
  │◀── {R, C, approveUrl, 600초} ──
- │ QR = approveUrl?page=approve&r=R, 화면에 C
+ │ QR = approveUrl(= <서버주소>?page=approve&r=R 전체), 화면에 C
  │                                                                   카메라로 QR
  │                                 ◀── doGet ?page=approve&r=R ─────── (승인 화면 HTML)
  │                                 ◀── pairInfo(열쇠, R) ─────────────  열쇠 확인 → 학교·g·c·C
@@ -209,6 +209,27 @@
 - `pairInfo(key, r)` → `{ ok, schoolName, grade, class, check, expiresInSec }` / 오류 `bad_key`, `not_found`(만료·없음·이미 처리됨).
 - `pairDecide(key, r, decision, name?)` → `{ ok, decision, grade, class }` / 오류 `bad_key`, `not_found`, `bad_decision`.
 - 예외 문구는 내보내지 않는다(지금 규칙 그대로).
+
+### 5-2a. 칠판 쪽 요청 모양과 값 형식 (2단계 구현에서 정함)
+
+앱(3단계)과 학교 서버(2단계)를 나란히 만들므로 글자 하나까지 여기서 정한다. 응답과 오류 코드는 5-2 그대로다.
+
+| `doPost` 본문 (JSON, 2048바이트 이하) | 응답 |
+|---|---|
+| `{"action":"pairClasses"}` | `{ ok: true, classes: [{ grade: 1, class: 1 }, …] }` |
+| `{"action":"pairStart","h":"<64자>","grade":1,"class":3}` | `{ ok: true, r, check, approveUrl, expiresInSec: 600 }` |
+| `{"action":"pairClaim","r":"<16자>","s":"<64자>"}` | `{ ok: true, state: 'waiting' \| 'rejected' }` / `{ ok: true, state: 'approved', token, grade, class }` |
+
+- **S**: 칠판이 만든 무작위 32바이트를 **소문자 16진수 64자**로 쓴 글자. `pairClaim`의 `s`로 보낸다. 대문자도 받는다(서버가 소문자로 바꿔 본다).
+- **h**: **S의 32바이트 원본**의 SHA-256을 소문자 16진수 64자로 쓴 것(`h = hex(SHA-256(bytes))`, 16진수 글자를 해시하는 것이 아니다). 서버는 안전망으로 16진수 글자 64자(UTF-8)의 SHA-256도 맞는 것으로 받아 주지만, 칠판은 원본 바이트 쪽을 쓴다. 대문자도 받는다.
+- **R**(`r`): 영문 대소문자·숫자 16자(`[A-Za-z0-9]{16}`). 모양이 틀리면 `pairClaim`은 `not_found`.
+- **C**(`check`): 숫자 4자리 **글자**(`"0427"`처럼 앞의 0 포함).
+- **approveUrl**: QR에 **그대로** 넣는 전체 주소 `<서버주소>?page=approve&r=<R>`(칠판이 덧붙이지 않는다). `<서버주소>`는 서버가 아는 웹앱 주소(`/exec`)이고, 모르면 `pairStart`가 `not_ready`.
+- **학년·반**: 정수(또는 숫자 글자). 학년 1~6, 반 1~99가 아니면 `bad_class`. `pairClaim` 승인 응답의 `grade`·`class`는 요청에 실은 값 그대로(숫자).
+- **token**: 지금 연결 코드의 토큰과 같은 소문자 16진수 64자.
+- `pairClaim`은 5-2의 오류에 더해 `not_ready`(승인됐지만 서버에 토큰 평문이 없음: 관리자가 토큰을 지운 경우)와 `busy`(잠금을 얻지 못함, S 틀림 계수 중)를 줄 수 있다. 칠판은 `busy`를 `waiting`처럼 다루고 다음 차례에 다시 묻는다.
+- `pairStart`의 `not_ready`는 교사 열쇠(`TEACHER_KEY`)가 없거나, 토큰 평문(`BOARD_TOKEN`)이 없거나 해시와 맞지 않거나, 웹앱 주소를 모를 때다.
+- `doPost`가 모르는 action과 모양이 틀린 본문은 지금처럼 `bad_request`.
 
 ### 5-3. 학년·반은 칠판에서 고른다 [결정]
 
