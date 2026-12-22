@@ -15,6 +15,10 @@ function htmlOutput(content) {
 
 export const plain = (v) => JSON.parse(JSON.stringify(v));
 
+// 시험용 교사용 링크 열쇠 (가짜 값, 43자 URL 안전 문자). 교사 함수를 부르는 시험은 props에 TEACHER_KEY로 넣고 첫 인자로 보낸다.
+// 비밀 검사(gitleaks)가 '열쇠처럼 보이는 글자'로 잡지 않게 조각을 이어 만든다 (진짜 값이 아니다)
+export const TEST_TEACHER_KEY = ['testTeacherKey_', '0123456789', 'abcdefghijklmnopqr'].join('');
+
 export function fakeSheet(name, { header = null, rows = 1000, hasContent = false, data = null, failWrite = false, stripQuote = false } = {}) {
   const cells = [];
   if (header) cells[0] = [...header];
@@ -61,7 +65,9 @@ export function fakeSheet(name, { header = null, rows = 1000, hasContent = false
 }
 
 // answers: { prompts: [{ button: 'OK'|'CANCEL', text }], alerts: ['YES'|'NO'] } 를 앞에서부터 하나씩 쓴다
-export function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, sheets = [], answers = {}, uuids = [], lockTimeout = false, cacheFails = false, cacheInit = {}, props = {}, initialTriggers = [], triggerFails = false, fetchHandler = () => { throw new Error('네트워크 없음 (시험용)'); }, serverUrl = 'https://script.google.com/macros/s/EXAMPLE/exec', dir = SERVER_DIR, patch = {} } = {}) {
+export function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, sheets = [], answers = {}, uuids = [], lockTimeout = false, cacheFails = false, cacheInit = {}, props = {}, initialTriggers = [], triggerFails = false, fetchHandler = () => { throw new Error('네트워크 없음 (시험용)'); }, serverUrl = 'https://script.google.com/macros/s/EXAMPLE/exec', teacherKey = TEST_TEACHER_KEY, dir = SERVER_DIR, patch = {} } = {}) {
+  // 교사용 링크 열쇠: 기본은 열쇠가 있는 서버(TEST_TEACHER_KEY). 이행 중인 서버(열쇠 없음)를 시험할 때만 teacherKey: null
+  if (teacherKey !== null && !('TEACHER_KEY' in props)) props.TEACHER_KEY = teacherKey;
   const alerts = [];
   const prompts = [];
   const menus = [];

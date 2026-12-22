@@ -15,13 +15,14 @@ const SCHOOL = { code: '1234567', name: '샘플중학교', region: 'OO교육청'
 const withDirectory = { 'Directory.js': (src) => src.replace("const DIRECTORY_URL = '';", `const DIRECTORY_URL = '${DIR_URL}';`) };
 
 // directory(body) → 목록 서비스의 답. 등록 때는 실제 목록처럼 이 서버의 ?page=listcheck를 불러 본다.
-function make({ props = { TEACHER_KEY, BOARD_TOKEN_HASH: BOARD_HASH }, prompts = [], alerts = [], directory = () => ({ ok: true }), neis = null, email = 'admin@example.com', patch = withDirectory } = {}) {
+function make({ props = { TEACHER_KEY, BOARD_TOKEN_HASH: BOARD_HASH }, prompts = [], alerts = [], directory = () => ({ ok: true }), neis = null, email = 'admin@example.com', patch = withDirectory, teacherKey = null } = {}) {
   const posts = [];
   const checks = [];
   let t;
   t = setup({
     props,
     email,
+    teacherKey,
     serverUrl: SERVER_URL,
     patch,
     answers: { prompts, alerts },
@@ -60,20 +61,23 @@ test('자리표시가 남아 있으면 "목록 서비스 준비 중"만 보이�
 test('교사 열쇠가 없으면 등록을 막는다 (주소가 공개되기 전에 교사 화면을 잠근다)', () => {
   const { t } = make({ props: {} });
   t.run('menuDirectoryRegister()');
-  assert.equal(t.alerts[0].title, '교사용 링크를 먼저 만들어 주세요');
+  assert.equal(t.alerts[0].title, '학교 등록 전에 준비가 필요합니다');
+  assert.match(t.alerts[0].msg, /교사용 링크 복사/);
   assert.deepEqual(t.fetched, []);
 });
 
-test('연결 지점: ensurePairingReady_가 있으면 그 결과를 따른다', () => {
-  const stop = make({ props: {} });
-  stop.t.run('globalThis.ensurePairingReady_ = function (ui) { return false; }');
+test('연결 지점: pairReadiness_가 있으면 빠진 항목마다 안내하고 멈춘다, 준비되면 다음으로', () => {
+  const stop = make();
+  stop.t.run("globalThis.pairReadiness_ = function () { return { ok: false, missing: ['board_token', 'url'] }; }");
   stop.t.run('menuDirectoryRegister()');
   assert.deepEqual(stop.t.fetched, []);
-  assert.equal(stop.t.alerts.length, 0, '안내는 그 함수가 한다');
+  assert.match(stop.t.alerts[0].msg, /연결 코드 만들기/);
+  assert.match(stop.t.alerts[0].msg, /웹앱 주소를 모릅니다/);
+  assert.doesNotMatch(stop.t.alerts[0].msg, /교사용 링크가 아직 없습니다/);
   const go = make({ props: {}, prompts: [{ button: 'CANCEL' }] });
-  go.t.run('globalThis.ensurePairingReady_ = function (ui) { return true; }');
+  go.t.run("globalThis.pairReadiness_ = function () { return { ok: true, missing: [] }; }");
   go.t.run('menuDirectoryRegister()');
-  assert.equal(go.t.prompts[0].title, '학교 등록 1/3: 학교 이름', '열쇠 검사를 그 함수에 맡기고 다음으로 간다');
+  assert.equal(go.t.prompts[0].title, '학교 등록 1/3: 학교 이름', '준비 검사를 그 함수에 맡기고 다음으로 간다');
 });
 
 test('이름 → 후보 → 번호 → 확인 → 등록: 공개되면 비밀·코드를 저장하고 확인값은 지운다', () => {

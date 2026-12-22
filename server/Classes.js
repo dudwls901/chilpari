@@ -3,11 +3,14 @@
 // 가공은 core(classList_)가 하고, 여기서는 시트를 읽고 응답 모양을 맞춘다.
 //
 // 규칙 (sendCall과 같다)
+// - 첫 인자는 교사용 링크 열쇠다. 맨 먼저 검사하고 틀리면 bad_key (server/TeacherKey.js).
 // - 응답은 { ok: true, ... } 또는 { ok: false, error: '<코드>' }. 예외 문구는 화면에 내보내지 않는다.
 // - 그 밖의 도우미는 이름을 밑줄(_)로 끝낸다.
 
-function listClasses() {
+function listClasses(key) {
   try {
+    const auth = checkTeacherKey_(key);
+    if (!auth.ok) return auth;
     const rows = studentRows_();
     if (rows === null) return { ok: false, error: 'not_ready' };
     return { ok: true, classes: classList_.buildClassList(rows) };
@@ -17,8 +20,10 @@ function listClasses() {
   }
 }
 
-function listStudents(grade, klass) {
+function listStudents(key, grade, klass) {
   try {
+    const auth = checkTeacherKey_(key);
+    if (!auth.ok) return auth;
     const args = classList_.validateClassArgs(grade, klass);
     if (!args.ok) return { ok: false, error: args.error };
     const rows = studentRows_();

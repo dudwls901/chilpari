@@ -2,7 +2,7 @@
 // 진짜 Apps Script에서 도는지(동시 호출 포함)는 사람이 확인한다 (needs-device-test).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fakeSheet, plain, setup } from './fake-apps-script.mjs';
+import { fakeSheet, plain, setup, TEST_TEACHER_KEY } from './fake-apps-script.mjs';
 
 const STUDENT_HEADER = ['학년', '반', '번호', '이름', '표시여부'];
 const CALL_HEADER = ['순번', '호출ID', '생성시각', '만료시각', '보낸사람', '학년', '반', '유형', '번호', '이름', '메시지', '장소', '상태', '수신시각', '표시시각', '표시상태'];
@@ -22,7 +22,7 @@ function env(options = {}) {
   t.run(`nowIso_ = () => '${options.now ?? NOW}'`);
   t.students = students;
   t.calls = calls;
-  t.send = (req) => plain(t.run('(req) => sendCall(req)')(req));
+  t.send = (req) => plain(t.run(`(req) => sendCall('${TEST_TEACHER_KEY}', req)`)(req));
   return t;
 }
 const col = (name) => CALL_HEADER.indexOf(name);
@@ -150,7 +150,7 @@ test('쓰기가 실패해도 잠금은 풀리고, 화면에는 예외 문구 대
   const students = fakeSheet('학생', { header: STUDENT_HEADER, data: ROSTER });
   const calls = fakeSheet('호출', { header: CALL_HEADER, failWrite: true });
   const t = setup({ sheets: [students, calls] });
-  const res = plain(t.run('(req) => sendCall(req)')(REQ));
+  const res = plain(t.run(`(req) => sendCall('${TEST_TEACHER_KEY}', req)`)(REQ));
   assert.deepEqual(res, { ok: false, error: 'server_error' });
   assert.deepEqual(t.events.filter((e) => e === 'lock' || e === 'unlock'), ['lock', 'unlock']);
   assert.ok(t.events.some((e) => e.startsWith('error: ')), '서버 로그에는 남는다');
@@ -167,7 +167,7 @@ const NOT_READY = [
 for (const [name, build] of NOT_READY) {
   test(`초기화가 안 된 시트: ${name} → not_ready`, () => {
     const t = setup({ sheets: build() });
-    assert.deepEqual(plain(t.run('(req) => sendCall(req)')(REQ)), { ok: false, error: 'not_ready' });
+    assert.deepEqual(plain(t.run(`(req) => sendCall('${TEST_TEACHER_KEY}', req)`)(REQ)), { ok: false, error: 'not_ready' });
     assert.deepEqual(t.events, []);
   });
 }
@@ -192,7 +192,7 @@ test('행이 모자라는 호출 시트는 늘린 뒤 쓴다', () => {
   const calls = fakeSheet('호출', { header: CALL_HEADER, rows: 1 });
   const t = setup({ sheets: [students, calls] });
   t.run(`nowIso_ = () => '${NOW}'`);
-  assert.equal(plain(t.run('(req) => sendCall(req)')(REQ)).ok, true);
+  assert.equal(plain(t.run(`(req) => sendCall('${TEST_TEACHER_KEY}', req)`)(REQ)).ok, true);
   assert.deepEqual(calls.log.inserted, [{ pos: 1, n: 1 }]);
 });
 

@@ -5,11 +5,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
-import { setup } from './fake-apps-script.mjs';
+import { setup, TEST_TEACHER_KEY } from './fake-apps-script.mjs';
 
 const PAGE = readFileSync(new URL('../server/TeacherPage.html', import.meta.url), 'utf8');
 const KEY = 'chilpari.teacher';
 const RECENT_KEY = 'chilpari.recent';
+const KEY_STORE = 'chilpari.teacherKey';
+const TK = TEST_TEACHER_KEY;
 // 교사용 화면이 부를 수 있는 서버 함수(#18: 목록, #19: 호출 보내기·상태 조회). 다른 함수를 더하려면 결정 문서부터 고친다.
 const ALLOWED_SERVER_CALLS = ['getCallStatuses', 'listClasses', 'listNotices', 'listStudents', 'saveNotices', 'sendCall'];
 
@@ -34,6 +36,18 @@ test('doGet: 보드와 기본 응답은 그대로다', () => {
 const EXPANDED = setup().run("doGet({ parameter: { page: 'teacher' } })").content;
 const scripts = [...EXPANDED.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
 const PAGE_SCRIPT = scripts.at(-1);
+
+// 교사용 링크 열쇠(2026-12-21): 서버(doGet)가 주소의 열쇠와 '서버에 열쇠가 있나'를 화면에 끼워 준다. 경우마다 한 번만 만든다.
+const scriptCache = new Map();
+function pageScripts({ urlKey, required }) {
+  const id = JSON.stringify([urlKey, required]);
+  if (!scriptCache.has(id)) {
+    const parameter = urlKey === null ? { page: 'teacher' } : { page: 'teacher', k: urlKey };
+    const html = setup({ teacherKey: required ? TK : null }).run(`doGet(${JSON.stringify({ parameter })})`).content;
+    scriptCache.set(id, [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]));
+  }
+  return scriptCache.get(id);
+}
 
 test('외부 주소·외부 자원·네트워크 API를 쓰지 않는다 (절대 규칙 2)', () => {
   assert.ok(!/https?:\/\//i.test(PAGE), '주소가 없다');
@@ -91,10 +105,15 @@ const STUDENTS_1_2 = { ok: true, students: [{ number: 1, name: '샘플하나' },
 
 const T0 = Date.parse('2026-03-02T01:00:00.000Z');
 
-function openPage({ stored = null, storageFails = false, setItemFails = false, session = null, sessionFails = false } = {}) {
+// 기본은 열쇠가 있는 서버를 교사용 링크(&k=TK)로 연 경우다(urlKey: null은 주소에 k가 없는 경우, required: false는 열쇠가 없는 이행 중 서버). 모든 서버 호출은 첫 인자로 열쇠(expectKey)를 보내야 하고,
+// 아니면 가짜 google.script.run이 던진다(시험이 실패한다). 기록(pending)의 args에는 열쇠를 뺀 나머지만 남긴다.
+function openPage({ stored = null, storageFails = false, setItemFails = false, session = null, sessionFails = false, urlKey = TK, required = true, storedKey = null, expectKey } = {}) {
   const els = makeDom();
   const storage = {};
   if (stored !== null) storage[KEY] = stored;
+  if (storedKey !== null) storage[KEY_STORE] = storedKey;
+  const wantKey = expectKey ?? (/^[A-Za-z0-9_-]{43}$/.test(urlKey ?? '') ? urlKey : /^[A-Za-z0-9_-]{43}$/.test(storedKey ?? '') ? storedKey : '');
+  const [coreScript, pageScript] = (() => { const sc = pageScripts({ urlKey, required }); return [sc[0], sc.at(-1)]; })();
   const sessionStore = {};
   if (session !== null) sessionStore[RECENT_KEY] = session;
   const pending = []; // { name, args, ok(result), fail() } 서버 호출 기록
@@ -118,6 +137,7 @@ function openPage({ stored = null, storageFails = false, setItemFails = false, s
     localStorage: {
       getItem: (k) => { if (storageFails) throw new Error('blocked'); return k in storage ? storage[k] : null; },
       setItem: (k, v) => { if (storageFails || setItemFails) throw new Error('quota'); storage[k] = v; },
+      removeItem: (k) => { if (storageFails) throw new Error('blocked'); delete storage[k]; },
     },
     google: {
       script: {
@@ -125,7 +145,10 @@ function openPage({ stored = null, storageFails = false, setItemFails = false, s
           withSuccessHandler(okFn) {
             return {
               withFailureHandler(failFn) {
-                const rec = (name) => (...args) => pending.push({ name, args, ok: okFn, fail: failFn });
+                const rec = (name) => (...args) => {
+                  if (args[0] !== wantKey) throw new Error(`${name}: 첫 인자가 교사용 열쇠가 아니다 (${JSON.stringify(args[0])})`);
+                  pending.push({ name, key: args[0], args: args.slice(1), ok: okFn, fail: failFn });
+                };
                 return { listClasses: rec('listClasses'), listStudents: rec('listStudents'), sendCall: rec('sendCall'), getCallStatuses: rec('getCallStatuses'), listNotices: rec('listNotices'), saveNotices: rec('saveNotices') };
               },
             };
@@ -135,8 +158,8 @@ function openPage({ stored = null, storageFails = false, setItemFails = false, s
     },
   };
   vm.createContext(sandbox);
-  vm.runInContext(scripts[0], sandbox);
-  vm.runInContext(PAGE_SCRIPT, sandbox);
+  vm.runInContext(coreScript, sandbox);
+  vm.runInContext(pageScript, sandbox);
   const sel = () => JSON.parse(JSON.stringify(vm.runInContext('getSelection()', sandbox)));
   const last = (name) => pending.filter((p) => p.name === name).at(-1);
   const all = (name) => pending.filter((p) => p.name === name);
@@ -523,7 +546,8 @@ test('학생 이름을 브라우저 저장소에 넣지 않는다 (이름과 학
   student(p, '1 가명일').fire('click');
   const text = JSON.stringify(p.storage);
   for (const n of ['가명일', '가명 이', '테스트열둘']) assert.ok(!text.includes(n));
-  assert.deepEqual(Object.keys(p.storage), [KEY]);
+  assert.deepEqual(Object.keys(p.storage).sort(), [KEY, KEY_STORE].sort(), '교사 이름·학급 번호와 교사용 열쇠만');
+  assert.equal(p.storage[KEY_STORE], TK);
 });
 
 // =====================================================================
@@ -1698,4 +1722,135 @@ test('공지: 공지는 브라우저 저장소에 넣지 않는다', () => {
   p.last('saveNotices').ok({ ok: true, notices: [NOTICE_ROW] });
   assert.ok(!JSON.stringify(p.storage).includes('가명 공지'));
   assert.ok(!JSON.stringify(p.sessionStore).includes('가명 공지'));
+});
+
+// =====================================================================
+// 교사용 링크 열쇠 (2026-12-21 결정, docs/spec-board-pairing.md 9장)
+// =====================================================================
+const OTHER_KEY = ['otherTeacherKey_', '0123456789', 'abcdefghijklmnopq'].join(''); // 가짜 값 (비밀 검사에 걸리지 않게 조각으로)
+const BAD_KEY = { ok: false, error: 'bad_key' };
+const keyShown = (p) => !p.els['key-box'].hidden;
+const assertOnlyKeyBox = (p, text) => {
+  assert.equal(keyShown(p), true);
+  assert.equal(p.els['key-text'].textContent, text);
+  for (const id of ['name-box', 'work', 'who', 'key-note']) assert.equal(p.els[id].hidden, true, id);
+};
+const MISSING = '교사용 링크로 열어 주세요. 학교 관리자에게 링크를 받을 수 있습니다.';
+const BAD = '교사용 링크로 다시 열어 주세요. 링크가 바뀌었으면 학교 관리자에게 새 링크를 받아 주세요.';
+
+test('열쇠: 교사용 링크로 처음 열면 열쇠를 이 기기에 기억하고 즐겨찾기 안내를 한 번 보인다', () => {
+  const p = openPage({ stored: saved() });
+  assert.equal(p.storage[KEY_STORE], TK);
+  assert.equal(p.els['key-note'].hidden, false);
+  assert.match(p.els['key-note'].textContent, /즐겨찾기/);
+  assert.equal(keyShown(p), false);
+  assert.equal(p.last('listClasses').key, TK);
+});
+
+test('열쇠: 같은 링크로 다시 열면 안내를 다시 보이지 않는다', () => {
+  const p = openPage({ stored: saved(), storedKey: TK });
+  assert.equal(p.els['key-note'].hidden, true);
+  assert.equal(p.last('listClasses').key, TK);
+});
+
+test('열쇠: 주소에 열쇠가 없으면 이 기기에 기억한 열쇠로 연다', () => {
+  const p = openPage({ stored: saved(), urlKey: null, storedKey: TK });
+  assert.equal(keyShown(p), false);
+  assert.equal(p.last('listClasses').key, TK);
+});
+
+test('열쇠: 새 링크(재발급)로 열면 기억한 옛 열쇠 대신 새 열쇠를 쓰고 바꿔 기억한다', () => {
+  const p = openPage({ stored: saved(), urlKey: OTHER_KEY, storedKey: TK });
+  assert.equal(p.storage[KEY_STORE], OTHER_KEY);
+  assert.equal(p.last('listClasses').key, OTHER_KEY);
+});
+
+for (const [name, opts] of [['주소에도 기억에도 없음', { urlKey: null }], ['주소의 값이 모양이 틀림(서버가 버림)', { urlKey: 'x' }], ['기억한 값이 깨짐', { urlKey: null, storedKey: 'broken' }]]) {
+  test(`열쇠 없음(${name}): 서버를 부르지 않고 안내만 보인다 (이름 입력도 묻지 않는다)`, () => {
+    const p = openPage({ stored: saved(), ...opts });
+    assertOnlyKeyBox(p, MISSING);
+    assert.equal(p.pending.length, 0);
+    assert.equal(p.timers.length, 0, '상태 조회 예약도 없다');
+  });
+}
+
+test('열쇠 없음: 처음 쓰는 기기(이름 없음)도 안내만 보인다', () => {
+  const p = openPage({ urlKey: null });
+  assertOnlyKeyBox(p, MISSING);
+  assert.equal(p.pending.length, 0);
+});
+
+test('열쇠 없음: 최근 호출이 남아 있어도 상태 조회를 시작하지 않는다', () => {
+  const before = ready();
+  send(before, 1);
+  const sessionCards = before.sessionStore[RECENT_KEY];
+  assert.ok(sessionCards && sessionCards.includes(hexId(1)), '물어볼 호출이 남아 있는 세션');
+  const p = openPage({ stored: saved(), urlKey: null, session: sessionCards });
+  assert.equal(p.pending.length, 0);
+  assert.equal(p.timers.length, 0);
+});
+
+test('이행 중인 서버(열쇠 없음): 열쇠 없이 지금처럼 동작하고 아무것도 기억하지 않는다', () => {
+  const p = openPage({ stored: saved(), urlKey: null, required: false });
+  assert.equal(keyShown(p), false);
+  assert.equal(p.last('listClasses').key, '');
+  assert.equal(p.storage[KEY_STORE], undefined);
+  p.last('listClasses').ok(CLASSES);
+  assert.deepEqual(chipLabels(p), ['1학년 1반', '1학년 2반', '2학년 1반']);
+});
+
+test('이행 중인 서버라도 기억한 열쇠가 있으면 보낸다 (서버가 열쇠를 만든 직후에도 끊기지 않게)', () => {
+  const p = openPage({ stored: saved(), urlKey: null, required: false, storedKey: TK });
+  assert.equal(p.last('listClasses').key, TK);
+});
+
+// bad_key는 어느 함수에서 오든 같은 처리: 기억한 열쇠를 지우고 안내만, 더 부르지 않는다
+const BAD_KEY_CASES = [
+  ['listClasses', (p) => p.last('listClasses').ok(BAD_KEY)],
+  ['listStudents', (p) => { p.last('listClasses').ok(CLASSES); chip(p, '1학년 1반').fire('click'); p.last('listStudents').ok(BAD_KEY); }],
+  ['sendCall', (p) => { p.last('listClasses').ok(CLASSES); chip(p, '1학년 1반').fire('click'); p.last('listStudents').ok(STUDENTS_1_1); student(p, '2 가명 이').fire('click'); p.els['call-btn'].fire('click'); p.last('sendCall').ok(BAD_KEY); }],
+  ['getCallStatuses', (p) => { p.last('listClasses').ok(CLASSES); chip(p, '1학년 1반').fire('click'); p.last('listStudents').ok(STUDENTS_1_1); student(p, '2 가명 이').fire('click'); send(p, 1); p.fire(); p.last('getCallStatuses').ok(BAD_KEY); }],
+  ['listNotices', (p) => { p.last('listClasses').ok(CLASSES); p.els['notice-open-btn'].fire('click'); p.last('listNotices').ok(BAD_KEY); }],
+  ['saveNotices', (p) => { p.last('listClasses').ok(CLASSES); p.els['notice-open-btn'].fire('click'); p.last('listNotices').ok({ ok: true, notices: [] }); p.els['notice-text'].value = '내일 체육복'; p.els['notice-add-btn'].fire('click'); p.last('saveNotices').ok(BAD_KEY); }],
+];
+for (const [name, act] of BAD_KEY_CASES) {
+  test(`열쇠 거부(${name}이 bad_key): 기억한 열쇠를 지우고 안내만 보이며 서버를 더 부르지 않는다`, () => {
+    const p = openPage({ stored: saved(), storedKey: TK });
+    act(p);
+    assertOnlyKeyBox(p, BAD);
+    assert.equal(p.storage[KEY_STORE], undefined, '기억한 열쇠를 지운다');
+    assert.equal(p.storage[KEY] !== undefined, true, '교사 이름 기억은 그대로');
+    const before = p.pending.length;
+    while (p.fire()) { /* 남은 타이머를 모두 돌려도 */ }
+    assert.equal(p.pending.length, before, '더 부르지 않는다');
+    assert.equal(p.els.conn.textContent, '');
+  });
+}
+
+test('열쇠 거부 뒤 늦게 온 다른 응답은 화면을 되살리지 않는다', () => {
+  const p = openPage({ stored: saved() });
+  p.last('listClasses').ok(CLASSES);
+  chip(p, '1학년 1반').fire('click');
+  const studentsCall = p.last('listStudents');
+  p.els['notice-open-btn'].fire('click');
+  p.last('listNotices').ok(BAD_KEY);
+  studentsCall.ok(STUDENTS_1_1);
+  assertOnlyKeyBox(p, BAD);
+  studentsCall.fail();
+  assertOnlyKeyBox(p, BAD);
+});
+
+test('열쇠를 기억하지 못하는 브라우저(저장 실패)도 링크로 열면 쓸 수 있다', () => {
+  const p = openPage({ stored: saved(), setItemFails: true });
+  assert.equal(keyShown(p), false);
+  assert.equal(p.last('listClasses').key, TK);
+});
+
+test('열쇠는 화면 글자·세션 저장소·서버 요청 본문에 들어가지 않는다 (첫 인자로만)', () => {
+  const p = ready();
+  send(p, 1);
+  assert.ok(!JSON.stringify(p.sessionStore).includes(TK));
+  for (const rec of p.pending) assert.ok(!JSON.stringify(rec.args).includes(TK), rec.name);
+  const texts = Object.values(p.els).map((e) => e.textContent).join(' ');
+  assert.ok(!texts.includes(TK));
 });

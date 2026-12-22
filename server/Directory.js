@@ -51,20 +51,28 @@ function directoryAlert_(ui, notice) {
 }
 
 // ---- 1·2단계와의 연결 지점 ----
-// [연결 지점] 교사용 링크 열쇠(1단계, PR #161)와 칠판 연결 요청·승인(2단계)이 병합되면 이 두 함수만 맞춘다.
-// - ensurePairingReady_(ui): 교사 열쇠(TEACHER_KEY)와 칠판 토큰 평문(BOARD_TOKEN)이 없으면 (관리자 확인 뒤) 만든다.
-//   준비되면 true, 관리자가 취소하면 false (안내는 그 함수가 한다). 2단계에서 만든다.
-// - webAppUrlForMenu_(ui): 웹앱 배포 주소(/exec) 또는 null (PR #161의 server/TeacherKey.js).
-// 아직 없으면 아래의 대신하는 동작을 쓴다.
+// - 웹앱 주소: webAppUrlForMenu_(ui) (server/TeacherKey.js, 1단계). 모르면 관리자에게 한 번 받아 둔다.
+// - QR 연결 준비: pairReadiness_() (server/Pairing.js, 2단계 PR #162) → { ok, missing: ['teacher_key'|'board_token'|'url'] }.
+//   2단계가 아직 없는 서버에서는 교사 열쇠만 본다(TEACHER_KEY).
+// 열쇠·토큰을 이 메뉴가 몰래 만들지 않는다: 토큰을 새로 만들면 연결 코드로 연결한 칠판이 끊기고, 교사용 링크도 선생님들께 다시 보내야 하므로
+// 관리자가 그 메뉴(`교사용 링크 복사`, `연결 코드 만들기`)에서 안내를 보고 직접 하게 한다.
+const DIRECTORY_READY_NOTES = Object.freeze({
+  teacher_key: "· 교사용 링크가 아직 없습니다. 메뉴 '교사용 링크 복사'를 먼저 하세요. 목록에 올리면 이 서버 주소가 공개되므로, 그 전에 교사 화면을 교사용 링크로만 열리게 잠가야 합니다.",
+  board_token: "· 칠판 토큰이 QR 연결용으로 준비되지 않았습니다. 메뉴 '연결 코드 만들기'를 한 번 하세요. (연결 코드로 연결한 칠판은 다시 연결해야 합니다)",
+  url: "· 웹앱 주소를 모릅니다. 메뉴 '교사용 링크 복사'에서 웹앱 주소를 한 번 알려 주세요.",
+});
+
+// 준비되면 true. 아니면 무엇을 먼저 할지 안내하고 false.
 function directoryEnsureReady_(ui) {
-  if (typeof ensurePairingReady_ === 'function') return ensurePairingReady_(ui) === true;
-  // 대신: 교사 열쇠가 없으면 등록을 막는다(학교 주소가 공개되기 전에 교사 화면을 잠근다, 9-1). 토큰 평문은 2단계가 맡는다.
-  if (PropertiesService.getScriptProperties().getProperty('TEACHER_KEY')) return true;
-  ui.alert(
-    '교사용 링크를 먼저 만들어 주세요',
-    '목록에 올리면 이 서버 주소가 공개됩니다. 그 전에 교사 화면을 교사용 링크로만 열리게 잠가야 합니다. 시트 메뉴 `교사용 링크 복사`로 링크를 만든 뒤 다시 시도해 주세요. (그 메뉴가 없으면 서버 코드를 새로 넣어 주세요.)',
-    ui.ButtonSet.OK
-  );
+  let missing;
+  if (typeof pairReadiness_ === 'function') {
+    const ready = pairReadiness_();
+    missing = ready && ready.ok ? [] : (ready && Array.isArray(ready.missing) ? ready.missing : ['teacher_key']);
+  } else {
+    missing = PropertiesService.getScriptProperties().getProperty('TEACHER_KEY') ? [] : ['teacher_key'];
+  }
+  if (missing.length === 0) return true;
+  ui.alert('학교 등록 전에 준비가 필요합니다', missing.map((m) => DIRECTORY_READY_NOTES[m] || '· 알 수 없는 준비 항목이 있습니다.').join('\n'), ui.ButtonSet.OK);
   return false;
 }
 
@@ -77,8 +85,6 @@ function directoryWebAppUrl_(ui) {
     url = '';
   }
   if (directoryLink_.isWebAppUrl(url)) return url;
-  const saved = PropertiesService.getScriptProperties().getProperty('WEB_APP_URL');
-  if (directoryLink_.isWebAppUrl(saved)) return saved;
   ui.alert('웹앱 주소를 알 수 없습니다', '확장 프로그램 > Apps Script > 배포 > 새 배포(웹 앱, 실행: 나, 액세스: 모든 사용자)를 먼저 한 뒤 다시 시도해 주세요.', ui.ButtonSet.OK);
   return null;
 }
@@ -135,9 +141,10 @@ function menuDirectoryRegister() {
       ui.alert('목록 서비스 준비 중', '공개 학교 목록 서비스가 아직 준비되지 않았습니다. 그동안 칠판은 `연결 코드 만들기`의 연결 코드로 연결해 주세요.', ui.ButtonSet.OK);
       return;
     }
-    if (!directoryEnsureReady_(ui)) return;
+    // 웹앱 주소를 먼저 알아 둔다(모르면 관리자에게 한 번 받아 저장). 그다음 QR 연결 준비 상태를 본다.
     const url = directoryWebAppUrl_(ui);
     if (url === null) return;
+    if (!directoryEnsureReady_(ui)) return;
     const school = directoryChooseSchool_(ui);
     if (school === null) return;
     if (ui.alert('학교 등록 3/3: 확인', directoryLink_.registerConfirmText(school), ui.ButtonSet.YES_NO) !== ui.Button.YES) return;

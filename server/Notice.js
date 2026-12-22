@@ -7,6 +7,7 @@
 // - 읽고 바꾸고 쓰는 일을 모두 스크립트 잠금 안에서 한다 (동시에 쓰는 두 교사가 서로의 공지를 덮어쓰지 않게).
 // - 보드가 받는 것은 공지 글자뿐이다 (noticesField_). 이 일이 실패해도 급식·일정·호출에는 영향이 없다 (빈 값을 준다).
 // - 가입·로그인은 없다. 교사 누구나 쓴다 (사용자 결정 2026-12-16). 입력칸 아래 한 줄 힌트만 있고 막지 않는다.
+// - 첫 인자는 교사용 링크 열쇠다. 맨 먼저 검사하고 틀리면 bad_key (server/TeacherKey.js, 2026-12-21 결정).
 // - 그 밖의 도우미는 이름을 밑줄(_)로 끝낸다.
 
 const NOTICES_KEY = 'NOTICES';
@@ -23,8 +24,10 @@ function readNotices_() {
   return notice_.parseStored(PropertiesService.getScriptProperties().getProperty(NOTICES_KEY));
 }
 
-function listNotices() {
+function listNotices(key) {
   try {
+    const auth = checkTeacherKey_(key);
+    if (!auth.ok) return auth;
     return { ok: true, notices: notice_.listForTeacher(readNotices_(), Date.parse(nowIso_())) };
   } catch (e) {
     console.error('listNotices 실패');
@@ -33,9 +36,11 @@ function listNotices() {
 }
 
 // req: { action: 'add', text, grade?, class?, until? } 또는 { action: 'remove', id }
-// 응답: { ok: true, notices } (바뀐 뒤의 목록) 또는 { ok: false, error: bad_action | bad_text | too_long | bad_target | bad_until | full | too_big | bad_id | not_found | busy | server_error }
-function saveNotices(req) {
+// 응답: { ok: true, notices } (바뀐 뒤의 목록) 또는 { ok: false, error: bad_key | bad_action | bad_text | too_long | bad_target | bad_until | full | too_big | bad_id | not_found | busy | server_error }
+function saveNotices(key, req) {
   try {
+    const auth = checkTeacherKey_(key);
+    if (!auth.ok) return auth;
     const r = req && typeof req === 'object' ? req : {};
     if (r.action !== 'add' && r.action !== 'remove') return { ok: false, error: 'bad_action' };
     const now = Date.parse(nowIso_());

@@ -28,6 +28,7 @@
 | `diag.js` | 웹 보드 진단(B4)의 기록(폴링 성공·실패, 응답 시간, 마지막 수신 호출)과 리포트 만들기. 허용 목록 항목만 읽어 연결 코드·이름이 리포트에 안 들어간다 | 7 |
 | `board-queue.js` | 웹 보드의 호출 큐: 받기, 하나씩 띄우기, 자동 닫힘, 터치, 남은 시간, 서버 시계 차이, 보고 재시도 판단 | 7 |
 | `cleanup.js` | 정리 작업의 대상 선정(`planCleanup`: 만료 처리할 줄, 24시간 지나 본문을 비울 줄), 본문 열 묶음 | 2-2, 4-2 |
+| `teacher-key.js` | 교사용 링크 열쇠: 만들기(UUID 2개 → URL 안전 43자), 모양, 서버 검사(`verifyTeacherKey`, 상수 시간, 열쇠가 없는 서버는 이행 규칙으로 통과), 링크·웹앱 주소 모양, 화면의 열쇠 고르기(주소 > 기억), 안내 문구. 화면용 묶음에도 들어간다 | spec-board-pairing.md 9 |
 | `permission.js` | 관리 함수 실행자가 시트 편집자인지(`isSheetEditor`) | 5-4 |
 | `directory-link.js` | 학교 서버와 공개 학교 목록 서비스(`directory/`)가 함께 쓰는 약속: 웹앱 주소·확인값·등록 비밀 모양, `?page=listcheck` 답, 검색어 정리, 메뉴 안내 문구. 목록 서비스의 순수 로직은 `directory/core/directory.js` | spec-board-pairing 8장 |
 
