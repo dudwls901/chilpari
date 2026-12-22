@@ -89,7 +89,7 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
     createMenu(title) {
       const m = { title, items: [] };
       menus.push(m);
-      return { addItem(l, f) { m.items.push([l, f]); return this; }, addToUi() {} };
+      return { addItem(l, f) { m.items.push([l, f]); return this; }, addSeparator() { m.items.push(['---']); return this; }, addToUi() {} };
     },
     alert(title, msg, buttons) {
       alerts.push({ title, msg, buttons });
