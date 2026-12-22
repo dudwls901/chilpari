@@ -141,8 +141,9 @@ test('편집자가 아니면 두 메뉴 모두 거부하고 열쇠를 바꾸지 
 });
 
 // ---------- 웹앱 주소 ----------
-test('getUrl()이 배포 주소(/exec)가 아니면 관리자가 붙여 넣은 주소를 저장해 쓰고, 다음에는 묻지 않는다', () => {
-  const t = env({ serverUrl: 'https://script.google.com/macros/s/EXAMPLE/dev', answers: { prompts: [{ button: 'OK', text: '  ' + URL_ + ' ' }] } });
+test('getUrl()이 배포 주소(/exec)가 아니면 관리자가 붙여 넣은 주소를 점검해 저장해 쓰고, 다음에는 묻지 않는다', () => {
+  const DEV = 'https://script.google.com/macros/s/EXAMPLE/dev';
+  const t = env({ serverUrl: DEV, webApps: { [URL_]: 'live' }, answers: { prompts: [{ button: 'OK', text: '  ' + URL_ + ' ' }] } });
   t.run('menuTeacherLink()');
   assert.equal(t.props.WEB_APP_URL, URL_);
   assert.equal(linkIn(t), `${URL_}?page=teacher&amp;k=${TK}`);
@@ -152,7 +153,7 @@ test('getUrl()이 배포 주소(/exec)가 아니면 관리자가 붙여 넣은 �
 
 test('getUrl()이 비었고 붙여 넣은 주소가 틀리거나 취소하면 링크를 만들지 않는다', () => {
   for (const answer of [{ button: 'OK', text: 'https://example.com/exec' }, { button: 'OK', text: URL_.replace('/exec', '/dev') }, { button: 'CANCEL', text: URL_ }]) {
-    const t = env({ teacherKey: null, serverUrl: '', answers: { prompts: [answer] } });
+    const t = env({ teacherKey: null, serverUrl: '', webApps: { [URL_]: 'live' }, answers: { prompts: [answer] } });
     t.run('menuTeacherLink()');
     assert.equal(t.dialogs.length, 0);
     assert.equal(t.props.TEACHER_KEY, undefined, '주소를 모르면 열쇠도 만들지 않는다');
@@ -160,10 +161,51 @@ test('getUrl()이 비었고 붙여 넣은 주소가 틀리거나 취소하면 �
   }
 });
 
-test('getUrl()이 배포 주소면 저장한 주소보다 그것을 쓴다 (새 배포로 주소가 바뀐 경우)', () => {
-  const t = env({ props: { WEB_APP_URL: 'https://script.google.com/macros/s/OLD/exec' } });
+// 웹앱 주소 점검 표 (2026-12-22 실제 시트: getUrl()이 이미 없어진 배포 주소(404)를 줬다).
+// 후보는 저장한 주소 → getUrl() 순서, ?page=listcheck 점검을 통과한 첫 주소를 쓴다. 다 안 되면 붙여 넣게 하고 그것도 점검한다.
+const SAVED = 'https://script.google.com/macros/s/SAVEDDEPLOY/exec';
+const PASTED = 'https://script.google.com/macros/s/PASTEDDEPLOY/exec';
+test('웹앱 주소 점검 표: 통과한 주소만 링크에 쓰고, 다르면 저장한다', () => {
+  const rows = [
+    // [이름, 저장한 주소, webApps, 붙여 넣기, 기대 링크 주소(null=링크 없음), 기대 저장값, 기대 안내 제목]
+    ['저장한 주소 404 + getUrl() 살아 있음 → getUrl()을 쓰고 저장', SAVED, { [SAVED]: 404, [URL_]: 'live' }, null, URL_, URL_, null],
+    ['getUrl() 404 + 저장한 주소 살아 있음 → 저장한 주소', SAVED, { [SAVED]: 'live', [URL_]: 404 }, null, SAVED, SAVED, null],
+    ['저장한 주소가 없고 getUrl() 살아 있음 → getUrl()을 저장', null, { [URL_]: 'live' }, null, URL_, URL_, null],
+    ['저장한 주소 옛 코드 + getUrl() 살아 있음 → getUrl()', SAVED, { [SAVED]: 'old', [URL_]: 'live' }, null, URL_, URL_, null],
+    ['둘 다 404 + 붙여 넣은 주소 살아 있음 → 붙여 넣은 주소를 저장', SAVED, { [SAVED]: 404, [URL_]: 404, [PASTED]: 'live' }, PASTED, PASTED, PASTED, null],
+    ['둘 다 404 + 붙여 넣은 주소도 404 → 닿지 못함 안내', SAVED, { [SAVED]: 404, [URL_]: 404, [PASTED]: 404 }, PASTED, null, SAVED, '이 시트의 웹앱 주소에 닿지 못했습니다'],
+    ['둘 다 404 + 붙여 넣은 주소 네트워크 오류 → 닿지 못함 안내', SAVED, { [SAVED]: 404, [URL_]: 404, [PASTED]: 'down' }, PASTED, null, SAVED, '이 시트의 웹앱 주소에 닿지 못했습니다'],
+    ['둘 다 404 + 붙여 넣은 주소 옛 코드 → 옛 코드 안내', SAVED, { [SAVED]: 404, [URL_]: 404, [PASTED]: 'old' }, PASTED, null, SAVED, '이 시트의 웹앱 주소가 옛 코드로 배포돼 있습니다'],
+  ];
+  for (const [name, saved, webApps, pasted, link, stored, alertTitle] of rows) {
+    const t = env({ props: saved ? { WEB_APP_URL: saved } : {}, webApps, answers: { prompts: pasted ? [{ button: 'OK', text: pasted }] : [] } });
+    t.run('menuTeacherLink()');
+    assert.equal(t.prompts.length, pasted ? 1 : 0, `${name}: 붙여 넣기를 묻는지`);
+    if (pasted) assert.match(t.prompts[0].msg, /이 시트가 알고 있는 웹앱 주소가 열리지 않습니다.*배포 관리/, `${name}: 알던 주소가 안 열린다는 안내`);
+    if (link) assert.equal(linkIn(t), `${link}?page=teacher&amp;k=${TK}`, name);
+    else assert.equal(t.dialogs.length, 0, `${name}: 링크 창을 열지 않는다`);
+    assert.equal(t.props.WEB_APP_URL, stored, `${name}: 저장값`);
+    if (alertTitle) assert.equal(t.alerts.at(-1).title, alertTitle, name);
+    assert.ok(t.fetched.every((u) => /\?page=listcheck&n=[0-9a-f]{32}$/.test(u)), `${name}: 점검 말고는 부르지 않는다`);
+  }
+});
+
+test('웹앱 주소 점검: 아는 주소가 하나도 없을 때의 붙여 넣기 안내는 예전 그대로', () => {
+  const t = env({ serverUrl: '', answers: { prompts: [{ button: 'CANCEL' }] } });
   t.run('menuTeacherLink()');
-  assert.equal(linkIn(t), `${URL_}?page=teacher&amp;k=${TK}`);
+  assert.ok(!/열리지 않습니다/.test(t.prompts[0].msg));
+  assert.match(t.prompts[0].msg, /배포 관리/);
+});
+
+test('webAppSelfCheck_: 머리말이면 ok, 200의 다른 답은 old, 그 밖(404·403·네트워크·모양 틀림)은 unreachable', () => {
+  const t = env({ webApps: { [URL_]: 'live', [SAVED]: 'old', [PASTED]: 403 } });
+  assert.equal(t.run(`webAppSelfCheck_(${JSON.stringify(URL_)})`), 'ok');
+  assert.equal(t.run(`webAppSelfCheck_(${JSON.stringify(SAVED)})`), 'old');
+  assert.equal(t.run(`webAppSelfCheck_(${JSON.stringify(PASTED)})`), 'unreachable');
+  assert.equal(t.run("webAppSelfCheck_('https://script.google.com/macros/s/NOWHERE/exec')"), 'unreachable');
+  assert.equal(t.run("webAppSelfCheck_('https://example.com/exec')"), 'unreachable');
+  assert.equal(t.fetchOptions[0].followRedirects, true);
+  assert.equal(t.fetchOptions[0].muteHttpExceptions, true);
 });
 
 // ---------- 메뉴: 교사용 열쇠 새로 만들기 ----------

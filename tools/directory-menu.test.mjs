@@ -21,8 +21,9 @@ const withDirectory = { 'Directory.js': setDirectoryUrl(DIR_URL) };
 const withPlaceholder = { 'Directory.js': setDirectoryUrl('') };
 
 // directory(body) → 목록 서비스의 답. 등록 때는 실제 목록처럼 이 서버의 ?page=listcheck를 불러 본다.
-// self(url) → 이 서버가 자기 웹앱 주소를 불렀을 때의 답 { code, body } (기본: 이 코드의 doGet이 답한다 = 최신 코드로 배포됨)
-function make({ props = { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH }, prompts = [], alerts = [], directory = () => ({ ok: true }), neis = null, email = 'admin@example.com', patch = withDirectory, teacherKey = null, self = null } = {}) {
+// self(url) → 이 서버가 자기 웹앱 주소(getUrl())를 불렀을 때의 답 { code, body } (기본: 이 코드의 doGet이 답한다 = 최신 코드로 배포됨)
+// live → 이 코드가 답하는 다른 웹앱 주소들(붙여 넣은 주소 등). 그 밖의 주소는 닿지 않는다(없어진 배포)
+function make({ live = [],  props = { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH }, prompts = [], alerts = [], directory = () => ({ ok: true }), neis = null, email = 'admin@example.com', patch = withDirectory, teacherKey = null, self = null } = {}) {
   const posts = [];
   const checks = [];
   const selfChecks = [];
@@ -36,9 +37,10 @@ function make({ props = { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH
     answers: { prompts, alerts },
     fetchHandler: (url, options) => {
       if (url.startsWith('https://open.neis.go.kr/')) return { code: 200, body: neis(url) };
-      if (url.startsWith(SERVER_URL + '?')) {
+      const liveBase = live.find((u) => url.startsWith(u + '?'));
+      if (url.startsWith(SERVER_URL + '?') || liveBase) {
         selfChecks.push(url);
-        if (self) return self(url);
+        if (self && !liveBase) return self(url);
         const param = Object.fromEntries(new URL(url).searchParams);
         return { code: 200, body: t.run(`doGet(${JSON.stringify({ parameter: param })})`).text };
       }
@@ -172,34 +174,62 @@ test('자기 주소 점검: 등록 요청 전에 이 서버의 ?page=listcheck�
   assert.equal(posts.at(-1).action, 'register');
 });
 
-test('자기 주소 점검 표: 옛 코드면 구체적으로 안내하고 멈춘다(학교를 묻지도 준비를 만들지도 않는다)', () => {
+// 알던 주소가 통과하지 못하면 붙여 넣게 하고, 붙여 넣은 주소도 점검한다. 통과하지 못하면 안내하고 멈춘다(학교를 묻지도 준비를 만들지도 않는다)
+const OTHER_URL = fakeUrl('P');
+const SAVED_URL = fakeUrl('V');
+test('자기 주소 점검 표: getUrl()이 통과하지 못하고 붙여 넣은 주소도 통과하지 못하면 구체적으로 안내하고 멈춘다', () => {
+  const old = () => ({ code: 200, body: '<!DOCTYPE html><html>교사 화면</html>' });
+  const gone = () => ({ code: 404, body: 'Not Found' });
   const rows = [
-    ['옛 코드(교사 화면 HTML)', () => ({ code: 200, body: '<!DOCTYPE html><html>교사 화면</html>' }), /모든 배포를 최신 버전으로 바꾸거나.*옛 배포를 보관\(삭제\)/],
-    ['빈 답', () => ({ code: 200, body: '' }), /배포 관리/],
+    // [이름, getUrl()의 답, 붙여 넣은 주소, 안내 제목, 안내 내용]
+    ['옛 코드(교사 화면 HTML) + 같은 주소', old, SERVER_URL, '이 시트의 웹앱 주소가 옛 코드로 배포돼 있습니다', /모든 배포를 최신 버전으로 바꾸거나.*옛 배포를 보관\(삭제\)/],
+    ['빈 답 + 같은 주소', () => ({ code: 200, body: '' }), SERVER_URL, '이 시트의 웹앱 주소가 옛 코드로 배포돼 있습니다', /배포 관리/],
+    ['없어진 배포(404) + 같은 주소', gone, SERVER_URL, '이 시트의 웹앱 주소에 닿지 못했습니다', /모든 사용자/],
+    ['권한 없음(403) + 같은 주소', () => ({ code: 403, body: 'denied' }), SERVER_URL, '이 시트의 웹앱 주소에 닿지 못했습니다', /모든 사용자/],
+    ['네트워크 오류 + 같은 주소', () => { throw new Error('네트워크 없음 (시험용)'); }, SERVER_URL, '이 시트의 웹앱 주소에 닿지 못했습니다', /배포가 남아 있는지/],
+    ['없어진 배포(404) + 다른 404 주소', gone, OTHER_URL, '이 시트의 웹앱 주소에 닿지 못했습니다', /모든 사용자/],
   ];
-  for (const [name, self, msg] of rows) {
-    const { t, posts } = make({ props: {}, self, ...REGISTER_FLOW, directory: publicAnswer });
+  for (const [name, self, pasted, title, msg] of rows) {
+    const { t, posts } = make({ props: {}, self, prompts: [{ button: 'OK', text: pasted }, ...REGISTER_FLOW.prompts], directory: publicAnswer });
     t.run('menuDirectoryRegister()');
+    assert.equal(t.prompts.length, 1, `${name}: 웹앱 주소만 묻고 학교는 묻지 않는다`);
+    assert.match(t.prompts[0].msg, /이 시트가 알고 있는 웹앱 주소가 열리지 않습니다/, name);
     assert.equal(t.alerts.length, 1, name);
-    assert.equal(t.alerts[0].title, '이 시트의 웹앱 주소가 옛 코드로 배포돼 있습니다', name);
+    assert.equal(t.alerts[0].title, title, name);
     assert.match(t.alerts[0].msg, msg, name);
-    assert.equal(t.prompts.length, 0, `${name}: 학교를 묻지 않는다`);
     assert.deepEqual(posts, [], `${name}: 목록 서비스에 아무것도 보내지 않는다`);
     assert.equal(t.props.TEACHER_KEY, undefined, `${name}: 열쇠를 만들지 않는다`);
     assert.equal(t.props.BOARD_TOKEN, undefined, `${name}: 토큰을 만들지 않는다`);
+    assert.equal(t.props.WEB_APP_URL, undefined, `${name}: 통과하지 못한 주소는 저장하지 않는다`);
   }
 });
 
-test('자기 주소 점검: 닿지 못함(403·네트워크)이면 멈추지 않고 등록을 이어 간다(진짜 확인은 목록 서비스가 한다)', () => {
-  for (const [name, self] of [['권한 없음', () => ({ code: 403, body: 'denied' })], ['네트워크 오류', () => { throw new Error('네트워크 없음 (시험용)'); }]]) {
-    const { t, posts } = make({ props: {}, self, ...REGISTER_FLOW, directory: publicAnswer });
+test('자기 주소 점검: 닿지 못함(404·403·네트워크)이면 이어 가지 않는다(죽은 주소를 목록에 보내지 않는다)', () => {
+  for (const [name, self] of [['없어진 배포', () => ({ code: 404, body: 'Not Found' })], ['권한 없음', () => ({ code: 403, body: 'denied' })], ['네트워크 오류', () => { throw new Error('네트워크 없음 (시험용)'); }]]) {
+    const { t, posts } = make({ props: {}, self, prompts: [{ button: 'CANCEL' }], directory: publicAnswer });
     t.run('menuDirectoryRegister()');
-    assert.ok(t.prompts.length > 0, `${name}: 학교를 묻는다`);
-    assert.ok(posts.some((p) => p.action === 'register'), `${name}: 등록 요청을 보낸다`);
-    assert.ok(!t.alerts.some((a) => a.title === '이 시트의 웹앱 주소에 닿지 못했습니다'), `${name}: 닿지 못함 안내로 멈추지 않는다`);
+    assert.ok(!posts.some((p) => p.action === 'register'), `${name}: 등록 요청을 보내지 않는다`);
+    assert.equal(t.prompts.length, 1, `${name}: 지금 웹앱 주소를 붙여 넣게 한다`);
   }
 });
 
+test('웹앱 주소 표: 등록 요청에는 점검을 통과한 주소만 실리고, 그 주소를 저장한다', () => {
+  const gone = () => ({ code: 404, body: 'Not Found' });
+  const rows = [
+    // [이름, 저장한 주소, getUrl()의 답, 이 코드가 답하는 다른 주소, 붙여 넣기, 기대 주소]
+    ['저장한 주소 없어짐 + getUrl() 통과 → getUrl()', SAVED_URL, null, [], [], SERVER_URL],
+    ['getUrl() 없어짐(404) + 저장한 주소 통과 → 저장한 주소', SAVED_URL, gone, [SAVED_URL], [], SAVED_URL],
+    ['둘 다 없어짐 + 붙여 넣은 주소 통과 → 붙여 넣은 주소', SAVED_URL, gone, [OTHER_URL], [{ button: 'OK', text: OTHER_URL }], OTHER_URL],
+  ];
+  for (const [name, saved, self, live, paste, want] of rows) {
+    const { t, posts } = make({ props: { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH, WEB_APP_URL: saved }, self, live, prompts: [...paste, ...REGISTER_FLOW.prompts], directory: publicAnswer });
+    t.run('menuDirectoryRegister()');
+    assert.equal(t.alerts.at(-1).title, '등록했습니다', name);
+    assert.equal(posts.find((p) => p.action === 'register').url, want, `${name}: 등록 요청의 주소`);
+    assert.equal(t.props.WEB_APP_URL, want, `${name}: 저장값`);
+    assert.equal(t.prompts.length, paste.length + 2, `${name}: 붙여 넣기는 필요할 때만`);
+  }
+});
 
 test('자기 주소 점검: 머리말만 맞으면(확인값이 달라 no여도) 통과한다', () => {
   const { t } = make({ self: () => ({ code: 200, body: 'chilpari-listcheck:no\n' }), ...REGISTER_FLOW, directory: publicAnswer });

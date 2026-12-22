@@ -121,49 +121,7 @@ function directoryApplyReady_(ui, plan) {
   return false;
 }
 
-// ---- 자기 주소 점검 ----
-// 등록 요청 전에 이 서버가 자기 웹앱 주소의 ?page=listcheck를 불러 본다. 목록 서비스도 같은 주소로 확인하므로,
-// 시트에 웹앱 배포가 여럿이고 getUrl()이 옛 코드가 도는 배포를 가리키면 여기서 먼저 알아챈다.
-// 보내는 값은 캐시에 없는 아무 확인값이라 답은 'chilpari-listcheck:no'다. 머리말만 본다. 결과 'ok' | 'old' | 'unreachable'
-function directorySelfCheck_(url) {
-  const target = directoryLink_.listcheckUrl(url, directoryLink_.makeNonce(Utilities.getUuid()));
-  if (target === null) return 'unreachable';
-  try {
-    const res = UrlFetchApp.fetch(target, { method: 'get', muteHttpExceptions: true, followRedirects: true });
-    if (res.getResponseCode() !== 200) {
-      console.warn('웹앱 주소 점검: 응답 코드 ' + res.getResponseCode());
-      return 'unreachable';
-    }
-    return String(res.getContentText()).trim().indexOf(directoryLink_.LISTCHECK_PREFIX) === 0 ? 'ok' : 'old';
-  } catch (e) {
-    console.error('웹앱 주소 점검 실패'); // 예외 문구는 남기지 않는다
-    return 'unreachable';
-  }
-}
-
-const DIRECTORY_SELF_CHECK_NOTICES = Object.freeze({
-  old: {
-    title: '이 시트의 웹앱 주소가 옛 코드로 배포돼 있습니다',
-    message: '확장 프로그램 > Apps Script > 배포 > 배포 관리에서 모든 배포를 최신 버전으로 바꾸거나(연필 > 버전: 새 버전 > 배포), 옛 배포를 보관(삭제)해 주세요. 웹앱 배포는 하나만 두는 것이 좋습니다. 그다음 다시 `학교 등록`을 해 주세요.',
-  },
-  unreachable: {
-    title: '이 시트의 웹앱 주소에 닿지 못했습니다',
-    message: '확장 프로그램 > Apps Script > 배포 > 배포 관리에서 웹 앱의 액세스가 "모든 사용자"인지, 배포가 최신 버전인지 확인해 주세요. 옛 배포가 남아 있으면 보관(삭제)해 주세요. 그다음 다시 `학교 등록`을 해 주세요.',
-  },
-});
-
-function directoryWebAppUrl_(ui) {
-  if (typeof webAppUrlForMenu_ === 'function') return webAppUrlForMenu_(ui);
-  let url = '';
-  try {
-    url = ScriptApp.getService().getUrl() || '';
-  } catch (e) {
-    url = '';
-  }
-  if (directoryLink_.isWebAppUrl(url)) return url;
-  ui.alert('웹앱 주소를 알 수 없습니다', '확장 프로그램 > Apps Script > 배포 > 새 배포(웹 앱, 실행: 나, 액세스: 모든 사용자)를 먼저 한 뒤 다시 시도해 주세요.', ui.ButtonSet.OK);
-  return null;
-}
+// 웹앱 주소는 webAppUrlForMenu_(TeacherKey.js)가 ?page=listcheck 점검까지 마친 것을 받는다. 목록 서비스도 같은 주소로 확인한다.
 
 // ---- 학교 고르기 ----
 // NEIS 설정이 있으면 그 학교(학교 NEIS 키로 학교기본정보 한 번), 없거나 못 읽으면 학교 이름 → 목록 서비스의 NEIS 후보 → 번호.
@@ -217,16 +175,10 @@ function menuDirectoryRegister() {
       ui.alert('목록 서비스 준비 중', '공개 학교 목록 서비스가 아직 준비되지 않았습니다. 그동안 칠판은 `연결 코드 보기 (예비)`의 연결 코드로 연결해 주세요.', ui.ButtonSet.OK);
       return;
     }
-    // 웹앱 주소를 먼저 알아 둔다(모르면 관리자에게 한 번 받아 저장). 그 주소가 이 코드로 답하는지 점검하고, 빠진 준비를 정한다.
-    const url = directoryWebAppUrl_(ui);
+    // 웹앱 주소를 먼저 알아 둔다: 저장한 주소·getUrl() 중 이 코드로 답하는 것(?page=listcheck 점검), 없으면 관리자에게 받아 점검한다.
+    // 점검을 통과하지 못하면(없어진 배포·옛 코드·액세스 제한) 안내하고 멈춘다. 그다음 빠진 준비를 정한다.
+    const url = webAppUrlForMenu_(ui);
     if (url === null) return;
-    // 'old'(옛 코드가 답함)만 멈춘다. 'unreachable'은 Apps Script가 자기 웹앱을 부르지 못하는 경우가 있어(2026-12-22 실제 시트에서 확인)
-    // 그대로 진행하고, 진짜 확인은 목록 서비스가 한다(그쪽 실패는 check_failed 안내).
-    const self = directorySelfCheck_(url);
-    if (self === 'old') {
-      directoryAlert_(ui, DIRECTORY_SELF_CHECK_NOTICES[self]);
-      return;
-    }
     const plan = directoryPlanReady_(ui);
     if (plan === null) return;
     const school = directoryChooseSchool_(ui);

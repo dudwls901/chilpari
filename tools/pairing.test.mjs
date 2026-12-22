@@ -123,6 +123,12 @@ test('pairStart: 교사 열쇠·토큰 평문(해시와 맞아야)·웹앱 주�
   assert.equal(t.start().approveUrl.startsWith(URL_ + '?page=approve&r='), true);
 });
 
+test('pairStart: 승인 주소는 메뉴가 점검해 저장한 WEB_APP_URL이 getUrl()보다 먼저다 (getUrl()이 없어진 배포를 줄 수 있다)', () => {
+  const saved = 'https://script.google.com/macros/s/CHECKEDDEPLOY/exec';
+  const t = env({ props: { WEB_APP_URL: saved } });
+  assert.equal(t.start().approveUrl.startsWith(saved + '?page=approve&r='), true);
+});
+
 test('pairStart: 10분에 30건, 31번째는 busy이고 요청을 만들지 않는다. 10분 지나면 다시', () => {
   const t = env();
   for (let i = 0; i < 30; i++) { assert.equal(t.start().ok, true, String(i)); t.later(1); }

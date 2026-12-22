@@ -65,7 +65,7 @@ export function fakeSheet(name, { header = null, rows = 1000, hasContent = false
 }
 
 // answers: { prompts: [{ button: 'OK'|'CANCEL', text }], alerts: ['YES'|'NO'] } 를 앞에서부터 하나씩 쓴다
-export function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, sheets = [], answers = {}, uuids = [], lockTimeout = false, cacheFails = false, cacheInit = {}, props = {}, initialTriggers = [], triggerFails = false, fetchHandler = () => { throw new Error('네트워크 없음 (시험용)'); }, serverUrl = 'https://script.google.com/macros/s/EXAMPLE/exec', teacherKey = TEST_TEACHER_KEY, dir = SERVER_DIR, patch = {} } = {}) {
+export function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, sheets = [], answers = {}, uuids = [], lockTimeout = false, cacheFails = false, cacheInit = {}, props = {}, initialTriggers = [], triggerFails = false, fetchHandler = null, webApps = null, serverUrl = 'https://script.google.com/macros/s/EXAMPLE/exec', teacherKey = TEST_TEACHER_KEY, dir = SERVER_DIR, patch = {} } = {}) {
   // 교사용 링크 열쇠: 기본은 열쇠가 있는 서버(TEST_TEACHER_KEY). 이행 중인 서버(열쇠 없음)를 시험할 때만 teacherKey: null
   if (teacherKey !== null && !('TEACHER_KEY' in props)) props.TEACHER_KEY = teacherKey;
   const alerts = [];
@@ -105,6 +105,20 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   // 잠금과 캐시, UUID: 일어난 일은 events에 순서대로 남는다
   const events = [];
   const fetched = [];
+  // 웹앱 주소 점검(?page=listcheck): webApps = { 주소: 'live' | 'old' | 'down' | 응답 코드(404 등) }.
+  // 주지 않으면 fetchHandler가 없을 때만 serverUrl이 이 코드로 답한다(= 최신 코드로 배포됨). fetchHandler가 있으면 그쪽이 답한다.
+  const noNetwork = () => { throw new Error('네트워크 없음 (시험용)'); };
+  const apps = webApps ?? (fetchHandler || !serverUrl ? {} : { [serverUrl]: 'live' });
+  const webAppAnswer = (url) => {
+    const q = String(url).indexOf('?page=listcheck&');
+    if (q < 0) return null;
+    const state = apps[String(url).slice(0, q)];
+    if (state === undefined) return webApps ? { code: 404, body: 'Not Found' } : null;
+    if (state === 'live') return { code: 200, body: vm.runInContext(`doGet(${JSON.stringify({ parameter: Object.fromEntries(new URL(url).searchParams) })})`, sandbox).text };
+    if (state === 'old') return { code: 200, body: '<!DOCTYPE html><html>옛 화면</html>' };
+    if (state === 'down') throw new Error('네트워크 없음 (시험용)');
+    return { code: state, body: 'Not Found' };
+  };
   const fetchOptions = [];
   const cache = { ...cacheInit };
   const triggers = [...initialTriggers];
@@ -125,7 +139,7 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
       fetch: (url, options) => {
         fetched.push(url);
         fetchOptions.push(options ?? null);
-        const r = fetchHandler(url, options);
+        const r = webAppAnswer(url) ?? (fetchHandler ?? noNetwork)(url, options);
         return { getResponseCode: () => r.code, getContentText: () => (typeof r.body === 'string' ? r.body : JSON.stringify(r.body)) };
       },
     },
