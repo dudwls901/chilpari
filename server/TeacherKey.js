@@ -1,0 +1,122 @@
+// U1 교사용 링크 열쇠 (docs/spec-board-pairing.md 9장, 2026-12-21 결정).
+// 교사용 링크 = <웹앱 주소>?page=teacher&k=<열쇠>. 교사 화면이 부르는 공개 함수 6개(listClasses, listStudents, sendCall,
+// getCallStatuses, listNotices, saveNotices)는 첫 인자로 열쇠를 받아 맨 먼저 checkTeacherKey_로 검사한다.
+//
+// 규칙
+// - 열쇠는 Script Properties TEACHER_KEY에만 둔다(메뉴가 링크를 다시 보여 주려면 평문이 필요하다). 로그·시트에 남기지 않는다.
+// - 이행(9-1): 열쇠가 한 번도 만들어지지 않은 서버는 지금처럼 열쇠 없이 동작한다. 관리자가 `교사용 링크 복사`를 처음 누르면 열쇠가 생기고
+//   그때부터 열쇠가 필요하다. 공개 학교 목록에 올리기(`학교 등록`, 이후 단계) 전에는 반드시 열쇠를 먼저 만들게 막는다.
+// - 열쇠 오류는 하나(bad_key)로만 답한다(없음·모양·값을 구분하지 않는다). 비교는 상수 시간.
+// - 웹앱 주소는 ScriptApp.getService().getUrl()을 쓴다. 배포 주소(/exec) 모양이 아니면 관리자가 한 번 붙여 넣은 주소(WEB_APP_URL)를 쓴다.
+// - 메뉴 함수는 편집자만(assertEditor_). 링크 창(TeacherLinkPage.html)은 서버 함수를 부르지 않는다(공개 함수가 늘지 않는다).
+
+const TEACHER_KEY_PROP = 'TEACHER_KEY';
+const WEB_APP_URL_PROP = 'WEB_APP_URL';
+
+// 교사용 공개 함수가 맨 먼저 부른다. { ok: true } 또는 { ok: false, error: 'bad_key' }
+function checkTeacherKey_(key) {
+  const stored = PropertiesService.getScriptProperties().getProperty(TEACHER_KEY_PROP);
+  const result = teacherKey_.verifyTeacherKey(key, stored);
+  return result.ok ? { ok: true } : { ok: false, error: result.error };
+}
+
+// 교사 화면(doGet ?page=teacher)에 끼워 줄 값: 주소의 열쇠(모양이 맞을 때만), 서버에 열쇠가 있는지
+function teacherPageKeyInfo_(param) {
+  const k = param && typeof param.k === 'string' ? param.k : '';
+  let required = true; // 읽지 못하면 잠근 쪽으로 본다
+  try {
+    required = Boolean(PropertiesService.getScriptProperties().getProperty(TEACHER_KEY_PROP));
+  } catch (e) {
+    required = true;
+  }
+  return { urlKey: teacherKey_.isTeacherKeyShape(k) ? k : '', required: required };
+}
+
+function newTeacherKey_() {
+  return teacherKey_.makeTeacherKey(Utilities.getUuid(), Utilities.getUuid());
+}
+
+// 웹앱 주소. getUrl()이 배포 주소(/exec)를 주면 그것, 아니면 저장해 둔 주소, 그것도 없으면 관리자에게 붙여 넣게 한다.
+// 관리자가 취소하거나 모양이 틀리면 null(안내는 여기서 한다).
+function webAppUrlForMenu_(ui) {
+  let url = '';
+  try {
+    url = ScriptApp.getService().getUrl() || '';
+  } catch (e) {
+    url = '';
+  }
+  if (teacherKey_.isWebAppUrl(url)) return url;
+  const props = PropertiesService.getScriptProperties();
+  const saved = props.getProperty(WEB_APP_URL_PROP);
+  if (teacherKey_.isWebAppUrl(saved)) return saved;
+  const answer = ui.prompt(
+    '웹앱 주소를 한 번 알려 주세요',
+    '확장 프로그램 > Apps Script > 배포 > 배포 관리에서 웹 앱 주소(https://script.google.com/로 시작하고 /exec로 끝남)를 복사해 붙여 넣으세요. 아직 배포하지 않았다면 먼저 새 배포(웹 앱)를 하세요.',
+    ui.ButtonSet.OK_CANCEL
+  );
+  if (answer.getSelectedButton() !== ui.Button.OK) return null;
+  const pasted = String(answer.getResponseText() || '').trim();
+  if (!teacherKey_.isWebAppUrl(pasted)) {
+    ui.alert('웹앱 주소가 아닙니다', 'https://script.google.com/ 로 시작하고 /exec 로 끝나는 주소를 붙여 넣어 주세요. (/dev 로 끝나는 시험 주소는 쓸 수 없습니다)', ui.ButtonSet.OK);
+    return null;
+  }
+  props.setProperty(WEB_APP_URL_PROP, pasted);
+  return pasted;
+}
+
+function showTeacherLink_(ui, link, note) {
+  const page = HtmlService.createTemplateFromFile('TeacherLinkPage');
+  page.link = link;
+  page.note = note;
+  ui.showModalDialog(page.evaluate().setWidth(640).setHeight(440), '교사용 링크');
+}
+
+// 시트 메뉴 `교사용 링크 복사`: 열쇠가 없으면 (확인 뒤) 만들고 링크 창을 연다.
+function menuTeacherLink() {
+  const ui = SpreadsheetApp.getUi();
+  try {
+    assertEditor_();
+    const url = webAppUrlForMenu_(ui);
+    if (url === null) return;
+    const props = PropertiesService.getScriptProperties();
+    let key = props.getProperty(TEACHER_KEY_PROP);
+    let note = '';
+    if (!teacherKey_.isTeacherKeyShape(key)) {
+      const answer = ui.alert(
+        '교사용 링크를 만들까요?',
+        '이제부터 교사 화면은 교사용 링크로만 열립니다. 지금까지 쓰던 교사용 주소(열쇠 없는 주소)는 더 이상 열리지 않으니, 새 링크를 선생님들께 보내 주세요.',
+        ui.ButtonSet.YES_NO
+      );
+      if (answer !== ui.Button.YES) return;
+      key = newTeacherKey_();
+      props.setProperty(TEACHER_KEY_PROP, key);
+      note = '새 교사용 링크를 만들었습니다. 이제부터 예전 교사용 주소는 열리지 않습니다. 새 링크를 선생님들께 보내 주세요.';
+    }
+    showTeacherLink_(ui, teacherKey_.buildTeacherLink(url, key), note);
+  } catch (e) {
+    ui.alert('교사용 링크를 보여 주지 못했습니다', String(e && e.message ? e.message : e), ui.ButtonSet.OK);
+  }
+}
+
+// 시트 메뉴 `교사용 열쇠 새로 만들기`: 두 번 확인한 뒤 열쇠를 바꾼다. 옛 링크와 기기에 기억된 옛 열쇠는 바로 막힌다.
+function menuTeacherKeyRenew() {
+  const ui = SpreadsheetApp.getUi();
+  try {
+    assertEditor_();
+    const first = ui.alert(
+      '교사용 열쇠를 새로 만들까요?',
+      '이전 교사용 링크는 더 이상 열리지 않습니다. 선생님들께 새 링크를 다시 보내야 합니다. 링크가 새어 나갔을 때 씁니다. (칠판 연결에는 영향이 없습니다)',
+      ui.ButtonSet.YES_NO
+    );
+    if (first !== ui.Button.YES) return;
+    const second = ui.alert('한 번 더 확인합니다', '정말 새로 만들까요? 지금 교사 화면을 열어 둔 선생님은 새 링크로 다시 열어야 합니다.', ui.ButtonSet.YES_NO);
+    if (second !== ui.Button.YES) return;
+    const url = webAppUrlForMenu_(ui);
+    if (url === null) return;
+    const key = newTeacherKey_();
+    PropertiesService.getScriptProperties().setProperty(TEACHER_KEY_PROP, key);
+    showTeacherLink_(ui, teacherKey_.buildTeacherLink(url, key), '교사용 열쇠를 새로 만들었습니다. 이전 링크는 이제 열리지 않습니다. 새 링크를 선생님들께 보내 주세요.');
+  } catch (e) {
+    ui.alert('교사용 열쇠를 새로 만들지 못했습니다', String(e && e.message ? e.message : e), ui.ButtonSet.OK);
+  }
+}

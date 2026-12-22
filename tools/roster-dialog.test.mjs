@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
-import { fakeSheet, plain, setup } from './fake-apps-script.mjs';
+import { fakeSheet, plain, setup, TEST_TEACHER_KEY } from './fake-apps-script.mjs';
 
 const PAGE = readFileSync(new URL('../server/RosterDialogPage.html', import.meta.url), 'utf8');
 const SERVER = readFileSync(new URL('../server/RosterDialog.js', import.meta.url), 'utf8');
@@ -270,7 +270,7 @@ test('등록 뒤의 시트를 sendCall이 읽을 수 있다 (이름은 접두 �
   const sheet = studentSheet();
   const t = setup({ sheets: [sheet, fakeSheet('호출', { header: plain(setup().run('schema_.CALL_COLUMNS')) })] });
   register(t, REQ());
-  const r = plain(t.run('listStudents(1, 1)'));
+  const r = plain(t.run(`listStudents('${TEST_TEACHER_KEY}', 1, 1)`));
   assert.deepEqual(r.students.map((s) => s.name), ['별하늘', '봄이슬', '노을']);
 });
 

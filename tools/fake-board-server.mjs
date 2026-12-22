@@ -13,7 +13,7 @@
 import http from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { fakeSheet, plain, setup } from './fake-apps-script.mjs';
+import { fakeSheet, plain, setup, TEST_TEACHER_KEY } from './fake-apps-script.mjs';
 import { generateRoster } from '../core/pseudonym.js';
 import { addDaysYmd, ymdKst } from '../core/neis.js';
 import { serializeBells, validateSchedule } from '../core/bell.js';
@@ -332,7 +332,7 @@ export function createFakeBoardServer(options = {}) {
       case 'POST /admin/seed': {
         const r = body;
         const sendReq = { sender: '가명교사', type: 'STUDENT', message: '', place: '', ...r };
-        const result = plain(env.run('(r) => sendCall(r)')(JSON.parse(JSON.stringify(sendReq))));
+        const result = plain(env.run(`(r) => sendCall('${TEST_TEACHER_KEY}', r)`)(JSON.parse(JSON.stringify(sendReq))));
         if (result.ok) log(`seed ${idPrefix(result.call.id)} ${safeWord(sendReq.type)}`);
         return json(res, 200, result);
       }
@@ -383,7 +383,7 @@ export function createFakeBoardServer(options = {}) {
         return json(res, 200, { ok: true, bells: { periods: checked.value.periods, lunch: checked.value.lunch } });
       }
       case 'POST /admin/notice': { // 공지 저장·삭제 (실제 Notice.js의 saveNotices를 그대로 부른다). 공지 번호가 바뀌어 boardPoll 응답의 noticeRev도 바뀐다
-        const result = plain(env.run('(r) => saveNotices(r)')(JSON.parse(JSON.stringify(body))));
+        const result = plain(env.run(`(r) => saveNotices('${TEST_TEACHER_KEY}', r)`)(JSON.parse(JSON.stringify(body))));
         return json(res, 200, result);
       }
       case 'POST /admin/mode': {

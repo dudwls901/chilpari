@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { fakeSheet, plain, setup } from './fake-apps-script.mjs';
+import { fakeSheet, plain, setup, TEST_TEACHER_KEY } from './fake-apps-script.mjs';
 
 const STUDENT_HEADER = ['학년', '반', '번호', '이름', '표시여부'];
 const CALL_HEADER = ['순번', '호출ID', '생성시각', '만료시각', '보낸사람', '학년', '반', '유형', '번호', '이름', '메시지', '장소', '상태', '수신시각', '표시시각', '표시상태'];
@@ -23,7 +23,7 @@ function env(options = {}) {
   t.at = (iso) => t.run(`nowIso_ = () => '${iso}'`);
   t.at(T0);
   t.calls = calls;
-  t.send = (req = {}) => plain(t.run('(r) => sendCall(r)')({ sender: '가명교사', grade: 1, class: 1, type: 'STUDENT', number: 1, ...req }));
+  t.send = (req = {}) => plain(t.run(`(r) => sendCall('${TEST_TEACHER_KEY}', r)`)({ sender: '가명교사', grade: 1, class: 1, type: 'STUDENT', number: 1, ...req }));
   t.report = (...args) => plain(t.run('(a, b, c, d) => boardReport(a, b, c, d)')(...args));
   t.row = (r) => plain(calls.getRange(r, 1, 1, 16).getValues()[0]);
   t.col = (r, name) => t.row(r)[CALL_HEADER.indexOf(name)];

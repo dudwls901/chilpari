@@ -7,7 +7,7 @@
 // - 스키마와 점검 규칙은 core(schema_, permission_)에 있고, 여기서는 시트를 읽고 쓰기만 한다.
 
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu('칠팔이').addItem('초기화', 'menuInit').addItem('가명 명단 만들기', 'menuPseudonymRoster').addItem('명단 등록', 'menuRosterDialog').addItem('연결 코드 만들기', 'menuConnectionCode').addItem('교시 시간 설정', 'menuBellSchedule').addItem('NEIS 급식·일정 설정', 'menuNeisSetup').addItem('NEIS 상태 확인', 'menuNeisStatus').addItem('NEIS 설정 지우기', 'menuNeisClear').addToUi();
+  SpreadsheetApp.getUi().createMenu('칠팔이').addItem('초기화', 'menuInit').addItem('가명 명단 만들기', 'menuPseudonymRoster').addItem('명단 등록', 'menuRosterDialog').addItem('연결 코드 만들기', 'menuConnectionCode').addItem('교사용 링크 복사', 'menuTeacherLink').addItem('교사용 열쇠 새로 만들기', 'menuTeacherKeyRenew').addItem('교시 시간 설정', 'menuBellSchedule').addItem('NEIS 급식·일정 설정', 'menuNeisSetup').addItem('NEIS 상태 확인', 'menuNeisStatus').addItem('NEIS 설정 지우기', 'menuNeisClear').addToUi();
 }
 
 function menuInit() {
