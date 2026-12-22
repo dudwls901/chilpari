@@ -172,18 +172,16 @@ test('자기 주소 점검: 등록 요청 전에 이 서버의 ?page=listcheck�
   assert.equal(posts.at(-1).action, 'register');
 });
 
-test('자기 주소 점검 표: 옛 코드·닿지 못함이면 구체적으로 안내하고, 학교를 묻지도 준비를 만들지도 않는다', () => {
+test('자기 주소 점검 표: 옛 코드면 구체적으로 안내하고 멈춘다(학교를 묻지도 준비를 만들지도 않는다)', () => {
   const rows = [
-    ['옛 코드(교사 화면 HTML)', () => ({ code: 200, body: '<!DOCTYPE html><html>교사 화면</html>' }), '이 시트의 웹앱 주소가 옛 코드로 배포돼 있습니다', /모든 배포를 최신 버전으로 바꾸거나.*옛 배포를 보관\(삭제\)/],
-    ['빈 답', () => ({ code: 200, body: '' }), '이 시트의 웹앱 주소가 옛 코드로 배포돼 있습니다', /배포 관리/],
-    ['권한 없음', () => ({ code: 403, body: 'denied' }), '이 시트의 웹앱 주소에 닿지 못했습니다', /모든 사용자/],
-    ['네트워크 오류', () => { throw new Error('네트워크 없음 (시험용)'); }, '이 시트의 웹앱 주소에 닿지 못했습니다', /배포 관리/],
+    ['옛 코드(교사 화면 HTML)', () => ({ code: 200, body: '<!DOCTYPE html><html>교사 화면</html>' }), /모든 배포를 최신 버전으로 바꾸거나.*옛 배포를 보관\(삭제\)/],
+    ['빈 답', () => ({ code: 200, body: '' }), /배포 관리/],
   ];
-  for (const [name, self, title, msg] of rows) {
+  for (const [name, self, msg] of rows) {
     const { t, posts } = make({ props: {}, self, ...REGISTER_FLOW, directory: publicAnswer });
     t.run('menuDirectoryRegister()');
     assert.equal(t.alerts.length, 1, name);
-    assert.equal(t.alerts[0].title, title, name);
+    assert.equal(t.alerts[0].title, '이 시트의 웹앱 주소가 옛 코드로 배포돼 있습니다', name);
     assert.match(t.alerts[0].msg, msg, name);
     assert.equal(t.prompts.length, 0, `${name}: 학교를 묻지 않는다`);
     assert.deepEqual(posts, [], `${name}: 목록 서비스에 아무것도 보내지 않는다`);
@@ -191,6 +189,17 @@ test('자기 주소 점검 표: 옛 코드·닿지 못함이면 구체적으로 
     assert.equal(t.props.BOARD_TOKEN, undefined, `${name}: 토큰을 만들지 않는다`);
   }
 });
+
+test('자기 주소 점검: 닿지 못함(403·네트워크)이면 멈추지 않고 등록을 이어 간다(진짜 확인은 목록 서비스가 한다)', () => {
+  for (const [name, self] of [['권한 없음', () => ({ code: 403, body: 'denied' })], ['네트워크 오류', () => { throw new Error('네트워크 없음 (시험용)'); }]]) {
+    const { t, posts } = make({ props: {}, self, ...REGISTER_FLOW, directory: publicAnswer });
+    t.run('menuDirectoryRegister()');
+    assert.ok(t.prompts.length > 0, `${name}: 학교를 묻는다`);
+    assert.ok(posts.some((p) => p.action === 'register'), `${name}: 등록 요청을 보낸다`);
+    assert.ok(!t.alerts.some((a) => a.title === '이 시트의 웹앱 주소에 닿지 못했습니다'), `${name}: 닿지 못함 안내로 멈추지 않는다`);
+  }
+});
+
 
 test('자기 주소 점검: 머리말만 맞으면(확인값이 달라 no여도) 통과한다', () => {
   const { t } = make({ self: () => ({ code: 200, body: 'chilpari-listcheck:no\n' }), ...REGISTER_FLOW, directory: publicAnswer });

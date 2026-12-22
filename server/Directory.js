@@ -112,7 +112,10 @@ function directorySelfCheck_(url) {
   if (target === null) return 'unreachable';
   try {
     const res = UrlFetchApp.fetch(target, { method: 'get', muteHttpExceptions: true, followRedirects: true });
-    if (res.getResponseCode() !== 200) return 'unreachable';
+    if (res.getResponseCode() !== 200) {
+      console.warn('웹앱 주소 점검: 응답 코드 ' + res.getResponseCode());
+      return 'unreachable';
+    }
     return String(res.getContentText()).trim().indexOf(directoryLink_.LISTCHECK_PREFIX) === 0 ? 'ok' : 'old';
   } catch (e) {
     console.error('웹앱 주소 점검 실패'); // 예외 문구는 남기지 않는다
@@ -199,8 +202,10 @@ function menuDirectoryRegister() {
     // 웹앱 주소를 먼저 알아 둔다(모르면 관리자에게 한 번 받아 저장). 그 주소가 이 코드로 답하는지 점검하고, 빠진 준비를 정한다.
     const url = directoryWebAppUrl_(ui);
     if (url === null) return;
+    // 'old'(옛 코드가 답함)만 멈춘다. 'unreachable'은 Apps Script가 자기 웹앱을 부르지 못하는 경우가 있어(2026-12-22 실제 시트에서 확인)
+    // 그대로 진행하고, 진짜 확인은 목록 서비스가 한다(그쪽 실패는 check_failed 안내).
     const self = directorySelfCheck_(url);
-    if (self !== 'ok') {
+    if (self === 'old') {
       directoryAlert_(ui, DIRECTORY_SELF_CHECK_NOTICES[self]);
       return;
     }
