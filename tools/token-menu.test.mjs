@@ -15,10 +15,11 @@ const HASH = createHash('sha256').update(TOKEN).digest('hex');
 const make = (opts = {}) => setup({ uuids: [U1, U2], ...opts });
 const check = (t, token) => plain(t.run('(x) => checkBoardToken_(x)')(token));
 
-test('연결 코드를 만들면 해시만 저장하고 코드는 안내창에 한 번만 보여 준다', () => {
+test('연결 코드를 만들면 해시(검사용)와 평문(QR 연결용)을 저장하고 코드는 안내창에 한 번만 보여 준다', () => {
   const t = make();
   t.run('menuConnectionCode()');
   assert.equal(t.props.BOARD_TOKEN_HASH, HASH);
+  assert.equal(t.props.BOARD_TOKEN, TOKEN, 'QR 연결용 평문 (2026-12-21 결정, 설계 6-1)');
   assert.equal(t.alerts.length, 0);
   assert.equal(t.dialogs.length, 1);
   assert.equal(t.dialogs[0].title, '연결 코드');
@@ -88,12 +89,22 @@ test('이 기능으로 서버 공개 함수가 늘지 않는다 (창 파일은 �
   assert.ok(!/^function /m.test(readFileSync(new URL('../server/Token.js', import.meta.url), 'utf8').replace(/^function (menuConnectionCode|checkBoardToken_|sha256Hex_)\b/gm, '')), 'Token.js의 함수는 기존 셋뿐');
 });
 
-test('토큰 평문과 연결 코드는 속성·로그에 남지 않는다', () => {
+test('토큰 평문은 BOARD_TOKEN 한 곳에만 두고, 연결 코드는 속성·로그에 남지 않는다', () => {
   const t = make();
   t.run('menuConnectionCode()');
-  const stored = JSON.stringify(t.props);
+  const others = Object.entries(t.props).filter(([k]) => k !== 'BOARD_TOKEN');
+  const stored = JSON.stringify(others);
   assert.ok(!stored.includes(TOKEN) && !stored.includes(URL_));
+  assert.ok(!t.props.BOARD_TOKEN.includes('#'), '연결 코드(주소#토큰)는 저장하지 않는다');
   assert.ok(!t.events.some((e) => e.includes(TOKEN)));
+});
+
+test('다시 만들 때 안내에 QR로 연결한 칠판도 다시 연결해야 한다고 적고, 평문도 바뀐다', () => {
+  const t = make({ props: { BOARD_TOKEN_HASH: 'f'.repeat(64), BOARD_TOKEN: 'e'.repeat(64) } });
+  t.run('menuConnectionCode()');
+  assert.match(t.alerts[0].msg, /QR로 연결한 칠판도 모두 다시 연결해야 합니다/);
+  assert.equal(t.props.BOARD_TOKEN, TOKEN);
+  assert.equal(t.props.BOARD_TOKEN_HASH, HASH);
 });
 
 test('방금 만든 토큰은 통과하고, 틀린 토큰과 없는 토큰은 bad_token', () => {

@@ -107,9 +107,9 @@ const T0 = Date.parse('2026-03-02T01:00:00.000Z');
 
 // 기본은 열쇠가 있는 서버를 교사용 링크(&k=TK)로 연 경우다(urlKey: null은 주소에 k가 없는 경우, required: false는 열쇠가 없는 이행 중 서버). 모든 서버 호출은 첫 인자로 열쇠(expectKey)를 보내야 하고,
 // 아니면 가짜 google.script.run이 던진다(시험이 실패한다). 기록(pending)의 args에는 열쇠를 뺀 나머지만 남긴다.
-function openPage({ stored = null, storageFails = false, setItemFails = false, session = null, sessionFails = false, urlKey = TK, required = true, storedKey = null, expectKey } = {}) {
+function openPage({ stored = null, storageFails = false, setItemFails = false, session = null, sessionFails = false, urlKey = TK, required = true, storedKey = null, expectKey, extraStorage = {} } = {}) {
   const els = makeDom();
-  const storage = {};
+  const storage = { ...extraStorage };
   if (stored !== null) storage[KEY] = stored;
   if (storedKey !== null) storage[KEY_STORE] = storedKey;
   const wantKey = expectKey ?? (/^[A-Za-z0-9_-]{43}$/.test(urlKey ?? '') ? urlKey : /^[A-Za-z0-9_-]{43}$/.test(storedKey ?? '') ? storedKey : '');
@@ -1853,4 +1853,56 @@ test('열쇠는 화면 글자·세션 저장소·서버 요청 본문에 들어�
   for (const rec of p.pending) assert.ok(!JSON.stringify(rec.args).includes(TK), rec.name);
   const texts = Object.values(p.els).map((e) => e.textContent).join(' ');
   assert.ok(!texts.includes(TK));
+});
+
+// ---------- 칠판 연결 `이어서 승인` 카드 (docs/spec-board-pairing.md 2-3) ----------
+const PAIR_PENDING = 'chilpari.pairPending';
+const PAIR_R = 'Ab3dEf7hIj9kLm1n';
+const pendingAt = (at) => ({ [PAIR_PENDING]: JSON.stringify({ r: PAIR_R, at }) });
+
+test('이어서 승인: 승인 화면이 기억한 요청번호가 있으면 맨 위 카드에 같은 서버의 승인 화면 링크를 보인다(서버는 부르지 않는다)', () => {
+  const p = openPage({ stored: saved(), extraStorage: pendingAt(T0 - 60_000) });
+  assert.equal(p.els['pair-card'].hidden, false);
+  assert.equal(p.els['pair-card-title'].textContent, '칠판 연결 요청이 기다리고 있습니다');
+  assert.equal(p.els['pair-continue-link'].textContent, '이어서 승인');
+  assert.equal(p.els['pair-continue-link'].href, `https://script.google.com/macros/s/EXAMPLE/exec?page=approve&r=${PAIR_R}`);
+  assert.ok(!p.pending.some((c) => /^pair/.test(c.name)));
+});
+
+test('이어서 승인: 이름을 아직 안 정한 첫 화면에서도 보이고, [지우기]는 기억을 지운다', () => {
+  const p = openPage({ extraStorage: pendingAt(T0) });
+  assert.equal(p.els['name-box'].hidden, false);
+  assert.equal(p.els['pair-card'].hidden, false);
+  p.els['pair-dismiss-btn'].fire('click');
+  assert.equal(p.els['pair-card'].hidden, true);
+  assert.equal(p.storage[PAIR_PENDING], undefined);
+});
+
+test('이어서 승인: 10분이 지났거나 깨졌거나 없으면 카드를 보이지 않는다', () => {
+  for (const extra of [{}, pendingAt(T0 - 600_000), { [PAIR_PENDING]: 'broken' }, { [PAIR_PENDING]: JSON.stringify({ r: 'short', at: T0 }) }]) {
+    const p = openPage({ stored: saved(), extraStorage: extra });
+    assert.equal(p.els['pair-card'].hidden, true, JSON.stringify(extra));
+  }
+});
+
+test('이어서 승인: 열쇠가 없어 안내만 보일 때와 열쇠가 없는 서버(승인 없음)에서는 보이지 않는다', () => {
+  const locked = openPage({ urlKey: null, extraStorage: pendingAt(T0) });
+  assert.equal(locked.els['key-box'].hidden, false);
+  assert.equal(locked.els['pair-card'].hidden, true);
+  const open = openPage({ urlKey: null, required: false, stored: saved(), extraStorage: pendingAt(T0) });
+  assert.equal(open.els['pair-card'].hidden, true);
+});
+
+test('이어서 승인: 서버가 bad_key로 답하면 카드도 숨긴다', () => {
+  const p = openPage({ stored: saved(), extraStorage: pendingAt(T0) });
+  assert.equal(p.els['pair-card'].hidden, false);
+  p.last('listClasses').ok({ ok: false, error: 'bad_key' });
+  assert.equal(p.els['pair-card'].hidden, true);
+});
+
+test('doGet ?page=teacher: 승인 화면 주소는 열쇠가 있는 서버에만 끼운다', () => {
+  const withKey = setup().run("doGet({ parameter: { page: 'teacher' } })").content;
+  assert.ok(withKey.includes("var APPROVE_BASE = 'https://script.google.com/macros/s/EXAMPLE/exec';"));
+  const noKey = setup({ teacherKey: null }).run("doGet({ parameter: { page: 'teacher' } })").content;
+  assert.ok(noKey.includes("var APPROVE_BASE = '';"));
 });

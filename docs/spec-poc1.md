@@ -147,7 +147,7 @@
 
 ## 5. 서버 함수 [제안]
 
-화면에서 부를 수 있는 공개 함수는 **9개뿐**이다(결정. 처음 6개에 보드 전용 `boardInfo`가 2026-12-15에, 교사용 공지 `listNotices`·`saveNotices`가 2026-12-16에 더해졌다). 나머지는 이름이 밑줄(`_`)로 끝나 비공개다. 모든 공개 함수는 `{ ok: true, ... }` 또는 `{ ok: false, error: '<코드>' }`를 돌려준다. 예외 문구를 화면에 그대로 내보내지 않는다.
+화면에서 부를 수 있는 공개 함수는 **13개뿐**이다(결정. 처음 6개에 보드 전용 `boardInfo`가 2026-12-15에, 교사용 공지 `listNotices`·`saveNotices`가 2026-12-16에, 칠판 QR 연결 `pairStart`·`pairClaim`·`pairInfo`·`pairDecide`가 2026-12-21 결정·2026-12-22 구현으로 더해졌다. 세부는 `spec-board-pairing.md` 5장). 교사 함수 6개는 첫 인자로 교사용 링크 열쇠를 받는다(아래 표는 열쇠 인자를 빼고 적었다). 나머지는 이름이 밑줄(`_`)로 끝나 비공개다. 모든 공개 함수는 `{ ok: true, ... }` 또는 `{ ok: false, error: '<코드>' }`를 돌려준다. 예외 문구를 화면에 그대로 내보내지 않는다.
 
 | 함수 | 쓰는 곳 | 인자 | 성공 응답 |
 |---|---|---|---|
@@ -158,6 +158,10 @@
 | `boardPoll(token, grade, class, cursor)` | 보드 | 아래 참고 | `calls: [...]`, `cursor`, `lastSeq`, `serverTime`, `noticeRev`(공지가 한 번이라도 있었을 때만) |
 | `boardReport(token, callId, stage, displayState)` | 보드 | 아래 참고 | `status` |
 | `listNotices()` | 교사 | 없음 | `notices: [{ id, text, grade, class, expiresAt, createdAt }]` (만료 제외, 새 것이 앞) |
+| `pairStart(h, grade, class)` | 칠판(`doPost`) | S의 해시 h(16진수 64자), 학년 1~6, 반 1~99 | `r`, `check`, `approveUrl`, `expiresInSec` (누구나, 10분 30건 상한, 캐시에만 씀) |
+| `pairClaim(r, s)` | 칠판(`doPost`) | 요청번호, S(16진수 64자) | `state: waiting \| rejected` / `state: approved, token, grade, class` |
+| `pairInfo(key, r)` | 승인 화면 | 교사 열쇠, 요청번호 | `schoolName`, `grade`, `class`, `check`, `expiresInSec` |
+| `pairDecide(key, r, decision, name?)` | 승인 화면 | 교사 열쇠, 요청번호, `approve`/`reject`, 교사 이름(선택, 기록용 20자) | `decision`, `grade`, `class` |
 | `saveNotices(req)` | 교사 | `{ action: 'add', text, grade?, class?, until? }` 또는 `{ action: 'remove', id }` | 바뀐 뒤의 `notices` (이슈 #139, docs/decisions.md 2026-12-16) |
 
 ### 5-0. `listClasses()`, `listStudents(grade, class)` [제안]
@@ -248,7 +252,8 @@
 화면이 없는 보드(안드로이드 서비스)는 `google.script.run`을 쓸 수 없어서, 웹앱 `doPost`가 JSON 본문을 받아 5-2·5-3의 함수를 그대로 부른다. 배경은 `spec-poc2.md` 2장.
 
 - 본문: `{"action":"boardPoll","token":"…","grade":1,"class":3,"cursor":0}` 또는 `{"action":"boardReport","token":"…","callId":"…","stage":"RECEIVED","displayState":""}`.
-- `action`은 `boardPoll`·`boardReport` 둘뿐이다(대소문자·공백까지 정확히 같아야 한다). 그 밖은 `sendCall`을 포함해 모두 `{ ok: false, error: 'bad_request' }`이며 시트·캐시·잠금을 건드리지 않는다. 호출 보내기를 스크립트로 쏠 길을 만들지 않는다.
+- `action`은 `boardPoll`·`boardReport`와 칠판 QR 연결의 `pairClasses`·`pairStart`·`pairClaim` 다섯 가지뿐이다(대소문자·공백까지 정확히 같아야 한다). 그 밖은 `sendCall`·`pairInfo`·`pairDecide`를 포함해 모두 `{ ok: false, error: 'bad_request' }`이며 시트·캐시·잠금을 건드리지 않는다. 호출 보내기와 승인을 스크립트로 쏠 길을 만들지 않는다(승인은 승인 화면 안 `google.script.run`으로만).
+- 칠판 연결 본문: `{"action":"pairClasses"}`, `{"action":"pairStart","h":"…","grade":1,"class":3}`, `{"action":"pairClaim","r":"…","s":"…"}`. 값 형식과 응답은 `spec-board-pairing.md` 5-2·5-2a. `pairClasses`는 `doPost` 전용(화면용 공개 함수가 아니다)이고 학생 탭의 학년·반 번호 쌍만 준다(10분 캐시, 명단 쓰기·초기화 때 지움).
 - 토큰은 본문으로만 받는다. 주소(`e.parameter`)와 헤더는 읽지 않는다. 검사와 응답은 `boardPoll`·`boardReport`가 하므로 웹 보드와 같다(함수를 복제하지 않는다).
 - 본문이 없거나, JSON이 아니거나, JSON 객체가 아니거나(배열·숫자 등), 2048바이트를 넘으면(글자 수와 `postData.length` 중 하나라도) 아무것도 건드리지 않고 `bad_request`. 처리 중 예외는 `server_error`이고 문구는 응답에도 로그에도 내보내지 않는다.
 - 응답은 `ContentService` JSON(`application/json`). 오류 코드는 5-2·5-3과 같다.
@@ -264,7 +269,9 @@
 | 초기화 | 탭·헤더·텍스트 서식 만들기와 점검, 정리 작업(만료 처리, 24시간 지난 본문 삭제) 켜기 |
 | 가명 명단 만들기 | 학급 수·학급당 인원을 받아 무작위 가명 명단 생성 (기본 23학급 × 26명, 비우면 기본값). 학급은 1·2·3학년에 고르게 나눈다(23학급이면 8·8·7). 이름의 성 자리에는 실제 성씨로 쓰이지 않는 글자만 써서 실제 학생과 겹치지 않게 한다. 범위는 학급 1~60, 인원 1~45 [제안]. 학생 시트에 이미 명단이 있으면 지우기 전에 확인하고, 이름은 2장의 쓰기 규칙대로 쓴다 |
 | 명단 등록 | 등록 창 열기 (붙여넣기, xlsx/csv 올리기, 미리보기·검증). 붙여넣기 탭의 세부는 5-5 |
-| 연결 코드 만들기 | 토큰을 만들어 해시만 저장하고 서버 주소와 합친 연결 코드를 한 번만 보여 준다. 다시 만들면 이전 코드는 무효 |
+| 연결 코드 만들기 | 토큰을 만들어 해시(`BOARD_TOKEN_HASH`, 검사용)와 평문(`BOARD_TOKEN`, 칠판 QR 연결용, 2026-12-21 결정)을 저장하고 서버 주소와 합친 연결 코드를 한 번만 보여 준다. 다시 만들면 이전 코드와 QR로 연결한 칠판 모두 무효. 평문이 생기기 전 버전에서 만든 서버는 이 메뉴를 한 번 다시 해야 QR 연결이 된다 |
+| 교사용 링크 복사 / 교사용 열쇠 새로 만들기 | 교사용 링크 열쇠(`TEACHER_KEY`). `spec-board-pairing.md` 9장 |
+| 칠판 연결 기록 보기 | QR 연결 준비 상태(교사 열쇠·토큰 평문·웹앱 주소)와 최근 연결 기록(`PAIR_LOG`, 50건: 시각, 학년·반, 확인 숫자, 승인/거절, 교사 이름이 있으면 이름)을 창으로 보인다 |
 
 연결 코드 세부 [제안]: 토큰은 무작위 UUID 2개를 이어 만든 16진수 64자, 해시는 SHA-256(`BOARD_TOKEN_HASH`). 연결 코드는 `서버주소#토큰` 형식이다(`#` 뒤는 주소창으로 서버에 보내지지 않는다). 서버 주소는 웹앱을 배포해야 생기므로 배포 전에는 만들지 않고 안내한다. 이미 코드가 있으면 다시 만들기 전에 확인한다. 토큰 비교는 길이가 같을 때 모든 글자를 비교한다. 편집자가 아니면 거부하는 오류에는 `code = 'forbidden'`이 붙는다.
 
