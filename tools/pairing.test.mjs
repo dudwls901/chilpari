@@ -336,7 +336,8 @@ test('메뉴 칠판 연결 기록 보기: 편집자만, 준비 상태와 기록�
   empty.run('menuPairLog()');
   assert.match(empty.alerts[0].msg, /아직 안 됨/);
   assert.match(empty.alerts[0].msg, /교사용 링크 복사/);
-  assert.match(empty.alerts[0].msg, /연결 코드 만들기/);
+  assert.match(empty.alerts[0].msg, /학교 등록/);
+  assert.doesNotMatch(empty.alerts[0].msg, /연결 코드 만들기/, '없어진 메뉴를 안내하지 않는다');
   assert.match(empty.alerts[0].msg, /아직 연결 기록이 없습니다/);
 
   const stranger = env({ email: 'student@example.com' });
@@ -345,7 +346,7 @@ test('메뉴 칠판 연결 기록 보기: 편집자만, 준비 상태와 기록�
   assert.ok(!stranger.alerts[0].msg.includes('기록'), '기록을 보이지 않는다');
 });
 
-test('연결 코드 메뉴를 다시 하면 이전 서버도 QR 연결이 준비된다', () => {
+test('이전 서버(평문 없음)도 연결 코드 보기에서 토큰을 만들거나 칠판 토큰 새로 만들기를 하면 QR 연결이 준비된다', () => {
   const t = env({ props: { BOARD_TOKEN: undefined } });
   delete t.props.BOARD_TOKEN;
   assert.deepEqual(t.start(), { ok: false, error: 'not_ready' });
@@ -357,3 +358,8 @@ test('연결 코드 메뉴를 다시 하면 이전 서버도 QR 연결이 준비
   assert.equal(claimed.token, t.props.BOARD_TOKEN);
   assert.deepEqual(plain(t.run('(x) => checkBoardToken_(x)')(claimed.token)), { ok: true }, '받은 토큰으로 보드 함수를 쓸 수 있다');
 });
+  const r = env({ props: { BOARD_TOKEN: undefined } });
+  delete r.props.BOARD_TOKEN;
+  r.run('menuBoardTokenRenew()');
+  assert.equal(r.start().ok, true, '칠판 토큰 새로 만들기(두 번 예)로도 준비된다');
+
