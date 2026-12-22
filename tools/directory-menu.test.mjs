@@ -3,19 +3,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { setup } from './fake-apps-script.mjs';
+import { createHash } from 'node:crypto';
+import { setup, TEST_TEACHER_KEY } from './fake-apps-script.mjs';
 
 const fakeUrl = (c) => 'https://script.google.com/macros/s/' + c.repeat(40) + '/exec';
 const DIR_URL = fakeUrl('D');
 const SERVER_URL = fakeUrl('S');
-const TEACHER_KEY = 'T'.repeat(24);
-const BOARD_HASH = 'b'.repeat(64);
+// QR 연결 준비(pairReadiness_)가 실제로 통과하는 값: 모양이 맞는 교사 열쇠, 토큰 평문과 그 해시
+const TEACHER_KEY = TEST_TEACHER_KEY;
+const BOARD_TOKEN = 'a'.repeat(64);
+const BOARD_HASH = createHash('sha256').update(BOARD_TOKEN).digest('hex');
 const SECRET = 'c'.repeat(64);
 const SCHOOL = { code: '1234567', name: '샘플중학교', region: 'OO교육청', kind: '중학교' };
 const withDirectory = { 'Directory.js': (src) => src.replace("const DIRECTORY_URL = '';", `const DIRECTORY_URL = '${DIR_URL}';`) };
 
 // directory(body) → 목록 서비스의 답. 등록 때는 실제 목록처럼 이 서버의 ?page=listcheck를 불러 본다.
-function make({ props = { TEACHER_KEY, BOARD_TOKEN_HASH: BOARD_HASH }, prompts = [], alerts = [], directory = () => ({ ok: true }), neis = null, email = 'admin@example.com', patch = withDirectory, teacherKey = null } = {}) {
+function make({ props = { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH }, prompts = [], alerts = [], directory = () => ({ ok: true }), neis = null, email = 'admin@example.com', patch = withDirectory, teacherKey = null } = {}) {
   const posts = [];
   const checks = [];
   let t;
@@ -109,7 +112,7 @@ test('이름 → 후보 → 번호 → 확인 → 등록: 공개되면 비밀·�
 test('NEIS 설정이 있으면 이름을 묻지 않고 그 학교로 한다', () => {
   const neisJson = { schoolInfo: [{ head: [{ list_total_count: 1 }, { RESULT: { CODE: 'INFO-000' } }] }, { row: [{ ATPT_OFCDC_SC_CODE: 'Z99', ATPT_OFCDC_SC_NM: 'OO교육청', SD_SCHUL_CODE: '1234567', SCHUL_NM: '샘플중학교', SCHUL_KND_SC_NM: '중학교', ORG_RDNMA: '가상시' }] }] };
   const { t, posts } = make({
-    props: { TEACHER_KEY, NEIS_API_KEY: 'k'.repeat(24), NEIS_OFFICE_CODE: 'Z99', NEIS_SCHOOL_CODE: '1234567' },
+    props: { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH, NEIS_API_KEY: 'k'.repeat(24), NEIS_OFFICE_CODE: 'Z99', NEIS_SCHOOL_CODE: '1234567' },
     neis: () => neisJson,
     directory: () => ({ ok: true, state: 'public', school: SCHOOL, secret: SECRET }),
   });
@@ -123,7 +126,7 @@ test('NEIS 설정이 있으면 이름을 묻지 않고 그 학교로 한다', ()
 test('다시 등록: 같은 학교 코드면 저장된 비밀을 보내고, 다른 학교면 보내지 않는다', () => {
   for (const [savedCode, want] of [['1234567', SECRET], ['7654321', undefined]]) {
     const { t, posts } = make({
-      props: { TEACHER_KEY, DIRECTORY_SECRET: SECRET, DIRECTORY_CODE: savedCode },
+      props: { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH, DIRECTORY_SECRET: SECRET, DIRECTORY_CODE: savedCode },
       prompts: [{ button: 'OK', text: '샘플' }, { button: 'OK', text: '1' }],
       directory: answerFor(() => ({ ok: true, state: 'updated', school: SCHOOL })),
     });
@@ -184,14 +187,14 @@ test('해제: 기록이 없으면 안내만, 있으면 비밀로 해제하고 �
   assert.equal(none.t.alerts[0].title, '등록 기록이 없습니다');
   assert.deepEqual(none.posts, []);
 
-  const { t, posts } = make({ props: { TEACHER_KEY, DIRECTORY_SECRET: SECRET, DIRECTORY_CODE: '1234567' }, directory: () => ({ ok: true, state: 'removed' }) });
+  const { t, posts } = make({ props: { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH, DIRECTORY_SECRET: SECRET, DIRECTORY_CODE: '1234567' }, directory: () => ({ ok: true, state: 'removed' }) });
   t.run('menuDirectoryUnregister()');
   assert.deepEqual(posts, [{ action: 'unregister', code: '1234567', secret: SECRET }]);
   assert.equal(t.props.DIRECTORY_SECRET, undefined);
   assert.equal(t.props.DIRECTORY_CODE, undefined);
   assert.equal(t.alerts.at(-1).title, '목록에서 내렸습니다');
 
-  const bad = make({ props: { TEACHER_KEY, DIRECTORY_SECRET: SECRET, DIRECTORY_CODE: '1234567' }, directory: () => ({ ok: false, error: 'bad_secret' }) });
+  const bad = make({ props: { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH, DIRECTORY_SECRET: SECRET, DIRECTORY_CODE: '1234567' }, directory: () => ({ ok: false, error: 'bad_secret' }) });
   bad.t.run('menuDirectoryUnregister()');
   assert.equal(bad.t.props.DIRECTORY_SECRET, SECRET, '실패하면 비밀을 남긴다');
   assert.equal(bad.t.alerts.at(-1).title, '해제하지 못했습니다');

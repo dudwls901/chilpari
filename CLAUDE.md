@@ -26,7 +26,7 @@
 ## 확정된 설계 요약 (자세한 내용은 docs/decisions.md)
 
 - 시트 탭은 2개(학생, 호출). 설정값은 코드 상수. 보드 토큰 해시(와 QR 연결용 평문), 교사용 링크 열쇠, 칠판 연결 기록(`PAIR_LOG`)은 Script Properties.
-- 화면에서 부를 수 있는 서버 함수는 9개(2026-12-15 결정: NEIS 급식·일정용 보드 전용 `boardInfo(토큰)` 추가, 2026-12-16 결정: 교사용 공지 함수 2개 추가): `listClasses`, `listStudents(학년,반)`, `sendCall`, `getCallStatuses(ids)`, `boardPoll(토큰,학년,반,커서)`, `boardReport(토큰,호출ID,단계,표시상태)`, `boardInfo(토큰,학년,반,weekOffset)`, `listNotices()`, `saveNotices(요청)`. 밑줄로 끝나는 함수는 비공개.
+- 화면에서 부를 수 있는 서버 함수는 13개(2026-12-15 결정: NEIS 급식·일정용 보드 전용 `boardInfo(토큰)` 추가, 2026-12-16 결정: 교사용 공지 함수 2개 추가, 2026-12-21 결정: 칠판 QR 연결 4개 추가와 교사 함수 6개 첫 인자 교사 열쇠): `listClasses(열쇠)`, `listStudents(열쇠,학년,반)`, `sendCall(열쇠,요청)`, `getCallStatuses(열쇠,ids)`, `boardPoll(토큰,학년,반,커서)`, `boardReport(토큰,호출ID,단계,표시상태)`, `boardInfo(토큰,학년,반,weekOffset)`, `listNotices(열쇠)`, `saveNotices(열쇠,요청)`, `pairStart(h,학년,반)`, `pairClaim(r,s)`, `pairInfo(열쇠,r)`, `pairDecide(열쇠,r,결정,이름?)`. `doPost` action은 `boardPoll`·`boardReport`·`pairClasses`·`pairStart`·`pairClaim`. 밑줄로 끝나는 함수는 비공개.
 - 칠판 QR 연결(2026-12-21 결정, `docs/spec-board-pairing.md`): 칠판에서 학교 고르기 → 학년·반 단추 → QR+확인 숫자, 교사 폰으로 찍어 `승인`/`거절`(선생님 누구나, 교사용 링크 열쇠로 확인, 숫자는 눈 대조만, 연결 기록 남김). 공개 함수는 단계별로 13개가 된다: 교사 함수 6개 첫 인자에 교사 열쇠(`listClasses(열쇠)` 등), 새로 `pairStart(h,학년,반)`·`pairClaim(r,s)`·`pairInfo(열쇠,r)`·`pairDecide(열쇠,r,결정,이름?)`. `doPost` action은 `boardPoll`·`boardReport`에 `pairClasses`·`pairStart`·`pairClaim`. 교사용 링크는 `<서버주소>?page=teacher&k=<열쇠>`.
 - 호출은 단방향, 상태 4단계(접수 / 보드 수신 / 표시 시도 / 응답 없음·만료). 보드 폴링은 3초.
 - 단계: PoC-1(웹만: U1 학교 서버, U2 교사용 웹, U3 웹 보드) → PoC-2(안드로이드 껍데기, U4 측정 도구).
@@ -38,6 +38,7 @@
 - 커밋: Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`). 설명은 한국어, 한 커밋에 한 가지.
 - PR: `develop`으로만(릴리스는 `develop` → `main`). PR 템플릿의 "직접 확인할 것"을 채운다. 병합은 feature → develop, develop → main 모두 **merge commit**(squash·rebase는 쓰지 않는다).
 - 테스트: `npm test`(Node 22, 외부 패키지 없이 `node:test`), `npm run hygiene`. 로직은 `core/`처럼 환경에 의존하지 않는 순수 함수로 만들어 Node에서 테스트한다.
+- **학교 관리자 흐름(`docs/admin-flow.md`)을 기준으로 일한다.** 학교 관리자가 하는 일을 늘리거나 바꾸는 변경은 그 문서를 같은 PR에서 고치고 PR의 "관리자 흐름 변화" 칸을 채운다. 단계가 늘어나면 먼저 사용자에게 묻는다.
 - 코드와 테스트를 같이 쓴다. 상태 전이처럼 규칙이 있는 곳은 표 기반 테스트를 만든다.
 - 사람이 확인해야 하는 것(보드 소리, 부팅 자동 실행, HDMI, 학교망, 구글 승인 화면)은 `needs-device-test` 라벨을 붙이고 PR에 확인 절차를 적는다. 해 보지 않은 것을 "됐다"고 쓰지 않는다.
 
