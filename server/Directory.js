@@ -50,31 +50,86 @@ function directoryAlert_(ui, notice) {
   ui.alert(notice.title, notice.message, ui.ButtonSet.OK);
 }
 
-// ---- 1·2단계와의 연결 지점 ----
-// - 웹앱 주소: webAppUrlForMenu_(ui) (server/TeacherKey.js, 1단계). 모르면 관리자에게 한 번 받아 둔다.
-// - QR 연결 준비: pairReadiness_() (server/Pairing.js, 2단계 PR #162) → { ok, missing: ['teacher_key'|'board_token'|'url'] }.
-//   2단계가 아직 없는 서버에서는 교사 열쇠만 본다(TEACHER_KEY).
-// 열쇠·토큰을 이 메뉴가 몰래 만들지 않는다: 토큰을 새로 만들면 연결 코드로 연결한 칠판이 끊기고, 교사용 링크도 선생님들께 다시 보내야 하므로
-// 관리자가 그 메뉴(`교사용 링크 복사`, `연결 코드 만들기`)에서 안내를 보고 직접 하게 한다.
+// ---- 학교 등록 전 준비 (2026-12-22 결정: `학교 등록`이 빠진 준비를 알아서 만든다) ----
+// QR 연결 준비는 pairReadiness_() (server/Pairing.js) → { ok, missing: ['teacher_key'|'board_token'|'url'] }.
+// - teacher_key(교사용 열쇠 없음): 말없이 만든다(아직 교사용 링크를 받은 사람이 없다). 등록 끝 안내에 '교사용 링크 복사'를 적는다.
+// - board_token, 해시도 평문도 없음: 말없이 만든다(연결된 칠판이 없다).
+// - board_token, 해시만 있음(평문이 생기기 전 서버): 연결 코드로 붙은 칠판이 끊기므로 한 번 묻는다.
+// - url: 웹앱 주소를 모르면 지금처럼 안내하고 멈춘다.
+// 묻는 것은 학교를 고르기 전에 하고, 실제로 만드는 것은 마지막 확인(3/3)에서 예를 누른 뒤에 한다(중간에 취소하면 아무것도 바뀌지 않는다).
 const DIRECTORY_READY_NOTES = Object.freeze({
-  teacher_key: "· 교사용 링크가 아직 없습니다. 메뉴 '교사용 링크 복사'를 먼저 하세요. 목록에 올리면 이 서버 주소가 공개되므로, 그 전에 교사 화면을 교사용 링크로만 열리게 잠가야 합니다.",
-  board_token: "· 칠판 토큰이 QR 연결용으로 준비되지 않았습니다. 메뉴 '연결 코드 만들기'를 한 번 하세요. (연결 코드로 연결한 칠판은 다시 연결해야 합니다)",
+  teacher_key: "· 교사용 열쇠를 만들지 못했습니다. 메뉴 '교사용 링크 복사'를 한 번 한 뒤 다시 해 주세요.",
+  board_token: "· 칠판 토큰을 준비하지 못했습니다. 메뉴 '칠판 토큰 새로 만들기'를 한 뒤 다시 해 주세요.",
   url: "· 웹앱 주소를 모릅니다. 메뉴 '교사용 링크 복사'에서 웹앱 주소를 한 번 알려 주세요.",
 });
+const DIRECTORY_TEACHER_LINK_NOTE = "교사용 링크를 새로 만들었습니다. 메뉴 '교사용 링크 복사'로 링크를 복사해 선생님들께 보내 주세요. 관리자 폰에서도 한 번 열어 두어야 칠판 연결을 승인할 수 있습니다.";
 
-// 준비되면 true. 아니면 무엇을 먼저 할지 안내하고 false.
-function directoryEnsureReady_(ui) {
-  let missing;
-  if (typeof pairReadiness_ === 'function') {
-    const ready = pairReadiness_();
-    missing = ready && ready.ok ? [] : (ready && Array.isArray(ready.missing) ? ready.missing : ['teacher_key']);
-  } else {
-    missing = PropertiesService.getScriptProperties().getProperty('TEACHER_KEY') ? [] : ['teacher_key'];
-  }
-  if (missing.length === 0) return true;
+function directoryMissing_() {
+  const ready = pairReadiness_();
+  return ready && ready.ok ? [] : (ready && Array.isArray(ready.missing) ? ready.missing : ['teacher_key']);
+}
+
+function directoryReadyAlert_(ui, missing) {
   ui.alert('학교 등록 전에 준비가 필요합니다', missing.map((m) => DIRECTORY_READY_NOTES[m] || '· 알 수 없는 준비 항목이 있습니다.').join('\n'), ui.ButtonSet.OK);
+}
+
+// 무엇을 만들지 정한다(아직 바꾸지 않는다). 결과 { teacherKey, boardToken } 또는 null(멈춤, 안내는 여기서)
+function directoryPlanReady_(ui) {
+  const missing = directoryMissing_();
+  const rest = missing.filter((m) => m !== 'teacher_key' && m !== 'board_token');
+  if (rest.length > 0) {
+    directoryReadyAlert_(ui, rest);
+    return null;
+  }
+  const plan = { teacherKey: missing.includes('teacher_key'), boardToken: false };
+  if (missing.includes('board_token')) {
+    const state = boardTokenState_();
+    if (state === 'hash_only') {
+      const answer = ui.alert('칠판 토큰을 QR 연결용으로 새로 만듭니다', BOARD_TOKEN_RECONNECT_NOTE + ' 계속할까요?', ui.ButtonSet.YES_NO);
+      if (answer !== ui.Button.YES) return null;
+    }
+    plan.boardToken = state !== 'ok';
+  }
+  return plan;
+}
+
+// 정한 준비를 만들고 다시 본다. 준비되면 true, 아니면 안내하고 false
+function directoryApplyReady_(ui, plan) {
+  if (plan.teacherKey) PropertiesService.getScriptProperties().setProperty(TEACHER_KEY_PROP, newTeacherKey_());
+  if (plan.boardToken) makeBoardToken_();
+  const missing = directoryMissing_();
+  if (missing.length === 0) return true;
+  directoryReadyAlert_(ui, missing);
   return false;
 }
+
+// ---- 자기 주소 점검 ----
+// 등록 요청 전에 이 서버가 자기 웹앱 주소의 ?page=listcheck를 불러 본다. 목록 서비스도 같은 주소로 확인하므로,
+// 시트에 웹앱 배포가 여럿이고 getUrl()이 옛 코드가 도는 배포를 가리키면 여기서 먼저 알아챈다.
+// 보내는 값은 캐시에 없는 아무 확인값이라 답은 'chilpari-listcheck:no'다. 머리말만 본다. 결과 'ok' | 'old' | 'unreachable'
+function directorySelfCheck_(url) {
+  const target = directoryLink_.listcheckUrl(url, directoryLink_.makeNonce(Utilities.getUuid()));
+  if (target === null) return 'unreachable';
+  try {
+    const res = UrlFetchApp.fetch(target, { method: 'get', muteHttpExceptions: true, followRedirects: true });
+    if (res.getResponseCode() !== 200) return 'unreachable';
+    return String(res.getContentText()).trim().indexOf(directoryLink_.LISTCHECK_PREFIX) === 0 ? 'ok' : 'old';
+  } catch (e) {
+    console.error('웹앱 주소 점검 실패'); // 예외 문구는 남기지 않는다
+    return 'unreachable';
+  }
+}
+
+const DIRECTORY_SELF_CHECK_NOTICES = Object.freeze({
+  old: {
+    title: '이 시트의 웹앱 주소가 옛 코드로 배포돼 있습니다',
+    message: '확장 프로그램 > Apps Script > 배포 > 배포 관리에서 모든 배포를 최신 버전으로 바꾸거나(연필 > 버전: 새 버전 > 배포), 옛 배포를 보관(삭제)해 주세요. 웹앱 배포는 하나만 두는 것이 좋습니다. 그다음 다시 `학교 등록`을 해 주세요.',
+  },
+  unreachable: {
+    title: '이 시트의 웹앱 주소에 닿지 못했습니다',
+    message: '확장 프로그램 > Apps Script > 배포 > 배포 관리에서 웹 앱의 액세스가 "모든 사용자"인지, 배포가 최신 버전인지 확인해 주세요. 옛 배포가 남아 있으면 보관(삭제)해 주세요. 그다음 다시 `학교 등록`을 해 주세요.',
+  },
+});
 
 function directoryWebAppUrl_(ui) {
   if (typeof webAppUrlForMenu_ === 'function') return webAppUrlForMenu_(ui);
@@ -138,16 +193,23 @@ function menuDirectoryRegister() {
   try {
     assertEditor_();
     if (!directoryReady_()) {
-      ui.alert('목록 서비스 준비 중', '공개 학교 목록 서비스가 아직 준비되지 않았습니다. 그동안 칠판은 `연결 코드 만들기`의 연결 코드로 연결해 주세요.', ui.ButtonSet.OK);
+      ui.alert('목록 서비스 준비 중', '공개 학교 목록 서비스가 아직 준비되지 않았습니다. 그동안 칠판은 `연결 코드 보기 (예비)`의 연결 코드로 연결해 주세요.', ui.ButtonSet.OK);
       return;
     }
-    // 웹앱 주소를 먼저 알아 둔다(모르면 관리자에게 한 번 받아 저장). 그다음 QR 연결 준비 상태를 본다.
+    // 웹앱 주소를 먼저 알아 둔다(모르면 관리자에게 한 번 받아 저장). 그 주소가 이 코드로 답하는지 점검하고, 빠진 준비를 정한다.
     const url = directoryWebAppUrl_(ui);
     if (url === null) return;
-    if (!directoryEnsureReady_(ui)) return;
+    const self = directorySelfCheck_(url);
+    if (self !== 'ok') {
+      directoryAlert_(ui, DIRECTORY_SELF_CHECK_NOTICES[self]);
+      return;
+    }
+    const plan = directoryPlanReady_(ui);
+    if (plan === null) return;
     const school = directoryChooseSchool_(ui);
     if (school === null) return;
     if (ui.alert('학교 등록 3/3: 확인', directoryLink_.registerConfirmText(school), ui.ButtonSet.YES_NO) !== ui.Button.YES) return;
+    if (!directoryApplyReady_(ui, plan)) return;
 
     const props = PropertiesService.getScriptProperties();
     const savedSecret = props.getProperty(DIRECTORY_SECRET_PROP);
@@ -171,7 +233,8 @@ function menuDirectoryRegister() {
       if (directoryLink_.isSecret(res.secret)) props.setProperty(DIRECTORY_SECRET_PROP, res.secret);
       props.setProperty(DIRECTORY_CODE_PROP, school.code);
     }
-    directoryAlert_(ui, directoryLink_.directoryNotice('register', res, directoryLink_.schoolLabel(res && res.school ? res.school : school)));
+    const notice = directoryLink_.directoryNotice('register', res, directoryLink_.schoolLabel(res && res.school ? res.school : school));
+    directoryAlert_(ui, plan.teacherKey ? { title: notice.title, message: notice.message + '\n\n' + DIRECTORY_TEACHER_LINK_NOTE } : notice);
   } catch (e) {
     ui.alert('학교를 등록하지 못했습니다', e && e.code === 'forbidden' ? String(e.message) : '알 수 없는 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.', ui.ButtonSet.OK);
   }

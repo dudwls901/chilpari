@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { setup, TEST_TEACHER_KEY } from './fake-apps-script.mjs';
+import { plain, setup, TEST_TEACHER_KEY } from './fake-apps-script.mjs';
 
 const fakeUrl = (c) => 'https://script.google.com/macros/s/' + c.repeat(40) + '/exec';
 const DIR_URL = fakeUrl('D');
@@ -21,9 +21,11 @@ const withDirectory = { 'Directory.js': setDirectoryUrl(DIR_URL) };
 const withPlaceholder = { 'Directory.js': setDirectoryUrl('') };
 
 // directory(body) → 목록 서비스의 답. 등록 때는 실제 목록처럼 이 서버의 ?page=listcheck를 불러 본다.
-function make({ props = { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH }, prompts = [], alerts = [], directory = () => ({ ok: true }), neis = null, email = 'admin@example.com', patch = withDirectory, teacherKey = null } = {}) {
+// self(url) → 이 서버가 자기 웹앱 주소를 불렀을 때의 답 { code, body } (기본: 이 코드의 doGet이 답한다 = 최신 코드로 배포됨)
+function make({ props = { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH }, prompts = [], alerts = [], directory = () => ({ ok: true }), neis = null, email = 'admin@example.com', patch = withDirectory, teacherKey = null, self = null } = {}) {
   const posts = [];
   const checks = [];
+  const selfChecks = [];
   let t;
   t = setup({
     props,
@@ -34,6 +36,12 @@ function make({ props = { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH
     answers: { prompts, alerts },
     fetchHandler: (url, options) => {
       if (url.startsWith('https://open.neis.go.kr/')) return { code: 200, body: neis(url) };
+      if (url.startsWith(SERVER_URL + '?')) {
+        selfChecks.push(url);
+        if (self) return self(url);
+        const param = Object.fromEntries(new URL(url).searchParams);
+        return { code: 200, body: t.run(`doGet(${JSON.stringify({ parameter: param })})`).text };
+      }
       if (url !== DIR_URL) throw new Error('닿지 않는 주소 (시험용)');
       const body = JSON.parse(options.payload);
       posts.push(body);
@@ -43,7 +51,7 @@ function make({ props = { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH
       return { code: 200, body: r };
     },
   });
-  return { t, posts, checks };
+  return { t, posts, checks, selfChecks };
 }
 
 const searchOk = { ok: true, status: 'ok', schools: [{ ...SCHOOL, address: '가상시 나구 다로' }, { code: '7654321', name: '샘플여자중학교', region: 'OO교육청', kind: '중학교', address: '가상시' }] };
@@ -64,26 +72,122 @@ test('자리표시가 남아 있으면 "목록 서비스 준비 중"만 보이�
   assert.equal(t.alerts[1].title, '목록 서비스 준비 중');
 });
 
-test('교사 열쇠가 없으면 등록을 막는다 (주소가 공개되기 전에 교사 화면을 잠근다)', () => {
-  const { t } = make({ props: {} });
-  t.run('menuDirectoryRegister()');
-  assert.equal(t.alerts[0].title, '학교 등록 전에 준비가 필요합니다');
-  assert.match(t.alerts[0].msg, /교사용 링크 복사/);
-  assert.deepEqual(t.fetched, []);
+// ---- 학교 등록이 빠진 준비를 알아서 만든다 (2026-12-22 결정) ----
+const REGISTER_FLOW = { prompts: [{ button: 'OK', text: '샘플' }, { button: 'OK', text: '1' }] };
+const publicAnswer = answerFor(() => ({ ok: true, state: 'public', school: SCHOOL, secret: SECRET }));
+const TEACHER_NOTE = /교사용 링크를 새로 만들었습니다\. 메뉴 '교사용 링크 복사'/;
+
+test('준비 표: 열쇠 없음·토큰 없음은 말없이 만들고 등록한다, 열쇠를 만들었으면 끝 안내에 교사용 링크 복사를 적는다', () => {
+  const rows = [
+    // [이름, 시작 속성, 열쇠를 만드나, 토큰을 만드나]
+    ['열쇠 없음', { BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH }, true, false],
+    ['토큰 없음(해시·평문 없음)', { TEACHER_KEY }, false, true],
+    ['둘 다 없음', {}, true, true],
+    ['다 있음', { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH }, false, false],
+  ];
+  for (const [name, props, makesKey, makesToken] of rows) {
+    const { t, posts } = make({ props: { ...props }, ...REGISTER_FLOW, directory: publicAnswer });
+    t.run('menuDirectoryRegister()');
+    assert.deepEqual(t.alerts.map((a) => a.title), ['학교 등록 3/3: 확인', '등록했습니다'], `${name}: 확인 말고는 묻지 않는다`);
+    assert.deepEqual(posts.map((p) => p.action), ['neisSearch', 'register'], name);
+    assert.ok(/^[A-Za-z0-9_-]{43}$/.test(t.props.TEACHER_KEY), `${name}: 교사 열쇠가 있다`);
+    assert.equal(t.props.TEACHER_KEY !== TEACHER_KEY, makesKey, `${name}: 열쇠를 새로 만드는지`);
+    assert.equal(t.props.BOARD_TOKEN !== BOARD_TOKEN, makesToken, `${name}: 토큰을 새로 만드는지`);
+    assert.equal(createHash('sha256').update(t.props.BOARD_TOKEN).digest('hex'), t.props.BOARD_TOKEN_HASH, `${name}: 해시와 평문이 맞다`);
+    assert.equal(plain(t.run('pairReadiness_()')).ok, true, `${name}: QR 연결이 준비됐다`);
+    assert.equal(TEACHER_NOTE.test(t.alerts.at(-1).msg), makesKey, `${name}: 교사용 링크 안내`);
+    const sent = JSON.stringify(posts);
+    assert.ok(!sent.includes(t.props.TEACHER_KEY) && !sent.includes(t.props.BOARD_TOKEN) && !sent.includes(t.props.BOARD_TOKEN_HASH), `${name}: 열쇠·토큰은 목록에 가지 않는다`);
+  }
 });
 
-test('연결 지점: pairReadiness_가 있으면 빠진 항목마다 안내하고 멈춘다, 준비되면 다음으로', () => {
+test('준비 표: 해시만 있는 이전 서버는 학교를 고르기 전에 한 번 묻는다. 예면 만들고, 아니요면 아무것도 바꾸지 않는다', () => {
+  const yes = make({ props: { TEACHER_KEY, BOARD_TOKEN_HASH: BOARD_HASH }, ...REGISTER_FLOW, alerts: ['YES', 'YES'], directory: publicAnswer });
+  yes.t.run('menuDirectoryRegister()');
+  assert.equal(yes.t.alerts[0].msg, '연결 코드로 이미 연결한 칠판이 있다면 QR로 다시 연결해야 합니다. 계속할까요?');
+  assert.equal(yes.t.alerts[0].buttons, 'YES_NO');
+  assert.equal(yes.t.prompts.length, 2, '묻고 나서 학교를 고른다');
+  assert.notEqual(yes.t.props.BOARD_TOKEN_HASH, BOARD_HASH, '이전 해시는 바뀐다');
+  assert.equal(plain(yes.t.run('pairReadiness_()')).ok, true);
+  assert.equal(yes.t.alerts.at(-1).title, '등록했습니다');
+
+  const no = make({ props: { TEACHER_KEY, BOARD_TOKEN_HASH: BOARD_HASH }, ...REGISTER_FLOW, alerts: ['NO'], directory: publicAnswer });
+  no.t.run('menuDirectoryRegister()');
+  assert.equal(no.t.alerts.length, 1);
+  assert.equal(no.t.prompts.length, 0, '학교를 고르지 않는다');
+  assert.deepEqual(no.posts, []);
+  assert.equal(no.t.props.BOARD_TOKEN_HASH, BOARD_HASH);
+  assert.equal(no.t.props.BOARD_TOKEN, undefined);
+});
+
+test('준비는 마지막 확인에서 예를 누른 뒤에 만든다: 중간에 취소하면 열쇠·토큰이 생기지 않는다', () => {
+  for (const opts of [{ prompts: [{ button: 'CANCEL' }] }, { ...REGISTER_FLOW, alerts: ['NO'] }]) {
+    const { t, posts } = make({ props: {}, ...opts, directory: publicAnswer });
+    t.run('menuDirectoryRegister()');
+    assert.equal(t.props.TEACHER_KEY, undefined);
+    assert.equal(t.props.BOARD_TOKEN, undefined);
+    assert.equal(t.props.BOARD_TOKEN_HASH, undefined);
+    assert.ok(!posts.some((p) => p.action === 'register'));
+  }
+});
+
+test('웹앱 주소를 모르면(준비 항목 url) 지금처럼 안내하고 멈춘다, 준비되면 다음으로', () => {
   const stop = make();
-  stop.t.run("globalThis.pairReadiness_ = function () { return { ok: false, missing: ['board_token', 'url'] }; }");
+  stop.t.run("globalThis.pairReadiness_ = function () { return { ok: false, missing: ['url'] }; }");
   stop.t.run('menuDirectoryRegister()');
-  assert.deepEqual(stop.t.fetched, []);
-  assert.match(stop.t.alerts[0].msg, /연결 코드 만들기/);
+  assert.deepEqual(stop.posts, []);
+  assert.equal(stop.t.alerts[0].title, '학교 등록 전에 준비가 필요합니다');
   assert.match(stop.t.alerts[0].msg, /웹앱 주소를 모릅니다/);
-  assert.doesNotMatch(stop.t.alerts[0].msg, /교사용 링크가 아직 없습니다/);
+  assert.doesNotMatch(stop.t.alerts[0].msg, /연결 코드 만들기/, '없어진 메뉴를 안내하지 않는다');
   const go = make({ props: {}, prompts: [{ button: 'CANCEL' }] });
   go.t.run("globalThis.pairReadiness_ = function () { return { ok: true, missing: [] }; }");
   go.t.run('menuDirectoryRegister()');
   assert.equal(go.t.prompts[0].title, '학교 등록 1/3: 학교 이름', '준비 검사를 그 함수에 맡기고 다음으로 간다');
+});
+
+test('만든 뒤에도 준비가 안 되면 남은 것을 안내하고 등록 요청을 보내지 않는다', () => {
+  const { t, posts } = make({ props: {}, ...REGISTER_FLOW, directory: publicAnswer });
+  t.run("globalThis.pairReadiness_ = function () { return { ok: false, missing: ['board_token'] }; }");
+  t.run('menuDirectoryRegister()');
+  assert.equal(t.alerts.at(-1).title, '학교 등록 전에 준비가 필요합니다');
+  assert.match(t.alerts.at(-1).msg, /칠판 토큰 새로 만들기/);
+  assert.ok(!posts.some((p) => p.action === 'register'));
+});
+
+// ---- 자기 주소 점검 (2026-12-22): 옛 코드가 도는 배포 주소면 등록 요청 전에 멈춘다 ----
+test('자기 주소 점검: 등록 요청 전에 이 서버의 ?page=listcheck를 한 번 불러 본다', () => {
+  const { t, posts, selfChecks } = make({ ...REGISTER_FLOW, directory: publicAnswer });
+  t.run('menuDirectoryRegister()');
+  assert.equal(selfChecks.length, 1);
+  assert.match(selfChecks[0], new RegExp('^' + SERVER_URL.replace(/[.?/]/g, '\\$&') + '\\?page=listcheck&n=[0-9a-f]{32}$'));
+  assert.ok(t.fetched.indexOf(selfChecks[0]) < t.fetched.indexOf(DIR_URL), '목록 서비스보다 먼저');
+  assert.equal(posts.at(-1).action, 'register');
+});
+
+test('자기 주소 점검 표: 옛 코드·닿지 못함이면 구체적으로 안내하고, 학교를 묻지도 준비를 만들지도 않는다', () => {
+  const rows = [
+    ['옛 코드(교사 화면 HTML)', () => ({ code: 200, body: '<!DOCTYPE html><html>교사 화면</html>' }), '이 시트의 웹앱 주소가 옛 코드로 배포돼 있습니다', /모든 배포를 최신 버전으로 바꾸거나.*옛 배포를 보관\(삭제\)/],
+    ['빈 답', () => ({ code: 200, body: '' }), '이 시트의 웹앱 주소가 옛 코드로 배포돼 있습니다', /배포 관리/],
+    ['권한 없음', () => ({ code: 403, body: 'denied' }), '이 시트의 웹앱 주소에 닿지 못했습니다', /모든 사용자/],
+    ['네트워크 오류', () => { throw new Error('네트워크 없음 (시험용)'); }, '이 시트의 웹앱 주소에 닿지 못했습니다', /배포 관리/],
+  ];
+  for (const [name, self, title, msg] of rows) {
+    const { t, posts } = make({ props: {}, self, ...REGISTER_FLOW, directory: publicAnswer });
+    t.run('menuDirectoryRegister()');
+    assert.equal(t.alerts.length, 1, name);
+    assert.equal(t.alerts[0].title, title, name);
+    assert.match(t.alerts[0].msg, msg, name);
+    assert.equal(t.prompts.length, 0, `${name}: 학교를 묻지 않는다`);
+    assert.deepEqual(posts, [], `${name}: 목록 서비스에 아무것도 보내지 않는다`);
+    assert.equal(t.props.TEACHER_KEY, undefined, `${name}: 열쇠를 만들지 않는다`);
+    assert.equal(t.props.BOARD_TOKEN, undefined, `${name}: 토큰을 만들지 않는다`);
+  }
+});
+
+test('자기 주소 점검: 머리말만 맞으면(확인값이 달라 no여도) 통과한다', () => {
+  const { t } = make({ self: () => ({ code: 200, body: 'chilpari-listcheck:no\n' }), ...REGISTER_FLOW, directory: publicAnswer });
+  t.run('menuDirectoryRegister()');
+  assert.equal(t.alerts.at(-1).title, '등록했습니다');
 });
 
 test('이름 → 후보 → 번호 → 확인 → 등록: 공개되면 비밀·코드를 저장하고 확인값은 지운다', () => {
