@@ -319,7 +319,7 @@ class PairingActivity : Activity() {
 
     /** 학년·반 단추의 열 수와 한 칸 폭(px). 칸은 160dp 이상(설계 3-1), 넓은 화면에서는 220dp까지. 폰도 2열. */
     private fun gridCells(): Pair<Int, Int> {
-        val availDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density - 2 * PAD_DP
+        val availDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density - 2 * padDp()
         val cols = ((availDp + GAP_DP) / (CLASS_BUTTON_MIN_W_DP + GAP_DP)).toInt().coerceIn(2, 10)
         val cellDp = ((availDp - GAP_DP * (cols - 1)) / cols).coerceAtMost(CLASS_BUTTON_MAX_W_DP.toFloat())
         return cols to dp(cellDp.toInt())
@@ -348,7 +348,7 @@ class PairingActivity : Activity() {
     private fun qrTargetPx(): Int {
         val w = resources.displayMetrics.widthPixels
         val h = resources.displayMetrics.heightPixels
-        return if (w > h) minOf((h * 0.66).toInt(), w / 2) else minOf((w * 0.86).toInt(), h / 2)
+        return if (w > h) minOf((h * 0.66).toInt(), w / 2) else minOf((w * 0.84).toInt(), (h * 0.4).toInt())
     }
 
     private fun buildQr(s: PairingUi): View {
@@ -368,16 +368,20 @@ class PairingActivity : Activity() {
         qrSide = side
         side.addView(label(getString(R.string.pairing_check_label), 28f, bold = true, secondary = true).apply { gravity = Gravity.CENTER })
         checkDigits = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(if (landscape) 110f else 80f))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(if (landscape) 110f else 64f))
             setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
             setTextColor(color(R.color.cp_acc_text))
             gravity = Gravity.CENTER
             includeFontPadding = false
         }
         side.addView(checkDigits, matchWrap(top = 4))
+        remaining = QuietTextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(24f))
+            setTextColor(color(R.color.cp_ink2))
+            gravity = if (landscape) Gravity.START else Gravity.CENTER
+        }
+        side.addView(remaining, matchWrap(top = 4))
         side.addView(body(getString(R.string.pairing_qr_guide)).apply { gravity = if (landscape) Gravity.START else Gravity.CENTER }, matchWrap(top = 12))
-        remaining = label("", 24f, secondary = true).apply { gravity = if (landscape) Gravity.START else Gravity.CENTER }
-        side.addView(remaining, matchWrap(top = 12))
         val buttons = buttonRow(center = !landscape)
         addRowButton(buttons, button(getString(R.string.pairing_change_class), primary = false) { presenter.onChangeClass() })
         addRowButton(buttons, button(getString(R.string.pairing_other_school), primary = false) { presenter.onOtherSchool() })
@@ -401,8 +405,8 @@ class PairingActivity : Activity() {
         val box = qrBox ?: return
         val req = s.request
         val waiting = s.qr == QrStatus.WAITING && req != null
-        checkDigits?.text = if (waiting) PairingPresenter.spacedCheck(req!!.check) else "-  -  -  -"
-        remaining?.text = if (waiting) getString(R.string.pairing_remaining, PairingPresenter.formatRemaining(s.remainingSec)) else ""
+        setIfDifferent(checkDigits, if (waiting) PairingPresenter.spacedCheck(req!!.check) else "-  -  -  -")
+        setIfDifferent(remaining, if (waiting) getString(R.string.pairing_remaining, PairingPresenter.formatRemaining(s.remainingSec)) else "")
         val key = if (waiting) "qr:" + req!!.link else "state:" + s.qr
         if (key == renderedQrKey) return
         renderedQrKey = key
@@ -481,9 +485,28 @@ class PairingActivity : Activity() {
 
     // ---------------- 작은 도우미(설정 화면과 같은 톤) ----------------
 
+    /** 좁은 화면(폰)은 여백을 줄여 학년·반 단추가 160dp 이상 들어가게 한다. */
+    private fun padDp(): Int = if (isNarrow()) 20 else PAD_DP
+
+    private fun setIfDifferent(v: TextView?, text: String) {
+        if (v != null && v.text.toString() != text) v.text = text
+    }
+
+    /**
+     * 1초마다 바뀌는 `남은 시간`. 글이 바뀔 때마다 접근성 '내용 바뀜' 사건을 보내면 화면 읽기 도구와 UI 자동화가
+     * 화면이 멈추기를 끝없이 기다린다(Android 11 에뮬레이터에서 uiautomator `could not get idle state`). 이 사건만 보내지 않는다.
+     * 글 자체는 노드 정보로 그대로 읽힌다.
+     */
+    private class QuietTextView(context: Context) : TextView(context) {
+        override fun sendAccessibilityEventUnchecked(event: android.view.accessibility.AccessibilityEvent) {
+            if (event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
+            super.sendAccessibilityEventUnchecked(event)
+        }
+    }
+
     private fun column(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(PAD_DP), dp(28), dp(PAD_DP), dp(32))
+        setPadding(dp(padDp()), dp(28), dp(padDp()), dp(32))
     }
 
     private fun scroll(content: View): View = ScrollView(this).apply {
