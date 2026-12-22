@@ -7,7 +7,8 @@
 // - 이행(9-1): 열쇠가 한 번도 만들어지지 않은 서버는 지금처럼 열쇠 없이 동작한다. 관리자가 `교사용 링크 복사`를 처음 누르면 열쇠가 생기고
 //   그때부터 열쇠가 필요하다. 공개 학교 목록에 올리기(`학교 등록`) 전에는 반드시 열쇠가 있어야 하므로, 없으면 `학교 등록`이 만든다(2026-12-22 결정).
 // - 열쇠 오류는 하나(bad_key)로만 답한다(없음·모양·값을 구분하지 않는다). 비교는 상수 시간.
-// - 웹앱 주소는 ScriptApp.getService().getUrl()을 쓴다. 배포 주소(/exec) 모양이 아니면 관리자가 한 번 붙여 넣은 주소(WEB_APP_URL)를 쓴다.
+// - 메뉴의 웹앱 주소는 저장해 둔 주소(WEB_APP_URL) → getUrl() 순으로 ?page=listcheck 점검을 통과한 것만 쓴다. 없으면 관리자가 붙여 넣은 주소를 점검해 저장한다.
+//   (getUrl()이 이미 없어진 배포 주소를 줄 수 있다, 2026-12-22 실제 시트)
 // - 메뉴 함수는 편집자만(assertEditor_). 링크 창(TeacherLinkPage.html)은 서버 함수를 부르지 않는다(공개 함수가 늘지 않는다).
 
 const TEACHER_KEY_PROP = 'TEACHER_KEY';
@@ -36,28 +37,68 @@ function newTeacherKey_() {
   return teacherKey_.makeTeacherKey(Utilities.getUuid(), Utilities.getUuid());
 }
 
-// 웹앱 주소. getUrl()이 배포 주소(/exec)를 주면 그것, 아니면 저장해 둔 주소, 그것도 없으면 관리자에게 붙여 넣게 한다.
-// 관리자가 취소하거나 모양이 틀리면 null(안내는 여기서 한다).
-function webAppUrlForMenu_(ui) {
-  let url = '';
+// ---- 웹앱 주소 점검 ----
+// 주소의 ?page=listcheck를 불러 이 코드가 답하는지 본다. 보내는 값은 아무 확인값이라 답은 'chilpari-listcheck:no'이고 머리말만 본다.
+// 결과 'ok'(이 코드가 답함) | 'old'(200이지만 다른 답 = 옛 코드가 도는 배포) | 'unreachable'(404 등 200이 아님, 닿지 못함 = 없는 배포이거나 액세스 제한)
+// 2026-12-22 실제 시트: getUrl()이 이미 없어진 배포 주소(404)를 줬다. 그래서 메뉴는 쓰기 전에 반드시 이 점검을 통과한 주소만 쓴다.
+// 주소·응답은 로그에 남기지 않는다.
+function webAppSelfCheck_(url) {
+  if (!teacherKey_.isWebAppUrl(url)) return 'unreachable';
+  const target = url + '?page=listcheck&n=' + directoryLink_.makeNonce(Utilities.getUuid());
   try {
-    url = ScriptApp.getService().getUrl() || '';
+    const res = UrlFetchApp.fetch(target, { method: 'get', muteHttpExceptions: true, followRedirects: true });
+    if (res.getResponseCode() !== 200) return 'unreachable';
+    return String(res.getContentText()).trim().indexOf(directoryLink_.LISTCHECK_PREFIX) === 0 ? 'ok' : 'old';
   } catch (e) {
-    url = '';
+    return 'unreachable'; // 이 파일은 로그를 남기지 않는다(열쇠·주소가 섞일 수 있다)
   }
-  if (teacherKey_.isWebAppUrl(url)) return url;
+}
+
+const WEB_APP_CHECK_NOTICES = Object.freeze({
+  old: {
+    title: '이 시트의 웹앱 주소가 옛 코드로 배포돼 있습니다',
+    message: '확장 프로그램 > Apps Script > 배포 > 배포 관리에서 모든 배포를 최신 버전으로 바꾸거나(연필 > 버전: 새 버전 > 배포), 옛 배포를 보관(삭제)해 주세요. 웹앱 배포는 하나만 두는 것이 좋습니다. 그다음 메뉴를 다시 눌러 주세요.',
+  },
+  unreachable: {
+    title: '이 시트의 웹앱 주소에 닿지 못했습니다',
+    message: '확장 프로그램 > Apps Script > 배포 > 배포 관리에서 그 배포가 남아 있는지, 웹 앱의 액세스가 "모든 사용자"인지 확인해 주세요. 배포가 없으면 새 배포(웹 앱, 실행: 나, 액세스: 모든 사용자)를 한 뒤, 메뉴를 다시 눌러 지금 웹 앱 주소를 붙여 넣어 주세요.',
+  },
+});
+
+// 메뉴가 쓰는 웹앱 주소. 후보는 저장해 둔 주소(WEB_APP_URL) → getUrl() 순서이고, 점검('ok')을 통과한 첫 주소를 쓴다(저장한 것과 다르면 저장).
+// 통과한 후보가 없으면 관리자에게 붙여 넣게 하고 그 주소도 점검한다. 취소·모양 틀림·점검 실패면 null(안내는 여기서 한다).
+function webAppUrlForMenu_(ui) {
   const props = PropertiesService.getScriptProperties();
-  const saved = props.getProperty(WEB_APP_URL_PROP);
-  if (teacherKey_.isWebAppUrl(saved)) return saved;
+  const saved = props.getProperty(WEB_APP_URL_PROP) || '';
+  let current = '';
+  try {
+    current = ScriptApp.getService().getUrl() || '';
+  } catch (e) {
+    current = '';
+  }
+  const candidates = [];
+  for (const u of [saved, current]) if (teacherKey_.isWebAppUrl(u) && candidates.indexOf(u) < 0) candidates.push(u);
+  for (const u of candidates) {
+    if (webAppSelfCheck_(u) !== 'ok') continue;
+    if (u !== saved) props.setProperty(WEB_APP_URL_PROP, u);
+    return u;
+  }
+  const how = '확장 프로그램 > Apps Script > 배포 > 배포 관리에서 지금 웹 앱 주소(https://script.google.com/로 시작하고 /exec로 끝남)를 복사해 붙여 넣으세요. 아직 배포하지 않았다면 먼저 새 배포(웹 앱)를 하세요.';
   const answer = ui.prompt(
     '웹앱 주소를 한 번 알려 주세요',
-    '확장 프로그램 > Apps Script > 배포 > 배포 관리에서 웹 앱 주소(https://script.google.com/로 시작하고 /exec로 끝남)를 복사해 붙여 넣으세요. 아직 배포하지 않았다면 먼저 새 배포(웹 앱)를 하세요.',
+    candidates.length > 0 ? '이 시트가 알고 있는 웹앱 주소가 열리지 않습니다(없어진 배포이거나 옛 코드). ' + how : how,
     ui.ButtonSet.OK_CANCEL
   );
   if (answer.getSelectedButton() !== ui.Button.OK) return null;
   const pasted = String(answer.getResponseText() || '').trim();
   if (!teacherKey_.isWebAppUrl(pasted)) {
     ui.alert('웹앱 주소가 아닙니다', 'https://script.google.com/ 로 시작하고 /exec 로 끝나는 주소를 붙여 넣어 주세요. (/dev 로 끝나는 시험 주소는 쓸 수 없습니다)', ui.ButtonSet.OK);
+    return null;
+  }
+  const check = webAppSelfCheck_(pasted);
+  if (check !== 'ok') {
+    const n = WEB_APP_CHECK_NOTICES[check];
+    ui.alert(n.title, n.message, ui.ButtonSet.OK);
     return null;
   }
   props.setProperty(WEB_APP_URL_PROP, pasted);

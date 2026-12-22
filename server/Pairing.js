@@ -33,17 +33,18 @@ function pairRandomBytes_() {
   return unsignedBytes_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, seed, Utilities.Charset.UTF_8));
 }
 
-// 웹앱 주소(/exec). getUrl()이 배포 주소면 그것, 아니면 메뉴에서 한 번 받아 둔 WEB_APP_URL. 모르면 ''
+// 웹앱 주소(/exec). 메뉴가 점검해 저장해 둔 WEB_APP_URL이 먼저, 없으면 getUrl()이 배포 주소일 때 그것. 모르면 ''
+// (getUrl()은 이미 없어진 배포 주소를 줄 수 있다, 2026-12-22 실제 시트. 여기는 웹 실행 중이라 매번 불러 점검하지 않는다)
 function webAppUrl_() {
+  const saved = PropertiesService.getScriptProperties().getProperty(WEB_APP_URL_PROP);
+  if (teacherKey_.isWebAppUrl(saved)) return saved;
   let url = '';
   try {
     url = ScriptApp.getService().getUrl() || '';
   } catch (e) {
     url = '';
   }
-  if (teacherKey_.isWebAppUrl(url)) return url;
-  const saved = PropertiesService.getScriptProperties().getProperty(WEB_APP_URL_PROP);
-  return teacherKey_.isWebAppUrl(saved) ? saved : '';
+  return teacherKey_.isWebAppUrl(url) ? url : '';
 }
 
 // 서버에 저장된 토큰 평문. 해시와 맞을 때만(다른 길로 해시만 바뀌었으면 쓰지 않는다). 없으면 null
