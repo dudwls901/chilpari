@@ -1,0 +1,206 @@
+// 교사용 링크 열쇠의 서버 쪽(server/TeacherKey.js, 교사 함수 6개의 검사, doGet, 시트 메뉴 2개)을 가짜 Apps Script 환경으로 시험한다.
+// 실제 배포에서 링크 복사·폰 브라우저 기억·아이폰 사파리는 사람이 확인한다 (needs-device-test).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fakeSheet, plain, setup, TEST_TEACHER_KEY } from './fake-apps-script.mjs';
+
+const TK = TEST_TEACHER_KEY;
+const OTHER = 'otherTeacherKey_0123456789abcdefghijklmnopq';
+const URL_ = 'https://script.google.com/macros/s/EXAMPLE/exec';
+const STUDENT_HEADER = ['학년', '반', '번호', '이름', '표시여부'];
+const CALL_HEADER = ['순번', '호출ID', '생성시각', '만료시각', '보낸사람', '학년', '반', '유형', '번호', '이름', '메시지', '장소', '상태', '수신시각', '표시시각', '표시상태'];
+const ROSTER = [[1, 1, 1, '별하율', 'Y'], [1, 2, 1, '숲서윤', 'Y']];
+const REQ = { sender: '가명교사', grade: 1, class: 1, type: 'STUDENT', number: 1, message: '', place: '' };
+
+function env(opts = {}) {
+  const students = fakeSheet('학생', { header: STUDENT_HEADER, data: ROSTER });
+  const calls = fakeSheet('호출', { header: CALL_HEADER });
+  const t = setup({ sheets: [students, calls], ...opts });
+  t.run("nowIso_ = () => '2026-12-21T01:00:00.000Z'");
+  t.calls = calls;
+  return t;
+}
+
+// 교사 함수 6개를 (열쇠, ...나머지)로 부른다
+const CALLS = {
+  listClasses: (t, k) => plain(t.run('(k) => listClasses(k)')(k)),
+  listStudents: (t, k) => plain(t.run('(k) => listStudents(k, 1, 1)')(k)),
+  sendCall: (t, k) => plain(t.run('(k, r) => sendCall(k, r)')(k, REQ)),
+  getCallStatuses: (t, k) => plain(t.run('(k) => getCallStatuses(k, [])')(k)),
+  listNotices: (t, k) => plain(t.run('(k) => listNotices(k)')(k)),
+  saveNotices: (t, k) => plain(t.run("(k) => saveNotices(k, { action: 'add', text: '내일은 체육복' })")(k)),
+};
+
+for (const [name, call] of Object.entries(CALLS)) {
+  test(`${name}: 맞는 열쇠면 일한다`, () => {
+    const t = env();
+    assert.equal(call(t, TK).ok, true);
+  });
+  for (const [label, key] of [['틀림', OTHER], ['없음', undefined], ['빈 글자', ''], ['모양 틀림', 'x'], ['옛 인자 자리(요청 객체)', { grade: 1 }]]) {
+    test(`${name}: 열쇠 ${label} → bad_key, 시트·속성·캐시를 건드리지 않는다`, () => {
+      const t = env();
+      const before = JSON.stringify([t.props, t.cache, t.calls.cells]);
+      assert.deepEqual(call(t, key), { ok: false, error: 'bad_key' });
+      assert.equal(JSON.stringify([t.props, t.cache, t.calls.cells]), before);
+      assert.deepEqual(t.events.filter((e) => e === 'lock'), [], '잠금도 잡지 않는다');
+    });
+  }
+  test(`${name}: 열쇠가 없는 서버(이행 중)는 지금처럼 열쇠 없이 일한다`, () => {
+    const t = env({ teacherKey: null });
+    assert.equal(call(t, undefined).ok, true);
+    assert.equal(call(t, '').ok, true);
+  });
+  test(`${name}: 서버의 열쇠 값이 망가졌으면 아무도 통과하지 못한다`, () => {
+    const t = env({ props: { TEACHER_KEY: 'broken' } });
+    assert.deepEqual(call(t, 'broken'), { ok: false, error: 'bad_key' });
+  });
+}
+
+test('열쇠를 새로 만들면 옛 열쇠는 bad_key, 새 열쇠는 통과', () => {
+  const t = env({ answers: { alerts: ['YES', 'YES'] } });
+  assert.equal(CALLS.listClasses(t, TK).ok, true);
+  t.run('menuTeacherKeyRenew()');
+  const fresh = t.props.TEACHER_KEY;
+  assert.notEqual(fresh, TK);
+  assert.match(fresh, /^[A-Za-z0-9_-]{43}$/);
+  assert.deepEqual(CALLS.listClasses(t, TK), { ok: false, error: 'bad_key' });
+  assert.equal(CALLS.listClasses(t, fresh).ok, true);
+});
+
+test('보드 함수와 doPost는 열쇠와 상관없다 (토큰만 본다)', () => {
+  const t = env();
+  assert.deepEqual(plain(t.run("boardPoll('x', 1, 1, 0)")), { ok: false, error: 'bad_token' });
+  const out = t.run("doPost({ postData: { contents: JSON.stringify({ action: 'sendCall', token: 'x' }) } })");
+  assert.deepEqual(JSON.parse(out.text), { ok: false, error: 'bad_request' }, 'doPost로 교사 함수를 열지 않는다');
+});
+
+// ---------- doGet ----------
+const teacherPage = (t, k) => t.run(`doGet(${JSON.stringify({ parameter: k === undefined ? { page: 'teacher' } : { page: 'teacher', k } })})`).content;
+const injected = (html) => ({ key: html.match(/var URL_KEY = '([^']*)'/)[1], required: html.match(/var KEY_REQUIRED = '([^']*)'/)[1] });
+
+test('doGet: 주소의 열쇠가 모양이 맞을 때만 화면에 끼우고, 서버에 열쇠가 있는지 알려 준다', () => {
+  const t = env();
+  assert.deepEqual(injected(teacherPage(t, TK)), { key: TK, required: 'yes' });
+  assert.deepEqual(injected(teacherPage(t, OTHER)), { key: OTHER, required: 'yes' }, '값이 맞는지는 서버 함수가 본다');
+  assert.deepEqual(injected(teacherPage(t)), { key: '', required: 'yes' });
+  for (const bad of ["x'; alert(1); '", '<script>', TK + 'A', '']) assert.equal(injected(teacherPage(t, bad)).key, '', bad);
+  assert.deepEqual(injected(teacherPage(env({ teacherKey: null }))), { key: '', required: 'no' });
+});
+
+// ---------- 메뉴: 교사용 링크 복사 ----------
+const linkIn = (t) => t.dialogs.at(-1).output.content.match(/<textarea id="link" readonly>([^<]*)<\/textarea>/)[1];
+const noteIn = (t) => t.dialogs.at(-1).output.content.match(/<p id="note">([^<]*)<\/p>/)[1];
+
+test('교사용 링크 복사: 열쇠가 있으면 확인 없이 링크 창만 연다 (열쇠는 바뀌지 않는다)', () => {
+  const t = env();
+  t.run('menuTeacherLink()');
+  assert.equal(t.alerts.length, 0);
+  assert.equal(t.dialogs.length, 1);
+  assert.equal(t.dialogs[0].title, '교사용 링크');
+  assert.equal(linkIn(t), `${URL_}?page=teacher&amp;k=${TK}`, '창의 링크(HTML 이스케이프)');
+  assert.equal(noteIn(t), '');
+  assert.equal(t.props.TEACHER_KEY, TK);
+  assert.ok(!t.dialogs[0].output.content.includes('<?'), '풀리지 않은 템플릿 표시가 없다');
+});
+
+test('교사용 링크 복사: 열쇠가 없으면 확인을 받고 만든다 (예전 주소가 막힌다는 안내)', () => {
+  const t = env({ teacherKey: null });
+  t.run('menuTeacherLink()');
+  assert.equal(t.alerts.length, 1);
+  assert.match(t.alerts[0].msg, /예전|지금까지 쓰던/);
+  const key = t.props.TEACHER_KEY;
+  assert.match(key, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(linkIn(t), `${URL_}?page=teacher&amp;k=${key}`);
+  assert.match(noteIn(t), /예전 교사용 주소는 열리지 않습니다/);
+});
+
+test('교사용 링크 복사: 열쇠가 없을 때 [아니요]면 아무것도 만들지 않는다', () => {
+  const t = env({ teacherKey: null, answers: { alerts: ['NO'] } });
+  t.run('menuTeacherLink()');
+  assert.equal(t.props.TEACHER_KEY, undefined);
+  assert.equal(t.dialogs.length, 0);
+});
+
+test('교사용 링크 복사: 만들 때마다 다른 무작위 열쇠(UUID 2개)', () => {
+  const a = env({ teacherKey: null });
+  const b = env({ teacherKey: null, uuids: ['11111111-2222-4333-8444-555555555555', '66666666-7777-4888-9999-aaaaaaaaaaaa'] });
+  a.run('menuTeacherLink()');
+  b.run('menuTeacherLink()');
+  assert.notEqual(a.props.TEACHER_KEY, b.props.TEACHER_KEY);
+});
+
+test('편집자가 아니면 두 메뉴 모두 거부하고 열쇠를 바꾸지 않는다', () => {
+  for (const fn of ['menuTeacherLink()', 'menuTeacherKeyRenew()']) {
+    const t = env({ email: 'student@example.com' });
+    t.run(fn);
+    assert.equal(t.props.TEACHER_KEY, TK);
+    assert.equal(t.dialogs.length, 0);
+    assert.match(t.alerts.at(-1).msg, /편집자만/);
+  }
+});
+
+// ---------- 웹앱 주소 ----------
+test('getUrl()이 배포 주소(/exec)가 아니면 관리자가 붙여 넣은 주소를 저장해 쓰고, 다음에는 묻지 않는다', () => {
+  const t = env({ serverUrl: 'https://script.google.com/macros/s/EXAMPLE/dev', answers: { prompts: [{ button: 'OK', text: '  ' + URL_ + ' ' }] } });
+  t.run('menuTeacherLink()');
+  assert.equal(t.props.WEB_APP_URL, URL_);
+  assert.equal(linkIn(t), `${URL_}?page=teacher&amp;k=${TK}`);
+  t.run('menuTeacherLink()');
+  assert.equal(t.prompts.length, 1, '두 번째는 저장한 주소를 쓴다');
+});
+
+test('getUrl()이 비었고 붙여 넣은 주소가 틀리거나 취소하면 링크를 만들지 않는다', () => {
+  for (const answer of [{ button: 'OK', text: 'https://example.com/exec' }, { button: 'OK', text: URL_.replace('/exec', '/dev') }, { button: 'CANCEL', text: URL_ }]) {
+    const t = env({ teacherKey: null, serverUrl: '', answers: { prompts: [answer] } });
+    t.run('menuTeacherLink()');
+    assert.equal(t.dialogs.length, 0);
+    assert.equal(t.props.TEACHER_KEY, undefined, '주소를 모르면 열쇠도 만들지 않는다');
+    assert.equal(t.props.WEB_APP_URL, undefined);
+  }
+});
+
+test('getUrl()이 배포 주소면 저장한 주소보다 그것을 쓴다 (새 배포로 주소가 바뀐 경우)', () => {
+  const t = env({ props: { WEB_APP_URL: 'https://script.google.com/macros/s/OLD/exec' } });
+  t.run('menuTeacherLink()');
+  assert.equal(linkIn(t), `${URL_}?page=teacher&amp;k=${TK}`);
+});
+
+// ---------- 메뉴: 교사용 열쇠 새로 만들기 ----------
+for (const [name, answers] of [['첫 확인에서 아니요', ['NO']], ['두 번째 확인에서 아니요', ['YES', 'NO']]]) {
+  test(`교사용 열쇠 새로 만들기: ${name}면 바꾸지 않는다`, () => {
+    const t = env({ answers: { alerts: answers } });
+    t.run('menuTeacherKeyRenew()');
+    assert.equal(t.props.TEACHER_KEY, TK);
+    assert.equal(t.dialogs.length, 0);
+  });
+}
+
+test('교사용 열쇠 새로 만들기: 두 번 확인 뒤 바꾸고 새 링크 창을 연다', () => {
+  const t = env({ answers: { alerts: ['YES', 'YES'] } });
+  t.run('menuTeacherKeyRenew()');
+  assert.equal(t.alerts.length, 2);
+  assert.match(t.alerts[0].msg, /이전 교사용 링크는 더 이상 열리지 않습니다/);
+  assert.notEqual(t.props.TEACHER_KEY, TK);
+  assert.equal(linkIn(t), `${URL_}?page=teacher&amp;k=${t.props.TEACHER_KEY}`);
+  assert.match(noteIn(t), /새로 만들었습니다/);
+});
+
+// ---------- 링크 창 ----------
+const LINK_PAGE = readFileSync(new URL('../server/TeacherLinkPage.html', import.meta.url), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+test('링크 창은 서버를 부르지 않고 밖으로 아무것도 보내지 않는다', () => {
+  for (const banned of ['google.script.run', 'fetch(', 'XMLHttpRequest', 'sendBeacon', 'WebSocket', '<img', '<iframe', 'src=', 'http://', 'https://', 'innerHTML']) {
+    assert.ok(!LINK_PAGE.includes(banned), banned);
+  }
+  assert.ok(LINK_PAGE.includes('google.script.host.close()'));
+  assert.match(LINK_PAGE, /<button[^>]*id="copy"[^>]*>복사<\/button>/);
+});
+
+test('열쇠는 로그(console)에 남기지 않는다', () => {
+  const t = env({ teacherKey: null });
+  t.run('menuTeacherLink()');
+  CALLS.listClasses(t, 'wrong');
+  assert.ok(!t.events.some((e) => e.includes(t.props.TEACHER_KEY)));
+  const src = readFileSync(new URL('../server/TeacherKey.js', import.meta.url), 'utf8');
+  assert.ok(!/console\.(log|error|info|warn)/.test(src));
+});
