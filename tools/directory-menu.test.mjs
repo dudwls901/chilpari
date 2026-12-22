@@ -154,6 +154,14 @@ test('만든 뒤에도 준비가 안 되면 남은 것을 안내하고 등록 �
   assert.ok(!posts.some((p) => p.action === 'register'));
 });
 
+test('토큰이 이미 맞으면 준비 검사가 board_token을 말해도 다시 만들지 않는다 (연결된 칠판을 끊지 않는다)', () => {
+  const { t } = make({ ...REGISTER_FLOW, directory: publicAnswer });
+  t.run("globalThis.pairReadiness_ = function () { return { ok: false, missing: ['board_token'] }; }");
+  t.run('menuDirectoryRegister()');
+  assert.equal(t.props.BOARD_TOKEN, BOARD_TOKEN);
+  assert.equal(t.props.BOARD_TOKEN_HASH, BOARD_HASH);
+});
+
 // ---- 자기 주소 점검 (2026-12-22): 옛 코드가 도는 배포 주소면 등록 요청 전에 멈춘다 ----
 test('자기 주소 점검: 등록 요청 전에 이 서버의 ?page=listcheck를 한 번 불러 본다', () => {
   const { t, posts, selfChecks } = make({ ...REGISTER_FLOW, directory: publicAnswer });
