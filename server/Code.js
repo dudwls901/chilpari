@@ -2,6 +2,7 @@
 //   (기본)        'chilpari server: ok'  (서버가 살아 있고 설정이 맞는지 확인하는 글자)
 //   ?page=board   웹 보드 화면 (이슈 #21~). &lay=a|b|c&mode=dark|light|auto는 화면 모양 미리보기(저장하지 않음)
 //   ?page=teacher 교사용 웹 호출 화면 (이슈 #18~)
+//   ?page=listcheck&n=<확인값>  공개 학교 목록 서비스의 등록 확인(Directory.js). 글자 한 줄만 답하고 아무것도 바꾸지 않는다
 //   doPost        JSON 본문 {action, token, ...}. 화면이 없는 보드(안드로이드 서비스)용 (이슈 #53)
 // 화면에서 부를 수 있는 함수는 9개(sendCall, boardPoll, boardReport, listNotices 등)이고 각각 자기 파일에 있다.
 //
@@ -27,6 +28,7 @@ function doGet(e) {
       .setTitle('칠팔이 호출')
       .addMetaTag('viewport', 'width=device-width, initial-scale=1');
   }
+  if (page === 'listcheck') return directoryListcheck_(e.parameter);
   const errors = config_.validateConfig(config_.CONFIG);
   const text = errors.length === 0 ? 'chilpari server: ok' : 'chilpari server: 설정 오류 ' + errors.length + '건';
   return ContentService.createTextOutput(text);

@@ -61,7 +61,7 @@ export function fakeSheet(name, { header = null, rows = 1000, hasContent = false
 }
 
 // answers: { prompts: [{ button: 'OK'|'CANCEL', text }], alerts: ['YES'|'NO'] } 를 앞에서부터 하나씩 쓴다
-export function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, sheets = [], answers = {}, uuids = [], lockTimeout = false, cacheFails = false, cacheInit = {}, props = {}, initialTriggers = [], triggerFails = false, fetchHandler = () => { throw new Error('네트워크 없음 (시험용)'); }, serverUrl = 'https://script.google.com/macros/s/EXAMPLE/exec', dir = SERVER_DIR } = {}) {
+export function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, sheets = [], answers = {}, uuids = [], lockTimeout = false, cacheFails = false, cacheInit = {}, props = {}, initialTriggers = [], triggerFails = false, fetchHandler = () => { throw new Error('네트워크 없음 (시험용)'); }, serverUrl = 'https://script.google.com/macros/s/EXAMPLE/exec', dir = SERVER_DIR, patch = {} } = {}) {
   const alerts = [];
   const prompts = [];
   const menus = [];
@@ -176,6 +176,7 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   vm.createContext(sandbox);
   // Apps Script처럼 server/(또는 dir) 안의 .js를 모두 불러온다 (core_generated.js가 먼저 오도록 정렬)
   const files = readdirSync(dir).filter((f) => f.endsWith('.js')).sort((a, b) => (a === 'core_generated.js' ? -1 : b === 'core_generated.js' ? 1 : a.localeCompare(b)));
-  for (const f of files) vm.runInContext(readFileSync(new URL(f, dir), 'utf8'), sandbox, { filename: f });
+  // patch: { 파일이름: (원문) => 고친 글 } 시험에서 상수(예: DIRECTORY_URL)를 바꿔 불러올 때만 쓴다
+  for (const f of files) vm.runInContext((patch[f] ?? ((x) => x))(readFileSync(new URL(f, dir), 'utf8')), sandbox, { filename: f });
   return { sandbox, ss, list, alerts, prompts, menus, dialogs, events, cache, props, triggers, fetched, fetchOptions, run: (code) => vm.runInContext(code, sandbox) };
 }

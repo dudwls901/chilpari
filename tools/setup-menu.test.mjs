@@ -9,7 +9,7 @@ const HEADERS_S = ['학년', '반', '번호', '이름', '표시여부'];
 test('onOpen: 메뉴 "칠팔이"에 초기화·가명 명단·연결 코드 항목을 단다', () => {
   const t = setup();
   t.run('onOpen()');
-  assert.deepEqual(t.menus, [{ title: '칠팔이', items: [['초기화', 'menuInit'], ['가명 명단 만들기', 'menuPseudonymRoster'], ['명단 등록', 'menuRosterDialog'], ['연결 코드 만들기', 'menuConnectionCode'], ['교시 시간 설정', 'menuBellSchedule'], ['NEIS 급식·일정 설정', 'menuNeisSetup'], ['NEIS 상태 확인', 'menuNeisStatus'], ['NEIS 설정 지우기', 'menuNeisClear']] }]);
+  assert.deepEqual(t.menus, [{ title: '칠팔이', items: [['초기화', 'menuInit'], ['가명 명단 만들기', 'menuPseudonymRoster'], ['명단 등록', 'menuRosterDialog'], ['연결 코드 만들기', 'menuConnectionCode'], ['교시 시간 설정', 'menuBellSchedule'], ['NEIS 급식·일정 설정', 'menuNeisSetup'], ['NEIS 상태 확인', 'menuNeisStatus'], ['NEIS 설정 지우기', 'menuNeisClear'], ['학교 등록', 'menuDirectoryRegister'], ['학교 등록 해제', 'menuDirectoryUnregister']] }]);
 });
 
 test('새 스프레드시트: 학생·호출 시트를 만들고 기본 빈 시트를 지운다', () => {
