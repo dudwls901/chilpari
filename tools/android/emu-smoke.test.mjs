@@ -149,7 +149,7 @@ test('에뮬레이터를 켜서 확인하고 끝에 우리가 켠 것만 PID로 
   const kit = makeKit();
   const r = run(kit, ['--device', 'Pixel_4_API_30:30'], { FAKE_SDK: '30', FAKE_STARTED_AVD: 'Pixel_4_API_30' });
   assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /PASS  첫 화면에 '연결 설정' 글자가 있다/);
+  assert.match(r.out, /PASS  첫 화면에 '칠판을 학교에 연결합니다' 글자가 있다/);
   assert.match(kit.emulatorLog(), /-avd Pixel_4_API_30 -port 5554 -no-window -no-audio -no-snapshot/);
   assertAllScoped(kit, /^-s emulator-\d+ /);
   const pid = kit.pid();

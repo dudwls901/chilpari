@@ -1,4 +1,4 @@
-// 기기 시나리오 11개 (이슈 #69, docs/spec-poc2.md 5-2·5-3). 각 시나리오는 (ctx, t)를 받아 `t.check(이름, 통과 여부, 설명)`로 확인을 쌓는다.
+// 기기 시나리오 14개 (이슈 #69, docs/spec-poc2.md 5-2·5-3). 각 시나리오는 (ctx, t)를 받아 `t.check(이름, 통과 여부, 설명)`로 확인을 쌓는다.
 // 합격은 가짜 서버의 보고 기록과 화면(WebView 글자) 관찰로 `judge.mjs`가 정한다.
 // 에뮬레이터는 소리가 안 나므로(-no-audio) 소리는 가짜 TTS 엔진이 받은 문장 횟수로만 본다. 실제 소리·HDMI·보드 펌웨어는 보드에서 사람이 본다.
 import { CONFIG } from '../../../core/config.js';
@@ -197,9 +197,12 @@ export const SCENARIO_13 = {
         const r = ctx.adb.run(['push', join(local, f), remote(f)]);
         t.check(`가짜 코드 파일 ${f}를 기기 Download 폴더에 넣었다`, r.code === 0, r.stderr.slice(0, 80));
       }
-      // 연결 설정 화면: 저장된 코드가 없으면 첫 실행이 설정 화면을 연다
+      // 연결 설정 화면: 저장된 코드가 없으면 첫 실행이 QR 연결 화면을 열고, 그 화면의 '연결 코드로 연결'(예비)이 설정 화면을 연다
       await ctx.setup({ connect: false });
       ctx.adb.sh('am', 'start', '-n', `${PKG}/.MainActivity`);
+      const pairing = await ui.waitFor((n) => !!findText(n, '연결 코드로 연결'), 25000);
+      t.check("첫 화면(QR 연결)에 '연결 코드로 연결' 단추가 있다", !!pairing);
+      if (pairing) ui.tap(findText(pairing, '연결 코드로 연결'));
       const first = await ui.waitFor((n) => !!findText(n, '파일에서 가져오기'), 25000);
       t.check("연결 설정 화면에 '파일에서 가져오기' 버튼이 있다", !!first);
       const btn = first && findText(first, '파일에서 가져오기');
@@ -284,6 +287,106 @@ export const SCENARIO_13 = {
       ctx.adb.sh('settings', 'put', 'system', 'accelerometer_rotation', rotationBefore.auto && rotationBefore.auto !== 'null' ? rotationBefore.auto : '1');
       ui.cleanup();
       rmSync(local, { recursive: true, force: true });
+    }
+  },
+};
+
+// 시나리오 14 (칠판 QR 연결, docs/spec-board-pairing.md 13장 3단계): 첫 화면 학교 고르기 → 학년·반 → QR → 관리 경로로 승인(교사 폰 대신) → 연결됨 → 대기 화면.
+// 이어서 토큰이 틀어진 칠판(bad_token)은 학교 고르기 없이 바로 QR로 가는지 본다. 화면 캡처는 CHILPARI_SCENARIO_SHOTS 폴더가 있으면 남긴다(커밋하지 않는다).
+const shot = async (ctx, name) => {
+  const dir = process.env.CHILPARI_SCENARIO_SHOTS;
+  if (!dir) return;
+  try { await ctx.screenshot(join(dir, `${ctx.api}-${name}.png`), (f, buf) => writeFileSync(f, buf)); } catch (e) { /* 캡처 실패는 결과를 바꾸지 않는다 */ }
+};
+const spaced = (check) => check.split('').join(' ');
+
+export const SCENARIO_14 = {
+  id: 14,
+  name: '칠판 QR 연결: 학교 고르기 → 학년·반 단추 → QR·확인 숫자 → 승인 → 연결됨 → 호출 표시, bad_token이면 바로 QR',
+  async run(ctx, t) {
+    if (ctx.kind === 'phone') return t.skip('폰에서는 화면 덤프·글자 입력을 하지 않는다(에뮬레이터 전용, 실제 칠판 QR 찍기는 needs-device-test)');
+    const ui = createUi({ adb: ctx.adb, sleep, until });
+    try {
+      await ctx.setup({ connect: false });
+      const host = ctx.code().replace(/^http:\/\//, '').replace(/\/exec#.*$/, '');
+      const dirOut = ctx.adb.sh('am', 'broadcast', '-n', `${PKG}/.debug.DebugDirectoryReceiver`, '-a', 'kr.chilpari.board.debug.SET_DIRECTORY', '--es', 'url', `http://${host}/directory`).stdout;
+      t.check('가짜 학교 목록 주소를 debug 입구로 넣었다', /data="Saved"/.test(dirOut), dirOut.trim().slice(-40));
+      const cls = (await ctx.admin('GET', '/admin/state')).classes[0]; // 가명 명단의 첫 반(1학년 1반)
+      ctx.adb.sh('am', 'start', '-n', `${PKG}/.MainActivity`);
+
+      // (a) 학교 고르기
+      const school = await ui.waitFor((n) => !!findText(n, '칠판을 학교에 연결합니다'), 25000);
+      t.check("연결 안 된 앱의 첫 화면이 '칠판을 학교에 연결합니다'(학교 고르기)다", !!school);
+      t.check("예비 길 '연결 코드로 연결' 단추가 있다", !!school && !!findText(school, '연결 코드로 연결'));
+      const input = school && school.find((n) => n.cls === 'android.widget.EditText');
+      if (input) { ui.tap(input); await sleep(600); ctx.adb.sh('input', 'text', 'fake'); }
+      const listed = await ui.waitFor((n) => !!findText(n, '샘플중학교') && !!findText(n, 'OO교육청 · 중학교'), 15000);
+      t.check('검색하면 가짜 목록의 학교가 이름과 교육청·학교급으로 보인다', !!listed);
+      ctx.adb.sh('input', 'keyevent', 'KEYCODE_BACK'); // 화면 키보드 닫기
+      await sleep(600);
+      await shot(ctx, '1-school');
+      const row = ui.dump().find((x) => x.text === '샘플중학교');
+      if (row) ui.tap(row);
+
+      // (b) 학년·반 큰 단추(학교 서버 pairClasses)
+      const grades = await ui.waitFor((n) => !!findText(n, `${cls.grade}학년`) && n.some((x) => x.text.startsWith('샘플중학교 · 이 칠판은')), 15000);
+      t.check('학년·반 화면: 제목과 학교 서버 학급 목록의 학년 단추', !!grades);
+      t.check('학년 단추는 학급 목록에 있는 학년만(가명 명단 1~3학년, 4학년 없음)', !!grades && !findText(grades, '4학년'));
+      await shot(ctx, '2-grade');
+      if (grades) ui.tap(findText(grades, `${cls.grade}학년`));
+      const classes = await ui.waitFor((n) => !!findText(n, `${cls.class}반`), 10000);
+      t.check('학년을 누르면 그 학년의 반 단추가 나온다', !!classes);
+      const btn = classes && findText(classes, `${cls.class}반`);
+      t.check('반 단추는 가로 160dp 이상이다', !!btn && (btn.bounds[2] - btn.bounds[0]) >= Math.round(160 * (ctx.adb.shout('wm', 'density').match(/(\d+)\s*$/)?.[1] ?? 160) / 160) - 2, btn ? `${btn.bounds[2] - btn.bounds[0]}px` : '');
+      await shot(ctx, '3-class');
+      if (btn) ui.tap(btn);
+
+      // (c) QR과 확인 숫자. 요청은 관리 경로로 본다(r·확인 숫자·학년·반, S·h 없음)
+      const qr = await ui.waitFor((n) => !!findText(n, '확인 숫자') && n.some((x) => /^남은 시간 \d+:\d\d$/.test(x.text)), 20000);
+      t.check('QR 화면: 확인 숫자와 남은 시간이 보인다', !!qr);
+      const pairs = (await ctx.admin('GET', '/admin/pairs')).pairs.filter((p) => p.state === 'waiting');
+      t.check('학교 서버에 대기 요청이 하나 만들어졌고 고른 학년·반이 실렸다', pairs.length === 1 && pairs[0].grade === cls.grade && pairs[0].class === cls.class, JSON.stringify(pairs.map((p) => [p.grade, p.class])));
+      const req = pairs[0];
+      t.check('화면의 확인 숫자가 서버의 확인 숫자와 같다', !!qr && !!req && !!findText(qr, spaced(req.check)), req ? spaced(req.check) : '');
+      t.check(`제목이 '샘플중학교 ${cls.grade}학년 ${cls.class}반 · 선생님 폰으로 찍어 주세요'다`, !!qr && !!findText(qr, `샘플중학교 ${cls.grade}학년 ${cls.class}반 · 선생님 폰으로 찍어 주세요`));
+      t.check('QR 그림의 접근성 설명에 승인 주소·요청번호가 없다', !!qr && !qr.some((x) => (req && (x.text.includes(req.r) || x.desc.includes(req.r)))));
+      await shot(ctx, '4-qr');
+      const claimed = await until(async () => (await ctx.admin('GET', '/admin/pairs')).counts.claim >= 2, 10000, 500);
+      t.check('칠판이 3초 간격으로 승인을 묻는다(pairClaim)', !!claimed);
+
+      // (d) 승인(교사 폰 대신 관리 경로) → 연결됨 → 대기 화면
+      const approved = await ctx.admin('POST', '/admin/approve', { r: req?.r });
+      t.check('관리 경로로 승인했다', approved.ok === true);
+      const done = await ui.waitFor((n) => !!findText(n, '연결됐습니다') && !!findText(n, `${cls.grade}학년 ${cls.class}반`), 12000);
+      t.check(`연결됨 화면: '연결됐습니다'와 크게 '${cls.grade}학년 ${cls.class}반'`, !!done);
+      await shot(ctx, '5-connected');
+      const polled = await until(async () => (await ctx.pollCount()) > 0, 30000, 500);
+      t.check('받은 토큰으로 서비스가 폴링을 시작한다', !!polled);
+      const board = await until(() => /MainActivity/.test(ctx.focusLine()), 15000, 500);
+      t.check('3초 뒤 대기 화면(MainActivity)으로 돌아간다', !!board, ctx.focusLine().replace(/^.*\{/, '{').slice(0, 120));
+      const call = await ctx.seed(2, 'pair', { grade: cls.grade, class: cls.class });
+      await expectFullDisplay(ctx, t, call, '연결 뒤 호출');
+      await shot(ctx, '6-board');
+
+      // (e) bad_token: 토큰이 틀어진 칠판은 학교 고르기 없이 바로 QR(저장된 학년·반)
+      const wrong = ctx.adb.sh('am', 'broadcast', '-n', `${PKG}/.debug.DebugConnectionReceiver`, '-a', 'kr.chilpari.board.debug.SET_CONNECTION', '--es', 'code', ctx.code('a'.repeat(64)), '--ei', 'grade', String(cls.grade), '--ei', 'class', String(cls.class)).stdout;
+      t.check('(e) 틀린 토큰의 코드를 저장했다', /data="Saved"/.test(wrong));
+      const repair = await ui.waitFor((n) => !!findText(n, '확인 숫자') && n.some((x) => x.text.includes(`${cls.grade}학년 ${cls.class}반 · 선생님 폰으로`)) && !!findText(n, '연결이 끊어졌습니다. 선생님 폰으로 다시 승인하면 이어집니다.'), 45000);
+      t.check('(e) bad_token이면 학교 고르기 없이 저장된 학년·반으로 바로 QR 화면이 뜬다', !!repair);
+      await shot(ctx, '7-repair');
+      const again = await ctx.admin('POST', '/admin/approve', {});
+      t.check('(e) 다시 승인했다', again.ok === true);
+      const back = await ui.waitFor((n) => !!findText(n, '연결됐습니다'), 12000);
+      t.check('(e) 다시 연결됨', !!back);
+      const pollsBefore = await ctx.pollCount();
+      const resumed = await until(async () => (await ctx.pollCount()) > pollsBefore + 1, 30000, 500);
+      t.check('(e) 새 토큰으로 폴링이 이어진다', !!resumed);
+      await expectNoTokenAnywhere(ctx, t, 'QR 연결');
+      t.check('시나리오 내내 앱이 죽지 않았다', !ctx.logcat().includes('FATAL EXCEPTION') && !!ctx.pidOf());
+      t.note('실제 칠판에서 폰 카메라로 QR 찍기(1m·2m·3m)와 교사 폰 승인 화면은 사람이 확인한다(needs-device-test).');
+    } finally {
+      ctx.adb.sh('am', 'broadcast', '-n', `${PKG}/.debug.DebugDirectoryReceiver`, '-a', 'kr.chilpari.board.debug.SET_DIRECTORY', '--es', 'url', '');
+      ui.cleanup();
     }
   },
 };
@@ -758,4 +861,5 @@ export const SCENARIOS = [
     },
   },
   SCENARIO_13,
+  SCENARIO_14,
 ];

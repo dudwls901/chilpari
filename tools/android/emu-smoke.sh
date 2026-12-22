@@ -15,7 +15,7 @@
 #   --apk 경로          디버그 APK (기본 android/app/build/outputs/apk/debug/app-debug.apk)
 #   --out 폴더          결과 폴더 (기본 build/emu-smoke)
 #   --boot-timeout 초   부팅 대기 한도 (기본 300). 넘으면 실패하고 에뮬레이터 로그 경로를 알린다
-#   --expect-text 글자  첫 화면에 있어야 하는 글자 (기본 "연결 설정": 연결 코드가 없을 때 처음 뜨는 화면)
+#   --expect-text 글자  첫 화면에 있어야 하는 글자 (기본 "칠판을 학교에 연결합니다": 연결이 없을 때 처음 뜨는 QR 연결 화면)
 #   --uninstall         끝에 앱을 지운다(기본은 앱 데이터만 지움)
 #   --confirm-phone     폰 대상을 쓴다는 사용자의 허락. 이 옵션이 없으면 폰에는 아무 명령도 보내지 않는다
 #   --dry-run           계획만 출력하고 기기에는 아무것도 하지 않는다
@@ -35,7 +35,7 @@ DEFAULT_DEVICES="Pixel_4_API_30:30 Pixel_6_Pro_API_33:33"
 APK="$ROOT/android/app/build/outputs/apk/debug/app-debug.apk"
 OUT="$ROOT/build/emu-smoke"
 BOOT_TIMEOUT=300
-EXPECT_TEXT="연결 설정"
+EXPECT_TEXT="칠판을 학교에 연결합니다"
 UNINSTALL=0
 DRY_RUN=0
 CONFIRM_PHONE=0

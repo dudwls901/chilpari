@@ -37,7 +37,7 @@ case "$cmd" in
     esac ;;
   exec-out)
     case "$1" in
-      cat) printf '<hierarchy><node text="연결 설정" package="kr.chilpari.board"/></hierarchy>' ; exit 0 ;;
+      cat) printf '<hierarchy><node text="칠판을 학교에 연결합니다" package="kr.chilpari.board"/></hierarchy>' ; exit 0 ;;
       screencap) printf 'PNG'; exit 0 ;;
     esac ;;
   shell)

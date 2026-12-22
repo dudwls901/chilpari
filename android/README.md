@@ -3,7 +3,7 @@
 WebView(시스템 것) + 포그라운드 서비스 구조의 보드 앱이다(`docs/spec-poc2.md` 3-1). 지금은 빈 Activity와 서비스를 올릴 자리만 있는 골격이다. 이후 이슈가 폴러, 다리, 소리·음성, 부팅 자동 실행을 올린다.
 
 - 모듈 하나(`app`), Kotlin, `minSdk 30`(Android 11), `applicationId`는 `kr.chilpari.board`(일반 이름).
-- 버전은 `gradle/libs.versions.toml` 한 곳에서 정한다. 외부 의존성은 꼭 필요한 것만 둔다(시험용 JUnit, 이후 Robolectric·androidx.test). OkHttp, Compose, DI 프레임워크, `androidx.webkit`은 쓰지 않는다(이유: spec-poc2.md 3-1, 3-3).
+- 버전은 `gradle/libs.versions.toml` 한 곳에서 정한다. 외부 의존성은 꼭 필요한 것만 둔다(앱은 QR 만들기 `io.nayuki:qrcodegen`(MIT, 고지 `NOTICE.md`) 하나, 시험용 JUnit·org.json). OkHttp, Compose, DI 프레임워크, `androidx.webkit`은 쓰지 않는다(이유: spec-poc2.md 3-1, 3-3).
 - 평문 HTTP는 네트워크 보안 설정(`app/src/main/res/xml/network_security_config.xml`)에서 막는다.
 - 학교 이름, 주소, 토큰, keystore는 이 폴더 어디에도 두지 않는다. `*.apk`, `*.aab`, keystore, `local.properties`는 `.gitignore`와 `tools/check-repo-hygiene.mjs`가 막는다.
 
@@ -89,6 +89,10 @@ Android 클래스를 쓰지 않는 규칙들이다: 연결 코드(`ConnectionCod
 - **사건 큐**: poll 사건(최신 상태 하나만, `calls`는 보존, 재로드 때 다시 건넴)은 폴러가 쌓고, 다리는 `speech` 사건만 최대 32개 쌓는다. `takeEvents()`는 둘을 합쳐 준다.
 - **시험**: `BridgeArgsTest`(표면 열두 개·인자 표), `BridgeGateTest`(게이트 참/거짓/지연/두 번/재로드, 진짜 폴러와 가짜 서버에서 서버가 받은 보고로 판정), `BridgeEventsTest`, `BridgeSecrecyAndFixtureTest`(가짜 토큰을 흘려 응답·로그 검색, 예시 파일 일치). 예시 파일은 복사하지 않고 `tools/fixtures/bridge-samples.json`을 작업 폴더에서 위로 올라가며 찾아 읽는다(화면 시험과 같은 파일, CI도 같은 저장소 배치). Robolectric은 쓰지 않았다(오프라인 캐시에 없음). `@JavascriptInterface` 주석은 반사로 확인한다.
 
+## 칠판 QR 연결 화면 (`kr.chilpari.board.pairing`)
+
+`docs/spec-board-pairing.md` 13장 3단계. 규칙은 Android 클래스 없는 `PairingPresenter`(상태 기계)·`PairingWire`(요청·응답 모양, 5-2a)·`PairingSecret`(S·h)·`ClassChoices`(학년·반 단추)·`QrRaster`(QR 픽셀)에 있고 JVM 표 시험이 있다. `PairingActivity`는 일반 View 껍데기, `HttpPairingNetwork`는 `net/JsonHttp`(보드 폴링과 같은 리다이렉트 규칙)로 학교 서버 `doPost`와 공개 학교 목록 `GET ?q=`를 부른다. 목록 주소는 `BuildConfig.DIRECTORY_URL`(빌드 때 `server/Directory.js`의 `DIRECTORY_URL`, Gradle 속성 `chilpariDirectoryUrl`이 우선, 8-2a). debug 빌드만 `DebugDirectoryReceiver`(adb)로 가짜 목록 주소를 넣을 수 있다. 에뮬레이터 시나리오 14가 가짜 목록·가짜 학교 서버(`tools/fake-pairing.mjs`)로 전체 흐름을 돈다.
+
 ## 연결 설정 화면 (`kr.chilpari.board.ui`)
 
 B1 연결 설정(`docs/spec-poc2.md` 3-8, 웹 보드 B1과 같은 규칙)은 일반 Android View 한 화면(`SettingsActivity`)이고, 규칙은 모두 Android 클래스 없는 `SettingsPresenter`에 있어 JVM에서 가짜로 시험한다(Robolectric은 쓰지 않는다).
@@ -97,7 +101,7 @@ B1 연결 설정(`docs/spec-poc2.md` 3-8, 웹 보드 B1과 같은 규칙)은 일
 - **저장 뒤**: 코드나 학년·반이 달라졌으면 서비스를 멈췄다 시작하고(그래야 폴러가 새 설정으로 다시 만들어진다), 같으면 시작만 한 뒤 화면을 닫는다. 시스템이 시작을 거부하면 화면을 닫지 않고 안내한다.
 - **입력**: 글자 24~32sp, 버튼 높이 72dp, 붙여넣기 버튼 + 화면 키보드 + `파일에서 가져오기`(아래). 코드 칸은 가려서 받는다. 방향이 바뀌어도 화면을 다시 만들지 않는다(`configChanges`).
 - **파일에서 가져오기**(#81, 사용자 결정 2026-12-18): 칠판에서 긴 코드를 손으로 칠 수 없을 때 쓴다. `ACTION_OPEN_DOCUMENT`(저장소 권한 없음, `*/*`)로 고른 파일 하나를 8KB까지 읽어 `ConnectionCodeFile`(`logic/`, 순수 함수)이 연결 코드를 한 개만 찾는다(BOM·CRLF·앞뒤 글 허용, 없음·둘 이상·너무 큼·읽기 실패는 안내만, 로그 없음). 찾으면 곧바로 저장하지 않고 확인 창('이 서버에 연결할까요?')에 `ConnectionCode.preview`(도메인·경로 앞쪽, 토큰 없음)만 보여 주며, `예, 가져오기`를 눌러야 입력칸에 들어간다(그 뒤는 붙여넣기와 같은 연결 테스트→저장). 확인을 기다리는 코드는 `SettingsPresenter`가 화면 상태 밖에 두고 확인·취소·종료 때 버린다. 시험: `ConnectionCodeFileTest`(표 기반), `SettingsPresenterTest`, 에뮬레이터 시나리오 13(`tools/android/scenarios/definitions.mjs`: 가짜 코드 파일을 Download 폴더에 넣고 시스템 선택창을 키보드로 골라 확인 창·취소·입력칸 채우기·실패 안내·방향 전환을 본다. 폰은 건너뜀). **미확인**: 실제 칠판의 선택창 모양과 USB 저장장치는 `needs-device-test`. 이 화면의 코드 입력칸은 가려서 받지만 접근성 서비스에는 글자가 보일 수 있다(붙여넣기 경로와 같다).
-- **여는 길**: `SettingsActivity.intent(context)`. 연결 설정이 없거나 읽을 수 없으면 `MainActivity`가 첫 실행에 열고, 보드 화면 호스트(#66)가 `openSettings()`에서 같은 intent를 쓴다. 매니페스트에서 `exported=false`다.
+- **여는 길**: `SettingsActivity.intent(context)`. 연결이 없을 때의 첫 화면은 칠판 QR 연결(`pairing/PairingActivity`, `docs/spec-board-pairing.md`)이고 이 화면은 그 화면의 `연결 코드로 연결`(예비)로 열린다. 보드 화면 호스트(#66)의 `openSettings()`는 `PairingActivity.setupIntent`로 bad_token이면 QR 다시 연결, 연결이 없으면 QR 처음 연결, 연결돼 있으면 이 화면을 연다. 매니페스트에서 `exported=false`다.
 - **debug 입구**(시험 자동화용, `src/debug`에만 있다): 가짜 서버용 가짜 코드를 `adb`로 저장하고 서비스를 다시 띄운다. main 매니페스트·소스에 이 입구가 없다는 것은 `SettingsManifestTest`가, 입구의 동작은 `src/testDebug`의 시험이 확인한다.
 
   ```bash
@@ -169,7 +173,7 @@ U4의 음성 점검(`docs/spec-poc2.md` 4-3, 이슈 #73)이다. 규칙은 Androi
 
 ## 기기·에뮬레이터 스모크 (#57)
 
-`tools/android/emu-smoke.sh`가 디버그 APK를 설치하고 앱이 뜨는지만 본다(시나리오는 이 위에 쌓인다: `tools/android/lib.sh`). 에뮬레이터를 헤드리스로 켜고(`-no-window -no-audio -no-snapshot`) `adb wait-for-device`와 `sys.boot_completed`를 기다린 뒤 설치, 실행, `uiautomator dump`로 첫 화면 글자(기본 `연결 설정`) 확인, `logcat`에 `FATAL EXCEPTION`·ANR이 없음을 확인한다. 아무것도 내려받거나 설치하지 않는다. `adb`·에뮬레이터·AVD가 없으면 무엇을 설치해야 하는지 알리고 종료 코드 2로 끝난다.
+`tools/android/emu-smoke.sh`가 디버그 APK를 설치하고 앱이 뜨는지만 본다(시나리오는 이 위에 쌓인다: `tools/android/lib.sh`). 에뮬레이터를 헤드리스로 켜고(`-no-window -no-audio -no-snapshot`) `adb wait-for-device`와 `sys.boot_completed`를 기다린 뒤 설치, 실행, `uiautomator dump`로 첫 화면 글자(기본 `칠판을 학교에 연결합니다`) 확인, `logcat`에 `FATAL EXCEPTION`·ANR이 없음을 확인한다. 아무것도 내려받거나 설치하지 않는다. `adb`·에뮬레이터·AVD가 없으면 무엇을 설치해야 하는지 알리고 종료 코드 2로 끝난다.
 
 ```bash
 cd android && ./gradlew assembleDebug && cd ..          # 먼저 APK

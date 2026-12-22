@@ -53,6 +53,8 @@ class ServiceController(
     private val registry: HostRegistry,
     private val newWorker: WorkerFactory,
     private val log: BoardLog,
+    /** 멈춘 뒤 한 번(잠금 안, 구동 스레드일 수 있다). bad_token이면 서비스가 QR 다시 연결 화면을 연다(spec-board-pairing 2-4). */
+    private val onStopped: (StopReason) -> Unit = {},
 ) {
     private val lock = Any()
     @Volatile private var worker: Worker? = null
@@ -134,6 +136,7 @@ class ServiceController(
         locks.releaseAll()
         registry.publishStopped(reason)
         log.log("service stop reason=$reason")
+        onStopped(reason)
         if (endService) shell.endService()
     }
 }
