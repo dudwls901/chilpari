@@ -15,7 +15,10 @@ const BOARD_TOKEN = 'a'.repeat(64);
 const BOARD_HASH = createHash('sha256').update(BOARD_TOKEN).digest('hex');
 const SECRET = 'c'.repeat(64);
 const SCHOOL = { code: '1234567', name: '샘플중학교', region: 'OO교육청', kind: '중학교' };
-const withDirectory = { 'Directory.js': (src) => src.replace("const DIRECTORY_URL = '';", `const DIRECTORY_URL = '${DIR_URL}';`) };
+// 저장소 값(빈 값이든 실제 주소든)을 시험에서만 가짜 주소 / 빈 값(자리표시)으로 바꿔 불러온다
+const setDirectoryUrl = (v) => (src) => src.replace(/^const DIRECTORY_URL = '[^']*';/m, `const DIRECTORY_URL = '${v}';`);
+const withDirectory = { 'Directory.js': setDirectoryUrl(DIR_URL) };
+const withPlaceholder = { 'Directory.js': setDirectoryUrl('') };
 
 // directory(body) → 목록 서비스의 답. 등록 때는 실제 목록처럼 이 서버의 ?page=listcheck를 불러 본다.
 function make({ props = { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH }, prompts = [], alerts = [], directory = () => ({ ok: true }), neis = null, email = 'admin@example.com', patch = withDirectory, teacherKey = null } = {}) {
@@ -46,14 +49,14 @@ function make({ props = { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH
 const searchOk = { ok: true, status: 'ok', schools: [{ ...SCHOOL, address: '가상시 나구 다로' }, { code: '7654321', name: '샘플여자중학교', region: 'OO교육청', kind: '중학교', address: '가상시' }] };
 const answerFor = (reg) => (body) => (body.action === 'neisSearch' ? searchOk : reg(body));
 
-test('저장소의 DIRECTORY_URL은 빈 값(자리표시)이고 한 줄 형식이다 (앱 빌드가 이 줄을 읽는다)', () => {
+test('저장소의 DIRECTORY_URL은 빈 값(자리표시) 또는 웹앱 주소이고 한 줄 형식이다 (앱 빌드가 이 줄을 읽는다)', () => {
   const src = readFileSync(new URL('../server/Directory.js', import.meta.url), 'utf8');
-  assert.equal(src.match(/^const DIRECTORY_URL = '([^']*)'; \/\/ gitleaks:allow/m)?.[1], '');
+  assert.match(src.match(/^const DIRECTORY_URL = '([^']*)'; \/\/ gitleaks:allow/m)?.[1] ?? 'x', /^(|https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec)$/);
   assert.equal(src.match(/^const DIRECTORY_URL\b/gm).length, 1);
 });
 
 test('자리표시가 남아 있으면 "목록 서비스 준비 중"만 보이고 아무 데도 요청하지 않는다', () => {
-  const { t } = make({ patch: {} });
+  const { t } = make({ patch: withPlaceholder });
   t.run('menuDirectoryRegister()');
   assert.equal(t.alerts[0].title, '목록 서비스 준비 중');
   assert.deepEqual(t.fetched, []);
