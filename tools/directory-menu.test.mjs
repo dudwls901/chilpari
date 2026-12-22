@@ -224,7 +224,8 @@ test('이름 → 후보 → 번호 → 확인 → 등록: 공개되면 비밀·�
   assert.deepEqual(checks, ['chilpari-listcheck:' + reg.nonce], '목록이 묻는 동안 이 서버가 확인값으로 답한다');
   assert.equal(t.props.DIRECTORY_SECRET, SECRET);
   assert.equal(t.props.DIRECTORY_CODE, '1234567');
-  assert.equal(t.cache.DIR_NONCE, undefined, '끝나면 확인값을 지운다');
+  assert.equal(t.props.DIR_NONCE, undefined, '끝나면 확인값을 지운다');
+  assert.equal(t.cache.DIR_NONCE, undefined, '확인값을 캐시에 두지 않는다(메뉴 실행과 웹앱 실행 사이에 바로 보이지 않는다)');
   assert.equal(t.alerts.at(-1).title, '등록했습니다');
   assert.ok(!JSON.stringify(t.alerts).includes(SECRET), '안내창에 등록 비밀이 없다');
   const sent = JSON.stringify(posts);
@@ -324,14 +325,21 @@ test('해제: 기록이 없으면 안내만, 있으면 비밀로 해제하고 �
   assert.equal(bad.t.alerts.at(-1).title, '해제하지 못했습니다');
 });
 
-test('?page=listcheck: 캐시의 확인값과 같을 때만 답한다', () => {
+test('?page=listcheck: 저장된 확인값(기한 안)과 같을 때만 답한다', () => {
   const n = 'a'.repeat(32);
   const { t } = make();
   const ask = (param) => t.run(`doGet(${JSON.stringify({ parameter: param })})`).text;
   assert.equal(ask({ page: 'listcheck', n }), 'chilpari-listcheck:no');
   t.cache.DIR_NONCE = n;
+  assert.equal(ask({ page: 'listcheck', n }), 'chilpari-listcheck:no', '캐시에 있는 값은 보지 않는다');
+  const stored = n + '|' + (Date.now() + 60000);
+  t.props.DIR_NONCE = stored;
   assert.equal(ask({ page: 'listcheck', n }), 'chilpari-listcheck:' + n);
   assert.equal(ask({ page: 'listcheck', n: 'b'.repeat(32) }), 'chilpari-listcheck:no');
   assert.equal(ask({ page: 'listcheck' }), 'chilpari-listcheck:no');
-  assert.equal(t.cache.DIR_NONCE, n, '답해도 아무것도 바꾸지 않는다');
+  assert.equal(t.props.DIR_NONCE, stored, '답해도 아무것도 바꾸지 않는다');
+  t.props.DIR_NONCE = n + '|' + (Date.now() - 1);
+  assert.equal(ask({ page: 'listcheck', n }), 'chilpari-listcheck:no', '기한이 지나면 no');
+  t.props.DIR_NONCE = n;
+  assert.equal(ask({ page: 'listcheck', n }), 'chilpari-listcheck:no', '기한이 없는 모양이면 no');
 });
