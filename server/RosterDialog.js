@@ -107,6 +107,7 @@ function writeRosterPlan_(sheet, plan, columns) {
   if (plan.clearCount > 0) sheet.getRange(2 + plan.rows.length, 1, plan.clearCount, columns).clearContent();
   // 쓴 값을 시트에 반영한 뒤에 잠금을 푼다 (Calls.js의 appendCall_과 같은 이유)
   SpreadsheetApp.flush();
+  clearPairClassesCache_(); // 칠판 연결의 학급 단추 목록(server/Pairing.js)
 }
 
 function rosterFail_(name, e) {

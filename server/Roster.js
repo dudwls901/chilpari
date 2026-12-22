@@ -52,4 +52,5 @@ function writeRoster_(sheet, rows, existing) {
   // 이름은 사용자가 넣은 글과 같은 규칙으로 쓴다: 맨 앞에 작은따옴표 (docs/spec-poc1.md 2장). appendRow는 쓰지 않는다.
   const data = rows.map((r) => [r.grade, r.class, r.number, cell_.toCellText(r.name), r.visible]);
   sheet.getRange(2, 1, data.length, columns).setValues(data);
+  clearPairClassesCache_(); // 칠판 연결의 학급 단추 목록(server/Pairing.js)
 }
