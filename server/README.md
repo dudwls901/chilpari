@@ -2,10 +2,18 @@
 
 학교 관리자의 구글 계정에서 도는 Apps Script 웹앱과 구글 시트(학생, 호출 두 탭). 학생 정보는 여기에만 있다.
 
-- 화면에서 부를 수 있는 함수 9개: `listClasses`, `listStudents`, `sendCall`, `getCallStatuses`, `boardPoll`, `boardReport`, 보드용 `boardInfo`(이슈 #92·#93), 교사용 공지 `listNotices`·`saveNotices`(이슈 #139) (docs/decisions.md)
-- 명단 등록 창(붙여넣기, xlsx/csv 올리기), 가명 명단 만들기, 연결 코드 만들기 메뉴
+- 화면에서 부를 수 있는 함수 9개: `listClasses`, `listStudents`, `sendCall`, `getCallStatuses`, `boardPoll`, `boardReport`, 보드용 `boardInfo`(이슈 #92·#93), 교사용 공지 `listNotices`·`saveNotices`(이슈 #139) (docs/decisions.md). 교사용 6개(`listClasses`·`listStudents`·`sendCall`·`getCallStatuses`·`listNotices`·`saveNotices`)는 첫 인자로 **교사용 링크 열쇠**를 받는다(2026-12-21 결정, `docs/spec-board-pairing.md` 9장)
+- 명단 등록 창(붙여넣기, xlsx/csv 올리기), 가명 명단 만들기, 연결 코드 만들기, 교사용 링크 복사, 교사용 열쇠 새로 만들기 메뉴
 - 배포: `clasp push` (사용자 Mac에서, 테스트 계정으로). `.clasp.json`은 커밋하지 않고 `.clasp.json.example`만 둔다
-- 실제 학교의 값(NEIS 키, 보드 토큰)은 Script Properties에만 둔다
+- 실제 학교의 값(NEIS 키, 보드 토큰, 교사용 열쇠 `TEACHER_KEY`, 웹앱 주소 `WEB_APP_URL`)은 Script Properties에만 둔다
+
+## 설치 뒤 교사용 링크 보내기
+
+1. 웹앱을 배포한 뒤(배포 > 새 배포 > 웹 앱, 실행: 나, 액세스: 모든 사용자) 시트 메뉴 `칠팔이 > 교사용 링크 복사`를 누른다.
+2. 처음이면 "교사용 링크를 만들까요?"에 [예]. 이때부터 교사 화면은 교사용 링크(`<웹앱 주소>?page=teacher&k=<열쇠>`)로만 열린다. 열쇠를 만들기 전(이행 중)에는 지금처럼 `?page=teacher`만으로 열린다.
+3. 웹앱 주소를 묻는 창이 뜨면(스크립트가 배포 주소를 스스로 알지 못할 때) 배포 관리에서 `/exec`로 끝나는 주소를 붙여 넣는다. 한 번만 묻는다.
+4. 창의 [복사]로 링크를 복사해 선생님들께 보낸다(교사 단톡방 등). 학생에게는 보내지 않는다. 선생님들은 즐겨찾기(또는 홈 화면에 추가)해 둔다. 같은 기기는 열쇠를 기억해 `?page=teacher`만으로도 열리지만(편의), 아이폰은 기억이 지워질 수 있어 링크를 쓰는 것이 기준이다.
+5. 링크가 새어 나갔으면 `교사용 열쇠 새로 만들기`(두 번 확인). 옛 링크와 기기에 기억된 옛 열쇠는 바로 막히고, 새 링크를 다시 보낸다. 칠판(보드) 연결에는 영향이 없다.
 
 ## 파일
 
@@ -17,15 +25,17 @@
 | `Calls.js` | 화면에서 부르는 서버 함수 `sendCall`(호출 보내기). 잠금 안에서 순번을 정하고 한 줄을 쓴다 |
 | `Classes.js` | 화면에서 부르는 서버 함수 `listClasses`(학급 목록), `listStudents`(한 학급의 학생 목록). 읽기만 한다 |
 | `Info.js` | 보드용 `boardInfo`(오늘 급식·학사일정, NEIS)와 메뉴 `NEIS 급식·일정 설정`(인증키 → 학교 이름 → 후보에서 번호 선택, 코드는 직접 입력하지 않음)·`NEIS 상태 확인`(설정 저장 여부와 NEIS 응답 종류를 고정 문구로 보여 줌, 키·코드 값은 보이지 않음)·`NEIS 설정 지우기`. 키·학교 코드는 Script Properties에만 둔다 |
+| `TeacherKey.js` | 교사용 링크 열쇠: 교사 함수 6개가 맨 먼저 부르는 `checkTeacherKey_`(상수 시간 비교, 틀리면 `bad_key`, 열쇠가 없는 서버는 이행 규칙으로 통과), `doGet`이 교사 화면에 끼우는 값, 메뉴 `교사용 링크 복사`·`교사용 열쇠 새로 만들기`(편집자만). 열쇠는 Script Properties `TEACHER_KEY`에만 |
+| `TeacherLinkPage.html` | 교사용 링크 창. [복사]는 창 안에서만 클립보드에 넣는다. 서버 함수를 부르지 않는다 |
 | `Token.js` | 관리 메뉴 `칠팔이 > 연결 코드 만들기`와 보드 요청의 토큰 검사 `checkBoardToken_`. 해시만 Script Properties에 저장. 코드는 `ConnectionCodePage.html` 창에 한 번만 끼워 보여 준다 |
 | `ConnectionCodePage.html` | 연결 코드 창. `파일로 받기`는 창 안(브라우저)에서 Blob으로 `chilpari-code.txt`(코드 한 줄)를 만들어 내려받게 한다. 서버 함수를 부르지 않는다(공개 함수 9개 그대로). 키보드로 치기 어려운 칠판용(앱의 `파일에서 가져오기`, 이슈 #81). 실제 구글 창에서 내려받아지는지는 사람이 확인한다 |
 | `BoardPage.html` | 웹 보드 화면(B1 연결 설정, B2 대기, B3 호출). `Code.js`의 `doGet`이 `?page=board`로 내려 준다 |
-| `TeacherPage.html` | 교사용 웹 화면(T1 호출 화면: 이름 기억, 학급·학생 선택, 호출 보내기, 최근 호출 / T2: 상태 상세, 다시 호출, 오류 배너). `doGet`이 `?page=teacher`로 내려 준다. 부르는 서버 함수는 `listClasses`, `listStudents`, `sendCall`, `getCallStatuses` 네 개뿐 |
+| `TeacherPage.html` | 교사용 웹 화면(T1 호출 화면: 이름 기억, 학급·학생 선택, 호출 보내기, 최근 호출 / T2: 상태 상세, 다시 호출, 오류 배너). `doGet`이 `?page=teacher`로 내려 준다. 부르는 서버 함수는 `listClasses`, `listStudents`, `sendCall`, `getCallStatuses`, `listNotices`, `saveNotices` 여섯 개뿐이고 모두 첫 인자로 교사용 링크 열쇠를 보낸다. 열쇠는 주소의 `&k=`에서 오고 기기에 기억하며, 없거나 거부되면 안내만 보인다 |
 | `Bell.js` | 관리 메뉴 `칠팔이 > 교시 시간 설정`과 창이 부르는 `bellSave`·`bellClear`(편집자만, 서버가 표를 다시 검사, Script Properties `BELL_SCHEDULE`). `boardInfo`가 `bellsField_`로 `bells`를 싣는다 (공개 함수 9개 그대로) |
 | `BellPage.html` | 종 시간 설정 창(700x600): 입력 칸 → 계산된 표(직접 수정 가능) → 오류 표시 → 저장·초기화 |
 | `core_client.html` | 자동 생성. 화면에서 쓰는 core 로직(`npm run sync:core`) |
 | `Board.js` | 보드용 서버 함수 `boardPoll`(토큰 검사 → 마지막 신호 갱신 → 새 호출 돌려주기), `boardReport`(수신·표시 시도 보고를 전이표대로 반영) |
-| `Status.js` | 교사용 서버 함수 `getCallStatuses`(호출 상태와 보드 마지막 신호를 읽기만 한다. 토큰 없음) |
+| `Status.js` | 교사용 서버 함수 `getCallStatuses`(호출 상태와 보드 마지막 신호를 읽기만 한다. 보드 토큰은 받지 않고 교사용 열쇠를 받는다) |
 | `Roster.js` | 관리 메뉴 `칠팔이 > 가명 명단 만들기`: 시험용 가명 학생 명단을 학생 시트에 채운다. 편집자만 실행 |
 | `RosterDialog.js` | 관리 메뉴 `칠팔이 > 명단 등록`과 창이 부르는 `rosterPreview`(미리보기), `rosterRegister`(등록). 편집자만. 창(`RosterDialogPage.html`)은 화면용 core 묶음을 끼워 넣어 파일(xlsx/csv)을 브라우저 안에서만 읽는다(서버 함수는 그대로 둘). 잠금 안에서 위치를 정해 `setValues`로 쓰고 flush한 뒤 푼다 (명세 5-5) |
 | `RosterDialogPage.html` | 명단 등록 창 화면(붙여넣기 탭). `google.script.run`으로 위 두 함수만 부른다 |
