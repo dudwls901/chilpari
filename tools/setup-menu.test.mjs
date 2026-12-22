@@ -93,7 +93,7 @@ test('소유자는 편집자 목록에 없어도 실행할 수 있다', () => {
 test('화면에서 부를 수 있는 전역 함수는 진입점과 메뉴용 함수뿐이다 (나머지는 밑줄로 끝난다)', () => {
   const t = setup();
   const globals = Object.keys(t.sandbox).filter((k) => typeof t.sandbox[k] === 'function');
-  const menuFunctions = ['onOpen', 'menuInit', 'menuPseudonymRoster', 'menuRosterDialog', 'menuConnectionCode', 'menuBellSchedule', 'menuNeisSetup', 'menuNeisStatus', 'menuNeisClear'];
+  const menuFunctions = ['onOpen', 'menuInit', 'menuPseudonymRoster', 'menuRosterDialog', 'menuConnectionCode', 'menuBellSchedule', 'menuNeisSetup', 'menuNeisStatus', 'menuNeisClear', 'menuDirectoryRegister', 'menuDirectoryUnregister'];
   const entryPoints = ['doGet', 'doPost', 'listClasses', 'listStudents', 'sendCall', 'getCallStatuses', 'boardPoll', 'boardReport', 'boardInfo', 'cleanupCalls', 'listNotices', 'saveNotices', 'rosterPreview', 'rosterRegister', 'bellSave', 'bellClear']; // cleanupCalls는 시간 트리거 진입점이라 이름이 밑줄로 끝날 수 없다. // 화면에서 부르는 공개 서버 함수는 9개(listClasses, listStudents, sendCall, getCallStatuses, boardPoll, boardReport, boardInfo, listNotices, saveNotices). 나머지는 웹앱·트리거·창 진입점. 공지 함수 2개는 2026-12-16 결정
   for (const g of globals) {
     assert.ok(menuFunctions.includes(g) || entryPoints.includes(g) || g.endsWith('_'), `${g}는 화면에서 부를 수 있는 이름이다`);
