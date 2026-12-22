@@ -111,7 +111,8 @@ export function createFakePairing({ token, nowMs, classes }) {
     if (mode.directory === 'error') return { status: 500, body: { ok: false, error: 'server_error' } };
     const query = typeof q === 'string' ? q.trim() : '';
     if (query.length < 2 || query.length > 20) return { status: 200, body: { ok: false, error: 'bad_request' } };
-    const schools = mode.directory === 'empty' ? [] : FAKE_SCHOOLS.filter((s) => s.name.includes(query)).slice(0, 20).map((s) => ({ ...s, url: `http://${host}/exec` }));
+    // 가짜만: 학교 코드(영문)로도 찾는다. 에뮬레이터의 `adb shell input text`가 한글을 칠 수 없어서다.
+    const schools = mode.directory === 'empty' ? [] : FAKE_SCHOOLS.filter((s) => s.name.includes(query) || s.code.toLowerCase().startsWith(query.toLowerCase())).slice(0, 20).map((s) => ({ ...s, url: `http://${host}/exec` }));
     return { status: 200, body: { ok: true, schools } };
   }
 

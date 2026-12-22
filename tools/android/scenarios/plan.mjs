@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { argv, exit, stdout, stderr, env as processEnv } from 'node:process';
 
 export const DEFAULT_AVDS = Object.freeze(['Pixel_4_API_30:30', 'Pixel_6_Pro_API_33:33']);
-export const SCENARIO_IDS = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+export const SCENARIO_IDS = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
 
 const ANDROID_OF_API = { 30: 11, 31: 12, 32: 12, 33: 13, 34: 14, 35: 15, 36: 16 };
 export const androidOf = (api) => ANDROID_OF_API[api] ?? null;
