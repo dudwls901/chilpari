@@ -98,7 +98,7 @@ class PairingPresenterTest {
     private val effects = FakeEffects()
     private val renders = mutableListOf<PairingUi>()
     private var secretN = 0
-    private val p = PairingPresenter(net, ImmediateBackground, time, { time.now }, { "SECRET" + (++secretN) }, effects) { renders += it }
+    private val p = PairingPresenter(net, ImmediateBackground, time, { time.now }, { "5ec" + "0".repeat(60) + (++secretN) }, effects) { renders += it }
     private val token = "ab".repeat(32)
 
     private fun toQr(grade: Int = 1, klass: Int = 3) {
@@ -120,11 +120,11 @@ class PairingPresenterTest {
         assertEquals(600, s.remainingSec)
         val start = net.starts.single()
         assertEquals(FakeNet.SAMPLE.url, start[0])
-        assertEquals(PairingSecret.hashOf("SECRET1"), start[1]) // h = SHA-256(S), S 자체는 보내지 않는다
+        assertEquals(PairingSecret.hashOf("5ec" + "0".repeat(60) + "1"), start[1]) // h = SHA-256(S), S 자체는 보내지 않는다
         assertEquals(1, start[2]); assertEquals(3, start[3])
         // 3초마다 묻는다
         time.advance(2_999); assertEquals(0, net.claims.size)
-        time.advance(1); assertEquals(listOf("R1abcdefghijklmno" to "SECRET1"), net.claims)
+        time.advance(1); assertEquals(listOf("R1abcdefghijklmno" to "5ec" + "0".repeat(60) + "1"), net.claims)
         net.claimResults += ClaimResult.Approved(token, 1, 3)
         time.advance(3_000)
         assertEquals(PairingStep.CONNECTED, p.state.step)
@@ -134,7 +134,7 @@ class PairingPresenterTest {
         time.advance(PairingPresenter.CONNECTED_SHOW_MS)
         assertEquals(1, effects.board)
         // 토큰·S는 화면 상태 어디에도 없다
-        assertTrue(renders.none { it.toString().contains(token) || it.toString().contains("SECRET") })
+        assertTrue(renders.none { it.toString().contains(token) || it.toString().contains("5ec000") })
         assertEquals(0, time.pending())
     }
 
@@ -233,6 +233,16 @@ class PairingPresenterTest {
     }
 
     @Test
+    fun claimNotReadyShowsNotReadyFailure() {
+        toQr()
+        net.claimResults += ClaimResult.NotReady
+        time.advance(3_000)
+        assertEquals(PairingStep.FAILED, p.state.step)
+        assertEquals(PairingFailure.NOT_READY, p.state.failure)
+        assertEquals(0, time.pending())
+    }
+
+    @Test
     fun transientClaimKeepsPolling() {
         toQr()
         net.claimResults += ClaimResult.Transient
@@ -309,7 +319,7 @@ class PairingPresenterTest {
         p.startRepair(FakeNet.SAMPLE, 2, 4)
         assertTrue(p.state.repair)
         assertEquals(PairingStep.QR, p.state.step)
-        assertEquals(listOf(FakeNet.SAMPLE.url, PairingSecret.hashOf("SECRET1"), 2, 4), net.starts.single())
+        assertEquals(listOf(FakeNet.SAMPLE.url, PairingSecret.hashOf("5ec" + "0".repeat(60) + "1"), 2, 4), net.starts.single())
         p.onChangeClass()
         assertEquals(PairingStep.CLASS, p.state.step)
         assertFalse(p.state.repair)
@@ -334,7 +344,7 @@ class PairingPresenterTest {
                 held += { done(r) }
             }
         }
-        val q = PairingPresenter(net, manual, time, { time.now }, { "x" }, effects) {}
+        val q = PairingPresenter(net, manual, time, { time.now }, { "ab" }, effects) {}
         q.startRepair(FakeNet.SAMPLE, 1, 1)
         q.onChangeClass() // 응답이 오기 전에 뒤로
         held.removeAt(0)() // 늦게 온 pairStart 응답
@@ -363,7 +373,7 @@ class PairingPresenterTest {
     fun secretNeverInState() {
         toQr()
         val st = p.state.toString()
-        assertFalse(st.contains("SECRET"))
+        assertFalse(st.contains("5ec000"))
         assertNotNull(p.state.request)
     }
 }

@@ -403,7 +403,7 @@ export function createFakeBoardServer(options = {}) {
       }
       case 'GET /admin/pairs': // 연결 요청 목록(r·확인 숫자·학년·반·상태, h·S·토큰 없음)
         return json(res, 200, { ok: true, pairs: pairing.list(), counts: pairing.counts(), mode: pairing.mode() });
-      case 'POST /admin/pair-mode': { // { classes?: 'roster'|'empty'|'error', directory?: 'ok'|'empty'|'error', notReady?, unsupported?, autoApprove?, expiresInSec? }
+      case 'POST /admin/pair-mode': { // { classes?: 'roster'|'empty'|'error', directory?: 'ok'|'empty'|'error', notReady?, claimNotReady?, claimBusy?(횟수), unsupported?, autoApprove?, expiresInSec? }
         const m = pairing.setMode(body);
         return m ? json(res, 200, { ok: true, mode: m }) : bad();
       }

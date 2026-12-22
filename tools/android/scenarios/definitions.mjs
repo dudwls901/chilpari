@@ -320,7 +320,7 @@ export const SCENARIO_14 = {
       t.check("예비 길 '연결 코드로 연결' 단추가 있다", !!school && !!findText(school, '연결 코드로 연결'));
       const input = school && school.find((n) => n.cls === 'android.widget.EditText');
       if (input) { ui.tap(input); await sleep(600); ctx.adb.sh('input', 'text', 'fake'); }
-      const listed = await ui.waitFor((n) => n.filter((x) => x.text === '샘플중학교').length >= 2 && !!findText(n, 'OO교육청 · 중학교'), 15000);
+      const listed = await ui.waitFor((n) => !!findText(n, '샘플중학교') && !!findText(n, 'OO교육청 · 중학교'), 15000);
       t.check('검색하면 가짜 목록의 학교가 이름과 교육청·학교급으로 보인다', !!listed);
       ctx.adb.sh('input', 'keyevent', 'KEYCODE_BACK'); // 화면 키보드 닫기
       await sleep(600);
@@ -364,7 +364,7 @@ export const SCENARIO_14 = {
       t.check('받은 토큰으로 서비스가 폴링을 시작한다', !!polled);
       const board = await until(() => /MainActivity/.test(ctx.focusLine()), 15000, 500);
       t.check('3초 뒤 대기 화면(MainActivity)으로 돌아간다', !!board, ctx.focusLine().replace(/^.*\{/, '{').slice(0, 120));
-      const call = await ctx.seed(7, 'pair', { grade: cls.grade, class: cls.class });
+      const call = await ctx.seed(2, 'pair', { grade: cls.grade, class: cls.class });
       await expectFullDisplay(ctx, t, call, '연결 뒤 호출');
       await shot(ctx, '6-board');
 

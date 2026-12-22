@@ -6,7 +6,7 @@ import { createFakeBoardServer, FAKE_TOKEN } from './fake-board-server.mjs';
 import { createFakePairing, PAIR_BAD_SECRET_LIMIT, PAIR_START_LIMIT } from './fake-pairing.mjs';
 
 const S = 'ab'.repeat(32); // 시험용 가짜 S
-const H = createHash('sha256').update(S).digest('hex');
+const H = createHash('sha256').update(Buffer.from(S, 'hex')).digest('hex'); // 원본 32바이트의 해시(5-2a)
 
 async function withServer(fn) {
   const lines = [];
@@ -27,7 +27,9 @@ test('QR 연결: 학급 목록 → 요청 → 대기 → 관리 경로 승인 �
   assert.equal(start.ok, true);
   assert.match(start.r, /^[A-Za-z0-9]{16}$/);
   assert.match(start.check, /^\d{4}$/);
-  assert.equal(start.approveUrl, `http://127.0.0.1:${port}/exec`);
+  assert.equal(start.approveUrl, `http://127.0.0.1:${port}/exec?page=approve&r=${start.r}`);
+  assert.equal((await exec({ action: 'pairClaim', r: start.r, s: createHash('sha256').update(S).digest('hex') })).error, 'bad_secret'); // 16진수 글자의 해시가 아니다
+  assert.equal((await exec({ action: 'pairClaim', r: start.r, s: S.toUpperCase() })).state, 'waiting'); // 대문자도 받는다
   assert.equal(start.expiresInSec, 600);
   assert.deepEqual(await exec({ action: 'pairClaim', r: start.r, s: S }), { ok: true, state: 'waiting' });
   const pairs = await admin('/pairs');
@@ -46,6 +48,7 @@ test('QR 연결: 거절, S 틀림 5번이면 삭제, 없는 요청', () => withS
   assert.deepEqual(await exec({ action: 'pairClaim', r: a.r, s: S }), { ok: true, state: 'rejected' });
   assert.equal((await admin('/approve', { r: a.r })).error, 'not_found'); // 결정은 한 번
   const b = await exec({ action: 'pairStart', h: H, grade: 2, class: 1 });
+  assert.equal((await exec({ action: 'pairClaim', r: 'short', s: S })).error, 'not_found'); // R 모양이 틀리면 not_found
   for (let i = 0; i < PAIR_BAD_SECRET_LIMIT; i++) assert.equal((await exec({ action: 'pairClaim', r: b.r, s: 'cd'.repeat(32) })).error, 'bad_secret');
   assert.equal((await exec({ action: 'pairClaim', r: b.r, s: S })).error, 'not_found');
   assert.equal((await exec({ action: 'pairClaim', r: 'nope', s: S })).error, 'not_found');
@@ -64,6 +67,12 @@ test('QR 연결: 입력 검사와 모드(not_ready, 이전 서버, 학급 목록
   await admin('/pair-mode', { classes: 'error' });
   assert.equal((await exec({ action: 'pairClasses' })).error, 'server_error');
   assert.equal((await admin('/pair-mode', { classes: 'x' })).ok, false);
+  const nr = await exec({ action: 'pairStart', h: H, grade: 1, class: 1 });
+  await admin('/pair-mode', { claimBusy: 1, claimNotReady: true });
+  assert.equal((await exec({ action: 'pairClaim', r: nr.r, s: S })).error, 'busy');
+  await admin('/approve', { r: nr.r });
+  assert.equal((await exec({ action: 'pairClaim', r: nr.r, s: S })).error, 'not_ready');
+  await admin('/pair-mode', { claimNotReady: false });
   await admin('/pair-mode', { autoApprove: true });
   const a = await exec({ action: 'pairStart', h: H, grade: 1, class: 2 });
   assert.equal((await exec({ action: 'pairClaim', r: a.r, s: S })).state, 'approved');

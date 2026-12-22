@@ -59,7 +59,10 @@ sealed interface ClaimResult {
     /** S가 틀림(`bad_secret`). 정상 칠판에서는 없을 일이라 새 요청으로 바꾼다. */
     data object BadSecret : ClaimResult
 
-    /** 네트워크·서버 오류. 다음 3초에 다시 묻는다. */
+    /** 승인됐지만 서버에 토큰 평문이 없다(`not_ready`, 5-2a: 관리자가 토큰을 지움). 관리자 준비가 필요하다. */
+    data object NotReady : ClaimResult
+
+    /** 네트워크·서버 오류, 잠금 실패(`busy`, 5-2a: waiting처럼). 다음 3초에 다시 묻는다. */
     data object Transient : ClaimResult
 }
 
@@ -125,8 +128,8 @@ object PairingWire {
     }
 
     /**
-     * pairStart 응답. 승인 링크는 서버의 `approveUrl`에 `page=approve&r=R`을 붙인 것이다(4장 `QR = approveUrl?page=approve&r=R`).
-     * `approveUrl`에 이미 `r=`이 있으면 그대로 쓴다. 없거나 허용되지 않는 주소면 학교 서버 주소([serverUrl])로 만든다.
+     * pairStart 응답. `approveUrl`은 QR에 그대로 넣는 전체 주소 `<서버주소>?page=approve&r=<R>`이다(5-2a).
+     * 안전망: 거기에 `r=`이 없으면 붙이고, 없거나 허용되지 않는 주소(https 아님)면 학교 서버 주소([serverUrl])로 만든다.
      */
     fun parseStart(result: ApiResult, serverUrl: String, urlAllowed: (String) -> Boolean): StartResult {
         if (!result.ok) {
@@ -160,6 +163,7 @@ object PairingWire {
             return when (result.error) {
                 "not_found" -> ClaimResult.NotFound
                 "bad_secret" -> ClaimResult.BadSecret
+                "not_ready" -> ClaimResult.NotReady
                 else -> ClaimResult.Transient
             }
         }

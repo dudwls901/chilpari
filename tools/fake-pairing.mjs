@@ -9,6 +9,7 @@ export const PAIR_EXPIRES_SEC = 600; // 대기 10분
 export const PAIR_DONE_KEEP_SEC = 120; // 승인·거절 뒤 2분
 export const PAIR_START_LIMIT = 30; // 10분에 30건
 export const PAIR_BAD_SECRET_LIMIT = 5;
+const R_PATTERN = /^[A-Za-z0-9]{16}$/;
 // 가짜 공개 학교 목록. url은 요청한 쪽에서 본 이 가짜 서버 주소(/exec)로 채운다.
 export const FAKE_SCHOOLS = Object.freeze([
   { code: 'FAKE0001', name: '샘플중학교', region: 'OO교육청', kind: '중학교' },
@@ -18,8 +19,9 @@ export const FAKE_SCHOOLS = Object.freeze([
 ]);
 
 const R_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
-const sha256Hex = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
-const isHex64 = (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
+// h = hex(SHA-256(S의 원본 32바이트)), S는 16진수 64자로 온다(설계 5-2a). 대문자도 받는다.
+const hashOfSecret = (s) => createHash('sha256').update(Buffer.from(s.toLowerCase(), 'hex')).digest('hex');
+const isHex64 = (v) => typeof v === 'string' && /^[0-9a-fA-F]{64}$/.test(v);
 const isInt = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 
 // options: { token, nowMs: () => ms, classes: () => [{ grade, class }] }
@@ -30,7 +32,7 @@ export function createFakePairing({ token, nowMs, classes }) {
   let counts;
 
   function reset() {
-    mode = { classes: 'roster', notReady: false, unsupported: false, directory: 'ok', expiresInSec: PAIR_EXPIRES_SEC, autoApprove: false };
+    mode = { classes: 'roster', notReady: false, claimNotReady: false, claimBusy: 0, unsupported: false, directory: 'ok', expiresInSec: PAIR_EXPIRES_SEC, autoApprove: false };
     pairs = new Map();
     starts = [];
     counts = { classes: 0, start: 0, claim: 0, search: 0 };
@@ -67,14 +69,15 @@ export function createFakePairing({ token, nowMs, classes }) {
       starts.push(now);
       const r = newR();
       const check = newCheck();
-      pairs.set(r, { h: body.h, check, grade: body.grade, class: body.class, state: 'waiting', bad: 0, expiresAtMs: now + mode.expiresInSec * 1000 });
-      return { ok: true, r, check, approveUrl: `http://${host}/exec`, expiresInSec: mode.expiresInSec };
+      pairs.set(r, { h: body.h.toLowerCase(), check, grade: body.grade, class: body.class, state: 'waiting', bad: 0, expiresAtMs: now + mode.expiresInSec * 1000 });
+      return { ok: true, r, check, approveUrl: `http://${host}/exec?page=approve&r=${r}`, expiresInSec: mode.expiresInSec }; // QR에 그대로 넣는 전체 주소(5-2a)
     }
     if (action === 'pairClaim') {
       counts.claim++;
-      const p = typeof body.r === 'string' ? pairs.get(body.r) : undefined;
+      const p = typeof body.r === 'string' && R_PATTERN.test(body.r) ? pairs.get(body.r) : undefined;
       if (!p) return { ok: false, error: 'not_found' };
-      if (typeof body.s !== 'string' || sha256Hex(body.s) !== p.h) {
+      if (mode.claimBusy > 0) { mode.claimBusy--; return { ok: false, error: 'busy' }; } // 잠금 실패(5-2a): 칠판은 waiting처럼
+      if (!isHex64(body.s) || hashOfSecret(body.s) !== p.h) {
         p.bad++;
         if (p.bad >= PAIR_BAD_SECRET_LIMIT) pairs.delete(body.r);
         return { ok: false, error: 'bad_secret' };
@@ -82,6 +85,7 @@ export function createFakePairing({ token, nowMs, classes }) {
       if (p.state === 'waiting' && mode.autoApprove) decide(body.r, 'approve');
       if (p.state === 'waiting') return { ok: true, state: 'waiting' };
       if (p.state === 'rejected') return { ok: true, state: 'rejected' };
+      if (mode.claimNotReady) return { ok: false, error: 'not_ready' }; // 승인됐지만 토큰 평문 없음(5-2a)
       return { ok: true, state: 'approved', token, grade: p.grade, class: p.class };
     }
     return { ok: false, error: 'bad_request' };
@@ -119,7 +123,8 @@ export function createFakePairing({ token, nowMs, classes }) {
   function setMode(m) {
     const ok = (m.classes === undefined || ['roster', 'empty', 'error'].includes(m.classes))
       && (m.directory === undefined || ['ok', 'empty', 'error'].includes(m.directory))
-      && ['notReady', 'unsupported', 'autoApprove'].every((k) => m[k] === undefined || typeof m[k] === 'boolean')
+      && ['notReady', 'claimNotReady', 'unsupported', 'autoApprove'].every((k) => m[k] === undefined || typeof m[k] === 'boolean')
+      && (m.claimBusy === undefined || isInt(m.claimBusy, 0, 100))
       && (m.expiresInSec === undefined || isInt(m.expiresInSec, 5, 3600));
     if (!ok) return null;
     for (const k of Object.keys(mode)) if (m[k] !== undefined) mode[k] = m[k];

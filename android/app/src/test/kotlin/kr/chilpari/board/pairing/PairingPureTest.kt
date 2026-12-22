@@ -22,8 +22,9 @@ class PairingSecretTest {
 
     @Test
     fun hashIsSha256OfSecretText() {
-        // SHA-256("abc")로 알려진 값과 맞춘다(서버의 sha256Hex_(글자)와 같은 계산).
-        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", PairingSecret.hashOf("abc"))
+        // 원본 바이트를 해시한다(5-2a): 바이트 "abc"(616263)의 SHA-256으로 알려진 값. 16진수 글자 "616263"의 해시가 아니다.
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", PairingSecret.hashOf("616263"))
+        assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", PairingSecret.hashOf(""))
         val s = PairingSecret.newSecret(SecureRandom())
         assertTrue(PairingSecret.isHex64(PairingSecret.hashOf(s)))
         assertNotEquals(s, PairingSecret.hashOf(s))
@@ -200,7 +201,8 @@ class PairingWireTest {
             err("not_found") to ClaimResult.NotFound,
             err("bad_secret") to ClaimResult.BadSecret,
             err("network") to ClaimResult.Transient,
-            err("busy") to ClaimResult.Transient,
+            err("busy") to ClaimResult.Transient, // 5-2a: 잠금 실패는 waiting처럼
+            err("not_ready") to ClaimResult.NotReady, // 5-2a: 승인됐지만 서버에 토큰 평문 없음
         )
         for ((res, want) in cases) assertEquals(res.toString(), want, PairingWire.parseClaim(res))
     }

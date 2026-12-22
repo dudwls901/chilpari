@@ -296,6 +296,7 @@ class PairingPresenter(
                     set(ui.copy(qr = QrStatus.REJECTED))
                 }
                 ClaimResult.NotFound, ClaimResult.BadSecret -> expired()
+                ClaimResult.NotReady -> fail(PairingFailure.NOT_READY)
                 is ClaimResult.Approved -> approved(result)
             }
         }
