@@ -2,10 +2,10 @@
 
 학교 관리자의 구글 계정에서 도는 Apps Script 웹앱과 구글 시트(학생, 호출 두 탭). 학생 정보는 여기에만 있다.
 
-- 화면에서 부를 수 있는 함수 9개: `listClasses`, `listStudents`, `sendCall`, `getCallStatuses`, `boardPoll`, `boardReport`, 보드용 `boardInfo`(이슈 #92·#93), 교사용 공지 `listNotices`·`saveNotices`(이슈 #139) (docs/decisions.md). 교사용 6개(`listClasses`·`listStudents`·`sendCall`·`getCallStatuses`·`listNotices`·`saveNotices`)는 첫 인자로 **교사용 링크 열쇠**를 받는다(2026-12-21 결정, `docs/spec-board-pairing.md` 9장)
-- 명단 등록 창(붙여넣기, xlsx/csv 올리기), 가명 명단 만들기, 연결 코드 만들기, 교사용 링크 복사, 교사용 열쇠 새로 만들기 메뉴
+- 화면에서 부를 수 있는 함수 13개: `listClasses`, `listStudents`, `sendCall`, `getCallStatuses`, `boardPoll`, `boardReport`, 보드용 `boardInfo`(이슈 #92·#93), 교사용 공지 `listNotices`·`saveNotices`(이슈 #139), 칠판 QR 연결 `pairStart`·`pairClaim`·`pairInfo`·`pairDecide`(`docs/spec-board-pairing.md`) (docs/decisions.md). 교사용 6개(`listClasses`·`listStudents`·`sendCall`·`getCallStatuses`·`listNotices`·`saveNotices`)는 첫 인자로 **교사용 링크 열쇠**를 받는다(2026-12-21 결정, `docs/spec-board-pairing.md` 9장)
+- 명단 등록 창(붙여넣기, xlsx/csv 올리기), 가명 명단 만들기, 연결 코드 만들기, 교사용 링크 복사, 교사용 열쇠 새로 만들기, 칠판 연결 기록 보기 메뉴
 - 배포: `clasp push` (사용자 Mac에서, 테스트 계정으로). `.clasp.json`은 커밋하지 않고 `.clasp.json.example`만 둔다
-- 실제 학교의 값(NEIS 키, 보드 토큰, 교사용 열쇠 `TEACHER_KEY`, 웹앱 주소 `WEB_APP_URL`)은 Script Properties에만 둔다
+- 실제 학교의 값(NEIS 키, 보드 토큰 해시 `BOARD_TOKEN_HASH`와 평문 `BOARD_TOKEN`, 교사용 열쇠 `TEACHER_KEY`, 웹앱 주소 `WEB_APP_URL`, 연결 기록 `PAIR_LOG`)은 Script Properties에만 둔다
 
 ## 설치 뒤 교사용 링크 보내기
 
@@ -15,22 +15,34 @@
 4. 창의 [복사]로 링크를 복사해 선생님들께 보낸다(교사 단톡방 등). 학생에게는 보내지 않는다. 선생님들은 즐겨찾기(또는 홈 화면에 추가)해 둔다. 같은 기기는 열쇠를 기억해 `?page=teacher`만으로도 열리지만(편의), 아이폰은 기억이 지워질 수 있어 링크를 쓰는 것이 기준이다.
 5. 링크가 새어 나갔으면 `교사용 열쇠 새로 만들기`(두 번 확인). 옛 링크와 기기에 기억된 옛 열쇠는 바로 막히고, 새 링크를 다시 보낸다. 칠판(보드) 연결에는 영향이 없다.
 
+## 칠판 QR 연결 준비 (설계 `docs/spec-board-pairing.md`)
+
+칠판 앱이 QR로 연결하려면 서버에 교사용 열쇠, 토큰 평문, 웹앱 주소가 있어야 한다. 없으면 칠판의 연결 요청(`pairStart`)이 `not_ready`로 거절된다.
+
+1. 위의 `교사용 링크 복사`를 한 번 한다(열쇠와 웹앱 주소가 생긴다).
+2. `연결 코드 만들기`를 한 번 한다(토큰 해시와 평문이 생긴다). 이 버전 전에 연결 코드를 만들었던 서버는 평문이 없으므로 **한 번 다시** 만든다. 그러면 연결 코드로 붙은 칠판은 다시 연결해야 한다.
+3. `칠판 연결 기록 보기`의 맨 위가 `QR 연결 준비: 됨`이면 된다. 아니면 빠진 것을 알려 준다.
+4. 칠판의 QR을 선생님 폰 카메라로 찍으면 승인 화면(`?page=approve`)이 열린다. 그 폰에서 교사용 링크를 한 번 열어 두었어야 바로 승인된다(아니면 화면이 안내하고, 교사용 링크를 열면 맨 위에 `이어서 승인` 카드가 뜬다).
+5. 승인·거절은 `칠판 연결 기록 보기`에 남는다(학생 정보 없음). 낯선 승인이 있으면 `연결 코드 만들기`로 토큰을 바꾸고 모든 칠판을 다시 연결한다.
+
 ## 파일
 
 | 파일 | 내용 |
 |---|---|
 | `appsscript.json` | Apps Script 설정 (시간대 Asia/Seoul, V8) |
-| `Code.js` | 웹앱 진입점. `doGet`(화면·상태 글자), `doPost`(화면 없는 보드용 JSON 진입점: `boardPoll`·`boardReport`만 열고 같은 함수를 부른다, 명세 5-3b) |
+| `Code.js` | 웹앱 진입점. `doGet`(화면·상태 글자, `?page=approve` 승인 화면), `doPost`(화면 없는 보드용 JSON 진입점: `boardPoll`·`boardReport`와 칠판 연결 `pairClasses`·`pairStart`·`pairClaim`만 열고 같은 함수를 부른다, 명세 5-3b) |
+| `Pairing.js` | 칠판 QR 연결: `pairStart`(요청, 캐시 10분, 10분 30건), `pairClaim`(S 확인, 승인되면 토큰), `pairInfo`·`pairDecide`(승인 화면, 교사 열쇠 필수), `doPost` 전용 `pairClassesPost_`(학년·반 번호 쌍), 연결 기록 `PAIR_LOG`와 메뉴 `칠판 연결 기록 보기`. 시트를 건드리지 않는다 |
+| `ApprovePage.html` | 칠판 연결 승인 화면(교사 폰). 열쇠는 이 기기 저장소에서만 꺼내고, 없으면 요청번호를 10분 기억해 교사 화면의 `이어서 승인`으로 잇는다. 부르는 서버 함수는 `pairInfo`, `pairDecide` 둘뿐 |
 | `Setup.js` | 관리 메뉴 `칠팔이 > 초기화`: 학생·호출 시트와 머리글을 만든다. 편집자만 실행 |
 | `Calls.js` | 화면에서 부르는 서버 함수 `sendCall`(호출 보내기). 잠금 안에서 순번을 정하고 한 줄을 쓴다 |
 | `Classes.js` | 화면에서 부르는 서버 함수 `listClasses`(학급 목록), `listStudents`(한 학급의 학생 목록). 읽기만 한다 |
 | `Info.js` | 보드용 `boardInfo`(오늘 급식·학사일정, NEIS)와 메뉴 `NEIS 급식·일정 설정`(인증키 → 학교 이름 → 후보에서 번호 선택, 코드는 직접 입력하지 않음)·`NEIS 상태 확인`(설정 저장 여부와 NEIS 응답 종류를 고정 문구로 보여 줌, 키·코드 값은 보이지 않음)·`NEIS 설정 지우기`. 키·학교 코드는 Script Properties에만 둔다 |
 | `TeacherKey.js` | 교사용 링크 열쇠: 교사 함수 6개가 맨 먼저 부르는 `checkTeacherKey_`(상수 시간 비교, 틀리면 `bad_key`, 열쇠가 없는 서버는 이행 규칙으로 통과), `doGet`이 교사 화면에 끼우는 값, 메뉴 `교사용 링크 복사`·`교사용 열쇠 새로 만들기`(편집자만). 열쇠는 Script Properties `TEACHER_KEY`에만 |
 | `TeacherLinkPage.html` | 교사용 링크 창. [복사]는 창 안에서만 클립보드에 넣는다. 서버 함수를 부르지 않는다 |
-| `Token.js` | 관리 메뉴 `칠팔이 > 연결 코드 만들기`와 보드 요청의 토큰 검사 `checkBoardToken_`. 해시만 Script Properties에 저장. 코드는 `ConnectionCodePage.html` 창에 한 번만 끼워 보여 준다 |
+| `Token.js` | 관리 메뉴 `칠팔이 > 연결 코드 만들기`와 보드 요청의 토큰 검사 `checkBoardToken_`. 해시(검사용)와 평문(QR 연결용 `BOARD_TOKEN`)을 Script Properties에 저장. 코드는 `ConnectionCodePage.html` 창에 한 번만 끼워 보여 준다 |
 | `ConnectionCodePage.html` | 연결 코드 창. `파일로 받기`는 창 안(브라우저)에서 Blob으로 `chilpari-code.txt`(코드 한 줄)를 만들어 내려받게 한다. 서버 함수를 부르지 않는다(공개 함수 9개 그대로). 키보드로 치기 어려운 칠판용(앱의 `파일에서 가져오기`, 이슈 #81). 실제 구글 창에서 내려받아지는지는 사람이 확인한다 |
 | `BoardPage.html` | 웹 보드 화면(B1 연결 설정, B2 대기, B3 호출). `Code.js`의 `doGet`이 `?page=board`로 내려 준다 |
-| `TeacherPage.html` | 교사용 웹 화면(T1 호출 화면: 이름 기억, 학급·학생 선택, 호출 보내기, 최근 호출 / T2: 상태 상세, 다시 호출, 오류 배너). `doGet`이 `?page=teacher`로 내려 준다. 부르는 서버 함수는 `listClasses`, `listStudents`, `sendCall`, `getCallStatuses`, `listNotices`, `saveNotices` 여섯 개뿐이고 모두 첫 인자로 교사용 링크 열쇠를 보낸다. 열쇠는 주소의 `&k=`에서 오고 기기에 기억하며, 없거나 거부되면 안내만 보인다 |
+| `TeacherPage.html` | 교사용 웹 화면(T1 호출 화면: 이름 기억, 학급·학생 선택, 호출 보내기, 최근 호출 / T2: 상태 상세, 다시 호출, 오류 배너). `doGet`이 `?page=teacher`로 내려 준다. 부르는 서버 함수는 `listClasses`, `listStudents`, `sendCall`, `getCallStatuses`, `listNotices`, `saveNotices` 여섯 개뿐이고 모두 첫 인자로 교사용 링크 열쇠를 보낸다. 열쇠는 주소의 `&k=`에서 오고 기기에 기억하며, 없거나 거부되면 안내만 보인다. 승인 화면이 기억한 칠판 연결 요청이 있으면 맨 위에 `이어서 승인` 카드(승인 화면 링크, 서버 함수를 부르지 않음) |
 | `Bell.js` | 관리 메뉴 `칠팔이 > 교시 시간 설정`과 창이 부르는 `bellSave`·`bellClear`(편집자만, 서버가 표를 다시 검사, Script Properties `BELL_SCHEDULE`). `boardInfo`가 `bellsField_`로 `bells`를 싣는다 (공개 함수 9개 그대로) |
 | `BellPage.html` | 종 시간 설정 창(700x600): 입력 칸 → 계산된 표(직접 수정 가능) → 오류 표시 → 저장·초기화 |
 | `core_client.html` | 자동 생성. 화면에서 쓰는 core 로직(`npm run sync:core`) |
