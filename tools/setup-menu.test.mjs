@@ -9,7 +9,7 @@ const HEADERS_S = ['학년', '반', '번호', '이름', '표시여부'];
 test('onOpen: 메뉴 "칠팔이"에 초기화·가명 명단·연결 코드 항목을 단다', () => {
   const t = setup();
   t.run('onOpen()');
-  assert.deepEqual(t.menus, [{ title: '칠팔이', items: [['초기화', 'menuInit'], ['가명 명단 만들기', 'menuPseudonymRoster'], ['명단 등록', 'menuRosterDialog'], ['연결 코드 만들기', 'menuConnectionCode'], ['교사용 링크 복사', 'menuTeacherLink'], ['교사용 열쇠 새로 만들기', 'menuTeacherKeyRenew'], ['칠판 연결 기록 보기', 'menuPairLog'], ['교시 시간 설정', 'menuBellSchedule'], ['NEIS 급식·일정 설정', 'menuNeisSetup'], ['NEIS 상태 확인', 'menuNeisStatus'], ['NEIS 설정 지우기', 'menuNeisClear']] }]);
+  assert.deepEqual(t.menus, [{ title: '칠팔이', items: [['초기화', 'menuInit'], ['가명 명단 만들기', 'menuPseudonymRoster'], ['명단 등록', 'menuRosterDialog'], ['연결 코드 만들기', 'menuConnectionCode'], ['교사용 링크 복사', 'menuTeacherLink'], ['교사용 열쇠 새로 만들기', 'menuTeacherKeyRenew'], ['칠판 연결 기록 보기', 'menuPairLog'], ['교시 시간 설정', 'menuBellSchedule'], ['NEIS 급식·일정 설정', 'menuNeisSetup'], ['NEIS 상태 확인', 'menuNeisStatus'], ['NEIS 설정 지우기', 'menuNeisClear'], ['학교 등록', 'menuDirectoryRegister'], ['학교 등록 해제', 'menuDirectoryUnregister']] }]);
 });
 
 test('새 스프레드시트: 학생·호출 시트를 만들고 기본 빈 시트를 지운다', () => {
@@ -93,7 +93,7 @@ test('소유자는 편집자 목록에 없어도 실행할 수 있다', () => {
 test('화면에서 부를 수 있는 전역 함수는 진입점과 메뉴용 함수뿐이다 (나머지는 밑줄로 끝난다)', () => {
   const t = setup();
   const globals = Object.keys(t.sandbox).filter((k) => typeof t.sandbox[k] === 'function');
-  const menuFunctions = ['onOpen', 'menuInit', 'menuPseudonymRoster', 'menuRosterDialog', 'menuConnectionCode', 'menuTeacherLink', 'menuTeacherKeyRenew', 'menuPairLog', 'menuBellSchedule', 'menuNeisSetup', 'menuNeisStatus', 'menuNeisClear'];
+  const menuFunctions = ['onOpen', 'menuInit', 'menuPseudonymRoster', 'menuRosterDialog', 'menuConnectionCode', 'menuTeacherLink', 'menuTeacherKeyRenew', 'menuPairLog', 'menuBellSchedule', 'menuNeisSetup', 'menuNeisStatus', 'menuNeisClear', 'menuDirectoryRegister', 'menuDirectoryUnregister'];
   const entryPoints = ['doGet', 'doPost', 'listClasses', 'listStudents', 'sendCall', 'getCallStatuses', 'boardPoll', 'boardReport', 'boardInfo', 'cleanupCalls', 'listNotices', 'saveNotices', 'pairStart', 'pairClaim', 'pairInfo', 'pairDecide', 'rosterPreview', 'rosterRegister', 'bellSave', 'bellClear']; // cleanupCalls는 시간 트리거 진입점이라 이름이 밑줄로 끝날 수 없다. // 화면에서 부르는 공개 서버 함수는 9개(listClasses, listStudents, sendCall, getCallStatuses, boardPoll, boardReport, boardInfo, listNotices, saveNotices). 나머지는 웹앱·트리거·창 진입점. 공지 함수 2개는 2026-12-16 결정. 칠판 연결 4개(pairStart, pairClaim, pairInfo, pairDecide)는 2026-12-21 결정으로 13개
   for (const g of globals) {
     assert.ok(menuFunctions.includes(g) || entryPoints.includes(g) || g.endsWith('_'), `${g}는 화면에서 부를 수 있는 이름이다`);

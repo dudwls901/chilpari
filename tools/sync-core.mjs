@@ -17,6 +17,10 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const CORE_DIR = join(ROOT, 'core');
 export const OUT_FILE = join(ROOT, 'server', 'core_generated.js');
 export const CLIENT_OUT_FILE = join(ROOT, 'server', 'core_client.html');
+// 운영자 공개 학교 목록 서비스(directory/)의 묶음: directory/core/*.js와 그 파일들이 불러오는 core/ 파일만 넣는다.
+// directory/core의 파일은 core/를 `import { a } from '../../core/이름.js';`로 불러온다.
+export const DIRECTORY_CORE_DIR = join(ROOT, 'directory', 'core');
+export const DIRECTORY_OUT_FILE = join(ROOT, 'directory', 'core_generated.js');
 // 브라우저(웹 보드·교사용 웹 화면·명단 등록 창)에서도 쓰는 core 파일. 이 파일들(과 이들이 불러오는 파일)만 화면용 묶음에 들어간다.
 export const CLIENT_MODULES = ['board-ui', 'board-queue', 'tts-text', 'neis', 'diag', 'config', 'teacher-ui', 'teacher-view', 'teacher-detail', 'roster-file', 'notice', 'board-theme', 'board-view', 'bell', 'teacher-key', 'pairing'];
 
@@ -24,6 +28,10 @@ const HEADER = `// 자동 생성 파일입니다. 직접 고치지 마세요.
 // 원본은 core/ 이고, \`npm run sync:core\`로 다시 만듭니다. (tools/sync-core.mjs)
 // 파일마다 \`이름_\` 상수 하나만 전역에 둡니다. 함수가 아니라서 화면에서 부를 수 없습니다.
 `;
+
+// import 한 줄: 같은 폴더('./이름.js') 또는 directory/core에서 core/를 부를 때('../../core/이름.js')
+const IMPORT_RE_ALL = /^import \{[^}]*\} from '(?:\.\/|\.\.\/\.\.\/core\/)([a-z0-9-]+)\.js';?\s*$/gm;
+const IMPORT_RE = /^import \{([^}]*)\} from '(?:\.\/|\.\.\/\.\.\/core\/)([a-z0-9-]+)\.js';?\s*$/;
 
 // 'roster-parse' → 'rosterParse_'
 export function moduleVar(base) {
@@ -38,7 +46,7 @@ export function convertModule(base, source) {
   const out = [];
   for (const line of source.split('\n')) {
     let m;
-    if ((m = line.match(/^import \{([^}]*)\} from '\.\/([a-z0-9-]+)\.js';?\s*$/))) {
+    if ((m = line.match(IMPORT_RE))) {
       deps.push(m[2]);
       out.push(`const {${m[1]}} = ${moduleVar(m[2])};`);
     } else if (/^import\b/.test(line)) {
@@ -91,12 +99,32 @@ export function buildClientBundle(files, modules = CLIENT_MODULES) {
     const f = byBase.get(base);
     if (!f) throw new Error(`화면용 묶음에 넣을 core/${base}.js가 없습니다`);
     need.add(base);
-    for (const m of f.source.matchAll(/^import \{[^}]*\} from '\.\/([a-z0-9-]+)\.js';?\s*$/gm)) add(m[1]);
+    for (const m of f.source.matchAll(IMPORT_RE_ALL)) add(m[1]);
   };
   modules.forEach(add);
   const js = buildBundle(files.filter((f) => need.has(f.base)));
   if (/<\/script|<\?/i.test(js)) throw new Error("화면용 묶음에 '</script' 또는 '<?'가 들어 있습니다 (HTML을 깨뜨립니다)");
   return `<script>\n${js}</script>\n`;
+}
+
+// 목록 서비스 묶음: directory/core의 파일 전부 + 그 파일들이 불러오는 core/ 파일(이어서 불러오는 것까지).
+// 같은 이름의 파일이 두 폴더에 있으면 막는다(상수 이름이 겹친다).
+export function buildDirectoryBundle(dirFiles, coreFiles) {
+  const coreByBase = new Map(coreFiles.map((f) => [f.base, f]));
+  for (const f of dirFiles) if (coreByBase.has(f.base)) throw new Error(`directory/core/${f.base}.js와 core/${f.base}.js의 이름이 겹칩니다`);
+  const need = new Map(dirFiles.map((f) => [f.base, f]));
+  const queue = [...dirFiles];
+  while (queue.length > 0) {
+    const f = queue.shift();
+    for (const m of f.source.matchAll(IMPORT_RE_ALL)) {
+      if (need.has(m[1])) continue;
+      const dep = coreByBase.get(m[1]);
+      if (!dep) throw new Error(`${f.base}.js가 없는 파일 ${m[1]}.js를 불러옵니다`);
+      need.set(dep.base, dep);
+      queue.push(dep);
+    }
+  }
+  return buildBundle([...need.values()]);
 }
 
 export function readCoreFiles(dir = CORE_DIR) {
@@ -111,6 +139,7 @@ function main() {
   const outputs = [
     [OUT_FILE, buildBundle(files), 'server/core_generated.js'],
     [CLIENT_OUT_FILE, buildClientBundle(files), 'server/core_client.html'],
+    [DIRECTORY_OUT_FILE, buildDirectoryBundle(readCoreFiles(DIRECTORY_CORE_DIR), files), 'directory/core_generated.js'],
   ];
   if (process.argv.includes('--check')) {
     const stale = outputs.filter(([file, text]) => (existsSync(file) ? readFileSync(file, 'utf8') : null) !== text);

@@ -2,6 +2,7 @@
 //   (기본)        'chilpari server: ok'  (서버가 살아 있고 설정이 맞는지 확인하는 글자)
 //   ?page=board   웹 보드 화면 (이슈 #21~). &lay=a|b|c&mode=dark|light|auto는 화면 모양 미리보기(저장하지 않음)
 //   ?page=teacher 교사용 웹 호출 화면 (이슈 #18~). &k=<열쇠>는 교사용 링크 열쇠 (server/TeacherKey.js)
+//   ?page=listcheck&n=<확인값>  공개 학교 목록 서비스의 등록 확인(Directory.js). 글자 한 줄만 답하고 아무것도 바꾸지 않는다
 //   ?page=approve 칠판 연결 승인 화면(교사 폰). &r=<요청번호>. 화면은 상태를 바꾸지 않고, 승인은 화면 안 google.script.run(pairDecide)으로만 (server/Pairing.js)
 //   doPost        JSON 본문 {action, ...}. 화면이 없는 보드(안드로이드 서비스)용 (이슈 #53). 칠판 QR 연결의 pairClasses·pairStart·pairClaim도 여기로 온다
 // 화면에서 부를 수 있는 함수는 13개(sendCall, boardPoll, boardReport, listNotices, pairStart, pairInfo 등)이고 각각 자기 파일에 있다.
@@ -35,6 +36,7 @@ function doGet(e) {
       .setTitle('칠팔이 호출')
       .addMetaTag('viewport', 'width=device-width, initial-scale=1');
   }
+  if (page === 'listcheck') return directoryListcheck_(e.parameter);
   if (page === 'approve') {
     // 요청번호(&r=)는 모양이 맞을 때만 화면에 끼운다. 열쇠는 주소로 받지 않는다(화면이 이 기기 저장소에서 꺼낸다)
     const r = e.parameter && typeof e.parameter.r === 'string' && pairing_.isRequestId(e.parameter.r) ? e.parameter.r : '';
