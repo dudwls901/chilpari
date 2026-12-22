@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
-import { buildBundle, buildClientBundle, convertModule, moduleVar, readCoreFiles, OUT_FILE, CLIENT_OUT_FILE, CLIENT_MODULES } from './sync-core.mjs';
+import { buildBundle, buildClientBundle, buildDirectoryBundle, convertModule, moduleVar, readCoreFiles, OUT_FILE, CLIENT_OUT_FILE, CLIENT_MODULES, DIRECTORY_CORE_DIR, DIRECTORY_OUT_FILE } from './sync-core.mjs';
 
 // ---- 변환 규칙 ----
 
@@ -154,7 +154,7 @@ test('화면용 묶음은 브라우저에서 읽히고 board-ui의 함수를 `bo
   vm.createContext(sandbox);
   vm.runInContext(js + '\n;globalThis.out = boardUi_.className(1, 2);', sandbox);
   assert.equal(sandbox.out, '1학년 2반');
-  assert.deepEqual(CLIENT_MODULES, ['board-ui', 'board-queue', 'tts-text', 'neis', 'diag', 'config', 'teacher-ui', 'teacher-view', 'teacher-detail', 'roster-file', 'notice', 'board-theme', 'board-view', 'bell']);
+  assert.deepEqual(CLIENT_MODULES, ['board-ui', 'board-queue', 'tts-text', 'neis', 'diag', 'config', 'teacher-ui', 'teacher-view', 'teacher-detail', 'roster-file', 'notice', 'board-theme', 'board-view', 'bell', 'teacher-key', 'pairing']);
 });
 
 test('화면용 묶음에는 서버 전용 파일(호출 기록, 시트 쓰기 도우미 등)이 없다', () => {
@@ -162,4 +162,38 @@ test('화면용 묶음에는 서버 전용 파일(호출 기록, 시트 쓰기 �
   for (const server of ['callRecord_', 'pseudonym_', 'rosterIndex_', 'classList_', 'schema_', 'permission_', 'poll_', 'report_']) {
     assert.ok(!html.includes(`const ${server} =`), server);
   }
+});
+
+// ---- 운영자 공개 학교 목록 서비스 묶음 (directory/) ----
+
+test('convertModule: directory/core에서 core/를 부르는 import도 바꾼다', () => {
+  const { code, deps } = convertModule('dir', "import { x } from '../../core/token.js';\nexport const y = x;\n");
+  assert.deepEqual(deps, ['token']);
+  assert.match(code, /const \{ x \} = token_;/);
+});
+
+test('buildDirectoryBundle: directory/core 파일과 그 파일이 부르는 core/ 파일만 넣는다', () => {
+  const dirFiles = [{ base: 'svc', source: "import { a } from '../../core/one.js';\nexport const s = a;\n" }];
+  const coreFiles = [
+    { base: 'one', source: "import { b } from './two.js';\nexport const a = b;\n" },
+    { base: 'two', source: 'export const b = 2;\n' },
+    { base: 'three', source: 'export const c = 3;\n' },
+  ];
+  const js = buildDirectoryBundle(dirFiles, coreFiles);
+  assert.match(js, /const one_ =/);
+  assert.match(js, /const two_ =/);
+  assert.doesNotMatch(js, /const three_ =/);
+  assert.equal(vm.runInNewContext(js + '\nsvc_.s'), 2);
+  assert.throws(() => buildDirectoryBundle([{ base: 'one', source: '' }], coreFiles), /이름이 겹칩니다/);
+  assert.throws(() => buildDirectoryBundle([{ base: 'x', source: "import { z } from '../../core/nope.js';\n" }], coreFiles), /없는 파일/);
+});
+
+test('directory/core_generated.js가 directory/core·core/와 같다 (다르면 npm run sync:core)', () => {
+  assert.equal(readFileSync(DIRECTORY_OUT_FILE, 'utf8'), buildDirectoryBundle(readCoreFiles(DIRECTORY_CORE_DIR), readCoreFiles()));
+});
+
+test('목록 서비스 묶음에는 학생·호출을 다루는 파일이 없다', () => {
+  const js = readFileSync(DIRECTORY_OUT_FILE, 'utf8');
+  for (const name of ['callRecord_', 'rosterParse_', 'poll_', 'report_', 'schema_']) assert.doesNotMatch(js, new RegExp(`^const ${name} =`, 'm'), name);
+  assert.match(js, /^const directory_ =/m);
 });

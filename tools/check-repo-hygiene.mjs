@@ -54,6 +54,26 @@ export function findViolations(paths) {
 const PEM_PRIVATE = new RegExp('-----BEGIN ' + '[A-Z ]*' + 'PRIVATE KEY-----');
 const PASSWORD_LITERAL = /(?:storePassword|keyPassword|CHILPARI_[A-Z_]*PASSWORD)\s*[=:]\s*["']?[A-Za-z0-9+/]{6,}(?![A-Za-z0-9+/.(])/;
 const BASE64_BLOB = /[A-Za-z0-9+/]{200,}={0,2}/;
+// 웹앱 배포 주소(학교 서버·목록 서비스): 저장소에 쓰지 않는다. 예외는 공개 학교 목록 서비스 주소 한 곳뿐이다(8-2a):
+// server/Directory.js의 `const DIRECTORY_URL = '<주소>';` 한 줄. 그 밖의 파일·줄, 같은 파일의 다른 줄은 막는다.
+const WEB_APP_URL = new RegExp('script\\.google\\.com/(?:a/macros/[^/\\s]+|macros)/s/[A-Za-z0-9_-]{20,}/(?:exec|dev)');
+export const DIRECTORY_URL_FILE = 'server/Directory.js';
+const DIRECTORY_URL_LINE = /^const DIRECTORY_URL = '[^'\n]*';(?: \/\/ gitleaks:allow[^\n]*)?$/;
+
+// 웹앱 주소가 있는 줄이 허용된 한 줄 밖에 있으면 true
+export function hasForbiddenWebAppUrl(path, text) {
+  const lines = text.split('\n');
+  let allowedUsed = false;
+  for (const line of lines) {
+    if (!WEB_APP_URL.test(line)) continue;
+    if (path === DIRECTORY_URL_FILE && !allowedUsed && DIRECTORY_URL_LINE.test(line)) {
+      allowedUsed = true;
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
 
 export function findContentViolations(files) {
   const violations = [];
@@ -62,6 +82,7 @@ export function findContentViolations(files) {
     if (PEM_PRIVATE.test(text)) violations.push({ path: p, reason: '개인 키(PEM) 내용이 들어 있다' });
     else if (PASSWORD_LITERAL.test(text)) violations.push({ path: p, reason: '서명 비밀번호로 보이는 값이 글자로 박혀 있다' });
     else if (BASE64_BLOB.test(text)) violations.push({ path: p, reason: '긴 base64 덩어리(keystore일 수 있음)가 들어 있다' });
+    else if (hasForbiddenWebAppUrl(p, text)) violations.push({ path: p, reason: `웹앱 배포 주소가 들어 있다 (허용: ${DIRECTORY_URL_FILE}의 DIRECTORY_URL 한 줄뿐)` });
   }
   return violations;
 }

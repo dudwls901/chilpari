@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { fakeSheet, plain, setup } from './fake-apps-script.mjs';
+import { fakeSheet, plain, setup, TEST_TEACHER_KEY } from './fake-apps-script.mjs';
 
 const TOKEN = 'a1'.repeat(32);
 const HASH = createHash('sha256').update(TOKEN).digest('hex');
@@ -15,8 +15,8 @@ function open(opts = {}) {
   t.clock = { now: NOW };
   t.sandbox.__clock = t.clock;
   t.run('nowIso_ = () => __clock.now');
-  t.list = () => plain(t.run('listNotices()'));
-  t.save = (req) => plain(t.run('(r) => saveNotices(r)')(req));
+  t.list = () => plain(t.run(`listNotices('${TEST_TEACHER_KEY}')`));
+  t.save = (req) => plain(t.run(`(r) => saveNotices('${TEST_TEACHER_KEY}', r)`)(req));
   t.info = (grade, klass) => plain(t.run('(...a) => boardInfo(...a)')(TOKEN, grade, klass));
   t.stored = () => (t.props.NOTICES === undefined ? null : JSON.parse(t.props.NOTICES));
   return t;
@@ -34,7 +34,7 @@ test('공지를 더하면 Script Properties(NOTICES와 공지 번호 NOTICE_REV)
   assert.equal(r.notices.length, 1);
   assert.match(r.notices[0].id, /^n[0-9a-f]{10}$/);
   assert.deepEqual({ ...r.notices[0], id: 'x' }, { id: 'x', text: '가명 공지입니다', grade: null, class: null, expiresAt: null, createdAt: NOW });
-  assert.deepEqual(Object.keys(t.props).sort(), ['BOARD_TOKEN_HASH', 'NOTICES', 'NOTICE_REV']);
+  assert.deepEqual(Object.keys(t.props).sort(), ['BOARD_TOKEN_HASH', 'NOTICES', 'NOTICE_REV', 'TEACHER_KEY']);
   assert.deepEqual(t.fetched, []);
   assert.deepEqual(t.list, t.list);
   assert.deepEqual(open().list().notices, []);
@@ -314,7 +314,7 @@ test('공지 번호: Properties에 번호를 못 써도(번호만 실패) 공지
 function pollEnv(opts = {}) {
   const t = open({ sheets: [fakeSheet('학생', { header: ['학년', '반', '번호', '이름', '표시여부'], data: [[1, 1, 1, '별하율', 'Y'], [1, 2, 1, '솔민준', 'Y']] }), fakeSheet('호출', { header: POLL_HEADER, data: [], stripQuote: true })], ...opts });
   t.poll = (cursor = 0, grade = 1, klass = 1) => plain(t.run('(a, b, c, d) => boardPoll(a, b, c, d)')(REV_TOKEN, grade, klass, cursor));
-  t.send = (req) => plain(t.run('(r) => sendCall(r)')({ sender: '가명교사', type: 'STUDENT', message: '', place: '', ...req }));
+  t.send = (req) => plain(t.run(`(r) => sendCall('${TEST_TEACHER_KEY}', r)`)({ sender: '가명교사', type: 'STUDENT', message: '', place: '', ...req }));
   return t;
 }
 

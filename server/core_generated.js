@@ -2062,6 +2062,131 @@ function buildReport(diag, env) {
 return { MAX_SAMPLES, createDiag, recordPoll, recordCall, responseStats, timetableLabel, infoDiagText, buildReport };
 })();
 
+const directoryLink_ = (() => {
+// 공개 학교 목록 서비스와 학교 서버가 함께 쓰는 약속 (docs/spec-board-pairing.md 8장).
+// 학교 서버(server/Directory.js)와 운영자 목록 서비스(directory/)가 같은 규칙을 쓰도록 여기 한 곳에 둔다.
+//
+// 규칙
+// - 목록에 가는 것은 NEIS 학교 코드와 이 학교 서버의 웹앱 주소, 1회용 확인값, 등록 비밀뿐이다.
+//   학생 정보·보드 토큰·교사 열쇠·연결 코드는 어떤 요청에도 넣지 않는다(절대 규칙 2).
+// - 등록 비밀은 목록의 이 학교 항목을 고치거나 내릴 때의 증명이다. 학교는 Script Properties에, 목록은 해시만 둔다.
+// - 안내 문구는 고정 문구다. 서버가 돌려준 글자를 그대로 사람에게 보이지 않는다.
+
+const LISTCHECK_PREFIX = 'chilpari-listcheck:';
+const LISTCHECK_NONCE_SEC = 300; // 학교 서버가 1회용 확인값을 들고 있는 시간 (5분)
+const SEARCH_MIN = 2;
+const SEARCH_MAX = 20;
+const SEARCH_LIMIT = 20;
+
+const WEB_APP_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[A-Za-z0-9.-]{1,100}\/|macros\/)s\/[A-Za-z0-9_-]{10,200}\/exec$/;
+const NONCE_RE = /^[0-9a-f]{32}$/;
+const SECRET_RE = /^[0-9a-f]{64}$/;
+const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+
+// 구글 웹앱 배포 주소(/exec)만. /dev(시험 주소)·다른 사이트·물음표 붙은 주소는 아니다.
+const isWebAppUrl = (s) => typeof s === 'string' && s.length <= 400 && WEB_APP_RE.test(s);
+const isNonce = (s) => typeof s === 'string' && NONCE_RE.test(s);
+const isSecret = (s) => typeof s === 'string' && SECRET_RE.test(s);
+const isSchoolCode = (s) => typeof s === 'string' && /^\d{7}$/.test(s);
+
+function uuidHex(u) {
+  if (typeof u !== 'string' || !UUID_RE.test(u)) throw new Error('UUID 형식이 아닙니다');
+  return u.replace(/-/g, '').toLowerCase();
+}
+
+// 1회용 확인값: UUID 하나 → 16진수 32자
+const makeNonce = (uuid) => uuidHex(uuid);
+
+// 등록 비밀: UUID 둘 → 16진수 64자
+function makeSecret(uuidA, uuidB) {
+  const a = uuidHex(uuidA);
+  const b = uuidHex(uuidB);
+  if (a === b) throw new Error('같은 UUID로는 만들 수 없습니다');
+  return a + b;
+}
+
+// 목록이 학교 서버에 묻는 주소: <서버주소>?page=listcheck&n=<확인값>
+function listcheckUrl(serverUrl, nonce) {
+  if (!isWebAppUrl(serverUrl) || !isNonce(nonce)) return null;
+  return `${serverUrl}?page=listcheck&n=${nonce}`;
+}
+
+// 학교 서버의 답: 주소의 n이 지금 들고 있는 확인값과 같을 때만 'chilpari-listcheck:<n>', 아니면 'chilpari-listcheck:no'
+function listcheckReply(paramNonce, storedNonce) {
+  return isNonce(paramNonce) && isNonce(storedNonce) && paramNonce === storedNonce ? LISTCHECK_PREFIX + paramNonce : LISTCHECK_PREFIX + 'no';
+}
+
+// 목록 쪽: 받은 글이 기대한 답인지 (앞뒤 공백만 허용)
+const isListcheckOk = (body, nonce) => isNonce(nonce) && typeof body === 'string' && body.trim() === LISTCHECK_PREFIX + nonce;
+
+// 검색어 정리: 제어문자·꺾쇠 제거, 공백 하나로, 앞뒤 공백 제거. 2~20자가 아니면 null
+function normalizeSearchQuery(q) {
+  if (typeof q !== 'string') return null;
+  const s = q.replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim();
+  const n = [...s].length;
+  return n >= SEARCH_MIN && n <= SEARCH_MAX ? s : null;
+}
+
+// ---- 학교 시트 메뉴의 안내 문구 ----
+
+// 목록 서비스 POST 응답(또는 학교 서버 쪽 실패)을 안내창 { title, message }로 바꾼다.
+// kind: 'register' | 'unregister' | 'neisSearch'
+const COMMON = Object.freeze({
+  network: { title: '목록 서비스에 닿지 못했습니다', message: '인터넷 연결을 확인하고 잠시 뒤 다시 시도해 주세요. 이미 연결된 칠판에는 영향이 없습니다.' },
+  busy: { title: '잠시 뒤 다시 시도해 주세요', message: '오늘 등록 요청이 너무 많습니다. 내일 다시 시도하거나 운영자에게 알려 주세요.' },
+  bad_request: { title: '요청이 올바르지 않습니다', message: '학교 서버 코드가 오래됐을 수 있습니다. 서버 코드를 새로 넣고 다시 시도해 주세요.' },
+  server_error: { title: '목록 서비스에 문제가 있습니다', message: '잠시 뒤 다시 시도해 주세요. 계속되면 운영자에게 알려 주세요.' },
+  neis_error: { title: '학교 정보를 가져오지 못했습니다', message: '목록 서비스가 NEIS에서 학교 정보를 가져오지 못했습니다. 잠시 뒤 다시 시도해 주세요.' },
+});
+
+const REGISTER = Object.freeze({
+  bad_url: { title: '등록하지 못했습니다', message: '이 서버의 웹앱 주소가 배포 주소(https://script.google.com/…/exec)가 아닙니다. 배포 > 배포 관리의 웹 앱 주소를 확인해 주세요.' },
+  check_failed: { title: '등록하지 못했습니다', message: '목록 서비스가 이 서버에 확인 요청을 보냈지만 맞는 답을 받지 못했습니다. 웹앱이 "모든 사용자" 액세스로, 최신 코드로 배포돼 있는지 확인해 주세요.' },
+  not_found: { title: '등록하지 못했습니다', message: '고른 학교를 NEIS에서 찾지 못했습니다. 학교를 다시 골라 주세요.' },
+  url_taken: { title: '등록하지 못했습니다', message: '이 서버 주소는 이미 다른 학교로 목록에 올라가 있습니다. 학교를 잘못 고르지 않았는지 확인해 주세요.' },
+});
+
+const UNREGISTER = Object.freeze({
+  not_found: { title: '목록에 없습니다', message: '목록에서 이 학교 항목을 찾지 못했습니다. 이미 내려갔을 수 있습니다.' },
+  bad_secret: { title: '해제하지 못했습니다', message: '이 서버의 등록 비밀이 목록과 맞지 않습니다. 다른 서버에서 등록한 학교라면 그 서버에서 해제하거나 운영자에게 알려 주세요.' },
+});
+
+const UNKNOWN = Object.freeze({ title: '알 수 없는 응답입니다', message: '목록 서비스가 알 수 없는 답을 보냈습니다. 잠시 뒤 다시 시도해 주세요.' });
+
+function directoryNotice(kind, res, schoolLabel = '') {
+  if (res && res.ok === true) {
+    if (kind === 'register') {
+      if (res.state === 'public') return { title: '등록했습니다', message: `${schoolLabel}를 공개 학교 목록에 올렸습니다. 칠판 앱의 '학교 고르기'에서 학교 이름 두세 글자를 입력하면 나옵니다.` };
+      if (res.state === 'updated') return { title: '주소를 바꿨습니다', message: `${schoolLabel}의 목록 주소를 이 서버 주소로 바꿨습니다. 이미 연결된 칠판은 예전 주소를 쓰므로, 예전 배포를 지웠다면 칠판을 다시 연결해 주세요.` };
+      if (res.state === 'pending') return { title: '운영자 확인 뒤 공개됩니다', message: '이미 다른 주소로 등록된 학교입니다. 운영자 확인 뒤 공개됩니다.' };
+      return UNKNOWN;
+    }
+    if (kind === 'unregister') return { title: '목록에서 내렸습니다', message: '공개 학교 목록에서 이 학교를 내렸습니다. 이미 연결된 칠판은 영향이 없습니다.' };
+    return UNKNOWN;
+  }
+  const error = res && typeof res.error === 'string' ? res.error : 'network';
+  const table = kind === 'register' ? REGISTER : kind === 'unregister' ? UNREGISTER : {};
+  return (Object.hasOwn(table, error) ? table[error] : null) ?? (Object.hasOwn(COMMON, error) ? COMMON[error] : UNKNOWN);
+}
+
+// 학교 한 줄 이름: '샘플중학교(OO교육청)'
+const schoolLabel = (s) => (s && s.name ? (s.region ? `${s.name}(${s.region})` : s.name) : '이 학교');
+
+// 등록 확인 문구 (spec 3-3)
+const registerConfirmText = (s) => `${schoolLabel(s)}를 공개 학교 목록에 올릴까요? 학교 이름과 이 서버 주소만 올라갑니다. 학생 정보와 연결 코드는 올라가지 않습니다.`;
+
+// 목록의 neisSearch 응답을 메뉴 후보 목록으로: [{ code, name, region, kind, address }] 중 모양이 맞는 것만
+function readCandidates(res) {
+  if (!res || res.ok !== true || !Array.isArray(res.schools)) return [];
+  return res.schools
+    .filter((s) => s && isSchoolCode(s.code) && typeof s.name === 'string' && s.name !== '')
+    .slice(0, 10)
+    .map((s) => ({ code: s.code, name: String(s.name).slice(0, 40), region: String(s.region ?? '').slice(0, 40), kind: String(s.kind ?? '').slice(0, 20), address: String(s.address ?? '').slice(0, 40) }));
+}
+
+return { LISTCHECK_PREFIX, LISTCHECK_NONCE_SEC, SEARCH_MIN, SEARCH_MAX, SEARCH_LIMIT, isWebAppUrl, isNonce, isSecret, isSchoolCode, makeNonce, makeSecret, listcheckUrl, listcheckReply, isListcheckOk, normalizeSearchQuery, directoryNotice, schoolLabel, registerConfirmText, readCandidates };
+})();
+
 const notice_ = (() => {
 // 대기 화면 공지 (이슈 #139). 환경에 의존하지 않는 순수 함수: 검증·글자 정리·만료·선택.
 // 공지는 학교 서버(Script Properties 한 키)에만 둔다. 운영자 쪽으로 나가지 않는다.
@@ -2296,6 +2421,318 @@ function noticeRevAction(prev, value) {
 }
 
 return { MAX_NOTICES, MAX_TEXT_LEN, MAX_BOARD_NOTICES, MAX_STORED_BYTES, MAX_UNTIL_DAYS, MAX_GRADE, MAX_CLASS, NOTICE_ID_RE, NOTICE_REV_RE, cleanNoticeText, kstYmd, resolveUntil, resolveTarget, validateNewNotice, makeNoticeId, isExpired, parseStored, utf8Bytes, serialize, activeNotices, addNotice, removeNotice, postedLabel, selectForBoard, listForTeacher, targetLabel, untilLabel, NOTICE_ERROR_TEXT, describeNoticeError, validNoticeRev, nextNoticeRev, noticeRevAction };
+})();
+
+const pairing_ = (() => {
+// 칠판 QR 연결 (docs/spec-board-pairing.md 4~6장, 2026-12-21 결정).
+// 칠판이 pairStart(h, 학년, 반)로 요청을 만들고, 교사 폰의 승인 화면이 pairInfo·pairDecide로 승인·거절하고,
+// 칠판이 pairClaim(r, s)로 결과(승인이면 토큰)를 받는다. 이 파일은 그 사이의 모양 검사·상태 전이·상한·만료·연결 기록 줄만 다룬다.
+// 캐시·Properties·시계·난수는 인자로 받는다(서버는 server/Pairing.js). 화면용 묶음에도 들어간다(기다리는 요청 기억, 화면 문구).
+const { constantTimeEqual } = token_;
+
+const STATE = Object.freeze({ WAITING: 'waiting', APPROVED: 'approved', REJECTED: 'rejected' });
+const WAIT_SEC = 600; // 요청은 10분
+const DONE_SEC = 120; // 승인·거절 뒤 2분 (끊긴 칠판이 같은 S로 다시 받을 수 있게)
+const START_LIMIT = 30; // pairStart: 10분에 30건 (학교당)
+const START_WINDOW_SEC = 600;
+const MAX_BAD_SECRET = 5; // S 틀림 5번이면 요청을 지운다
+const LOG_MAX = 50; // 연결 기록 최근 50건
+const LOG_MAX_BYTES = 8000; // Script Properties 값 하나 9KB 안
+const NAME_MAX = 20; // 기록에 남기는 교사 이름
+const GRADE_MAX = 6;
+const CLASS_MAX = 99;
+const PENDING_SEC = 600; // 승인 화면이 기억하는 '기다리는 요청번호'
+
+const R_RE = /^[A-Za-z0-9]{16}$/;
+const CHECK_RE = /^[0-9]{4}$/;
+const HEX64_RE = /^[0-9a-fA-F]{64}$/;
+const R_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'; // 62자
+
+function isRequestId(r) {
+  return typeof r === 'string' && R_RE.test(r);
+}
+
+function isCheck(c) {
+  return typeof c === 'string' && CHECK_RE.test(c);
+}
+
+// h와 S는 16진수 64자(대문자도 받는다). 맞으면 소문자로, 아니면 null
+function normalizeHex64(v) {
+  return typeof v === 'string' && HEX64_RE.test(v) ? v.toLowerCase() : null;
+}
+
+// 16진수 글자 → 바이트 배열(0~255)
+function hexToBytes(hex) {
+  const out = [];
+  for (let i = 0; i < hex.length; i += 2) out.push(parseInt(hex.slice(i, i + 2), 16));
+  return out;
+}
+
+// 무작위 바이트(0~255)로 요청번호 R(62자 중 16자, 약 95비트)을 만든다. 치우치지 않게 248 이상은 버린다(248 = 62 × 4).
+// 쓸 바이트가 모자라면 null (서버가 새 바이트로 다시 부른다)
+function makeRequestId(bytes) {
+  let out = '';
+  for (const b of bytes) {
+    if (!Number.isInteger(b) || b < 0 || b > 255) throw new Error('바이트가 아닙니다');
+    if (b >= 248) continue;
+    out += R_ALPHABET[b % 62];
+    if (out.length === 16) return out;
+  }
+  return null;
+}
+
+// 무작위 바이트 2개씩 묶어(0~65535) 60000 미만이면 10000으로 나눈 나머지: 확인 숫자 4자리 글자. 모자라면 null
+function makeCheck(bytes) {
+  for (let i = 0; i + 1 < bytes.length; i += 2) {
+    const n = bytes[i] * 256 + bytes[i + 1];
+    if (!Number.isInteger(n) || n < 0 || n > 65535) throw new Error('바이트가 아닙니다');
+    if (n < 60000) return String(n % 10000).padStart(4, '0');
+  }
+  return null;
+}
+
+const toInt = (v) => {
+  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
+  if (typeof v === 'string' && /^\d{1,3}$/.test(v.trim())) return Number(v.trim());
+  return null;
+};
+
+function validClass(grade, klass) {
+  const g = toInt(grade);
+  const c = toInt(klass);
+  if (g === null || g < 1 || g > GRADE_MAX || c === null || c < 1 || c > CLASS_MAX) return null;
+  return { grade: g, class: c };
+}
+
+// pairStart 인자: h가 16진수 64자가 아니면 bad_request, 학년 1~6·반 1~99 정수가 아니면 bad_class
+function validateStartArgs(h, grade, klass) {
+  const hash = normalizeHex64(h);
+  if (hash === null) return { ok: false, error: 'bad_request' };
+  const gc = validClass(grade, klass);
+  if (gc === null) return { ok: false, error: 'bad_class' };
+  return { ok: true, h: hash, grade: gc.grade, class: gc.class };
+}
+
+// pairStart 상한: 최근 10분 안의 시각(ms) 목록. 넘으면 busy. 들어가면 지금 시각을 더한 목록
+function admitStart(stamps, now) {
+  const recent = (Array.isArray(stamps) ? stamps : []).filter((t) => Number.isFinite(t) && t > now - START_WINDOW_SEC * 1000 && t <= now);
+  if (recent.length >= START_LIMIT) return { ok: false, error: 'busy', stamps: recent };
+  return { ok: true, stamps: [...recent, now] };
+}
+
+function parseStamps(raw) {
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((t) => Number.isFinite(t)) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+// 새 요청. now는 ms
+function newEntry({ h, check, grade, class: klass, now }) {
+  return { h, check, grade, class: klass, state: STATE.WAITING, bad: 0, createdAt: now, expiresAt: now + WAIT_SEC * 1000 };
+}
+
+// 캐시에서 읽은 글자 → 살아 있는 요청 또는 null(없음·깨짐·만료)
+function parseEntry(raw, now) {
+  let e;
+  try {
+    e = JSON.parse(raw);
+  } catch (err) {
+    return null;
+  }
+  if (e === null || typeof e !== 'object') return null;
+  if (normalizeHex64(e.h) === null || !isCheck(e.check) || validClass(e.grade, e.class) === null) return null;
+  if (!Object.values(STATE).includes(e.state) || !Number.isInteger(e.bad) || e.bad < 0) return null;
+  if (!Number.isFinite(e.expiresAt) || now >= e.expiresAt) return null;
+  return e;
+}
+
+// 캐시에 둘 남은 초(올림, 1 이상)
+function ttlSec(entry, now) {
+  return Math.max(1, Math.ceil((entry.expiresAt - now) / 1000));
+}
+
+// S가 h와 맞는지. sha256Bytes(바이트 배열) / sha256Text(글자) → 소문자 16진수 64자.
+// 정식은 S 원본 32바이트의 해시이고, 안전망으로 16진수 글자의 해시도 받는다(설계 5-2a).
+function secretMatches(s, h, sha256Bytes, sha256Text) {
+  const secret = normalizeHex64(s);
+  const hash = normalizeHex64(h);
+  if (secret === null || hash === null) return false;
+  const a = constantTimeEqual(String(sha256Bytes(hexToBytes(secret))).toLowerCase(), hash);
+  const b = constantTimeEqual(String(sha256Text(secret)).toLowerCase(), hash);
+  return a || b;
+}
+
+// pairClaim의 전이. entry: 살아 있는 요청 또는 null. secretOk: S가 맞나.
+// 결과 { response, next } — next: 'keep'(바꾸지 않음) | 'delete' | 새 요청(저장할 값)
+// 승인 응답의 토큰은 서버가 붙인다(response.needsToken).
+function claim(entry, secretOk) {
+  if (entry === null) return { response: { ok: false, error: 'not_found' }, next: 'keep' };
+  if (!secretOk) {
+    const bad = entry.bad + 1;
+    if (bad >= MAX_BAD_SECRET) return { response: { ok: false, error: 'bad_secret' }, next: 'delete' };
+    return { response: { ok: false, error: 'bad_secret' }, next: { ...entry, bad } };
+  }
+  if (entry.state === STATE.WAITING) return { response: { ok: true, state: STATE.WAITING }, next: 'keep' };
+  if (entry.state === STATE.REJECTED) return { response: { ok: true, state: STATE.REJECTED }, next: 'keep' };
+  return { response: { ok: true, state: STATE.APPROVED, grade: entry.grade, class: entry.class }, next: 'keep', needsToken: true };
+}
+
+// pairInfo: 대기 중인 요청만 보여 준다(이미 처리됐으면 not_found)
+function info(entry, now, schoolName) {
+  if (entry === null || entry.state !== STATE.WAITING) return { ok: false, error: 'not_found' };
+  return { ok: true, schoolName: typeof schoolName === 'string' ? schoolName : '', grade: entry.grade, class: entry.class, check: entry.check, expiresInSec: Math.max(0, Math.floor((entry.expiresAt - now) / 1000)) };
+}
+
+// pairDecide의 전이: 대기 → 승인됨|거절됨(2분). 결정은 한 번뿐이다.
+function decide(entry, decision, now) {
+  if (decision !== 'approve' && decision !== 'reject') return { ok: false, error: 'bad_decision' };
+  if (entry === null || entry.state !== STATE.WAITING) return { ok: false, error: 'not_found' };
+  const state = decision === 'approve' ? STATE.APPROVED : STATE.REJECTED;
+  return { ok: true, entry: { ...entry, state, decidedAt: now, expiresAt: now + DONE_SEC * 1000 }, response: { ok: true, decision, grade: entry.grade, class: entry.class } };
+}
+
+// 기록에 남길 교사 이름: 글자가 아니면 '', 제어 문자를 빼고 앞뒤 공백을 지우고 20자까지
+function cleanName(name) {
+  if (typeof name !== 'string') return '';
+  // eslint-disable-next-line no-control-regex
+  return Array.from(name.replace(/[\u0000-\u001f\u007f]/g, '').trim()).slice(0, NAME_MAX).join('').trim();
+}
+
+// 한국 시각(+09:00, 서머타임 없음) 분 단위: '2026-12-21T09:12+09:00'
+function kstMinute(ms) {
+  const d = new Date(ms + 9 * 3600 * 1000);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T${p(d.getUTCHours())}:${p(d.getUTCMinutes())}+09:00`;
+}
+
+// 연결 기록 한 줄. 학생 정보·토큰·열쇠·S·R은 넣지 않는다
+function logLine(entry, decision, now, name) {
+  const line = { at: kstMinute(now), grade: entry.grade, class: entry.class, check: entry.check, result: decision === 'approve' ? 'approved' : 'rejected' };
+  const by = cleanName(name);
+  if (by !== '') line.by = by;
+  return line;
+}
+
+function isLogLine(l) {
+  return l !== null && typeof l === 'object' && typeof l.at === 'string' && validClass(l.grade, l.class) !== null && isCheck(l.check) && (l.result === 'approved' || l.result === 'rejected') && (l.by === undefined || typeof l.by === 'string');
+}
+
+function parseLog(raw) {
+  if (typeof raw !== 'string' || raw === '') return [];
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter(isLogLine) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function utf8Length(text) {
+  let n = 0;
+  for (const ch of text) {
+    const c = ch.codePointAt(0);
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  }
+  return n;
+}
+
+// 새 줄을 맨 앞에 더한다. 최근 50건, 직렬화가 8000바이트를 넘으면 오래된 것부터 버린다. 결과는 저장할 글자
+function appendLog(list, line) {
+  const next = [line, ...list].slice(0, LOG_MAX);
+  let text = JSON.stringify(next);
+  while (next.length > 1 && utf8Length(text) > LOG_MAX_BYTES) {
+    next.pop();
+    text = JSON.stringify(next);
+  }
+  return { list: next, text };
+}
+
+// 시트 메뉴 `칠판 연결 기록 보기`에 보일 줄들
+function formatLog(list) {
+  if (list.length === 0) return '아직 연결 기록이 없습니다.';
+  return list
+    .map((l) => `${l.at.slice(0, 10)} ${l.at.slice(11, 16)}  ${l.grade}학년 ${l.class}반  확인 ${l.check}  ${l.result === 'approved' ? '승인' : '거절'}${l.by ? `  (${l.by})` : ''}`)
+    .join('\n');
+}
+
+// pairStart가 쓸 수 있는지: 교사 열쇠, 토큰 평문(해시와 맞아야), 웹앱 주소
+// tokenHashOk: 평문의 해시가 저장된 해시와 같은가(서버가 계산)
+function readiness({ teacherKey, token, tokenHashOk, url }) {
+  const missing = [];
+  if (typeof teacherKey !== 'string' || teacherKey === '') missing.push('teacher_key');
+  if (normalizeHex64(token) === null || !tokenHashOk) missing.push('board_token');
+  if (typeof url !== 'string' || url === '') missing.push('url');
+  return { ok: missing.length === 0, missing };
+}
+
+function approveUrl(serverUrl, r) {
+  return `${serverUrl}?page=approve&r=${r}`;
+}
+
+// pairClasses: 학생 탭의 학급 목록 → 번호 쌍만(학년 1~6·반 1~99 밖은 뺀다, pairStart가 받지 않으므로)
+function classPairs(classes) {
+  return classes.filter((c) => validClass(c.grade, c.class) !== null).map((c) => ({ grade: c.grade, class: c.class }));
+}
+
+// ---- 화면(승인 화면·교사 화면)이 쓰는 것 ----
+
+// 승인 화면이 열쇠가 없을 때 기억하는 요청번호 (localStorage, 10분)
+function serializePending(r, now) {
+  return JSON.stringify({ r, at: now });
+}
+
+function parsePending(raw, now) {
+  if (typeof raw !== 'string') return null;
+  try {
+    const v = JSON.parse(raw);
+    if (v === null || typeof v !== 'object' || !isRequestId(v.r) || !Number.isFinite(v.at)) return null;
+    if (now < v.at - 60 * 1000 || now >= v.at + PENDING_SEC * 1000) return null; // 시계가 크게 뒤로 가도 버린다
+    return v.r;
+  } catch (e) {
+    return null;
+  }
+}
+
+function classLabel(grade, klass) {
+  return `${grade}학년 ${klass}반`;
+}
+
+// 승인 화면 제목: '샘플중학교 1학년 3반 칠판 연결 요청' (학교 이름이 없으면 빼고)
+function requestTitle(schoolName, grade, klass) {
+  const school = typeof schoolName === 'string' && schoolName.trim() !== '' ? `${schoolName.trim()} ` : '';
+  return `${school}${classLabel(grade, klass)} 칠판 연결 요청`;
+}
+
+// '4827' → '4 8 2 7'
+function spacedCheck(check) {
+  return isCheck(check) ? check.split('').join(' ') : '';
+}
+
+// 남은 시간 한 줄
+function remainingText(sec) {
+  if (!Number.isFinite(sec) || sec <= 0) return '곧 끝납니다';
+  const m = Math.ceil(sec / 60);
+  return `${m}분 안에 승인하세요`;
+}
+
+const TEXT = Object.freeze({
+  CHECK_HINT: '칠판 화면의 숫자와 같은지 확인하세요',
+  WARN: '지금 그 칠판 앞에 있을 때만 승인하세요. 메시지로 받은 링크는 승인하지 마세요.',
+  NO_KEY: '이 폰에서 교사용 링크를 아직 열지 않았습니다. 교사용 링크(단톡방·즐겨찾기)를 한 번 열면 이 요청으로 이어집니다.',
+  NO_KEY_AGAIN: '이미 교사용 링크를 열었다면 칠판의 QR을 한 번 더 찍어 주세요.',
+  BAD_KEY: '교사용 링크가 바뀌었습니다. 학교 관리자에게 새 링크를 받아 연 뒤 QR을 다시 찍어 주세요.',
+  GONE: '이 연결 요청은 끝났습니다(10분이 지났거나 이미 처리됨). 칠판에 뜬 새 QR을 찍어 주세요.',
+  FAIL: '학교 서버에 닿지 못했습니다. 잠시 뒤 다시 시도하세요.',
+  APPROVED: (label) => `${label} 칠판 연결을 승인했습니다. 칠판에 '연결됨'이 뜨는지 확인하세요.`,
+  REJECTED: "거절했습니다. 칠판에는 '연결이 거절됐습니다'가 뜹니다.",
+  CONTINUE_TITLE: '칠판 연결 요청이 기다리고 있습니다',
+  CONTINUE_BUTTON: '이어서 승인',
+});
+
+return { STATE, WAIT_SEC, DONE_SEC, START_LIMIT, START_WINDOW_SEC, MAX_BAD_SECRET, LOG_MAX, LOG_MAX_BYTES, NAME_MAX, GRADE_MAX, CLASS_MAX, PENDING_SEC, isRequestId, isCheck, normalizeHex64, hexToBytes, makeRequestId, makeCheck, validClass, validateStartArgs, admitStart, parseStamps, newEntry, parseEntry, ttlSec, secretMatches, claim, info, decide, cleanName, kstMinute, logLine, parseLog, utf8Length, appendLog, formatLog, readiness, approveUrl, classPairs, serializePending, parsePending, classLabel, requestTitle, spacedCheck, remainingText, TEXT };
 })();
 
 const permission_ = (() => {
@@ -3814,6 +4251,91 @@ function describeBanner(state, limits) {
 }
 
 return { boardSeenText, guidanceFor, detailView, buildRecallRequest, describeRecallError, recallConfirmText, BANNER, describeBanner };
+})();
+
+const teacherKey_ = (() => {
+// 교사용 링크 열쇠 (docs/spec-board-pairing.md 9장, 2026-12-21 결정).
+// 교사용 링크 = <서버주소>?page=teacher&k=<열쇠>. 열쇠를 가진 사람이 교사 화면의 서버 함수를 부를 수 있다.
+// 학교 공통 열쇠 하나이고 교사 개인 인증·가입은 없다. 열쇠는 학교 서버의 Script Properties(TEACHER_KEY)에만 둔다.
+// 화면용 묶음에도 들어간다(모양 검사·안내 문구·열쇠 고르기). 비교(verifyTeacherKey)는 서버만 쓴다.
+const { constantTimeEqual } = token_;
+
+const ERROR_BAD_KEY = 'bad_key';
+// 32바이트를 URL 안전 base64(덧붙임 없음)로 쓴 43자. 무작위 비트는 UUID 2개(v4, 각 122비트)라 244비트다.
+const TEACHER_KEY_LENGTH = 43;
+const KEY_RE = /^[A-Za-z0-9_-]{43}$/;
+const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+function isTeacherKeyShape(key) {
+  return typeof key === 'string' && KEY_RE.test(key);
+}
+
+// 바이트 배열(0~255) → URL 안전 base64, 덧붙임(=) 없음
+function toBase64Url(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const n = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
+    const chars = i + 1 >= bytes.length ? 2 : i + 2 >= bytes.length ? 3 : 4;
+    for (let j = 0; j < chars; j++) out += B64URL[(n >> (18 - 6 * j)) & 63];
+  }
+  return out;
+}
+
+// 무작위 UUID 2개(Utilities.getUuid())로 열쇠를 만든다. 같은 UUID 둘이면 거부한다.
+function makeTeacherKey(uuidA, uuidB) {
+  for (const u of [uuidA, uuidB]) {
+    if (typeof u !== 'string' || !UUID_RE.test(u)) throw new Error('교사용 열쇠를 만들 수 없습니다 (UUID 형식이 아님)');
+  }
+  if (uuidA.toLowerCase() === uuidB.toLowerCase()) throw new Error('교사용 열쇠를 만들 수 없습니다 (같은 UUID)');
+  const hex = (uuidA + uuidB).replace(/-/g, '').toLowerCase();
+  const bytes = [];
+  for (let i = 0; i < hex.length; i += 2) bytes.push(parseInt(hex.slice(i, i + 2), 16));
+  return toBase64Url(bytes);
+}
+
+// 서버 검사. stored: Script Properties의 TEACHER_KEY(없으면 null).
+// - 서버에 열쇠가 한 번도 만들어지지 않았으면(이행, 9-1) 열쇠 없이 통과한다: { ok: true, open: true }
+// - 서버의 값이 망가졌으면(모양이 틀림) 아무도 통과시키지 않는다(관리자가 메뉴로 다시 만든다)
+// - 받은 열쇠의 모양이 틀리거나 값이 다르면 bad_key. 없음·모양·값을 구분하지 않는다
+function verifyTeacherKey(given, stored) {
+  if (stored === null || stored === undefined || stored === '') return { ok: true, open: true };
+  if (!isTeacherKeyShape(stored)) return { ok: false, error: ERROR_BAD_KEY };
+  if (!isTeacherKeyShape(given)) return { ok: false, error: ERROR_BAD_KEY };
+  return constantTimeEqual(given, stored) ? { ok: true, open: false } : { ok: false, error: ERROR_BAD_KEY };
+}
+
+// 교사용 링크. serverUrl은 웹앱 주소(https://…/exec)
+function buildTeacherLink(serverUrl, key) {
+  if (!isWebAppUrl(serverUrl)) throw new Error('웹앱 주소가 올바르지 않습니다');
+  if (!isTeacherKeyShape(key)) throw new Error('교사용 열쇠 형식이 맞지 않습니다');
+  return `${serverUrl}?page=teacher&k=${key}`;
+}
+
+// 배포된 웹앱 주소 모양: https://script.google.com/…/exec (물음표·샵·공백 없음). /dev(시험 주소)는 받지 않는다.
+function isWebAppUrl(url) {
+  return typeof url === 'string' && url.length <= 300 && /^https:\/\/script\.google\.com\/[^\s?#]+\/exec$/.test(url);
+}
+
+// 화면: 주소의 열쇠(서버가 모양을 확인해 끼워 준 값, 없으면 '')와 이 기기에 기억된 열쇠로 쓸 열쇠를 고른다.
+// required: 서버에 열쇠가 있는가(없으면 이행 중이라 열쇠 없이 쓴다).
+// 결과 { state: 'ok', key, store } | { state: 'missing' }. store면 화면이 이 기기에 기억한다(주소의 열쇠가 새것일 때).
+function resolvePageKey(urlKey, storedKey, required) {
+  if (isTeacherKeyShape(urlKey)) return { state: 'ok', key: urlKey, store: urlKey !== storedKey, fromUrl: true };
+  if (isTeacherKeyShape(storedKey)) return { state: 'ok', key: storedKey, store: false, fromUrl: false };
+  if (!required) return { state: 'ok', key: '', store: false, fromUrl: false };
+  return { state: 'missing' };
+}
+
+const KEY_MISSING_TEXT = '교사용 링크로 열어 주세요. 학교 관리자에게 링크를 받을 수 있습니다.';
+const KEY_BAD_TEXT = '교사용 링크로 다시 열어 주세요. 링크가 바뀌었으면 학교 관리자에게 새 링크를 받아 주세요.';
+const KEY_BOOKMARK_TEXT = '이 링크를 즐겨찾기(또는 홈 화면에 추가)해 두세요. 다음에도 이 링크로 열면 됩니다.';
+
+function isBadKeyResult(result) {
+  return Boolean(result) && result.ok === false && result.error === ERROR_BAD_KEY;
+}
+
+return { ERROR_BAD_KEY, TEACHER_KEY_LENGTH, isTeacherKeyShape, toBase64Url, makeTeacherKey, verifyTeacherKey, buildTeacherLink, isWebAppUrl, resolvePageKey, KEY_MISSING_TEXT, KEY_BAD_TEXT, KEY_BOOKMARK_TEXT, isBadKeyResult };
 })();
 
 const ttsText_ = (() => {

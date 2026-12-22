@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<!--
+  칠판 연결 승인 화면 (docs/spec-board-pairing.md 2-3, 3-2, 13장 2단계). 교사가 폰 카메라로 칠판의 QR을 찍으면 열린다(<서버주소>?page=approve&r=<요청번호>).
+  규칙
+  - 가입·로그인은 없다. 권한은 교사용 링크 열쇠이고, 열쇠는 주소로 받지 않고 이 기기 저장소(localStorage chilpari.teacherKey, 교사 화면이 기억해 둔 것)에서만 꺼낸다.
+  - 이 화면이 부르는 서버 함수는 pairInfo, pairDecide 둘뿐이다. 화면을 여는 것(doGet)만으로는 아무것도 바뀌지 않는다(CSRF, 설계 7장).
+  - 열쇠가 없으면 서버를 부르지 않고 요청번호만 이 기기에 10분 기억한다(chilpari.pairPending). 교사 화면을 교사용 링크로 열면 `이어서 승인` 카드가 뜬다.
+  - 서버가 bad_key로 답하면 기억한 열쇠를 지운다(교사 이름 기억은 그대로).
+  - 확인 숫자는 입력하지 않는다. 칠판과 같은지 눈으로 대조한다(2026-12-21 결정).
+  - 기록용 교사 이름은 이 기기의 교사 화면에 기억된 이름이 있을 때만 보낸다.
+  - 외부 주소로 아무것도 보내지 않는다. 글과 판단은 core/pairing.js(pairing_)에 있다.
+  - 디자인은 교사 화면과 같은 언어(유리 카드, 포인트 색 하나, 기기 밝기 설정을 따름). 폰 한 손 조작을 먼저 생각한다.
+-->
+<style>
+  :root {
+    color-scheme: light dark;
+    --font: -apple-system, "SF Pro Display", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", system-ui, sans-serif;
+    --base: #FAF3EE; --glow2: rgba(255,250,247,.9); --gs: #FBEAE0;
+    --g: rgba(255,255,255,.55); --g2: rgba(255,255,255,.4); --gl: rgba(255,255,255,.8); --line: rgba(30,30,40,.14);
+    --ink: #1D1D1F; --ink2: rgba(29,29,31,.78); --ink3: rgba(29,29,31,.62);
+    --sheen: rgba(255,255,255,.6); --sh: 0 10px 34px rgba(60,40,30,.10);
+    --acc: #F2531F; --acc-rgb: 242,83,31; --acc-btn: #DE4616; --acc-ink: #fff; --acc-text: #B93508;
+    --okc: #0B7A3A; --badc: #C4271C;
+    --radius: 26px; --tap: 56px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --base: #0C0D11; --glow2: rgba(120,130,160,.20); --gs: #1B1D24;
+      --g: rgba(255,255,255,.075); --g2: rgba(255,255,255,.05); --gl: rgba(255,255,255,.16); --line: rgba(255,255,255,.14);
+      --ink: #F5F5F7; --ink2: rgba(245,245,247,.78); --ink3: rgba(245,245,247,.6);
+      --sheen: rgba(255,255,255,.10); --sh: 0 18px 50px rgba(0,0,0,.45);
+      --acc: #FF7A45; --acc-rgb: 255,122,69; --acc-btn: #FF7A45; --acc-ink: #1C0B02; --acc-text: #FF9C73;
+      --okc: #62E39C; --badc: #FF8A80;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--base); color: var(--ink); font-family: var(--font); font-size: 17px; line-height: 1.5; -webkit-font-smoothing: antialiased; min-height: 100vh; }
+  body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background: radial-gradient(700px 520px at 4% -8%, rgba(var(--acc-rgb), .16) 0, transparent 62%), radial-gradient(700px 600px at 100% 104%, var(--glow2) 0, transparent 62%), var(--base); }
+  @media (prefers-color-scheme: dark) { body::before { background: radial-gradient(700px 520px at 4% -8%, rgba(var(--acc-rgb), .28) 0, transparent 62%), radial-gradient(700px 600px at 100% 104%, var(--glow2) 0, transparent 62%), var(--base); } }
+  [hidden] { display: none !important; }
+
+  header { display: flex; align-items: center; gap: 10px; padding: 14px 20px; min-height: 56px; border-bottom: 1px solid var(--line); background: var(--g);
+    -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); }
+  header h1 { font-size: 18px; font-weight: 700; letter-spacing: -.3px; margin: 0; display: flex; align-items: center; gap: 10px; }
+  header h1::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--acc); flex: none; }
+
+  main { max-width: 520px; margin: 0 auto; padding: 20px 16px 40px; }
+  section { background: var(--g); border: 1px solid var(--gl); border-radius: var(--radius); padding: 22px 20px; margin-bottom: 16px;
+    box-shadow: var(--sh), inset 0 1px 0 var(--sheen); -webkit-backdrop-filter: blur(28px) saturate(1.5); backdrop-filter: blur(28px) saturate(1.5); }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { section, header { background: var(--gs); } section { border-color: var(--line); } }
+  p { margin: 0 0 10px; color: var(--ink2); }
+
+  #title { font-size: 22px; font-weight: 700; letter-spacing: -.4px; line-height: 1.35; margin: 0 0 18px; color: var(--ink); }
+  .check-label { font-size: 15px; font-weight: 600; color: var(--ink3); margin: 0 0 4px; text-align: center; }
+  #check { font-size: clamp(56px, 19vw, 84px); font-weight: 800; letter-spacing: .06em; line-height: 1.1; text-align: center; color: var(--acc-text);
+    font-variant-numeric: tabular-nums; padding: 14px 0; margin: 0 0 6px; border-radius: 22px; background: rgba(var(--acc-rgb), .08); border: 1px solid rgba(var(--acc-rgb), .3); }
+  #check-hint { text-align: center; font-weight: 700; color: var(--ink); font-size: 18px; margin: 12px 0 4px; }
+  #remain { text-align: center; color: var(--ink3); font-size: 15px; margin: 0 0 18px; }
+
+  .actions { display: flex; flex-direction: column; gap: 12px; }
+  button { font: inherit; font-weight: 700; min-height: var(--tap); padding: 12px 20px; border-radius: 999px; border: 1px solid transparent; background: var(--acc-btn); color: var(--acc-ink); cursor: pointer;
+    box-shadow: 0 6px 18px rgba(var(--acc-rgb), .28); font-size: 19px; width: 100%; touch-action: manipulation; transition: transform .15s ease, opacity .15s ease; }
+  button:active:not(:disabled) { transform: scale(.98); }
+  button.secondary { background: transparent; color: var(--ink); border-color: var(--line); box-shadow: none; font-weight: 600; }
+  button:disabled { opacity: .42; cursor: default; box-shadow: none; }
+  button:focus-visible { outline: 3px solid rgba(var(--acc-rgb), .45); outline-offset: 2px; }
+  .warn { font-size: 14px; color: var(--ink3); margin: 16px 0 0; }
+  #msg { min-height: 1.5em; margin: 12px 0 0; text-align: center; font-weight: 600; }
+  #msg:empty { min-height: 0; margin: 0; }
+  #msg.bad { color: var(--badc); }
+
+  #result-box .mark { width: 56px; height: 56px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 30px; font-weight: 800; margin: 0 auto 14px; }
+  #result-box.ok .mark { background: rgba(11,122,58,.12); color: var(--okc); }
+  #result-box.ok .mark::before { content: "✓"; }
+  #result-box.no .mark { background: var(--g2); color: var(--ink2); border: 1px solid var(--line); }
+  #result-box.no .mark::before { content: "–"; }
+  #result-text { font-size: 19px; font-weight: 700; color: var(--ink); text-align: center; margin: 0 0 8px; }
+  #result-sub { text-align: center; color: var(--ink3); font-size: 15px; margin: 0; }
+
+  #notice-box h2 { font-size: 19px; font-weight: 700; margin: 0 0 12px; display: flex; align-items: center; gap: 10px; color: var(--ink); }
+  #notice-box h2::before { content: "!"; flex: none; width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+    font-size: 16px; font-weight: 800; background: var(--acc-btn); color: var(--acc-ink); }
+  #notice-text { font-size: 18px; font-weight: 600; color: var(--ink); }
+  #retry-btn { margin-top: 8px; }
+</style>
+</head>
+<body>
+<header><h1>칠팔이 칠판 연결</h1></header>
+<main>
+  <section id="loading-box"><p id="loading-text">연결 요청을 확인하는 중…</p></section>
+
+  <section id="ask-box" hidden>
+    <h2 id="title"></h2>
+    <p class="check-label">확인 숫자</p>
+    <div id="check" aria-live="polite"></div>
+    <p id="check-hint"></p>
+    <p id="remain"></p>
+    <div class="actions">
+      <button id="approve-btn" type="button">승인</button>
+      <button id="reject-btn" type="button" class="secondary">거절</button>
+    </div>
+    <div id="msg" role="status"></div>
+    <p id="warn" class="warn"></p>
+  </section>
+
+  <section id="result-box" hidden>
+    <div class="mark" aria-hidden="true"></div>
+    <p id="result-text" role="status"></p>
+    <p id="result-sub"></p>
+  </section>
+
+  <section id="notice-box" hidden>
+    <h2 id="notice-title">확인이 필요합니다</h2>
+    <p id="notice-text" role="alert"></p>
+    <p id="notice-sub"></p>
+    <button id="retry-btn" type="button" class="secondary" hidden>다시 시도</button>
+  </section>
+</main>
+
+<?!= include_('core_client') ?>
+
+<script>
+  var REQUEST_ID = '<?= requestId ?>'; // 주소의 &r= (서버가 모양을 확인한 값만, 없으면 '')
+  var KEY_STORAGE = 'chilpari.teacherKey';
+  var TEACHER_STORAGE = 'chilpari.teacher';
+  var PENDING_STORAGE = 'chilpari.pairPending';
+  var T = pairing_.TEXT;
+  var CONFIG = config_.CONFIG;
+  var key = '';
+  var label = '';
+  var deadline = 0;
+  var remainTimer = null;
+  var busy = false;
+
+  function $(id) { return document.getElementById(id); }
+
+  function readStorage(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function writeStorage(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 기억하지 못해도 QR을 다시 찍으면 된다 */ } }
+  function removeStorage(k) { try { localStorage.removeItem(k); } catch (e) { /* 다음 요청이 다시 거부된다 */ } }
+
+  function teacherName() {
+    try {
+      var t = teacherUi_.parseStoredTeacher(readStorage(TEACHER_STORAGE), CONFIG.SENDER_MAX_LEN, CONFIG.PLACE_MAX_LEN);
+      return t ? t.name : '';
+    } catch (e) { return ''; }
+  }
+
+  // 이 요청이 끝났으면 기억한 요청번호도 지운다
+  function forgetPending() {
+    if (pairing_.parsePending(readStorage(PENDING_STORAGE), Date.now()) === REQUEST_ID) removeStorage(PENDING_STORAGE);
+  }
+
+  function only(id) {
+    ['loading-box', 'ask-box', 'result-box', 'notice-box'].forEach(function (b) { $(b).hidden = b !== id; });
+    if (id !== 'ask-box' && remainTimer !== null) { clearTimeout(remainTimer); remainTimer = null; }
+  }
+
+  function showNotice(title, text, sub, canRetry) {
+    $('notice-title').textContent = title;
+    $('notice-text').textContent = text;
+    $('notice-sub').textContent = sub || '';
+    $('notice-sub').hidden = !sub;
+    $('retry-btn').hidden = !canRetry;
+    only('notice-box');
+  }
+
+  function showGone() { forgetPending(); showNotice('연결 요청이 끝났습니다', T.GONE, '', false); }
+  function showBadKey() { removeStorage(KEY_STORAGE); key = ''; showNotice('교사용 링크가 바뀌었습니다', T.BAD_KEY, '', false); }
+  function showFail() { showNotice('학교 서버에 닿지 못했습니다', T.FAIL, '', true); }
+
+  function tickRemain() {
+    var sec = Math.floor((deadline - Date.now()) / 1000);
+    if (sec <= 0) { showGone(); return; }
+    $('remain').textContent = pairing_.remainingText(sec);
+    remainTimer = setTimeout(tickRemain, 15000);
+  }
+
+  function showAsk(info) {
+    label = pairing_.classLabel(info.grade, info.class);
+    $('title').textContent = pairing_.requestTitle(info.schoolName, info.grade, info.class);
+    $('check').textContent = pairing_.spacedCheck(info.check);
+    $('check').setAttribute('aria-label', '확인 숫자 ' + info.check.split('').join(' '));
+    $('check-hint').textContent = T.CHECK_HINT;
+    $('warn').textContent = T.WARN;
+    $('msg').textContent = '';
+    $('msg').className = '';
+    setBusy(false);
+    deadline = Date.now() + info.expiresInSec * 1000;
+    only('ask-box');
+    tickRemain();
+  }
+
+  function setBusy(on) {
+    busy = on;
+    $('approve-btn').disabled = on;
+    $('reject-btn').disabled = on;
+  }
+
+  function loadInfo() {
+    only('loading-box');
+    google.script.run
+      .withSuccessHandler(function (res) {
+        if (res && res.ok) showAsk(res);
+        else if (teacherKey_.isBadKeyResult(res)) showBadKey();
+        else if (res && res.error === 'not_found') showGone();
+        else showFail();
+      })
+      .withFailureHandler(function () { showFail(); })
+      .pairInfo(key, REQUEST_ID);
+  }
+
+  function decide(decision) {
+    if (busy) return; // 두 번 누름 막기
+    setBusy(true);
+    $('msg').textContent = decision === 'approve' ? '승인하는 중…' : '거절하는 중…';
+    $('msg').className = '';
+    google.script.run
+      .withSuccessHandler(function (res) {
+        if (res && res.ok) {
+          forgetPending();
+          var approved = res.decision === 'approve';
+          $('result-box').className = approved ? 'ok' : 'no';
+          $('result-text').textContent = approved ? T.APPROVED(label) : T.REJECTED;
+          $('result-sub').textContent = approved ? '다음 교실에서는 그 칠판의 QR을 찍으면 됩니다.' : '칠판에서 학년·반을 다시 고르면 새 QR이 뜹니다.';
+          only('result-box');
+        } else if (teacherKey_.isBadKeyResult(res)) showBadKey();
+        else if (res && res.error === 'not_found') showGone();
+        else { setBusy(false); $('msg').textContent = T.FAIL; $('msg').className = 'bad'; }
+      })
+      .withFailureHandler(function () { setBusy(false); $('msg').textContent = T.FAIL; $('msg').className = 'bad'; })
+      .pairDecide(key, REQUEST_ID, decision, teacherName());
+  }
+
+  $('approve-btn').addEventListener('click', function () { decide('approve'); });
+  $('reject-btn').addEventListener('click', function () { decide('reject'); });
+  $('retry-btn').addEventListener('click', function () { loadInfo(); });
+
+  (function start() {
+    if (!pairing_.isRequestId(REQUEST_ID)) { showNotice('연결 요청이 끝났습니다', T.GONE, '', false); return; }
+    var stored = readStorage(KEY_STORAGE);
+    if (!teacherKey_.isTeacherKeyShape(stored)) {
+      // 열쇠 없음: 서버를 부르지 않고 요청번호만 기억한다(교사 화면의 `이어서 승인`)
+      writeStorage(PENDING_STORAGE, pairing_.serializePending(REQUEST_ID, Date.now()));
+      showNotice('교사용 링크를 먼저 열어 주세요', T.NO_KEY, T.NO_KEY_AGAIN, false);
+      return;
+    }
+    key = stored;
+    loadInfo();
+  })();
+</script>
+</body>
+</html>

@@ -41,3 +41,25 @@ test('APK, AAB, keystore, local.properties는 android 폴더 안에서도 막는
 test('Gradle 래퍼 JAR은 막지 않는다', () => {
   assert.deepEqual(findViolations(['android/gradle/wrapper/gradle-wrapper.jar', 'android/gradlew']), []);
 });
+
+// ---- 웹앱 배포 주소: server/Directory.js의 DIRECTORY_URL 한 줄만 허용 (spec-board-pairing 8-2a) ----
+// 시험의 주소는 조각으로 만든 가짜 값이다(이 파일 자신이 걸리지 않게).
+const fakeExec = 'https://script.google.com/macros/s/' + 'Q'.repeat(50) + '/exec';
+const allowedLine = `const DIRECTORY_URL = '${fakeExec}'; // gitleaks:allow (공개 값)`;
+
+test('웹앱 주소: Directory.js의 DIRECTORY_URL 한 줄만 통과한다', async () => {
+  const { findContentViolations } = await import('./check-repo-hygiene.mjs');
+  const rows = [
+    ['server/Directory.js', `// 설명\n${allowedLine}\nfunction f() {}\n`, 0],
+    ['server/Directory.js', `const DIRECTORY_URL = '${fakeExec}';\n`, 0],
+    ['server/Directory.js', "const DIRECTORY_URL = ''; // gitleaks:allow\n", 0],
+    ['server/Directory.js', `${allowedLine}\nconst OTHER = '${fakeExec}';\n`, 1], // 같은 파일의 다른 줄
+    ['server/Directory.js', `${allowedLine}\n${allowedLine}\n`, 1], // 두 번째 줄은 안 된다
+    ['server/Code.js', `${allowedLine}\n`, 1], // 다른 파일
+    ['docs/spec.md', `주소: ${fakeExec}\n`, 1],
+    ['docs/spec.md', `주소: ${fakeExec.replace('/exec', '/dev')}\n`, 1],
+    ['docs/spec.md', 'https://script.google.com/a/macros/example.org/s/' + 'Q'.repeat(50) + '/exec\n', 1],
+    ['docs/spec.md', '자리표시 https://script.google.com/macros/s/<배포ID>/exec 는 괜찮다\n', 0],
+  ];
+  for (const [path, text, want] of rows) assert.equal(findContentViolations([{ path, text }]).length, want, `${path}: ${text.slice(0, 60)}`);
+});

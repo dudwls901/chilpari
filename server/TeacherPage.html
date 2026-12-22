@@ -10,6 +10,10 @@
   - 가입·로그인은 없다. 이름은 한 번 입력하면 이 브라우저(localStorage)에만 기억한다.
   - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run뿐이다.
     이 화면이 부르는 서버 함수: listClasses, listStudents, sendCall, getCallStatuses, 공지용 listNotices, saveNotices(이슈 #139). 그 밖의 함수는 부르지 않는다(테스트로 확인).
+  - 교사용 링크 열쇠(2026-12-21 결정, docs/spec-board-pairing.md 9장): 서버 함수 6개는 모두 첫 인자로 열쇠를 보낸다.
+    열쇠는 주소(&k=, 서버가 모양을 확인해 끼워 줌)에서 오고 이 기기(localStorage)에 기억한다. 주소에 없으면 기억한 열쇠를 쓴다.
+    둘 다 없고 서버에 열쇠가 있으면 서버를 부르지 않고 안내만 보인다. 서버가 bad_key로 답하면 기억한 열쇠를 지우고 안내만 보인다.
+    서버에 열쇠가 아직 없으면(이행 중) 지금처럼 열쇠 없이 쓴다. 기억은 편의일 뿐(아이폰은 지워질 수 있다) 링크에는 늘 열쇠가 있다.
   - 학급을 고를 때 그 학급의 학생만 불러온다. 이름은 서버가 준 그대로 보여 주고, 저장소에는 넣지 않는다(교사 이름과 마지막 학급만 저장).
   - 논리는 core/teacher-ui.js(아래 core_client)에 있고, 여기는 화면을 그리고 이어 주기만 한다.
   - 호출 보내기·최근 호출의 논리는 core/teacher-view.js(core_client)에 있다. 칩은 deriveTeacherStatus가 정한다:
@@ -18,6 +22,8 @@
     다시 호출에 쓰는 메시지·장소는 이 탭의 메모리에만 두고(저장소에는 두지 않는다), 새로 고치면 사라진다.
   - 공지(이슈 #139): 대기 화면에 보이는 글을 교사 누구나 쓴다. [공지 보기·쓰기]를 처음 누를 때만 목록을 부른다. 글자·대상·기간(선택)을 서버로 보내고,
     글자 정리와 검증은 서버(core/notice.js)가 한다. 개인정보는 막지 않고 입력칸 아래에 한 줄 힌트만 둔다. 공지는 이 브라우저에 저장하지 않는다.
+  - 칠판 연결 `이어서 승인` 카드(docs/spec-board-pairing.md 2-3): 승인 화면이 열쇠 없이 열려 이 기기에 요청번호를 기억해 두었으면(chilpari.pairPending, 10분)
+    열쇠가 정해진 뒤 맨 위에 카드를 보인다. 단추는 같은 서버의 승인 화면(<서버주소>?page=approve&r=R, 주소는 서버가 끼워 줌)을 여는 링크일 뿐 서버 함수를 부르지 않는다.
   - 최근 호출 카드(호출ID, 교사가 고른 대상, 시각, 마지막 상태)는 탭을 닫으면 사라지는 sessionStorage에만 둔다. 메시지·장소·보낸사람은 두지 않는다.
 -->
 <style>
@@ -118,7 +124,17 @@
   #confirm-box { margin-top: 14px; padding: 14px 16px; border: 1px solid rgba(var(--acc-rgb), .55); border-radius: 20px; background: rgba(var(--acc-rgb), .09); }
   #confirm-text { font-weight: 700; margin-bottom: 4px; }
   #classes-retry-btn, #students-retry-btn { margin-top: 6px; }
-  #name-box { max-width: 560px; margin: 14vh auto 0; }
+  #name-box, #key-box { max-width: 560px; margin: 14vh auto 0; }
+  #key-box h2::before { content: "!"; flex: none; width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+    font-size: 16px; font-weight: 800; background: var(--acc-btn); color: var(--acc-ink); }
+  #key-text { font-size: 18px; font-weight: 600; color: var(--ink); }
+  #pair-card { max-width: 1180px; margin: 0 auto 18px; border-color: rgba(var(--acc-rgb), .55); background: rgba(var(--acc-rgb), .09); }
+  #pair-card h2 { margin-bottom: 6px; }
+  #pair-card h2::before { content: ""; flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--acc); box-shadow: 0 0 0 5px rgba(var(--acc-rgb), .2); }
+  a.button { display: inline-flex; align-items: center; justify-content: center; font-weight: 700; min-height: var(--tap); padding: 10px 22px; border-radius: 999px; background: var(--acc-btn); color: var(--acc-ink);
+    text-decoration: none; box-shadow: 0 6px 18px rgba(var(--acc-rgb), .28); flex: 1 1 200px; }
+  a.button:focus-visible { outline: 3px solid rgba(var(--acc-rgb), .45); outline-offset: 2px; }
+  #key-note { max-width: 1180px; margin: 0 auto 14px; padding: 12px 16px; border-radius: 18px; border: 1px solid rgba(var(--acc-rgb), .55); background: rgba(var(--acc-rgb), .09); color: var(--ink); font-weight: 600; }
 
   /* 최근 호출 카드와 상태 칩 */
   .card { border: 1px solid var(--line); border-radius: 20px; padding: 12px 14px; margin-bottom: 10px; background: var(--g2); }
@@ -165,7 +181,7 @@
     section { padding: 16px; border-radius: 24px; }
     header { padding: 8px 12px; }
     .chip { flex: 1 1 calc(33% - 10px); min-width: 0; }
-    #name-box { margin-top: 6vh; }
+    #name-box, #key-box { margin-top: 6vh; }
   }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
@@ -182,6 +198,23 @@
 </header>
 
 <main>
+  <section id="key-box" hidden>
+    <h2>교사용 링크가 필요합니다</h2>
+    <p id="key-text"></p>
+    <p class="hint">교사용 링크는 학교 관리자가 시트 메뉴 ‘교사용 링크 복사’로 보내 줍니다. 받은 링크를 즐겨찾기해 두면 다음부터 바로 열립니다.</p>
+  </section>
+
+  <div id="key-note" class="msg" role="status" hidden></div>
+
+  <section id="pair-card" hidden>
+    <h2 id="pair-card-title"></h2>
+    <p>칠판 앞에서 칠판과 폰의 확인 숫자가 같은지 보고 승인하세요.</p>
+    <div class="row">
+      <a id="pair-continue-link" class="button"></a>
+      <button id="pair-dismiss-btn" type="button" class="secondary">지우기</button>
+    </div>
+  </section>
+
   <section id="name-box" hidden>
     <h2>처음 한 번, 이름을 알려 주세요</h2>
     <p>호출을 받는 학생에게 보낸 사람으로 보입니다. 이 브라우저에만 저장되고 가입은 필요 없습니다.</p>
@@ -281,6 +314,11 @@
 
 <script>
   var STORAGE_KEY = 'chilpari.teacher';
+  var KEY_STORAGE = 'chilpari.teacherKey'; // 교사용 링크 열쇠 (localStorage, 편의용 기억)
+  var URL_KEY = '<?= teacherKey ?>';         // 주소의 &k= (서버가 모양을 확인한 값만, 없으면 '')
+  var KEY_REQUIRED = '<?= keyRequired ?>' !== 'no'; // 서버에 열쇠가 있나 (없으면 이행 중이라 열쇠 없이 쓴다)
+  var APPROVE_BASE = '<?= approveBase ?>';  // 승인 화면을 열 웹앱 주소 (`이어서 승인` 카드용, 모르면 '')
+  var PAIR_PENDING_KEY = 'chilpari.pairPending'; // 승인 화면이 열쇠 없이 열렸을 때 기억한 요청번호
   var SENDER_MAX = config_.CONFIG.SENDER_MAX_LEN;
   var CONFIG = config_.CONFIG;
   var LIMITS = { MESSAGE_MAX_LEN: CONFIG.MESSAGE_MAX_LEN, PLACE_MAX_LEN: CONFIG.PLACE_MAX_LEN };
@@ -309,6 +347,8 @@
   var recalled = {};         // 이미 다시 호출한 카드의 호출ID (같은 카드로 두 번 보내지 않는다)
   var pollError = null;      // 상태 조회 실패 종류: 'network' | 'server' | null (성공하면 지운다)
   var sendError = null;      // 호출 보내기 실패: { network: true } | { result } | null (다음 보내기를 시작하면 지운다)
+  var teacherKey = '';       // 서버 함수에 첫 인자로 보내는 열쇠 (이행 중인 서버면 '')
+  var keyLocked = false;     // 열쇠가 없거나 거부됐다: 서버를 더 부르지 않고 안내만 보인다
 
   function $(id) { return document.getElementById(id); }
 
@@ -331,6 +371,40 @@
       localStorage.setItem(STORAGE_KEY, teacherUi_.serializeTeacher({ name: teacher.name, grade: selected ? selected.grade : rememberedGrade, class: selected ? selected.class : rememberedClass, place: rememberedPlace }));
       return true;
     } catch (e) { return false; }
+  }
+
+  // ---- 교사용 링크 열쇠 ----
+  function loadStoredKey() {
+    try { return localStorage.getItem(KEY_STORAGE); } catch (e) { return null; }
+  }
+  function storeKey(key) {
+    try { localStorage.setItem(KEY_STORAGE, key); } catch (e) { /* 기억하지 못해도 링크로 열면 된다 */ }
+  }
+  function forgetKey() {
+    try { localStorage.removeItem(KEY_STORAGE); } catch (e) { /* 지우지 못해도 다음 요청이 다시 거부된다 */ }
+  }
+
+  // 열쇠가 없거나 거부됐을 때: 다른 화면을 모두 숨기고 안내만 보인다. 서버는 더 부르지 않는다.
+  function showKeyBox(text) {
+    keyLocked = true;
+    if (pollTimer !== null) { clearTimeout(pollTimer); pollTimer = null; }
+    $('key-text').textContent = text;
+    $('key-box').hidden = false;
+    $('key-note').hidden = true;
+    $('pair-card').hidden = true;
+    $('name-box').hidden = true;
+    $('work').hidden = true;
+    $('who').hidden = true;
+    setConnected(null);
+  }
+
+  // 서버 응답이 bad_key이면 기억한 열쇠를 지우고 안내로 바꾼다. 그랬으면 true (응답 처리를 멈춘다)
+  function keyRejected(result) {
+    if (!teacherKey_.isBadKeyResult(result)) return false;
+    forgetKey();
+    teacherKey = '';
+    showKeyBox(teacherKey_.KEY_BAD_TEXT);
+    return true;
   }
 
   function setConnected(ok) {
@@ -398,7 +472,8 @@
     $('classes-msg').className = 'msg';
     google.script.run
       .withSuccessHandler(function (result) {
-        if (run !== classesRun) return;
+        if (run !== classesRun || keyLocked) return;
+        if (keyRejected(result)) return;
         setConnected(true);
         if (!result || !result.ok) { classesFailed(teacherUi_.describeListError(result)); return; }
         chips = teacherUi_.shapeClassChips(result.classes);
@@ -413,11 +488,11 @@
         if (selected) loadStudents();
       })
       .withFailureHandler(function () {
-        if (run !== classesRun) return;
+        if (run !== classesRun || keyLocked) return;
         setConnected(false);
         classesFailed(teacherUi_.NETWORK_ERROR_TEXT);
       })
-      .listClasses();
+      .listClasses(teacherKey);
   }
 
   function classesFailed(text) {
@@ -457,7 +532,8 @@
     $('students-msg').className = 'msg';
     google.script.run
       .withSuccessHandler(function (result) {
-        if (run !== studentsRun) return;
+        if (run !== studentsRun || keyLocked) return;
+        if (keyRejected(result)) return;
         setConnected(true);
         if (!result || !result.ok) { studentsFailed(teacherUi_.describeListError(result)); return; }
         students = teacherUi_.shapeStudents(result.students);
@@ -465,11 +541,11 @@
         renderStudents();
       })
       .withFailureHandler(function () {
-        if (run !== studentsRun) return;
+        if (run !== studentsRun || keyLocked) return;
         setConnected(false);
         studentsFailed(teacherUi_.NETWORK_ERROR_TEXT);
       })
-      .listStudents(c.grade, c.class);
+      .listStudents(teacherKey, c.grade, c.class);
   }
 
   function studentsFailed(text) {
@@ -603,6 +679,7 @@
     google.script.run
       .withSuccessHandler(function (result) {
         sending = false;
+        if (keyLocked || keyRejected(result)) return;
         setConnected(true);
         var parsed = teacherView_.parseSendResult(result);
         if (!parsed.ok) {
@@ -633,6 +710,7 @@
       })
       .withFailureHandler(function () {
         sending = false;
+        if (keyLocked) return;
         setConnected(false);
         sendError = { network: true };
         renderBanner();
@@ -641,7 +719,7 @@
         updateCallControls();
         renderCards();
       })
-      .sendCall(built.req);
+      .sendCall(teacherKey, built.req);
   }
 
   // 카드에서 밀려난 호출의 메모리 기록을 지운다
@@ -808,7 +886,7 @@
   // 3초마다 물어본다. 이전 응답이 온 뒤에 다음 요청을 예약하므로 요청이 겹치지 않고, 실패하면 간격을 늘린다(3·6·12·24초).
   // 물어볼 호출이 없으면(모두 표시 시도·만료로 확정됐거나 서버가 모른다고 한 것) 예약하지 않는다.
   function ensurePolling(delayMs) {
-    if (pollTimer !== null || pollBusy) return;
+    if (pollTimer !== null || pollBusy || keyLocked) return;
     if (teacherView_.pickPollIds(cards).length === 0) return;
     pollTimer = setTimeout(pollStatuses, delayMs);
   }
@@ -821,6 +899,7 @@
     var startedAt = Date.now();
     var done = function (ok, result) {
       pollBusy = false;
+      if (keyLocked || (ok && keyRejected(result))) return;
       var finishedAt = Date.now();
       if (ok && result && result.ok) {
         pollFailures = 0;
@@ -840,7 +919,7 @@
     google.script.run
       .withSuccessHandler(function (result) { done(true, result); })
       .withFailureHandler(function () { done(false, null); })
-      .getCallStatuses(ids);
+      .getCallStatuses(teacherKey, ids);
   }
 
   // ---- 공지 (이슈 #139) ----
@@ -915,18 +994,19 @@
     setNoticeMsg('공지를 불러오는 중입니다…', false);
     google.script.run
       .withSuccessHandler(function (result) {
-        if (run !== noticeRun) return;
+        if (run !== noticeRun || keyLocked) return;
+        if (keyRejected(result)) return;
         setConnected(true);
         if (!result || !result.ok) { setNoticeMsg(notice_.describeNoticeError(result && result.error), true); return; }
         setNoticeMsg('', false);
         takeNoticeList(result);
       })
       .withFailureHandler(function () {
-        if (run !== noticeRun) return;
+        if (run !== noticeRun || keyLocked) return;
         setConnected(false);
         setNoticeMsg(teacherUi_.NETWORK_ERROR_TEXT, true);
       })
-      .listNotices();
+      .listNotices(teacherKey);
   }
 
   // 올리기와 지우기가 같은 길을 쓴다. 성공하면 서버가 준 새 목록으로 바꾼다.
@@ -938,6 +1018,7 @@
     google.script.run
       .withSuccessHandler(function (result) {
         setNoticeBusy(false);
+        if (keyLocked || keyRejected(result)) return;
         setConnected(true);
         if (!result || !result.ok) {
           var error = result && result.error;
@@ -951,10 +1032,11 @@
       })
       .withFailureHandler(function () {
         setNoticeBusy(false);
+        if (keyLocked) return;
         setConnected(false);
         setNoticeMsg(teacherUi_.NETWORK_ERROR_TEXT, true);
       })
-      .saveNotices(req);
+      .saveNotices(teacherKey, req);
   }
 
   function addNoticeFromForm() {
@@ -986,9 +1068,36 @@
   $('notice-add-btn').addEventListener('click', addNoticeFromForm);
   $('notice-text').addEventListener('keydown', function (e) { if (e && e.key === 'Enter') addNoticeFromForm(); });
 
+  // ---- 칠판 연결 `이어서 승인` 카드 ----
+  function showPairCard() {
+    var r = null;
+    try { r = pairing_.parsePending(localStorage.getItem(PAIR_PENDING_KEY), Date.now()); } catch (e) { r = null; }
+    if (r === null || !teacherKey_.isWebAppUrl(APPROVE_BASE)) { $('pair-card').hidden = true; return; }
+    $('pair-card-title').textContent = pairing_.TEXT.CONTINUE_TITLE;
+    $('pair-continue-link').textContent = pairing_.TEXT.CONTINUE_BUTTON;
+    $('pair-continue-link').href = pairing_.approveUrl(APPROVE_BASE, r);
+    $('pair-card').hidden = false;
+  }
+  $('pair-dismiss-btn').addEventListener('click', function () {
+    try { localStorage.removeItem(PAIR_PENDING_KEY); } catch (e) { /* 10분 뒤 저절로 무시된다 */ }
+    $('pair-card').hidden = true;
+  });
+
   // ---- 시작 ----
   (function start() {
     $('school').textContent = config_.CONFIG.SCHOOL_NAME;
+    var keyPick = teacherKey_.resolvePageKey(URL_KEY, loadStoredKey(), KEY_REQUIRED);
+    if (keyPick.state !== 'ok') {
+      showKeyBox(teacherKey_.KEY_MISSING_TEXT);
+      return; // 서버를 부르지 않는다
+    }
+    teacherKey = keyPick.key;
+    if (keyPick.store) {
+      storeKey(keyPick.key);
+      $('key-note').textContent = teacherKey_.KEY_BOOKMARK_TEXT; // 새 링크로 처음 열었을 때 한 번
+      $('key-note').hidden = false;
+    }
+    showPairCard();
     var stored = loadTeacher();
     if (stored) {
       teacher = { name: stored.name };
