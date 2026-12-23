@@ -41,6 +41,61 @@ class BoardPageTest {
         ).forEach { c -> assertEquals(c.title, c.allowed, policy.allows(c.target)) }
     }
 
+    // 화면 코드 공개 페이지는 하위 자원으로만 (시험용 가짜 호스트. 진짜 주소는 server/ScreenUpdate.js 한 줄에만 있다)
+    private val screenBase = "https://example.github.io/chilpari/"
+
+    @Test
+    fun screenResourceTable() {
+        val screen = ScreenResourcePolicy(screenBase)
+        data class Case(val title: String, val target: String, val method: String?, val mainFrame: Boolean, val allowed: Boolean)
+        listOf(
+            Case("목록", "${screenBase}api1/manifest.json", "GET", false, true),
+            Case("묶음", "${screenBase}api12/board.json", "GET", false, true),
+            Case("소문자 get", "${screenBase}api1/manifest.sig", "get", false, true),
+            Case("호스트 대소문자", "https://EXAMPLE.github.io/chilpari/api1/manifest.json", "GET", false, true),
+            Case("주 화면으로 열기(페이지 이동)는 안 됨", "${screenBase}api1/manifest.json", "GET", true, false),
+            Case("POST 안 됨", "${screenBase}api1/manifest.json", "POST", false, false),
+            Case("방법 모름", "${screenBase}api1/manifest.json", null, false, false),
+            Case("api 밖", "${screenBase}index.html", "GET", false, false),
+            Case("다른 저장소의 Pages", "https://example.github.io/other/api1/x.json", "GET", false, false),
+            Case("다른 호스트", "https://other.github.io/chilpari/api1/x.json", "GET", false, false),
+            Case("비슷한 호스트", "https://example.github.io.evil.example/chilpari/api1/x.json", "GET", false, false),
+            Case("평문 http", "http://example.github.io/chilpari/api1/x.json", "GET", false, false),
+            Case("비표준 포트", "https://example.github.io:8443/chilpari/api1/x.json", "GET", false, false),
+            Case("사용자정보", "https://u@example.github.io/chilpari/api1/x.json", "GET", false, false),
+            Case("상위 경로", "${screenBase}api1/../../other/x.json", "GET", false, false),
+            Case("깨진 주소", "not a url", "GET", false, false),
+        ).forEach { c -> assertEquals(c.title, c.allowed, screen.allows(c.target, c.method, c.mainFrame)) }
+    }
+
+    @Test
+    fun screenPolicyWithBadOrEmptyBaseAllowsNothing() {
+        val target = "${screenBase}api1/manifest.json"
+        listOf("", "http://example.github.io/chilpari/", "https://example.github.io/chilpari", "https://example.github.io/c/?x=1", "https://example.github.io:444/c/", "::")
+            .forEach { assertFalse(it, ScreenResourcePolicy(it).allows(target, "GET", false)) }
+    }
+
+    @Test
+    fun gateAllowsScreenHostOnlyAsSubresource() {
+        val gate = RequestGate(NavigationPolicy("https://script.google.com/macros/s/x/exec?page=board", false), ScreenResourcePolicy(screenBase))
+        val manifest = "${screenBase}api1/manifest.json"
+        assertFalse("공개 페이지로 페이지 이동은 막는다", gate.allowsNavigation(manifest))
+        assertTrue("하위 자원은 받는다", gate.allowsRequest(manifest, "GET", false))
+        assertFalse(gate.allowsRequest(manifest, "GET", true))
+        assertTrue("학교 서버 계열은 그대로", gate.allowsNavigation("https://n-abc-0lu-script.googleusercontent.com/userCodeAppPanel"))
+        assertTrue(gate.allowsRequest("https://script.google.com/macros/s/x/exec?page=board", "POST", true))
+        assertFalse("그 밖의 사이트는 하위 자원도 막는다", gate.allowsRequest("https://other.example/x.js", "GET", false))
+    }
+
+    @Test
+    fun screenPageUrlComesFromServerConstant() {
+        // 빌드가 server/ScreenUpdate.js의 한 줄에서 읽는다(저장소에 주소를 두 번 쓰지 않는다)
+        val src = File("../../server/ScreenUpdate.js").readText()
+        val line = Regex("(?m)^const SCREEN_PAGE_URL = '([^']*)';").find(src)?.groupValues?.get(1)
+        assertEquals(line, kr.chilpari.board.BuildConfig.SCREEN_PAGE_URL)
+        assertTrue(ScreenResourcePolicy(kr.chilpari.board.BuildConfig.SCREEN_PAGE_URL).allows(kr.chilpari.board.BuildConfig.SCREEN_PAGE_URL + "api1/manifest.json", "GET", false))
+    }
+
     @Test
     fun brokenOriginAllowsNothing() {
         assertFalse(NavigationPolicy("::", false).allows("https://script.google.com/"))

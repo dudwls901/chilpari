@@ -30,6 +30,7 @@ import kr.chilpari.board.net.BoardLog
  * PR 본문 '직접 확인할 것'에 있다. 모든 함수는 메인 스레드에서 부른다.
  *
  * - WebView는 [boardUrl](연결 코드 서버 주소 + `?page=board`)만 연다. 다른 주소는 [NavigationPolicy]로 막는다.
+ *   하위 자원으로는 화면 코드 공개 페이지([screenPageUrl], [ScreenResourcePolicy])도 받는다(페이지 이동은 막는다).
  * - 열린 JavaScript 다리는 [bridge] 하나(이름 [BoardBridge.NAME])뿐이다. 파일·콘텐츠 접근은 끈다.
  */
 class OverlayWebViewHost(
@@ -41,9 +42,11 @@ class OverlayWebViewHost(
     private val log: BoardLog,
     /** debug 빌드만 true: WebView 원격 점검을 켠다(기기 시나리오가 화면의 글자를 읽는 길, #69). release는 늘 false. */
     private val webDebugging: Boolean = false,
+    /** 화면 코드 공개 페이지 주소(BuildConfig.SCREEN_PAGE_URL). 비어 있으면 학교 서버 계열만 허용한다. */
+    screenPageUrl: String = "",
 ) : WindowPort {
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private val policy = NavigationPolicy(boardUrl, allowLocalCleartext)
+    private val gate = RequestGate(NavigationPolicy(boardUrl, allowLocalCleartext), ScreenResourcePolicy(screenPageUrl))
     private val retry = LoadRetry(scheduler) { webView?.loadUrl(boardUrl) }
     private var webView: WebView? = null
     private var attached = false
@@ -173,10 +176,10 @@ class OverlayWebViewHost(
         wv.addJavascriptInterface(bridge, BoardBridge.NAME)
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                !policy.allows(request.url.toString())
+                !gate.allowsNavigation(request.url.toString())
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                if (policy.allows(request.url.toString())) null else blocked()
+                if (gate.allowsRequest(request.url.toString(), request.method, request.isForMainFrame)) null else blocked()
 
             override fun onPageFinished(view: WebView, url: String?) {
                 // 오류 페이지도 onPageFinished가 오므로 성공 판정은 onReceivedError가 없을 때만이다.

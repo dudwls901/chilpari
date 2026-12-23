@@ -78,7 +78,7 @@ server/BoardPage.html   앱 모드 표지와 다리 어댑터가 더해진 같�
 1. 서버가 내려 주는 화면은 Apps Script의 `HtmlService`가 감싼 iframe 안에서 돈다. `evaluateJavascript`는 맨 바깥 문서에서만 실행되어 그 안의 화면에 닿지 못할 수 있다. `addJavascriptInterface`로 넣은 객체는 안쪽 iframe에도 보인다(스파이크 S1에서 확인).
 2. 당기는 방식은 화면이 아직 안 떴을 때 건넨 값이 사라지는 문제가 없다. 서비스는 사건을 쌓아 두고 화면이 올 때 가져간다.
 3. `WebMessage`·`androidx.webkit`의 출처 제한 메시지 통로는 시스템 WebView 버전에 기대는데, 보드는 스토어 없이 WebView를 업데이트하기 어려울 수 있다. `addJavascriptInterface`는 모든 버전에서 된다.
-4. 보안: 다리 객체는 보드 화면에만 의미가 있고, 토큰은 급식·학사일정용 `getInfoToken()` 한 곳으로만 건넨다(폴링·보고용 토큰은 서비스만 쥔다). WebView는 연결 코드의 서버 주소(`script.google.com` 계열) 말고는 열지 않게 `shouldOverrideUrlLoading`·`shouldInterceptRequest`로 막는다.
+4. 보안: 다리 객체는 보드 화면에만 의미가 있고, 토큰은 급식·학사일정용 `getInfoToken()` 한 곳으로만 건넨다(폴링·보고용 토큰은 서비스만 쥔다). WebView는 연결 코드의 서버 주소(`script.google.com` 계열) 말고는 열지 않게 `shouldOverrideUrlLoading`·`shouldInterceptRequest`로 막는다. 예외는 화면 코드 공개 페이지(`BuildConfig.SCREEN_PAGE_URL` 아래 `api…`)를 **하위 자원(GET)으로만** 받는 것이다(2026-12-23 결정, `docs/design-auto-update.md` 7장, `ScreenResourcePolicy`). 페이지 이동은 그대로 막는다.
 
 **앱 모드 표지**: 다리 객체가 있으면(`window.ChilpariBoardBridge`) 앱 모드다. 서버나 주소의 표지에 기대지 않으므로 `HtmlService`의 iframe에서도 같다. 시험에서는 가짜 다리를 같은 이름으로 심는다.
 
