@@ -177,7 +177,8 @@ for (const [name, stored, toast] of [
   ['저장값이 깨짐', '<script>', false],
 ]) {
   test(`onOpen: ${name} → 알림 ${toast ? '있음' : '없음'}, 메뉴는 늘 만들고 외부 요청은 하지 않는다`, () => {
-    const t = env({ props: stored === undefined ? {} : { RELEASE_LATEST: stored } });
+    // 처음 설정이 끝난 서버(학교 등록 기록·교사용 열쇠·시트가 있음): 처음 설정 안내 대신 새 버전 알림을 본다
+    const t = env({ props: { DIRECTORY_CODE: '1234567', ...(stored === undefined ? {} : { RELEASE_LATEST: stored }) } });
     t.run('onOpen()');
     assert.equal(t.menus.length, 1);
     assert.equal(t.fetched.length, 0, '단순 트리거는 외부 요청을 할 수 없다');
@@ -190,7 +191,7 @@ for (const [name, stored, toast] of [
 }
 
 test('onOpen: 알림이 실패해도(권한·속성 오류) 메뉴는 이미 만들어져 있고 던지지 않는다', () => {
-  const t = env({ props: { RELEASE_LATEST: '9.0.0' } });
+  const t = env({ props: { DIRECTORY_CODE: '1234567', RELEASE_LATEST: '9.0.0' } });
   t.ss.toast = () => { throw new Error('x'); };
   assert.doesNotThrow(() => t.run('onOpen()'));
   assert.equal(t.menus.length, 1);
@@ -198,6 +199,14 @@ test('onOpen: 알림이 실패해도(권한·속성 오류) 메뉴는 이미 만
   u.sandbox.PropertiesService = { getScriptProperties: () => { throw new Error('x'); } };
   assert.doesNotThrow(() => u.run('onOpen()'));
   assert.equal(u.menus.length, 1);
+});
+
+test('onOpen: 처음 설정이 덜 됐으면 처음 설정 안내를 띄우고(새 버전 알림보다 먼저), 외부 요청은 하지 않는다', () => {
+  const t = env({ props: { RELEASE_LATEST: '9.0.0' } }); // 학교 등록 기록이 없다
+  t.run('onOpen()');
+  assert.equal(t.fetched.length, 0);
+  assert.deepEqual(t.toasts.map((x) => x.title), ['칠팔이 처음 설정']);
+  assert.match(t.toasts[0].msg, /칠팔이 > 처음 설정/);
 });
 
 test('버전 확인(0단계)은 메뉴를 늘리지 않는다. 업데이트 메뉴는 2단계의 선택 메뉴 `화면 자동 업데이트 켜기·끄기` 하나뿐이다', () => {

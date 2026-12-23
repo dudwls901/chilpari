@@ -15,7 +15,8 @@ function menuRosterDialog() {
   const ui = SpreadsheetApp.getUi();
   try {
     assertEditor_();
-    if (rosterSheet_() === null) throw new Error("'학생' 시트가 없거나 머리글이 맞지 않습니다. 먼저 메뉴 '칠팔이 > 초기화'를 실행하세요.");
+    ensureSetupQuietly_(); // 시트·정리 작업이 없으면 조용히 준비한다(이슈 #187, server/SetupWizard.js)
+    if (rosterSheet_() === null) throw new Error("'학생' 시트의 머리글이 칠팔이와 다릅니다. 그 탭 이름을 바꾸면(예: 학생_예전) 새로 만듭니다.");
     const page = HtmlService.createTemplateFromFile('RosterDialogPage').evaluate().setWidth(760).setHeight(720);
     ui.showModalDialog(page, '명단 등록');
   } catch (e) {

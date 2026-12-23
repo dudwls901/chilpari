@@ -49,13 +49,22 @@ test('메뉴: 실행자 메일을 알 수 없으면(익명) 거부한다', () =>
   assert.equal(t.dialogs.length, 0);
 });
 
-test("메뉴: '학생' 시트가 없거나 머리글이 다르면 초기화부터 하라고 알린다", () => {
-  for (const sheets of [[], [fakeSheet('학생', { header: ['학년', '반', '번호', '성명', '표시여부'] })]]) {
-    const t = setup({ sheets });
-    t.run('menuRosterDialog()');
-    assert.equal(t.dialogs.length, 0);
-    assert.match(t.alerts.at(-1).msg, /초기화/);
-  }
+test("메뉴: '학생' 시트가 없으면 조용히 만들고(정리 작업도 켠다) 창을 연다 (이슈 #187)", () => {
+  const t = setup({ sheets: [] });
+  t.run('menuRosterDialog()');
+  assert.equal(t.dialogs.length, 1);
+  assert.deepEqual(t.list.map((s) => s.getName()).sort(), ['학생', '호출']);
+  assert.deepEqual(t.triggers.map((x) => x.handler), ['cleanupCalls']);
+  assert.equal(t.alerts.length, 0);
+});
+
+test("메뉴: '학생' 시트의 머리글이 다르면 건드리지 않고 탭 이름을 바꾸라고 알린다", () => {
+  const wrong = fakeSheet('학생', { header: ['학년', '반', '번호', '성명', '표시여부'] });
+  const t = setup({ sheets: [wrong] });
+  t.run('menuRosterDialog()');
+  assert.equal(t.dialogs.length, 0);
+  assert.deepEqual(wrong.log.values, []);
+  assert.match(t.alerts.at(-1).msg, /머리글이 칠팔이와 다릅니다/);
 });
 
 // ================= 서버: 미리보기 =================
@@ -287,9 +296,10 @@ test('화면: 외부 주소·외부 자원·네트워크 API를 쓰지 않는다
   }
 });
 
-test('화면: 서버와의 통신은 rosterPreview와 rosterRegister뿐이다', () => {
+test('화면: 서버와의 통신은 rosterPreview와 rosterRegister, 처음 설정으로(menuSetup)뿐이다', () => {
   assert.ok(/\.rosterPreview\(/.test(PAGE_SCRIPT) && /\.rosterRegister\(/.test(PAGE_SCRIPT));
-  assert.ok(!/\.(listClasses|listStudents|sendCall|getCallStatuses|boardPoll|boardReport|onOpen|menu\w+|assertEditor_|\w+_)\(/.test(PAGE_SCRIPT), '다른 서버 함수를 부르지 않는다');
+  assert.deepEqual([...PAGE_SCRIPT.matchAll(/\.(menu\w+)\(/g)].map((m) => m[1]), ['menuSetup'], '메뉴 함수는 처음 설정 하나만');
+  assert.ok(!/\.(listClasses|listStudents|sendCall|getCallStatuses|boardPoll|boardReport|onOpen|menu(?!Setup\b)\w+|assertEditor_|\w+_)\(/.test(PAGE_SCRIPT), '다른 서버 함수를 부르지 않는다');
   assert.ok(!/google\.script\.(?!run\b|host\.close\b)/.test(PAGE_SCRIPT), 'google.script는 run과 host.close만 쓴다');
 });
 
@@ -561,6 +571,21 @@ test('화면: 이름의 HTML 글자는 글자로만 들어간다', () => {
   assert.equal(d.els.rows.textContent, '1번  <b>별하늘</b>');
 });
 
+test('화면: 등록이 끝나면 [처음 설정으로]가 나오고, 누르면 처음 설정 창(menuSetup)을 다시 연다 (이슈 #187)', () => {
+  const d = openDialog();
+  assert.equal(d.els['setup-btn'].hidden, true, '처음에는 숨어 있다');
+  paste(d);
+  d.els['preview-btn'].fire('click'); d.deliver();
+  d.els['register-btn'].fire('click');
+  if (d.els['register-btn'].textContent === '정말 교체합니다') d.els['register-btn'].fire('click');
+  d.deliver();
+  assert.equal(d.els['setup-btn'].hidden, false);
+  d.els['setup-btn'].fire('click');
+  assert.equal(d.calls.at(-1).name, 'menuSetup');
+  d.t.sandbox.menuSetup(); // 메뉴 함수라 돌려주는 값이 없다
+  assert.equal(d.t.dialogs.at(-1).title, '칠팔이 처음 설정');
+});
+
 test('화면: 닫기는 창을 닫는다', () => {
   const d = openDialog();
   d.els['close-btn'].fire('click');
@@ -568,8 +593,8 @@ test('화면: 닫기는 창을 닫는다', () => {
 });
 
 // ================= 화면: 파일 올리기 (이슈 #17) =================
-test('화면: google.script.run은 미리보기·등록 두 곳뿐이고 파일을 읽는 코드에는 서버 호출이 없다', () => {
-  assert.equal((PAGE_SCRIPT.match(/google\.script\.run/g) || []).length, 2);
+test('화면: google.script.run은 미리보기·등록·처음 설정으로 세 곳뿐이고 파일을 읽는 코드에는 서버 호출이 없다', () => {
+  assert.equal((PAGE_SCRIPT.match(/google\.script\.run/g) || []).length, 3);
   const from = PAGE_SCRIPT.indexOf('// ---------- 파일 올리기');
   const to = PAGE_SCRIPT.indexOf("['grade', 'klass', 'text'].forEach");
   assert.ok(from > 0 && to > from);

@@ -6,30 +6,34 @@
 // - 그 밖의 도우미는 이름을 밑줄(_)로 끝내 화면에서 부를 수 없게 한다.
 // - 스키마와 점검 규칙은 core(schema_, permission_)에 있고, 여기서는 시트를 읽고 쓰기만 한다.
 
-// 메뉴 순서는 관리자 흐름(docs/admin-flow.md) 순서다: 처음 설치 → 날마다 쓰는 것 → 예비·되돌리기 어려운 메뉴(맨 뒤).
+// 메뉴 순서는 관리자 흐름(docs/admin-flow.md) 순서다: 처음 설정(한 곳) → 각 단계 메뉴 → 날마다 쓰는 것 → 예비·되돌리기 어려운 메뉴(맨 뒤).
 // 칠판 토큰과 교사용 열쇠는 `학교 등록`이 알아서 만든다(2026-12-22 결정). 연결 코드는 QR 연결이 안 될 때만 쓰는 예비 수단이다.
+// `처음 설정`이 시트·정리 작업을 알아서 준비하고, 시트가 필요한 메뉴도 먼저 준비하므로 `초기화`는 예비 메뉴로 내렸다(이슈 #187).
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('칠팔이')
-    .addItem('초기화', 'menuInit')
+    .addItem('처음 설정', 'menuSetup')
+    .addSeparator()
     .addItem('명단 등록', 'menuRosterDialog')
     .addItem('가명 명단 만들기', 'menuPseudonymRoster')
-    .addItem('NEIS 급식·일정 설정', 'menuNeisSetup')
-    .addItem('교시 시간 설정', 'menuBellSchedule')
     .addItem('학교 등록', 'menuDirectoryRegister')
     .addItem('교사용 링크 복사', 'menuTeacherLink')
+    .addItem('교시 시간 설정', 'menuBellSchedule')
+    .addItem('NEIS 인증키 넣기 (선택, 시간표용)', 'menuNeisSetup')
     .addSeparator()
     .addItem('칠판 연결 기록 보기', 'menuPairLog')
     .addItem('NEIS 상태 확인', 'menuNeisStatus')
     .addItem('화면 자동 업데이트 켜기·끄기', 'menuScreenUpdate')
     .addSeparator()
+    .addItem('초기화', 'menuInit')
     .addItem('연결 코드 보기 (예비)', 'menuConnectionCode')
     .addItem('NEIS 설정 지우기', 'menuNeisClear')
     .addItem('학교 등록 해제', 'menuDirectoryUnregister')
     .addItem('교사용 열쇠 새로 만들기', 'menuTeacherKeyRenew')
     .addItem('칠판 토큰 새로 만들기', 'menuBoardTokenRenew')
     .addToUi();
-  releaseNoticeOnOpen_(); // 새 버전이 있으면 시트 오른쪽 아래에 알린다(server/Version.js). 외부 요청은 하지 않는다
+  // 오른쪽 아래 알림은 한 번에 하나: 처음 설정이 덜 됐으면 그 안내(server/SetupWizard.js), 아니면 새 버전 알림(server/Version.js). 둘 다 외부 요청은 하지 않는다
+  if (!setupNoticeOnOpen_()) releaseNoticeOnOpen_();
 }
 
 function menuInit() {

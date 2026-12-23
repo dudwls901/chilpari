@@ -6,7 +6,7 @@
 <!--
   U1 명단 등록 창 (붙여넣기 #16, 파일 올리기 #17). 시트 메뉴 `칠팔이 > 명단 등록`이 연다 (server/RosterDialog.js).
   규칙
-  - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run(rosterPreview, rosterRegister)뿐이다.
+  - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run(rosterPreview, rosterRegister)과 등록 뒤 [처음 설정으로](menuSetup)뿐이다.
   - 파일은 이 창(브라우저) 안에서만 읽는다(FileReader, DecompressionStream, core/roster-file.js의 rosterFile_). 파일 내용 전체는 어디로도 가지 않는다.
     파일에서 고른 한 학급의 번호·이름이 아래 글 칸에 채워지고, [미리보기]를 눌러야 그 글만 붙여넣기와 같은 길로 서버에 간다.
   - 붙여넣은 글은 서버가 다시 읽는다. 이 창은 미리보기 결과를 보여 주고 확인을 받는 일만 한다.
@@ -88,6 +88,7 @@
 <div id="message"></div>
 <div class="actions">
   <button id="register-btn" class="primary" type="button" disabled>등록</button>
+  <button id="setup-btn" type="button" hidden>처음 설정으로</button>
   <button id="close-btn" type="button">닫기</button>
 </div>
 
@@ -215,6 +216,7 @@
         confirming = false;
         $('register-btn').disabled = true;
         $('register-btn').textContent = '등록';
+        $('setup-btn').hidden = false; // 처음 설정 창에서 왔다면 다음 할 일로 돌아간다(이슈 #187)
         say(res.registered + '명을 등록했습니다.' + (res.replaced > 0 ? ' (기존 ' + res.replaced + '줄을 바꿨습니다)' : '') + (res.excluded > 0 ? ' 문제가 있어 뺀 행: ' + res.excluded + '줄.' : ''), 'good');
       })
       .withFailureHandler(function () { setWorking(false); say(NETWORK, 'bad'); })
@@ -344,6 +346,10 @@
 
   ['grade', 'klass', 'text'].forEach(function (id) { $(id).addEventListener('input', resetPreview); });
   $('close-btn').addEventListener('click', function () { google.script.host.close(); });
+  // `처음 설정` 창을 다시 연다(이 창은 그 창으로 바뀐다). 메뉴 함수 menuSetup은 편집자만 연다(server/SetupWizard.js)
+  $('setup-btn').addEventListener('click', function () {
+    google.script.run.withSuccessHandler(function () {}).withFailureHandler(function () { say(NETWORK, 'bad'); }).menuSetup();
+  });
 })();
 </script>
 </body>

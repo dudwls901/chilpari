@@ -67,7 +67,8 @@ const WEB_APP_CHECK_NOTICES = Object.freeze({
 
 // 메뉴가 쓰는 웹앱 주소. 후보는 저장해 둔 주소(WEB_APP_URL) → getUrl() 순서이고, 점검('ok')을 통과한 첫 주소를 쓴다(저장한 것과 다르면 저장).
 // 통과한 후보가 없으면 관리자에게 붙여 넣게 하고 그 주소도 점검한다. 취소·모양 틀림·점검 실패면 null(안내는 여기서 한다).
-function webAppUrlForMenu_(ui) {
+// 안내창 없이 알아본다(`처음 설정` 창도 쓴다). 결과 { url } 또는 { url: null, known: 후보가 있었는가, check: 마지막 후보의 점검 결과('old'|'unreachable'|null) }
+function webAppUrlAuto_() {
   const props = PropertiesService.getScriptProperties();
   const saved = props.getProperty(WEB_APP_URL_PROP) || '';
   let current = '';
@@ -78,34 +79,59 @@ function webAppUrlForMenu_(ui) {
   }
   const candidates = [];
   for (const u of [saved, current]) if (teacherKey_.isWebAppUrl(u) && candidates.indexOf(u) < 0) candidates.push(u);
+  let check = null;
   for (const u of candidates) {
-    if (webAppSelfCheck_(u) !== 'ok') continue;
+    check = webAppSelfCheck_(u);
+    if (check !== 'ok') continue;
     if (u !== saved) props.setProperty(WEB_APP_URL_PROP, u);
-    return u;
+    return { url: u };
   }
+  return { url: null, known: candidates.length > 0, check };
+}
+
+// 관리자가 붙여 넣은 주소를 점검해 저장한다(안내창 없음). 결과 { ok: true, url } | { ok: false, error: 'bad_url'|'old'|'unreachable' }
+function webAppUrlSavePasted_(text) {
+  const pasted = String(text || '').trim();
+  if (!teacherKey_.isWebAppUrl(pasted)) return { ok: false, error: 'bad_url' };
+  const check = webAppSelfCheck_(pasted);
+  if (check !== 'ok') return { ok: false, error: check };
+  PropertiesService.getScriptProperties().setProperty(WEB_APP_URL_PROP, pasted);
+  return { ok: true, url: pasted };
+}
+
+function webAppUrlForMenu_(ui) {
+  const auto = webAppUrlAuto_();
+  if (auto.url) return auto.url;
   const how = '확장 프로그램 > Apps Script > 배포 > 배포 관리에서 지금 웹 앱 주소(https://script.google.com/로 시작하고 /exec로 끝남)를 복사해 붙여 넣으세요. 아직 배포하지 않았다면 먼저 새 배포(웹 앱)를 하세요.';
   const answer = ui.prompt(
     '웹앱 주소를 한 번 알려 주세요',
-    candidates.length > 0 ? '이 시트가 알고 있는 웹앱 주소가 열리지 않습니다(없어진 배포이거나 옛 코드). ' + how : how,
+    auto.known ? '이 시트가 알고 있는 웹앱 주소가 열리지 않습니다(없어진 배포이거나 옛 코드). ' + how : how,
     ui.ButtonSet.OK_CANCEL
   );
   if (answer.getSelectedButton() !== ui.Button.OK) return null;
-  const pasted = String(answer.getResponseText() || '').trim();
-  if (!teacherKey_.isWebAppUrl(pasted)) {
+  const saved = webAppUrlSavePasted_(answer.getResponseText());
+  if (saved.ok) return saved.url;
+  if (saved.error === 'bad_url') {
     ui.alert('웹앱 주소가 아닙니다', 'https://script.google.com/ 로 시작하고 /exec 로 끝나는 주소를 붙여 넣어 주세요. (/dev 로 끝나는 시험 주소는 쓸 수 없습니다)', ui.ButtonSet.OK);
     return null;
   }
-  const check = webAppSelfCheck_(pasted);
-  if (check !== 'ok') {
-    const n = WEB_APP_CHECK_NOTICES[check];
-    ui.alert(n.title, n.message, ui.ButtonSet.OK);
-    return null;
+  const n = WEB_APP_CHECK_NOTICES[saved.error];
+  ui.alert(n.title, n.message, ui.ButtonSet.OK);
+  return null;
+}
+
+const TEACHER_LINK_SHOWN_PROP = 'TEACHER_LINK_SHOWN'; // 교사용 링크를 관리자에게 한 번 보여 줬다('1'). `처음 설정`의 마지막 항목이 끝났는지 보는 데만 쓴다
+
+function markTeacherLinkShown_() {
+  try {
+    PropertiesService.getScriptProperties().setProperty(TEACHER_LINK_SHOWN_PROP, '1');
+  } catch (e) {
+    // 표시용 기록이라 실패해도 링크는 보인다
   }
-  props.setProperty(WEB_APP_URL_PROP, pasted);
-  return pasted;
 }
 
 function showTeacherLink_(ui, link, note) {
+  markTeacherLinkShown_();
   const page = HtmlService.createTemplateFromFile('TeacherLinkPage');
   page.link = link;
   page.note = note;
@@ -117,6 +143,7 @@ function menuTeacherLink() {
   const ui = SpreadsheetApp.getUi();
   try {
     assertEditor_();
+    ensureSetupQuietly_(); // 시트·정리 작업이 없으면 조용히 준비한다(server/SetupWizard.js)
     const url = webAppUrlForMenu_(ui);
     if (url === null) return;
     const props = PropertiesService.getScriptProperties();

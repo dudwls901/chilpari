@@ -47,6 +47,7 @@ export function timetableLabel(t) {
     case 'empty': return '내용 없음 (이번 주 데이터 없음)';
     case 'unsupported': return '학교급 미지원';
     case 'none': return '설정 없음 (학년·반 확인 불가)';
+    case 'no_key': return '인증키 필요 (시트 메뉴 `NEIS 인증키 넣기`, 선택)';
     case 'error': return `오류${typeof t.code === 'string' && /^(INFO|ERROR)-\d{3}$/.test(t.code) ? ` (${t.code})` : ''}`;
     default: return '확인 못 함 (NEIS 설정이 없거나 아직 받지 못함)';
   }
@@ -58,7 +59,7 @@ const PART_TEXT = { ok: '있음', empty: '자료 없음', error: '오류' };
 export function infoDiagText(state) {
   const kind = state && typeof state === 'object' ? state.kind : null;
   if (kind === 'shown') return '표시 중';
-  if (kind === 'not_configured') return '서버에 NEIS 설정 없음 (시트 메뉴 `NEIS 급식·일정 설정`)';
+  if (kind === 'not_configured') return '서버에 학교 설정 없음 (시트 메뉴 `처음 설정`의 학교 등록)';
   if (kind === 'server_error') return `서버가 오류 응답 (${safeError(state.code)})`;
   if (kind === 'network') return '요청 실패 (통신)';
   if (kind === 'no_token') return '토큰 없음 (연결 코드를 확인)';
