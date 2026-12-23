@@ -27,6 +27,11 @@
   - 칠판 연결 `이어서 승인` 카드(docs/spec-board-pairing.md 2-3): 승인 화면이 열쇠 없이 열려 이 기기에 요청번호를 기억해 두었으면(chilpari.pairPending, 10분)
     열쇠가 정해진 뒤 맨 위에 카드를 보인다. 단추는 같은 서버의 승인 화면(<서버주소>?page=approve&r=R, 주소는 서버가 끼워 줌)을 여는 링크일 뿐 서버 함수를 부르지 않는다.
   - 최근 호출 카드(호출ID, 교사가 고른 대상, 시각, 마지막 상태)는 탭을 닫으면 사라지는 sessionStorage에만 둔다. 메시지·장소·보낸사람은 두지 않는다.
+  - 화면 코드 업데이트(docs/design-auto-update.md 7장 2단계, server/ScreenUpdate.js): 이 파일은 껍데기와 내장본을 함께 가진다.
+    스타일(바로 뒤에 가림 스타일 chilpari-wait)·화면 틀(body 처음부터 chilpari-screen-end 표시까지)·실행되지 않는 글(text/x-chilpari-builtin)의 화면 JS가 내장본이고,
+    맨 아래 껍데기(screen_loader)가 개발자 공개 페이지의 서명된 화면을 쓸지 내장본을 쓸지 한 번 정한다.
+    서버가 끼워 주는 값(아래 '서버가 끼워 주는 값' 스크립트)은 내장본과 공개 페이지 화면이 함께 쓰는 약속이라, 호환되지 않게 바꾸면 API_VERSION을 올린다.
+    화면 틀과 화면 JS는 tools/build-screen-site.mjs가 공개 페이지용 묶음으로 만든다.
 -->
 <style>
   /* 디자인: 보드 대기 화면과 같은 언어. 한 화면에 포인트 색(주황) 하나, 나머지는 무채색 유리.
@@ -187,6 +192,7 @@
   }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
+<style id="chilpari-wait">body { visibility: hidden; }</style><!-- 껍데기가 화면을 정할 때까지 가린다 -->
 </head>
 <body>
 
@@ -314,14 +320,17 @@
   </div>
 </main>
 
-<?!= include_('core_client') ?>
-
+<template id="chilpari-screen-end"></template>
 <script>
-  var STORAGE_KEY = 'chilpari.teacher';
-  var KEY_STORAGE = 'chilpari.teacherKey'; // 교사용 링크 열쇠 (localStorage, 편의용 기억)
+  // 서버가 끼워 주는 값 (내장본과 공개 페이지 화면이 함께 쓴다)
   var URL_KEY = '<?= teacherKey ?>';         // 주소의 &k= (서버가 모양을 확인한 값만, 없으면 '')
   var KEY_REQUIRED = '<?= keyRequired ?>' !== 'no'; // 서버에 열쇠가 있나 (없으면 이행 중이라 열쇠 없이 쓴다)
   var APPROVE_BASE = '<?= approveBase ?>';  // 승인 화면을 열 웹앱 주소 (`이어서 승인` 카드용, 모르면 '')
+</script>
+<?!= includeBuiltin_('core_client') ?>
+<script type="text/x-chilpari-builtin" data-part="page">
+  var STORAGE_KEY = 'chilpari.teacher';
+  var KEY_STORAGE = 'chilpari.teacherKey'; // 교사용 링크 열쇠 (localStorage, 편의용 기억)
   var PAIR_PENDING_KEY = 'chilpari.pairPending'; // 승인 화면이 열쇠 없이 열렸을 때 기억한 요청번호
   var SENDER_MAX = config_.CONFIG.SENDER_MAX_LEN;
   var CONFIG = config_.CONFIG;
@@ -1126,6 +1135,11 @@
     renderCards();
     ensurePolling(0); // 새로 고친 뒤에도 이어서 상태를 본다
   })();
+</script>
+<?!= include_('screen_loader') ?>
+<script>
+  // 화면 코드 업데이트 껍데기: 공개 페이지의 서명된 화면 또는 위의 내장본 중 하나를 한 번만 실행한다 (core/screen-update.js)
+  screenUpdate_.boot(screenUpdate_.browserEnv(window), { mode: '<?= screenMode ?>', base: '<?= screenBase ?>', publicKey: '<?= screenKey ?>', api: Number('<?= screenApi ?>'), serverVersion: '<?= screenVersion ?>', page: 'teacher' });
 </script>
 </body>
 </html>

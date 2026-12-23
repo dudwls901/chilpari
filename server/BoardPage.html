@@ -14,6 +14,11 @@
   - 화면 모양: 대기 화면(B2)과 호출 화면(B3)은 1920x1080 캔버스를 화면에 맞춰 줄이고 늘려 그린다(16:9가 아니면 위아래·좌우가 비는 레터박스).
     배치 3종(a 히어로 주황 / b 타임라인 초록 / c 센터 보라) x 밝기(다크·라이트·자동). 한 화면에 포인트 색은 하나, 나머지는 무채색 유리.
     선택은 이 보드의 localStorage(chilpari.board.theme)에만 둔다. 주소의 ?lay=&mode=는 미리보기라 저장값보다 우선하고 저장하지 않는다.
+  - 화면 코드 업데이트(docs/design-auto-update.md 7장 2단계, server/ScreenUpdate.js): 이 파일은 껍데기와 내장본을 함께 가진다.
+    스타일(바로 뒤에 가림 스타일 chilpari-wait)·화면 틀(body 처음부터 chilpari-screen-end 표시까지)·실행되지 않는 글(text/x-chilpari-builtin)의 화면 JS가 내장본이고,
+    맨 아래 껍데기(screen_loader)가 개발자 공개 페이지의 서명된 화면을 쓸지 내장본을 쓸지 한 번 정한다.
+    서버가 끼워 주는 값(아래 '서버가 끼워 주는 값' 스크립트)은 내장본과 공개 페이지 화면이 함께 쓰는 약속이라, 호환되지 않게 바꾸면 API_VERSION을 올린다.
+    화면 틀과 화면 JS는 tools/build-screen-site.mjs가 공개 페이지용 묶음으로 만든다.
 -->
 <style>
   /* ===== 색·글꼴 (한 화면에 포인트 색 하나, 나머지는 무채색 유리) ===== */
@@ -318,6 +323,7 @@
   #theme-msg { min-height: 2em; margin-top: 14px; font-size: 22px; color: var(--ink2); }
   #theme-close-btn { min-height: 72px; min-width: 240px; font-size: 28px; border-radius: 36px; margin-top: 8px; }
 </style>
+<style id="chilpari-wait">body { visibility: hidden; }</style><!-- 껍데기가 화면을 정할 때까지 가린다 -->
 </head>
 <body>
 
@@ -455,9 +461,13 @@
   </div>
 </main>
 
-<?!= include_('core_client') ?>
-
+<template id="chilpari-screen-end"></template>
 <script>
+  // 서버가 끼워 주는 값 (내장본과 공개 페이지 화면이 함께 쓴다)
+  var PREVIEW = { lay: '<?= previewLay ?>', mode: '<?= previewMode ?>' }; // 주소의 미리보기 값(서버가 허용한 것만). 저장하지 않는다
+</script>
+<?!= includeBuiltin_('core_client') ?>
+<script type="text/x-chilpari-builtin" data-part="page">
   var STORAGE_KEY = 'chilpari.board';
   var POLL_INTERVAL_SEC = 3;
 
@@ -474,7 +484,6 @@
   var offsetMs = 0;          // 서버 시계 - 기기 시계. 만료 판단은 서버 시계에 맞춘다
   var SHOWN_KEY = 'chilpari.board.shown';
   var THEME_KEY = 'chilpari.board.theme';
-  var PREVIEW = { lay: '<?= previewLay ?>', mode: '<?= previewMode ?>' }; // 주소의 미리보기 값(서버가 허용한 것만). 저장하지 않는다
 
   // ---- 앱 모드: 다리(bridge) ----
   // 다리 표지는 객체의 존재뿐이다. 없으면 지금까지의 웹 동작 그대로다.
@@ -1124,7 +1133,7 @@
   function diagReport() {
     var s = settings || {};
     var conn = boardUi_.connectionState({ lastOkAt: lastOkAt, failures: failures, now: Date.now() });
-    return diag_.buildReport(diag, { now: Date.now(), grade: s.grade, klass: s.class, connected: conn.connected, failures: failures, soundOn: appMode ? true : soundOn, hasSynth: appMode ? true : !!synth(), voiceLang: appMode ? (appVoiceOk ? 'ko-KR' : null) : (voice ? voice.lang : null), info: infoState, timetable: timetableStatus, serverApi: serverApi });
+    return diag_.buildReport(diag, { now: Date.now(), grade: s.grade, klass: s.class, connected: conn.connected, failures: failures, soundOn: appMode ? true : soundOn, hasSynth: appMode ? true : !!synth(), voiceLang: appMode ? (appVoiceOk ? 'ko-KR' : null) : (voice ? voice.lang : null), info: infoState, timetable: timetableStatus, serverApi: serverApi, screen: window.chilpariScreen || null });
   }
   function renderDiag() { $('diag-report').value = diagReport(); if (appMode) renderAppInfo(); }
 
@@ -1526,6 +1535,11 @@
     settings = loadSettings();
     if (settings) startStandby(); else openSettings();
   }
+</script>
+<?!= include_('screen_loader') ?>
+<script>
+  // 화면 코드 업데이트 껍데기: 공개 페이지의 서명된 화면 또는 위의 내장본 중 하나를 한 번만 실행한다 (core/screen-update.js)
+  screenUpdate_.boot(screenUpdate_.browserEnv(window), { mode: '<?= screenMode ?>', base: '<?= screenBase ?>', publicKey: '<?= screenKey ?>', api: Number('<?= screenApi ?>'), serverVersion: '<?= screenVersion ?>', page: 'board' });
 </script>
 </body>
 </html>

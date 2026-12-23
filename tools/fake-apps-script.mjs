@@ -181,14 +181,14 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
       MimeType: { JSON: 'JSON', TEXT: 'TEXT' },
       createTextOutput: (text) => { const out = { text, mime: 'TEXT', getContent: () => text, setMimeType(m) { out.mime = m; return out; } }; return out; },
     },
-    // HtmlService: .html 파일을 읽고 <?!= include_('이름') ?>만 풀어 준다 (실제 템플릿 기능 중 쓰는 것만)
+    // HtmlService: .html 파일을 읽고 <?!= include_('이름') ?>·<?!= includeBuiltin_('이름') ?>만 풀어 준다 (실제 템플릿 기능 중 쓰는 것만)
     HtmlService: {
       createHtmlOutputFromFile: (name) => htmlOutput(readFileSync(new URL(`${name}.html`, SERVER_DIR), 'utf8')),
       // 템플릿: tpl.이름 = 값 으로 정한 것을 <?= 이름 ?>에 HTML 이스케이프해서 끼운다 (진짜 Apps Script의 자동 이스케이프와 같은 모양)
       createTemplateFromFile: (name) => {
         const tpl = {
           evaluate: () => htmlOutput(readFileSync(new URL(`${name}.html`, SERVER_DIR), 'utf8')
-            .replace(/<\?!= include_\('([^']+)'\) \?>/g, (_, inc) => vm.runInContext(`include_('${inc}')`, sandbox))
+            .replace(/<\?!= (include_|includeBuiltin_)\('([^']+)'\) \?>/g, (_, fn, inc) => vm.runInContext(`${fn}('${inc}')`, sandbox))
             .replace(/<\?= (\w+) \?>/g, (_, key) => String(tpl[key] ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]))),
         };
         return tpl;
@@ -201,4 +201,18 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   // patch: { 파일이름: (원문) => 고친 글 } 시험에서 상수(예: DIRECTORY_URL)를 바꿔 불러올 때만 쓴다
   for (const f of files) vm.runInContext((patch[f] ?? ((x) => x))(readFileSync(new URL(f, dir), 'utf8')), sandbox, { filename: f });
   return { sandbox, ss, list, alerts, prompts, menus, dialogs, toasts, events, cache, props, triggers, fetched, fetchOptions, run: (code) => vm.runInContext(code, sandbox) };
+}
+
+// 보드·교사용 화면(doGet이 내려 준 HTML)에서 내장본 스크립트를 꺼낸다: [화면용 core, 서버가 끼워 주는 값 + 화면 JS].
+// 진짜 브라우저에서는 껍데기(server/screen_loader.html)가 내장본을 고르면 이 순서로 실행한다(시험은 껍데기 없이 바로 돌린다).
+export function screenScripts(html) {
+  const get = (re, what) => {
+    const m = html.match(re);
+    if (!m) throw new Error(`화면 HTML에 ${what}이 없다`);
+    return m[1];
+  };
+  const params = get(/<script>(\s*\/\/ 서버가 끼워 주는 값[\s\S]*?)<\/script>/, '서버가 끼워 주는 값');
+  const core = get(/<script type="text\/x-chilpari-builtin" data-part="core">([\s\S]*?)<\/script>/, '내장본 core');
+  const page = get(/<script type="text\/x-chilpari-builtin" data-part="page">([\s\S]*?)<\/script>/, '내장본 화면 JS');
+  return [core, params + '\n' + page];
 }

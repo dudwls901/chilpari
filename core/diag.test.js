@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { infoDiagText, createDiag, recordPoll, recordCall, responseStats, buildReport, serverApiLine, MAX_SAMPLES } from './diag.js';
+import { infoDiagText, createDiag, recordPoll, recordCall, responseStats, buildReport, serverApiLine, screenLine, MAX_SAMPLES } from './diag.js';
 
 const AT = new Date(2026, 11, 14, 10, 50, 12).getTime(); // 기기 시간대의 10:50:12
 const ENV = { now: AT, grade: 1, klass: 2, connected: true, failures: 0, soundOn: true, hasSynth: true, voiceLang: 'ko-KR' };
@@ -167,4 +167,19 @@ for (const [name, api, need, want] of [
 test('buildReport: serverApi를 주면 맨 끝에 서버 버전 줄, 주지 않으면 없다', () => {
   assert.ok(!buildReport(createDiag(), ENV).includes('학교 서버 버전'));
   assert.equal(buildReport(createDiag(), { ...ENV, serverApi: 1 }).split('\n').at(-1), '학교 서버 버전: API 1');
+});
+
+test('screenLine: 껍데기가 고른 화면 코드를 고정 문구로 보인다', () => {
+  const table = [
+    [undefined, '화면 코드: 확인 전'],
+    [null, '화면 코드: 확인 전'],
+    [{ source: 'remote', reason: '', version: '0.2.0' }, '화면 코드: 공개 페이지 0.2.0'],
+    [{ source: 'builtin', reason: 'timeout', version: '0.1.0' }, '화면 코드: 학교 서버 내장본 0.1.0 (시간 초과)'],
+    [{ source: 'builtin', reason: 'off', version: '0.1.0' }, '화면 코드: 학교 서버 내장본 0.1.0 (관리자가 자동 업데이트를 끔)'],
+    [{ source: 'builtin', reason: '<b>x</b>', version: '<i>' }, '화면 코드: 학교 서버 내장본 ? (확인 실패)'],
+    [{ source: 'builtin', reason: 'toString', version: '0.1.0' }, '화면 코드: 학교 서버 내장본 0.1.0 (확인 실패)'],
+    [{ source: 'x' }, '화면 코드: 확인 전'],
+  ];
+  for (const [screen, want] of table) assert.equal(screenLine(screen), want, JSON.stringify(screen));
+  assert.equal(buildReport(createDiag(), { ...ENV, screen: null }).split('\n').at(-1), '화면 코드: 확인 전');
 });

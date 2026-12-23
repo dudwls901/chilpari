@@ -19,6 +19,7 @@ function doGet(e) {
     const preview = boardTheme_.parsePreview(e.parameter);
     tpl.previewLay = preview.lay;
     tpl.previewMode = preview.mode;
+    screenShellFields_(tpl); // 화면 코드 업데이트 껍데기 설정 (server/ScreenUpdate.js)
     return tpl
       .evaluate()
       .setTitle('칠팔이 보드')
@@ -31,6 +32,7 @@ function doGet(e) {
     tpl.teacherKey = keyInfo.urlKey;
     tpl.keyRequired = keyInfo.required ? 'yes' : 'no';
     tpl.approveBase = keyInfo.required ? webAppUrl_() : ''; // `이어서 승인` 카드의 승인 화면 주소 (열쇠가 없는 서버는 승인이 없다)
+    screenShellFields_(tpl);
     return tpl
       .evaluate()
       .setTitle('칠팔이 호출')
@@ -55,6 +57,15 @@ function doGet(e) {
 // HTML 파일 안에서 <?!= include_('이름') ?>로 다른 HTML 파일(core_client 등)을 끼워 넣는다
 function include_(name) {
   return HtmlService.createHtmlOutputFromFile(name).getContent();
+}
+
+// 보드·교사용 화면의 내장본용: <script>로 감싼 파일(core_client)을 실행되지 않는 글 <script type="text/x-chilpari-builtin">로 끼운다.
+// 껍데기(server/screen_loader.html)가 공개 페이지 화면을 쓰지 않기로 정했을 때만 이 글을 실행한다(server/ScreenUpdate.js).
+function includeBuiltin_(name) {
+  const text = include_(name);
+  const open = '<script>';
+  if (text.indexOf(open) !== 0) throw new Error(name + ': <script>로 시작하지 않습니다');
+  return '<script type="text/x-chilpari-builtin" data-part="core">' + text.slice(open.length);
 }
 
 // ---- doPost: 화면 없는 보드(안드로이드 서비스)용 JSON 진입점 (이슈 #53, docs/spec-poc1.md 5-6) ----
