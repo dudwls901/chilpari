@@ -2,6 +2,8 @@
 
 > 2026-12-23: 0단계(버전 확인) 구현 PR이 열렸다(7장 `0단계 진행`).
 >
+> 2026-12-23: 시험 결과. S-B(학교 서버 페이지 안에서 외부 스크립트 실행)는 데스크톱 Chrome에서 통과(보드 앱은 호스트 허용 변경 뒤 확인). S-A(Apps Script API로 자기 업데이트)는 실패: 기본 Cloud 프로젝트에서는 API가 꺼져 있어 403이고, 켜려면 학교마다 표준 Cloud 프로젝트가 필요하다. 그래서 1단계는 하지 않고, 서버 코드 자동 업데이트는 알려진 문제로 둔다(이슈 #180).
+>
 > 2026-12-23: 2단계(화면 코드 ①-b, 서명 확인 포함) 구현 PR이 열렸다(7장 `2단계 진행`). 서명 키를 넣기 전까지는 모든 학교가 내장본을 쓴다.
 >
 > 2026-12-23: 사용자가 화면 코드 ①-b(8장 1번)를 허용했다. 결정 내용은 `decisions.md`의 `화면 코드 업데이트`. 업데이트는 **자동이 기본, 관리자가 끌 수 있게**(8장 4번 답). 1단계의 관리자 첫 설정 1개 증가와 시험(S-A·S-B)도 사용자가 승인했다.
@@ -244,7 +246,7 @@ GitHub는 개발자가 쓰는 외부 서비스다. 위 요청에 학생 정보·
 - [x] 묶음 만들기 `tools/build-screen-site.mjs`(같은 원본이면 같은 결과, 서명 키의 공개키가 저장소 상수와 다르면 만들지 않음), 키 도우미 `tools/screen-key.mjs`, 워크플로우 `.github/workflows/screen-pages.yml`(`main`에서만, Secret `SCREEN_SIGNING_KEY`가 없으면 경고만 남기고 배포를 건너뜀). 절차: `docs/screen-signing.md`
 - [x] 시트 메뉴 `화면 자동 업데이트 켜기·끄기`(Script Properties `SCREEN_UPDATE`='off'면 내장본만, 기본 켜짐). 보드 진단 화면(B4)에 `화면 코드: 공개 페이지 0.1.0` / `학교 서버 내장본 (이유)` 한 줄
 - [ ] 사람이 할 것: 서명 키 만들기·백업, 공개키 상수 PR, Secret 등록, GitHub Pages(Source: GitHub Actions) 켜기 (`docs/screen-signing.md`)
-- [ ] 사람이 확인(needs-device-test): 실제 HtmlService 페이지에서 공개 페이지 `fetch`(CORS)와 동적 `<script>` 실행·`google.script.run`이 되는지(S-B), 보드 WebView(Android 11·13)의 `crypto.subtle`(S-C), 학교망에서 github.io가 열리는지(S-D), 깨졌을 때 다시 열기(`location.reload`)가 HtmlService 안에서 되는지
+- [ ] 사람이 확인(needs-device-test): 실제 HtmlService 페이지에서 공개 페이지 `fetch`(CORS)와 동적 `<script>` 실행·`google.script.run`이 되는지(S-B는 `<script src>` 방식으로 데스크톱 Chrome 통과. 이 PR은 `fetch` + 서명 확인 뒤 글로 실행하므로 다시 확인), 보드 WebView(Android 11·13)의 `crypto.subtle`(S-C), 학교망에서 github.io가 열리는지(S-D), 깨졌을 때 다시 열기(`location.reload`)가 HtmlService 안에서 되는지
 - [x] 앱 WebView가 공개 페이지 호스트를 하위 자원으로만 허용(`ScreenResourcePolicy`·`RequestGate`: GET, 주 화면이 아닌 요청, https·기본 포트, `<공개 페이지 경로>api…` 아래. 페이지 이동은 그대로 학교 서버 계열만). 주소는 Gradle이 `server/ScreenUpdate.js`의 한 줄에서 읽어 `BuildConfig.SCREEN_PAGE_URL`에 둔다. 칠판마다 이 APK를 한 번 설치해야 앱 안 보드도 공개 페이지 화면을 쓴다(그 전에는 요청이 막혀 내장본)
 - 남은 한계: Pages 배포는 한 번에 사이트 전체를 바꾼다. API 버전을 올릴 때 옛 `/api<N>/`도 계속 내려 주도록 워크플로우가 옛 버전 묶음을 함께 만들어야 한다(그때 고친다. 그 전까지 옛 서버는 내장본을 쓸 뿐 깨지지 않는다)
 
