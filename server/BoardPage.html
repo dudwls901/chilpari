@@ -743,6 +743,7 @@
   var infoDirty = false; // 기다리는 동안 공지를 다시 받으라는 요청이 왔다: 끝난 뒤 한 번만 더 받는다
   var noticeRev = null; // 폴링 응답이 알려 준 마지막 공지 번호 (글자가 아니다). 달라질 때만 공지를 새로 받는다
   var timetableStatus = null; // 진단 화면용: 이번 주 시간표의 마지막 상태 { status, code } (받지 못했으면 null)
+  var serverApi = null; // 학교 서버 API 버전 (폴링·boardInfo 성공 응답의 apiVersion, docs/design-auto-update.md 6장). 진단 화면에만 쓴다(학생 앞 화면에는 안내를 띄우지 않는다)
   var infoState = null; // 진단 화면의 '급식·일정' 줄용: 마지막 boardInfo 결과의 종류만 둔다 (토큰·키·학교 정보는 두지 않는다)
   var todayYmd = '';    // 서버가 알려 준 오늘(한국 시간). 오늘 열 강조는 기기 시계가 아니라 이 값으로 가른다
   var ttOffset = 0;     // 지금 보는 주: 기본 주(평일 이번 주, 주말 다음 주)에서 몇 주 떨어졌는지 (음수=지난 주)
@@ -1024,6 +1025,7 @@
         .withSuccessHandler(function (result) {
           if (run !== infoRun) return;
           infoState = neis_.infoOutcome({ result: result });
+          noteServerApi(result);
           if (result && result.ok === true && result.configured === true) renderInfo(result.info); else renderInfo(null);
           renderNotices(result);
           applyBells(result);
@@ -1122,7 +1124,7 @@
   function diagReport() {
     var s = settings || {};
     var conn = boardUi_.connectionState({ lastOkAt: lastOkAt, failures: failures, now: Date.now() });
-    return diag_.buildReport(diag, { now: Date.now(), grade: s.grade, klass: s.class, connected: conn.connected, failures: failures, soundOn: appMode ? true : soundOn, hasSynth: appMode ? true : !!synth(), voiceLang: appMode ? (appVoiceOk ? 'ko-KR' : null) : (voice ? voice.lang : null), info: infoState, timetable: timetableStatus });
+    return diag_.buildReport(diag, { now: Date.now(), grade: s.grade, klass: s.class, connected: conn.connected, failures: failures, soundOn: appMode ? true : soundOn, hasSynth: appMode ? true : !!synth(), voiceLang: appMode ? (appVoiceOk ? 'ko-KR' : null) : (voice ? voice.lang : null), info: infoState, timetable: timetableStatus, serverApi: serverApi });
   }
   function renderDiag() { $('diag-report').value = diagReport(); if (appMode) renderAppInfo(); }
 
@@ -1230,6 +1232,11 @@
     poll(pollRun);
   }
 
+  // 성공 응답의 apiVersion을 기억한다 (앱 모드의 폴링 사건에는 이 칸이 없어 boardInfo 응답으로 안다)
+  function noteServerApi(result) {
+    if (version_.needsServerUpdate(result) !== null) serverApi = version_.serverApiOf(result);
+  }
+
   // 폴링 응답 한 번의 처리 (웹의 poll()과 앱의 poll 사건이 함께 쓴다).
   // ok: 서버와 통신이 됐나, result: 서버 응답(통신이 안 됐으면 null), startedAt·finishedAt: 기기 시계(ms)
   function applyPollOutcome(ok, result, startedAt, finishedAt) {
@@ -1246,6 +1253,7 @@
         cursor = result.cursor;
       }
       offsetMs = boardQueue_.clockOffsetMs(result.serverTime, finishedAt);
+      noteServerApi(result);
       applyNoticeRev(result.noticeRev);
       var got = boardQueue_.receive(queue, result.calls || [], nowMs());
       queue = got.state;

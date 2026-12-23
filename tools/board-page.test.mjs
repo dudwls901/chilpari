@@ -2781,3 +2781,39 @@ test('모양 코드는 연결 설정·진단 화면의 흐름과 서버 통신�
   p.els['diag-btn'].fire('click');
   assert.equal(p.els.diag.hidden, false);
 });
+
+// ---------- 버전 확인 0단계: 학교 서버 API 버전은 진단 화면에만 (docs/design-auto-update.md 6장) ----------
+const serverApiDiagLine = (p) => {
+  p.els['diag-btn'].fire('click');
+  return p.els['diag-report'].value.split('\n').find((l) => l.startsWith('학교 서버 버전: '));
+};
+const UPDATE_TEXT = '학교 서버 업데이트가 필요합니다. 학교 관리자에게 알려 주세요';
+
+test('진단 화면: 학교 서버 버전 줄이 폴링·boardInfo 성공 응답의 apiVersion을 따른다 (표)', () => {
+  const rows = [
+    ['받기 전', null, null, '학교 서버 버전: 확인 전'],
+    ['폴링 API 1', { ok: true, calls: [], cursor: 0, apiVersion: 1 }, null, '학교 서버 버전: API 1'],
+    ['폴링 API 2 (더 새 서버)', { ok: true, calls: [], cursor: 0, apiVersion: 2 }, null, '학교 서버 버전: API 2'],
+    ['폴링에 apiVersion 없음 (0단계 이전 서버)', { ok: true, calls: [], cursor: 0 }, null, `학교 서버 버전: API 0 (이 화면은 1 이상 필요). ${UPDATE_TEXT}`],
+    ['폴링 실패 응답은 판단하지 않는다', { ok: false, error: 'bad_token' }, null, '학교 서버 버전: 확인 전'],
+    ['boardInfo로도 안다 (앱 모드의 폴링 사건에는 이 칸이 없다)', null, { ok: true, configured: false, apiVersion: 1 }, '학교 서버 버전: API 1'],
+    ['boardInfo에 apiVersion 없음', null, { ok: true, configured: false }, `학교 서버 버전: API 0 (이 화면은 1 이상 필요). ${UPDATE_TEXT}`],
+  ];
+  for (const [name, poll, info, want] of rows) {
+    const p = openPage({ stored: saved() });
+    if (poll !== null) p.pending[0].ok(poll);
+    if (info !== null) p.infos[0].ok(info);
+    assert.equal(serverApiDiagLine(p), want, name);
+  }
+});
+
+test('학교 서버 업데이트 안내는 학생 앞 화면에 띄우지 않는다 (진단 리포트에만 있다)', () => {
+  const p = openPage({ stored: saved() });
+  p.pending[0].ok({ ok: true, calls: [], cursor: 0 });
+  p.infos[0].ok({ ok: true, configured: false });
+  for (const [id, el] of Object.entries(p.els)) {
+    if (id === 'diag-report') continue;
+    assert.ok(!String(el.textContent ?? '').includes('업데이트'), `${id}에 업데이트 안내가 없다`);
+  }
+  assert.ok(serverApiDiagLine(p).includes(UPDATE_TEXT));
+});

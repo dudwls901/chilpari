@@ -14,6 +14,8 @@
     열쇠는 주소(&k=, 서버가 모양을 확인해 끼워 줌)에서 오고 이 기기(localStorage)에 기억한다. 주소에 없으면 기억한 열쇠를 쓴다.
     둘 다 없고 서버에 열쇠가 있으면 서버를 부르지 않고 안내만 보인다. 서버가 bad_key로 답하면 기억한 열쇠를 지우고 안내만 보인다.
     서버에 열쇠가 아직 없으면(이행 중) 지금처럼 열쇠 없이 쓴다. 기억은 편의일 뿐(아이폰은 지워질 수 있다) 링크에는 늘 열쇠가 있다.
+  - 버전 확인(docs/design-auto-update.md 6장): 학급·학생 목록의 성공 응답에 든 apiVersion이 이 화면이 필요한 값(version_.PAGE_NEEDS_API_VERSION)보다 낮으면
+    맨 위에 "학교 서버 업데이트가 필요합니다…"를 보인다(고정 문구). 화면은 그대로 쓸 수 있게 둔다.
   - 학급을 고를 때 그 학급의 학생만 불러온다. 이름은 서버가 준 그대로 보여 주고, 저장소에는 넣지 않는다(교사 이름과 마지막 학급만 저장).
   - 논리는 core/teacher-ui.js(아래 core_client)에 있고, 여기는 화면을 그리고 이어 주기만 한다.
   - 호출 보내기·최근 호출의 논리는 core/teacher-view.js(core_client)에 있다. 칩은 deriveTeacherStatus가 정한다:
@@ -205,6 +207,8 @@
   </section>
 
   <div id="key-note" class="msg" role="status" hidden></div>
+
+  <div id="server-update" class="msg bad" role="status" hidden></div>
 
   <section id="pair-card" hidden>
     <h2 id="pair-card-title"></h2>
@@ -407,6 +411,14 @@
     return true;
   }
 
+  // 성공 응답의 apiVersion을 보고 "학교 서버 업데이트 필요" 안내를 켜거나 끈다. 실패 응답이면 그대로 둔다
+  function checkServerApi(result) {
+    var need = version_.needsServerUpdate(result);
+    if (need === null) return;
+    $('server-update').textContent = need ? version_.SERVER_UPDATE_TEXT : '';
+    $('server-update').hidden = !need;
+  }
+
   function setConnected(ok) {
     connected = ok;
     $('conn').textContent = ok === null ? '' : (ok ? '● 연결됨' : '○ 연결 안 됨');
@@ -476,6 +488,7 @@
         if (keyRejected(result)) return;
         setConnected(true);
         if (!result || !result.ok) { classesFailed(teacherUi_.describeListError(result)); return; }
+        checkServerApi(result);
         chips = teacherUi_.shapeClassChips(result.classes);
         if (chips.length === 0) {
           classesFailed('등록된 학급이 없습니다. 관리자에게 명단 등록을 요청하세요.');
@@ -536,6 +549,7 @@
         if (keyRejected(result)) return;
         setConnected(true);
         if (!result || !result.ok) { studentsFailed(teacherUi_.describeListError(result)); return; }
+        checkServerApi(result);
         students = teacherUi_.shapeStudents(result.students);
         studentsState = 'ready';
         renderStudents();

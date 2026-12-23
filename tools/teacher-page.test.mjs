@@ -99,9 +99,9 @@ function makeDom() {
   return els;
 }
 
-const CLASSES = { ok: true, classes: [{ grade: 1, class: 1, count: 3 }, { grade: 1, class: 2, count: 2 }, { grade: 2, class: 1, count: 0 }] };
-const STUDENTS_1_1 = { ok: true, students: [{ number: 1, name: '가명일' }, { number: 2, name: '가명 이' }, { number: 12, name: '테스트열둘' }] };
-const STUDENTS_1_2 = { ok: true, students: [{ number: 1, name: '샘플하나' }, { number: 2, name: '샘플둘' }] };
+const CLASSES = { ok: true, classes: [{ grade: 1, class: 1, count: 3 }, { grade: 1, class: 2, count: 2 }, { grade: 2, class: 1, count: 0 }], apiVersion: 1 };
+const STUDENTS_1_1 = { ok: true, students: [{ number: 1, name: '가명일' }, { number: 2, name: '가명 이' }, { number: 12, name: '테스트열둘' }], apiVersion: 1 };
+const STUDENTS_1_2 = { ok: true, students: [{ number: 1, name: '샘플하나' }, { number: 2, name: '샘플둘' }], apiVersion: 1 };
 
 const T0 = Date.parse('2026-03-02T01:00:00.000Z');
 
@@ -1905,4 +1905,47 @@ test('doGet ?page=teacher: 승인 화면 주소는 열쇠가 있는 서버에만
   assert.ok(withKey.includes("var APPROVE_BASE = 'https://script.google.com/macros/s/EXAMPLE/exec';"));
   const noKey = setup({ teacherKey: null }).run("doGet({ parameter: { page: 'teacher' } })").content;
   assert.ok(noKey.includes("var APPROVE_BASE = '';"));
+});
+
+// ---------- 버전 확인 0단계 (docs/design-auto-update.md 6장) ----------
+const UPDATE_TEXT = '학교 서버 업데이트가 필요합니다. 학교 관리자에게 알려 주세요';
+
+for (const [name, apiVersion, shown] of [
+  ['서버가 이 화면과 같은 API 1', 1, false],
+  ['서버가 더 새 API 2', 2, false],
+  ['apiVersion이 없는 0단계 이전 서버', undefined, true],
+  ['API 0', 0, true],
+  ['모양이 틀린 값(글자)', '1', true],
+]) {
+  test(`서버 업데이트 안내: ${name} → ${shown ? '보인다' : '숨는다'}`, () => {
+    const p = openPage({ stored: saved() });
+    assert.equal(p.els['server-update'].hidden, true, '처음에는 숨어 있다');
+    const reply = { ...CLASSES };
+    if (apiVersion === undefined) delete reply.apiVersion; else reply.apiVersion = apiVersion;
+    p.last('listClasses').ok(reply);
+    assert.equal(p.els['server-update'].hidden, !shown);
+    assert.equal(p.els['server-update'].textContent, shown ? UPDATE_TEXT : '');
+    assert.deepEqual(chipLabels(p), ['1학년 1반', '1학년 2반', '2학년 1반'], '안내가 떠도 화면은 그대로 쓴다');
+  });
+}
+
+test('서버 업데이트 안내: 실패 응답으로는 바꾸지 않고, 학생 목록의 성공 응답으로도 다시 판단한다', () => {
+  const p = openPage({ stored: saved() });
+  p.last('listClasses').ok({ ok: false, error: 'not_ready' });
+  assert.equal(p.els['server-update'].hidden, true, '실패 응답에는 apiVersion이 없어도 안내하지 않는다');
+  const q = openPage({ stored: saved() });
+  q.last('listClasses').ok({ ...CLASSES, apiVersion: 0 });
+  assert.equal(q.els['server-update'].hidden, false);
+  chip(q, '1학년 1반').fire('click');
+  q.last('listStudents').ok({ ok: false, error: 'bad_class' });
+  assert.equal(q.els['server-update'].hidden, false, '실패 응답은 안내를 끄지 않는다');
+  chip(q, '1학년 2반').fire('click');
+  q.last('listStudents').ok(STUDENTS_1_2);
+  assert.equal(q.els['server-update'].hidden, true, '서버가 업데이트되면(성공 응답의 apiVersion 1) 안내를 끈다');
+});
+
+test('서버 업데이트 안내는 고정 문구이고 서버가 준 글자를 쓰지 않는다', () => {
+  const p = openPage({ stored: saved() });
+  p.last('listClasses').ok({ ...CLASSES, apiVersion: -1, message: '<b>서버 문구</b>' });
+  assert.equal(p.els['server-update'].textContent, UPDATE_TEXT);
 });
