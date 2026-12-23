@@ -618,7 +618,7 @@ export const SCENARIOS = [
       ctx.tapCenter();
       await sleep(1500);
       const crashed = await ctx.crashRenderer();
-      t.check('WebView 렌더러를 종료시켰다(Page.crash)', crashed);
+      t.check('WebView 렌더러를 종료시켰다(Page.crash)', crashed.ok, crashed.detail);
       const gone = await until(() => ctx.logLines(/host renderer_gone/).length > 0, 15000, 500);
       t.check('앱이 렌더러 종료를 알아챘다(host renderer_gone)', !!gone);
       t.check('앱 프로세스는 그대로 산다', ctx.pidOf() === pid0);

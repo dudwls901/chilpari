@@ -9,7 +9,7 @@ import { serialAllowed, createAdb, redact } from './adb.mjs';
 import { judge, CLOSE_GRACE_MS } from './judge.mjs';
 import { planTargets, parseOnly, labelFor, DEFAULT_AVDS } from './plan.mjs';
 import { renderReport, summarize } from './report.mjs';
-import { findDevtoolsSockets, pickSocket, parseArgs } from '../webview-eval.mjs';
+import { findDevtoolsSockets, pickSocket, parseArgs, targetGoneEvent } from '../webview-eval.mjs';
 import { SCENARIOS } from './definitions.mjs';
 import { parseNodes, center, contains, findText, findDesc, focusedOn } from './ui.mjs';
 
@@ -188,6 +188,19 @@ test('webview-eval 인자 검사', () => {
   assert.ok(parseArgs(['--port', '19222', '--timeout-ms', '1']).error);
   assert.ok(parseArgs(['--port', '19222', '--x']).error);
   assert.equal(parseArgs(['--port', '19222']).port, 19222);
+});
+
+test('렌더러가 사라졌다는 CDP 이벤트를 알아본다 (이슈 #177)', () => {
+  const cases = [
+    [{ method: 'Inspector.detached', params: { reason: 'Render process gone.' } }, 'detached(Render process gone.)'],
+    [{ method: 'Inspector.detached', params: { reason: 'target_closed' } }, 'detached(target_closed)'],
+    [{ method: 'Inspector.detached' }, 'detached()'],
+    [{ method: 'Inspector.targetCrashed', params: {} }, 'targetCrashed'],
+    [{ method: 'Runtime.consoleAPICalled', params: {} }, null],
+    [{ id: 1, result: {} }, null],
+    [null, null],
+  ];
+  for (const [msg, want] of cases) assert.equal(targetGoneEvent(msg), want, JSON.stringify(msg));
 });
 
 // ---- 화면 조작 도우미 (이슈 #81) ----
