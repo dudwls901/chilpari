@@ -164,6 +164,8 @@
 | `pairDecide(key, r, decision, name?)` | 승인 화면 | 교사 열쇠, 요청번호, `approve`/`reject`, 교사 이름(선택, 기록용 20자) | `decision`, `grade`, `class` |
 | `saveNotices(req)` | 교사 | `{ action: 'add', text, grade?, class?, until? }` 또는 `{ action: 'remove', id }` | 바뀐 뒤의 `notices` (이슈 #139, docs/decisions.md 2026-12-16) |
 
+**`apiVersion` (버전 확인 0단계, `design-auto-update.md` 6장)**: `boardPoll`·`boardInfo`와 교사 함수 6개(`listClasses`·`listStudents`·`sendCall`·`getCallStatuses`·`listNotices`·`saveNotices`)의 **성공 응답**에 선택 필드 `apiVersion`(정수, 지금 1)이 붙는다. 값은 `core/version.js`의 `API_VERSION`이고, 공개 함수의 인자·응답 모양이 호환되지 않게 바뀔 때만 올린다(함수·필드를 더하는 것은 올리지 않는다). 실패 응답, `boardReport`, 칠판 연결 함수, `doGet ?page=listcheck` 답(목록 서비스가 글자 그대로 비교한다)과 기본 글 `chilpari server: ok`는 그대로다. 필드가 없는 응답은 0단계 이전 서버로 보고 0으로 읽는다. 화면은 필요한 버전(`PAGE_NEEDS_API_VERSION`)보다 낮으면 교사 화면 맨 위에 "학교 서버 업데이트가 필요합니다. 학교 관리자에게 알려 주세요"를, 보드는 진단 화면(B4)에만 같은 문구를 보인다(학생 앞 화면에는 띄우지 않는다). 안드로이드 앱은 `JSONObject.opt`로 필요한 칸만 읽어 모르는 칸을 무시한다.
+
 ### 5-0. `listClasses()`, `listStudents(grade, class)` [제안]
 
 둘 다 학생 탭만 읽고 아무것도 쓰지 않는다. 명단 전체를 한 번에 주지 않는다.

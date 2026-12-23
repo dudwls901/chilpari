@@ -53,7 +53,8 @@
 | `Roster.js` | 관리 메뉴 `칠팔이 > 가명 명단 만들기`: 시험용 가명 학생 명단을 학생 시트에 채운다. 편집자만 실행 |
 | `RosterDialog.js` | 관리 메뉴 `칠팔이 > 명단 등록`과 창이 부르는 `rosterPreview`(미리보기), `rosterRegister`(등록). 편집자만. 창(`RosterDialogPage.html`)은 화면용 core 묶음을 끼워 넣어 파일(xlsx/csv)을 브라우저 안에서만 읽는다(서버 함수는 그대로 둘). 잠금 안에서 위치를 정해 `setValues`로 쓰고 flush한 뒤 푼다 (명세 5-5) |
 | `RosterDialogPage.html` | 명단 등록 창 화면(붙여넣기 탭). `google.script.run`으로 위 두 함수만 부른다 |
-| `Cleanup.js` | 정리 작업 `cleanupCalls`(시간 트리거가 1시간마다 부른다): 만료된 호출을 `EXPIRED`로 저장하고 24시간 지난 본문을 비운다. 잠금 안에서 읽고 필요한 칸만 쓰고 flush한 뒤 푼다. `초기화` 메뉴가 트리거를 켠다(중복 없이) |
+| `Cleanup.js` | 정리 작업 `cleanupCalls`(시간 트리거가 1시간마다 부른다): 만료된 호출을 `EXPIRED`로 저장하고 24시간 지난 본문을 비운다. 잠금 안에서 읽고 필요한 칸만 쓰고 flush한 뒤 푼다. `초기화` 메뉴가 트리거를 켠다(중복 없이). 끝에 `refreshLatestRelease_`(Version.js)도 부른다 |
+| `Version.js` | 버전 확인 0단계(`docs/design-auto-update.md` 6장·7장). 상수 `SERVER_VERSION`(릴리스 번호)·`API_VERSION`(정수)과 비교 규칙은 `core/version.js`. ① `apiVersionField_`: 공개 함수 8개(`boardPoll`·`boardInfo`·교사 함수 6개)의 성공 응답에 `apiVersion`을 붙인다. ② `refreshLatestRelease_`: 정리 작업 트리거가 12시간에 한 번 개발자의 공개 파일 `release/latest.json`(기본 브랜치 `main`, 주소 `RELEASE_LATEST_URL`은 저장소에서 이 한 줄뿐)을 주소만 있는 GET으로 읽어 번호만 Script Properties `RELEASE_LATEST`에 둔다(물은 시각 `RELEASE_CHECKED_AT`). 학교를 알아볼 값은 보내지 않는다. ③ `releaseNoticeOnOpen_`: `onOpen`(단순 트리거라 외부 요청을 못 한다)이 저장된 번호만 보고 더 새 버전이면 시트 오른쪽 아래 알림(toast)을 띄운다. 관리자 메뉴·할 일은 늘지 않는다 |
 | `core_generated.js` | **자동 생성. 직접 고치지 않는다.** `core/`의 순수 로직을 한 파일로 묶은 것 |
 
 ## 시트에 연결된 프로젝트
@@ -73,6 +74,11 @@
 4. 목록에서 내리려면 `칠팔이 > 학교 등록 해제`. 이미 연결된 칠판은 영향이 없다.
 
 목록 서비스가 아직 준비되지 않았으면(`DIRECTORY_URL`이 빈 값) `목록 서비스 준비 중`이 뜨고, 칠판은 `연결 코드 보기 (예비)`의 연결 코드로 연결한다. 실제 학교 등록은 교사용 링크 열쇠(1단계)와 칠판 연결 승인(2단계)이 배포된 뒤에 한다.
+
+## 버전과 릴리스
+
+- `core/version.js`의 `SERVER_VERSION`(사람에게 보이는 릴리스 번호 `주.부.수`)과 `API_VERSION`(정수, 호환되지 않게 바뀔 때만 올림)이 한 곳이다. 릴리스할 때 `SERVER_VERSION`과 `release/latest.json`의 `version`을 함께 올린다(다르면 `npm test`가 실패한다). 학교 서버는 `main`의 `release/latest.json`을 읽으므로 develop → main 병합 때 학교에 "새 버전 있음"이 뜬다.
+- 학교 시트는 `초기화`로 켠 정리 작업 트리거가 돌아야(1시간마다, 확인은 12시간에 한 번) 새 버전을 안다. 시트를 열 때 오른쪽 아래에 `칠팔이 새 버전 …이 나왔습니다`가 뜬다. 실제 시트에서 뜨는지는 사람이 확인한다(needs-device-test).
 
 ## core 복사본
 
