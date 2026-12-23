@@ -16,6 +16,9 @@ android {
         // 공개 학교 목록 서비스 주소(spec-board-pairing 8-2a). 값은 저장소 한 곳(server/Directory.js의 DIRECTORY_URL)에서만 읽는다.
         // Gradle 속성 chilpariDirectoryUrl이 있으면 그것이 우선한다(시험·가짜 목록용). 둘 다 없으면 빈 값이고 앱은 '목록 준비 안 됨'을 보인다.
         buildConfigField("String", "DIRECTORY_URL", "\"" + directoryUrl() + "\"")
+        // 화면 코드 공개 페이지 주소(docs/design-auto-update.md 7장). 값은 저장소 한 곳(server/ScreenUpdate.js의 SCREEN_PAGE_URL)에서만 읽는다.
+        // WebView가 이 주소 아래 /api…를 하위 자원으로만 받는다(ScreenResourcePolicy). Gradle 속성 chilpariScreenPageUrl이 우선(시험용).
+        buildConfigField("String", "SCREEN_PAGE_URL", "\"" + screenPageUrl() + "\"")
     }
 
     buildFeatures {
@@ -83,5 +86,16 @@ fun directoryUrl(): String {
     val value = (override?.takeIf { it.isNotEmpty() } ?: fromFile ?: "").trim()
     if (value.isNotEmpty() && !Regex("""^https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec$""").matches(value) && override.isNullOrEmpty()) throw GradleException("server/Directory.js의 DIRECTORY_URL이 웹앱 주소 모양이 아니다: 빈 값이거나 https://script.google.com/macros/s/…/exec")
     if (value.any { it == '"' || it == '\\' || it == '$' || it.isWhitespace() }) throw GradleException("목록 서비스 주소에 쓸 수 없는 글자가 있다")
+    return value
+}
+
+/** server/ScreenUpdate.js의 `SCREEN_PAGE_URL` 상수. 속성 chilpariScreenPageUrl이 우선. https 폴더 주소(…/)가 아니면 빌드를 멈춘다. */
+fun screenPageUrl(): String {
+    val override = providers.gradleProperty("chilpariScreenPageUrl").orNull?.trim()
+    val fromFile = rootProject.file("../server/ScreenUpdate.js").takeIf { it.isFile }?.readText()?.let { text ->
+        Regex("""(?m)^const SCREEN_PAGE_URL = '([^']*)';""").find(text)?.groupValues?.get(1)
+    }
+    val value = (override?.takeIf { it.isNotEmpty() } ?: fromFile ?: "").trim()
+    if (value.isNotEmpty() && !Regex("""^https://[a-z0-9.-]+(/[A-Za-z0-9._-]+)*/$""").matches(value)) throw GradleException("화면 코드 공개 페이지 주소가 https 폴더 주소(…/) 모양이 아니다")
     return value
 }

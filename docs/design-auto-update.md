@@ -245,7 +245,7 @@ GitHub는 개발자가 쓰는 외부 서비스다. 위 요청에 학생 정보·
 - [x] 시트 메뉴 `화면 자동 업데이트 켜기·끄기`(Script Properties `SCREEN_UPDATE`='off'면 내장본만, 기본 켜짐). 보드 진단 화면(B4)에 `화면 코드: 공개 페이지 0.1.0` / `학교 서버 내장본 (이유)` 한 줄
 - [ ] 사람이 할 것: 서명 키 만들기·백업, 공개키 상수 PR, Secret 등록, GitHub Pages(Source: GitHub Actions) 켜기 (`docs/screen-signing.md`)
 - [ ] 사람이 확인(needs-device-test): 실제 HtmlService 페이지에서 공개 페이지 `fetch`(CORS)와 동적 `<script>` 실행·`google.script.run`이 되는지(S-B), 보드 WebView(Android 11·13)의 `crypto.subtle`(S-C), 학교망에서 github.io가 열리는지(S-D), 깨졌을 때 다시 열기(`location.reload`)가 HtmlService 안에서 되는지
-- [ ] 앱 WebView가 공개 페이지 호스트를 하위 자원으로 허용(별도 PR)
+- [x] 앱 WebView가 공개 페이지 호스트를 하위 자원으로만 허용(`ScreenResourcePolicy`·`RequestGate`: GET, 주 화면이 아닌 요청, https·기본 포트, `<공개 페이지 경로>api…` 아래. 페이지 이동은 그대로 학교 서버 계열만). 주소는 Gradle이 `server/ScreenUpdate.js`의 한 줄에서 읽어 `BuildConfig.SCREEN_PAGE_URL`에 둔다. 칠판마다 이 APK를 한 번 설치해야 앱 안 보드도 공개 페이지 화면을 쓴다(그 전에는 요청이 막혀 내장본)
 - 남은 한계: Pages 배포는 한 번에 사이트 전체를 바꾼다. API 버전을 올릴 때 옛 `/api<N>/`도 계속 내려 주도록 워크플로우가 옛 버전 묶음을 함께 만들어야 한다(그때 고친다. 그 전까지 옛 서버는 내장본을 쓸 뿐 깨지지 않는다)
 
 이유:

@@ -152,7 +152,7 @@ class BoardService : Service() {
             infoToken = InfoTokenSource { (store.readForPoller() as? PollerSettingsResult.Ok)?.settings?.token },
         )
         ref.core = core
-        val overlay = OverlayWebViewHost(this, BoardBridge(core), boardUrl, debuggable, scheduler, log, webDebugging = debuggable)
+        val overlay = OverlayWebViewHost(this, BoardBridge(core), boardUrl, debuggable, scheduler, log, webDebugging = debuggable, screenPageUrl = BuildConfig.SCREEN_PAGE_URL)
         window[0] = overlay
         val controller = HostController(
             window = overlay,
