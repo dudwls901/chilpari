@@ -157,10 +157,11 @@ async function pickCodeFile(ctx, ui, t, name, label) {
   t.check(`${label}: 선택창 목록에 ${name}가 보인다`, !!title);
   if (!title) return false;
   let picked = false;
-  // 선택창은 목록 보기일 때도, 격자(2열) 보기일 때도 있다(기기에 남은 보기 설정). 목록은 아래로만 가면 닿지만 격자는 열이 다르면 닿지 않으므로 아래 → 오른쪽 → 위 → 왼쪽 순으로 훑는다.
-  const SWEEP = ['DOWN', 'DOWN', 'DOWN', 'DOWN', 'RIGHT', 'UP', 'UP', 'UP', 'UP', 'UP', 'LEFT', 'DOWN', 'DOWN', 'DOWN'];
-  for (let i = 0; i < SWEEP.length && !picked; i++) {
-    ctx.adb.sh('input', 'keyevent', `KEYCODE_DPAD_${SWEEP[i]}`);
+  // 선택창은 목록 보기일 때도, 격자(2열) 보기일 때도 있다(기기에 남은 보기 설정과 처음 열린 위치에 따라 다르다).
+  // Android 13 선택창의 격자에서는 왼쪽·오른쪽 방향키가 열을 건너가지 않아 오른쪽 열의 파일에 방향키로는 닿지 않는다.
+  // Tab은 화면의 초점 가능한 것을 차례로 모두 돌므로, 초점이 파일 항목에 닿을 때까지 Tab을 누르고 닿으면 엔터로 고른다.
+  for (let i = 0; i < 40 && !picked; i++) {
+    ctx.adb.sh('input', 'keyevent', 'KEYCODE_TAB');
     await sleep(400);
     const cur = ui.dump();
     if (focusedOn(cur, findText(cur, name))) {
