@@ -24,7 +24,7 @@ function open(opts = {}) {
 const add = (t, text, extra = {}) => t.save({ action: 'add', text, ...extra });
 
 test('처음에는 공지가 없다', () => {
-  assert.deepEqual(open().list(), { ok: true, notices: [] });
+  assert.deepEqual(open().list(), { ok: true, notices: [], apiVersion: 1 });
 });
 
 test('공지를 더하면 Script Properties(NOTICES와 공지 번호 NOTICE_REV)에만 저장되고 시트·외부 요청은 쓰지 않는다', () => {
@@ -140,7 +140,7 @@ test('잠금을 못 얻으면 busy이고 저장하지 않는다', () => {
 
 test('저장값이 깨져 있어도 던지지 않는다 (빈 목록으로 본다)', () => {
   const t = open({ props: { NOTICES: '{깨짐' } });
-  assert.deepEqual(t.list(), { ok: true, notices: [] });
+  assert.deepEqual(t.list(), { ok: true, notices: [], apiVersion: 1 });
   assert.equal(add(t, '가명').ok, true);
 });
 
@@ -155,7 +155,7 @@ test('속성을 쓸 수 없는 오류는 server_error이고 예외 문구를 내
 
 // ---- boardInfo ----
 test('boardInfo: 공지가 없으면 notices 필드가 없다 (NEIS 설정이 없을 때도 같다)', () => {
-  assert.deepEqual(open().info(1, 1), { ok: true, configured: false });
+  assert.deepEqual(open().info(1, 1), { ok: true, configured: false, apiVersion: 1 });
 });
 
 test('boardInfo: NEIS 설정이 없어도 이 학급 + 학교 공통 공지를 글자만 준다 (최대 3개, 만료 제외)', () => {
@@ -169,7 +169,7 @@ test('boardInfo: NEIS 설정이 없어도 이 학급 + 학교 공통 공지를 �
   later('지난것', { until: 'today' });
   t.clock.now = '2026-12-17T00:00:00.000Z';
   const r = t.info(1, 2);
-  assert.deepEqual(r, { ok: true, configured: false, notices: [{ text: '1학년 2반', date: '12/16' }, { text: '공통3', date: '12/16' }, { text: '공통2', date: '12/16' }] });
+  assert.deepEqual(r, { ok: true, configured: false, notices: [{ text: '1학년 2반', date: '12/16' }, { text: '공통3', date: '12/16' }, { text: '공통2', date: '12/16' }], apiVersion: 1 });
 });
 
 test('boardInfo: 학급을 모르면(범위 밖) 학교 공통만', () => {
@@ -190,7 +190,7 @@ test('boardInfo: 공지 읽기가 실패해도 boardInfo는 공지만 빼고 정
   const t = open();
   add(t, '가명');
   t.run('notice_.selectForBoard = () => { throw new Error("x"); }');
-  assert.deepEqual(t.info(1, 1), { ok: true, configured: false });
+  assert.deepEqual(t.info(1, 1), { ok: true, configured: false, apiVersion: 1 });
 });
 
 test('boardInfo: NEIS가 설정돼 있으면 info 옆에 notices가 온다', () => {
@@ -323,7 +323,7 @@ test('boardPoll: 공지가 한 번도 없었으면 noticeRev 필드가 없다 (�
   const r = t.poll();
   assert.equal(r.ok, true);
   assert.equal('noticeRev' in r, false);
-  assert.deepEqual(Object.keys(r).sort(), ['calls', 'cursor', 'lastSeq', 'ok', 'serverTime']);
+  assert.deepEqual(Object.keys(r).sort(), ['apiVersion', 'calls', 'cursor', 'lastSeq', 'ok', 'serverTime']);
   t.send({ grade: 1, class: 1, number: 1 });
   assert.equal('noticeRev' in t.poll(0), false, '호출이 있는 읽기 경로도 같다');
 });

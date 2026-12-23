@@ -41,6 +41,7 @@ test('방금 보낸 호출은 접수, 보드는 신호 없음(null)', () => {
     ok: true,
     calls: [{ id, status: 'ACCEPTED', receivedAt: '', displayedAt: '', displayState: '' }],
     boards: { '1-1': null },
+    apiVersion: 1,
   });
 });
 
@@ -104,11 +105,11 @@ test('없는 ID는 응답에서 빠진다. 모두 없으면 calls와 boards가 �
   const t = env();
   const id = sent(t, {});
   assert.deepEqual(t.statuses([hex(1), id, hex(2)]).calls.map((c) => c.id), [id]);
-  assert.deepEqual(t.statuses([hex(1)]), { ok: true, calls: [], boards: {} });
+  assert.deepEqual(t.statuses([hex(1)]), { ok: true, calls: [], boards: {}, apiVersion: 1 });
 });
 
 test('빈 배열은 ok, 호출 시트가 없어도 읽지 않고 돌려준다', () => {
-  assert.deepEqual(env({ noCalls: true }).statuses([]), { ok: true, calls: [], boards: {} });
+  assert.deepEqual(env({ noCalls: true }).statuses([]), { ok: true, calls: [], boards: {}, apiVersion: 1 });
 });
 
 test('50개는 받고 51개는 too_many', () => {
@@ -133,7 +134,7 @@ test('응답에 이름·메시지·장소·보낸사람이 없고 필드는 명�
   const id = sent(t, {});
   t.poll(TOKEN, 1, 1, 0);
   const r = t.statuses([id]);
-  assert.deepEqual(Object.keys(r).sort(), ['boards', 'calls', 'ok']);
+  assert.deepEqual(Object.keys(r).sort(), ['apiVersion', 'boards', 'calls', 'ok']);
   assert.deepEqual(Object.keys(r.calls[0]).sort(), ['displayState', 'displayedAt', 'id', 'receivedAt', 'status']);
   const text = JSON.stringify(r);
   for (const secret of ['별하율', '준비물', '과학실', '가명교사']) assert.ok(!text.includes(secret), secret);

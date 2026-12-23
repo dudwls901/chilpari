@@ -1,7 +1,7 @@
 // U1 서버 함수: 호출 보내기 (이슈 #10). 교사 화면(google.script.run)에서 부르는 공개 함수 sendCall.
 //
 // 규칙
-// - 공개 함수는 응답을 { ok: true, ... } 또는 { ok: false, error: '<코드>' }로 돌려준다. 예외 문구는 화면에 내보내지 않는다.
+// - 공개 함수는 응답을 { ok: true, ..., apiVersion } 또는 { ok: false, error: '<코드>' }로 돌려준다. 예외 문구는 화면에 내보내지 않는다.
 // - 순번은 잠금 안에서 정하고 쓴다. 호출 한 줄은 쓰기 규칙(docs/spec-poc1.md 2장)대로 쓴다:
 //   appendRow를 쓰지 않고, 행 위치를 정해 setValues로 쓴다. 사용자 글에 작은따옴표를 붙이는 일은 callRecord_.recordToRow가 한다.
 // - 첫 인자는 교사용 링크 열쇠다. 맨 먼저 검사하고 틀리면 bad_key (server/TeacherKey.js).
@@ -43,7 +43,7 @@ function sendCall(key, req) {
       } catch (e) {
         // 캐시는 보드가 시트를 덜 읽기 위한 값이다. 실패해도 호출은 저장됐다.
       }
-      return { ok: true, call: { id: record.id, seq: record.seq, status: record.status, createdAt: record.createdAt, expiresAt: record.expiresAt } };
+      return { ok: true, call: { id: record.id, seq: record.seq, status: record.status, createdAt: record.createdAt, expiresAt: record.expiresAt }, ...apiVersionField_() };
     } finally {
       lock.releaseLock();
     }

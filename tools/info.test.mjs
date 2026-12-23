@@ -58,7 +58,7 @@ const mealFetches = (t) => t.fetched.filter((u) => u.includes('mealServiceDietIn
 
 test('설정이 없으면 configured: false이고 NEIS를 부르지 않는다', () => {
   const t = open({ configured: false });
-  assert.deepEqual(t.info(), { ok: true, configured: false });
+  assert.deepEqual(t.info(), { ok: true, configured: false, apiVersion: 1 });
   assert.equal(t.fetched.length, 0);
 });
 
@@ -197,9 +197,9 @@ test('키와 학교 코드는 보드 응답·로그·마지막 성공값·캐시
   for (const o of outputs) for (const secret of [KEY, SCHOOL]) assert.ok(!o.includes(secret), `${secret.slice(0, 4)}...`);
 });
 
-test('보드 응답에 학생 정보 자리가 없다 (키는 info, meals, events, timetable뿐)', () => {
+test('보드 응답에 학생 정보 자리가 없다 (키는 info, meals, events, timetable뿐, 그리고 버전 확인용 apiVersion)', () => {
   const res = open().info();
-  assert.deepEqual(Object.keys(res).sort(), ['configured', 'info', 'ok']);
+  assert.deepEqual(Object.keys(res).sort(), ['apiVersion', 'configured', 'info', 'ok']);
   assert.deepEqual(Object.keys(res.info).sort(), ['events', 'meals', 'timetable', 'ymd']);
 });
 
@@ -520,7 +520,7 @@ test('시간표: 토큰이 틀리면 NEIS를 부르지 않는다', () => {
 
 test('시간표: 설정이 없으면(NEIS 미설정) 아무것도 부르지 않는다', () => {
   const t = open({ configured: false });
-  assert.deepEqual(t.info(TOKEN, 2, 3), { ok: true, configured: false });
+  assert.deepEqual(t.info(TOKEN, 2, 3), { ok: true, configured: false, apiVersion: 1 });
   assert.equal(t.fetched.length, 0);
 });
 
@@ -672,7 +672,7 @@ test('지우기 메뉴: 확인하면 키·코드·마지막 성공값·캐시를
   t.run('menuNeisClear()');
   assert.deepEqual(Object.keys(t.props).filter((k) => k.startsWith('NEIS_')), []);
   assert.equal(t.cache.NEIS_INFO, undefined);
-  assert.deepEqual(t.info(), { ok: true, configured: false });
+  assert.deepEqual(t.info(), { ok: true, configured: false, apiVersion: 1 });
 });
 
 test('지우기 메뉴: 학교급과 학급별 시간표 마지막 성공값도 지운다', () => {

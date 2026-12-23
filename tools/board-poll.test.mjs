@@ -91,7 +91,7 @@ test('캐시 LAST_SEQ가 커서 이하이면 호출 시트를 읽지 않는다',
   const getRange = t.calls.getRange;
   t.calls.getRange = (...a) => { reads++; return getRange(...a); };
   const r = t.poll(TOKEN, 1, 1, 1);
-  assert.deepEqual(r, { ok: true, calls: [], cursor: 1, lastSeq: 1, serverTime: T0 });
+  assert.deepEqual(r, { ok: true, calls: [], cursor: 1, lastSeq: 1, serverTime: T0, apiVersion: 1 });
   assert.equal(reads, 0);
   t.poll(TOKEN, 1, 1, 0);
   assert.ok(reads > 0, '커서가 뒤처졌으면 읽는다');
@@ -156,7 +156,7 @@ test('호출 시트가 없으면 not_ready', () => {
 
 test('호출이 하나도 없는 시트는 빈 응답', () => {
   const t = env();
-  assert.deepEqual(t.poll(TOKEN, 1, 1, 0), { ok: true, calls: [], cursor: 0, lastSeq: 0, serverTime: T0 });
+  assert.deepEqual(t.poll(TOKEN, 1, 1, 0), { ok: true, calls: [], cursor: 0, lastSeq: 0, serverTime: T0, apiVersion: 1 });
 });
 
 test('캐시가 모두 실패해도 시트에서 읽어 돌려준다', () => {

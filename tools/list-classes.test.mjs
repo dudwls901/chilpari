@@ -31,18 +31,19 @@ test('listClasses: 학년·반 순으로 학급과 보이는 학생 수만 돌�
   assert.deepEqual(res, {
     ok: true,
     classes: [{ grade: 1, class: 1, count: 2 }, { grade: 1, class: 2, count: 1 }, { grade: 2, class: 1, count: 1 }],
+    apiVersion: 1,
   });
 });
 
 test('listClasses: 학생이 없으면 빈 목록', () => {
-  assert.deepEqual(env({ roster: [] }).classes(), { ok: true, classes: [] });
+  assert.deepEqual(env({ roster: [] }).classes(), { ok: true, classes: [], apiVersion: 1 });
 });
 
 test('listStudents: 그 학급만, 표시여부 N 제외, { number, name }만', () => {
   const t = env();
   const res = t.list(1, 1);
-  assert.deepEqual(res, { ok: true, students: [{ number: 1, name: '별하율' }, { number: 2, name: '숲서윤' }] });
-  assert.deepEqual(Object.keys(res).sort(), ['ok', 'students']);
+  assert.deepEqual(res, { ok: true, students: [{ number: 1, name: '별하율' }, { number: 2, name: '숲서윤' }], apiVersion: 1 });
+  assert.deepEqual(Object.keys(res).sort(), ['apiVersion', 'ok', 'students']);
   assert.ok(!JSON.stringify(res).includes('봄지아'), '숨긴 학생은 응답에 없다');
   assert.ok(!JSON.stringify(res).includes('솔민준'), '다른 학급 학생은 응답에 없다');
 });

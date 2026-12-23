@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { infoDiagText, createDiag, recordPoll, recordCall, responseStats, buildReport, MAX_SAMPLES } from './diag.js';
+import { infoDiagText, createDiag, recordPoll, recordCall, responseStats, buildReport, serverApiLine, MAX_SAMPLES } from './diag.js';
 
 const AT = new Date(2026, 11, 14, 10, 50, 12).getTime(); // 기기 시간대의 10:50:12
 const ENV = { now: AT, grade: 1, klass: 2, connected: true, failures: 0, soundOn: true, hasSynth: true, voiceLang: 'ko-KR' };
@@ -150,4 +150,21 @@ test('리포트: 급식·일정 줄이 마지막에 붙고 토큰은 들어가�
   const r = buildReport(createDiag(), { ...ENV, info: { kind: 'server_error', code: 'bad_token', token: TOKEN } });
   assert.equal(r.split('\n').at(-1), '급식·일정: 서버가 오류 응답 (bad_token)');
   assert.ok(!r.includes(TOKEN));
+});
+
+// 학교 서버 API 버전 줄 (docs/design-auto-update.md 6장): 진단 화면에만 보인다
+for (const [name, api, need, want] of [
+  ['아직 모름', null, 1, '학교 서버 버전: 확인 전'],
+  ['같은 버전', 1, 1, '학교 서버 버전: API 1'],
+  ['서버가 더 새', 2, 1, '학교 서버 버전: API 2'],
+  ['서버가 낮음', 0, 1, '학교 서버 버전: API 0 (이 화면은 1 이상 필요). 학교 서버 업데이트가 필요합니다. 학교 관리자에게 알려 주세요'],
+  ['모양이 틀림', '2', 1, '학교 서버 버전: 확인 전'],
+  ['음수', -1, 1, '학교 서버 버전: 확인 전'],
+]) {
+  test(`serverApiLine: ${name}`, () => assert.equal(serverApiLine(api, need), want));
+}
+
+test('buildReport: serverApi를 주면 맨 끝에 서버 버전 줄, 주지 않으면 없다', () => {
+  assert.ok(!buildReport(createDiag(), ENV).includes('학교 서버 버전'));
+  assert.equal(buildReport(createDiag(), { ...ENV, serverApi: 1 }).split('\n').at(-1), '학교 서버 버전: API 1');
 });

@@ -399,7 +399,7 @@ test('대역 스크립트: boardInfo만 있고, 성공·실패 처리기를 부�
 }));
 
 test('boardInfo: 기본은 NEIS 설정 없음, 토큰이 틀리면 bad_token', () => withServer({ runShim: true }, async (t) => {
-  assert.deepEqual(await info(t), { ok: true, configured: false });
+  assert.deepEqual(await info(t), { ok: true, configured: false, apiVersion: 1 });
   assert.deepEqual(await info(t, 'x'.repeat(64)), { ok: false, error: 'bad_token' });
   assert.deepEqual(await info(t, null), { ok: false, error: 'bad_token' });
 }));
@@ -433,13 +433,13 @@ test('boardInfo: 설정을 껐다 켜면 캐시를 지우고 바로 따라간다
   await t.admin('/neis', { configured: true });
   assert.equal((await info(t)).configured, true);
   await t.admin('/neis', { configured: false });
-  assert.deepEqual(await info(t), { ok: true, configured: false });
+  assert.deepEqual(await info(t), { ok: true, configured: false, apiVersion: 1 });
   await t.admin('/neis', { configured: true, meal: 'empty', schedule: 'error' });
   const v = await info(t);
   assert.equal(v.info.meals.status, 'empty');
   assert.equal(v.info.events.status, 'error');
   await t.admin('/reset');
-  assert.deepEqual(await info(t), { ok: true, configured: false }, '초기화하면 설정 없음으로 돌아간다');
+  assert.deepEqual(await info(t), { ok: true, configured: false, apiVersion: 1 }, '초기화하면 설정 없음으로 돌아간다');
   assert.equal((await t.getAdmin('/state')).infoCount, 1, '초기화는 센 횟수도 지운다');
 }));
 
