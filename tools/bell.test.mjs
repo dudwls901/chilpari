@@ -168,7 +168,7 @@ test('boardInfo: NEIS 설정이 없어도 bells가 온다 (configured: false)', 
 test('boardInfo: 저장값이 없으면 bells 칸이 없다 (null도 아니다)', () => {
   const t = open();
   const r = t.info();
-  assert.deepEqual(r, { ok: true, configured: false });
+  assert.deepEqual(r, { ok: true, configured: false, apiVersion: 1 });
   assert.ok(!('bells' in r));
 });
 
@@ -213,14 +213,14 @@ test('boardInfo: 저장값이 깨져 있으면 bells 없이 나머지는 그대�
   for (const bad of ['{깨짐', '[]', '{"v":9}', JSON.stringify({ v: 1, periods: [{ start: '10:00', end: '09:00' }] })]) {
     const t = open({ props: { BELL_SCHEDULE: bad } });
     const r = t.info();
-    assert.deepEqual(r, { ok: true, configured: false }, bad);
+    assert.deepEqual(r, { ok: true, configured: false, apiVersion: 1 }, bad);
   }
 });
 
 test('boardInfo: 속성 읽기가 던져도 boardInfo 전체는 실패하지 않는다', () => {
   const t = open();
   t.run('bell_.boardBells = () => { throw new Error("x"); }');
-  assert.deepEqual(t.info(), { ok: true, configured: false });
+  assert.deepEqual(t.info(), { ok: true, configured: false, apiVersion: 1 });
 });
 
 test('boardInfo: 토큰이 틀리면 bells도 주지 않는다', () => {

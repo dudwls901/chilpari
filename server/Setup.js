@@ -28,6 +28,7 @@ function onOpen() {
     .addItem('교사용 열쇠 새로 만들기', 'menuTeacherKeyRenew')
     .addItem('칠판 토큰 새로 만들기', 'menuBoardTokenRenew')
     .addToUi();
+  releaseNoticeOnOpen_(); // 새 버전이 있으면 시트 오른쪽 아래에 알린다(server/Version.js). 외부 요청은 하지 않는다
 }
 
 function menuInit() {

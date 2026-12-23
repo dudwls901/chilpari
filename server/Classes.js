@@ -4,7 +4,7 @@
 //
 // 규칙 (sendCall과 같다)
 // - 첫 인자는 교사용 링크 열쇠다. 맨 먼저 검사하고 틀리면 bad_key (server/TeacherKey.js).
-// - 응답은 { ok: true, ... } 또는 { ok: false, error: '<코드>' }. 예외 문구는 화면에 내보내지 않는다.
+// - 응답은 { ok: true, ..., apiVersion } 또는 { ok: false, error: '<코드>' }. 예외 문구는 화면에 내보내지 않는다.
 // - 그 밖의 도우미는 이름을 밑줄(_)로 끝낸다.
 
 function listClasses(key) {
@@ -13,7 +13,7 @@ function listClasses(key) {
     if (!auth.ok) return auth;
     const rows = studentRows_();
     if (rows === null) return { ok: false, error: 'not_ready' };
-    return { ok: true, classes: classList_.buildClassList(rows) };
+    return { ok: true, classes: classList_.buildClassList(rows), ...apiVersionField_() };
   } catch (e) {
     console.error('listClasses 실패: ' + (e && e.message ? e.message : e));
     return { ok: false, error: 'server_error' };
@@ -30,7 +30,7 @@ function listStudents(key, grade, klass) {
     if (rows === null) return { ok: false, error: 'not_ready' };
     const students = classList_.buildStudentList(rows, args.grade, args.class);
     if (students === null) return { ok: false, error: 'bad_class' };
-    return { ok: true, students: students };
+    return { ok: true, students: students, ...apiVersionField_() };
   } catch (e) {
     console.error('listStudents 실패: ' + (e && e.message ? e.message : e));
     return { ok: false, error: 'server_error' };

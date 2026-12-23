@@ -1,5 +1,5 @@
 // U1 서버 함수(교사용): 호출 상태 조회 (이슈 #14). 읽기만 한다. 시트도 캐시도 쓰지 않는다.
-// 응답은 { ok: true, calls, boards } 또는 { ok: false, error: bad_key | bad_request | too_many | not_ready | server_error }.
+// 응답은 { ok: true, calls, boards, apiVersion } 또는 { ok: false, error: bad_key | bad_request | too_many | not_ready | server_error }.
 // 첫 인자는 교사용 링크 열쇠다(가입은 없다, server/TeacherKey.js). 보드 토큰은 받지 않는다. 호출ID는 추측할 수 없는 값이고, 응답에는 이름·메시지·장소가 없다.
 
 function getCallStatuses(key, ids) {
@@ -8,13 +8,13 @@ function getCallStatuses(key, ids) {
     if (!auth.ok) return auth;
     const args = callStatus_.validateStatusIds(ids);
     if (!args.ok) return { ok: false, error: args.error };
-    if (args.ids.length === 0) return { ok: true, calls: [], boards: {} };
+    if (args.ids.length === 0) return { ok: true, calls: [], boards: {}, ...apiVersionField_() };
 
     const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(schema_.SHEET_NAMES.CALLS);
     if (sheet === null) return { ok: false, error: 'not_ready' };
 
     const picked = callStatus_.selectCallStatuses(readCallsByIds_(sheet, args.ids), args.ids, nowIso_());
-    return { ok: true, calls: picked.calls, boards: callStatus_.buildBoards(picked.boardKeys, readBoardSeen_(picked.boardKeys)) };
+    return { ok: true, calls: picked.calls, boards: callStatus_.buildBoards(picked.boardKeys, readBoardSeen_(picked.boardKeys)), ...apiVersionField_() };
   } catch (e) {
     console.error('getCallStatuses 실패: ' + (e && e.message ? e.message : e));
     return { ok: false, error: 'server_error' };

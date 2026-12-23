@@ -3,7 +3,7 @@
 // 검증·정리·만료·선택은 core/notice.js(notice_)가 하고, 여기서는 읽고 쓰고 잠그기만 한다.
 //
 // 규칙 (sendCall과 같다)
-// - 응답은 { ok: true, ... } 또는 { ok: false, error: '<코드>' }. 예외 문구는 화면에 내보내지 않는다.
+// - 응답은 { ok: true, ..., apiVersion } 또는 { ok: false, error: '<코드>' }. 예외 문구는 화면에 내보내지 않는다.
 // - 읽고 바꾸고 쓰는 일을 모두 스크립트 잠금 안에서 한다 (동시에 쓰는 두 교사가 서로의 공지를 덮어쓰지 않게).
 // - 보드가 받는 것은 공지 글자뿐이다 (noticesField_). 이 일이 실패해도 급식·일정·호출에는 영향이 없다 (빈 값을 준다).
 // - 가입·로그인은 없다. 교사 누구나 쓴다 (사용자 결정 2026-12-16). 입력칸 아래 한 줄 힌트만 있고 막지 않는다.
@@ -28,7 +28,7 @@ function listNotices(key) {
   try {
     const auth = checkTeacherKey_(key);
     if (!auth.ok) return auth;
-    return { ok: true, notices: notice_.listForTeacher(readNotices_(), Date.parse(nowIso_())) };
+    return { ok: true, notices: notice_.listForTeacher(readNotices_(), Date.parse(nowIso_())), ...apiVersionField_() };
   } catch (e) {
     console.error('listNotices 실패');
     return { ok: false, error: 'server_error' };
@@ -36,7 +36,7 @@ function listNotices(key) {
 }
 
 // req: { action: 'add', text, grade?, class?, until? } 또는 { action: 'remove', id }
-// 응답: { ok: true, notices } (바뀐 뒤의 목록) 또는 { ok: false, error: bad_key | bad_action | bad_text | too_long | bad_target | bad_until | full | too_big | bad_id | not_found | busy | server_error }
+// 응답: { ok: true, notices, apiVersion } (바뀐 뒤의 목록) 또는 { ok: false, error: bad_key | bad_action | bad_text | too_long | bad_target | bad_until | full | too_big | bad_id | not_found | busy | server_error }
 function saveNotices(key, req) {
   try {
     const auth = checkTeacherKey_(key);
@@ -64,7 +64,7 @@ function saveNotices(key, req) {
       if (text === null) return { ok: false, error: 'too_big' };
       PropertiesService.getScriptProperties().setProperty(NOTICES_KEY, text);
       bumpNoticeRev_(now);
-      return { ok: true, notices: notice_.listForTeacher(changed.list, now) };
+      return { ok: true, notices: notice_.listForTeacher(changed.list, now), ...apiVersionField_() };
     } finally {
       lock.releaseLock();
     }

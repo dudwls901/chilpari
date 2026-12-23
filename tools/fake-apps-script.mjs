@@ -72,6 +72,7 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   const prompts = [];
   const menus = [];
   const dialogs = [];
+  const toasts = [];
   const list = [...sheets];
   const promptAnswers = [...(answers.prompts ?? [])];
   const alertAnswers = [...(answers.alerts ?? [])];
@@ -82,6 +83,7 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
     deleteSheet: (s) => { list.splice(list.indexOf(s), 1); },
     getEditors: () => editors.map((e) => ({ getEmail: () => e })),
     getOwner: () => (owner ? { getEmail: () => owner } : null),
+    toast: (msg, title, sec) => { toasts.push({ msg, title, sec }); }, // 시트 오른쪽 아래 알림 (단순 트리거 onOpen에서도 쓸 수 있다)
   };
   const ui = {
     Button: { OK: 'OK', CANCEL: 'CANCEL', YES: 'YES', NO: 'NO' },
@@ -198,5 +200,5 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   const files = readdirSync(dir).filter((f) => f.endsWith('.js')).sort((a, b) => (a === 'core_generated.js' ? -1 : b === 'core_generated.js' ? 1 : a.localeCompare(b)));
   // patch: { 파일이름: (원문) => 고친 글 } 시험에서 상수(예: DIRECTORY_URL)를 바꿔 불러올 때만 쓴다
   for (const f of files) vm.runInContext((patch[f] ?? ((x) => x))(readFileSync(new URL(f, dir), 'utf8')), sandbox, { filename: f });
-  return { sandbox, ss, list, alerts, prompts, menus, dialogs, events, cache, props, triggers, fetched, fetchOptions, run: (code) => vm.runInContext(code, sandbox) };
+  return { sandbox, ss, list, alerts, prompts, menus, dialogs, toasts, events, cache, props, triggers, fetched, fetchOptions, run: (code) => vm.runInContext(code, sandbox) };
 }

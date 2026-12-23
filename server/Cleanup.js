@@ -18,6 +18,7 @@ const CLEANUP_INTERVAL_HOURS = 1;
 function cleanupCalls() {
   cleanupCalls_();
   purgeNotices_(); // 만료된 공지도 함께 지운다 (이슈 #139)
+  refreshLatestRelease_(); // 12시간에 한 번 개발자가 공개한 최신 릴리스 번호를 확인해 둔다 (server/Version.js, 시트를 열 때 알린다)
 }
 
 // 응답: { ok: true, expired, cleared } 또는 { ok: false, error: not_ready | busy | server_error }

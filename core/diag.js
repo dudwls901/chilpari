@@ -6,6 +6,7 @@
 //   호출은 ID의 앞 8자만 남긴다. 오류는 영문 소문자 코드(bad_token 등)만 남기고 그 밖의 글은 "unknown"으로 바꾼다.
 // - 응답 시간은 최근 20번만 기억한다.
 import { formatClockSeconds } from './board-ui.js';
+import { PAGE_NEEDS_API_VERSION, SERVER_UPDATE_TEXT } from './version.js';
 
 export const MAX_SAMPLES = 20;
 
@@ -65,6 +66,14 @@ export function infoDiagText(state) {
   return '아직 확인 전';
 }
 
+// 학교 서버 API 버전 한 줄 (docs/design-auto-update.md 6장). api: 성공 응답의 apiVersion(core/version.js serverApiOf), 아직 받지 못했으면 null.
+// 서버가 이 화면보다 낮으면 업데이트 안내를 붙인다. 진단 화면에만 보인다(학생 앞 화면에는 띄우지 않는다).
+export function serverApiLine(api, need = PAGE_NEEDS_API_VERSION) {
+  if (!Number.isInteger(api) || api < 0) return '학교 서버 버전: 확인 전';
+  if (api < need) return `학교 서버 버전: API ${api} (이 화면은 ${need} 이상 필요). ${SERVER_UPDATE_TEXT}`;
+  return `학교 서버 버전: API ${api}`;
+}
+
 export function buildReport(diag, env) {
   const stats = responseStats(diag);
   const lines = [
@@ -83,5 +92,6 @@ export function buildReport(diag, env) {
     `급식·일정: ${infoDiagText(env.info)}`,
   ];
   if ('timetable' in env) lines.push(`시간표: ${timetableLabel(env.timetable)}`);
+  if ('serverApi' in env) lines.push(serverApiLine(env.serverApi));
   return lines.join('\n');
 }
