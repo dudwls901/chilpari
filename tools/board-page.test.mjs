@@ -1967,7 +1967,7 @@ test('진단 화면: 급식·일정 줄이 boardInfo 결과의 종류마다 정�
   const rows = [
     ['받기 전', null, '급식·일정: 아직 확인 전'],
     ['표시 중', INFO_OK, '급식·일정: 표시 중'],
-    ['서버에 설정 없음', { ok: true, configured: false }, '급식·일정: 서버에 NEIS 설정 없음 (시트 메뉴 `NEIS 급식·일정 설정`)'],
+    ['서버에 설정 없음', { ok: true, configured: false }, '급식·일정: 서버에 학교 설정 없음 (시트 메뉴 `처음 설정`의 학교 등록)'],
     ['서버 오류 응답', { ok: false, error: 'bad_token' }, '급식·일정: 서버가 오류 응답 (bad_token)'],
     ['빈 응답', 'undefined', '급식·일정: 서버가 오류 응답 (unknown)'],
     ['받았으나 내용 없음', { ok: true, configured: true, info: { meals: { status: 'error', items: [] }, events: { status: 'empty', today: [], upcoming: [] } } }, '급식·일정: 받았으나 오늘 표시할 내용 없음 (급식 오류, 일정 자료 없음)'],
@@ -2003,7 +2003,7 @@ test('앱 모드 진단 화면: 토큰이 없으면 토큰 없음, 받으면 같
   const p = openApp({ infoToken: APP_TOKEN });
   p.infos[0].ok({ ok: true, configured: false });
   const line = infoDiagLine(p);
-  assert.match(line, /서버에 NEIS 설정 없음/);
+  assert.match(line, /서버에 학교 설정 없음/);
   assert.ok(!p.els['diag-report'].value.includes(APP_TOKEN));
   const failed = openApp({ infoToken: APP_TOKEN });
   failed.infos[0].fail();

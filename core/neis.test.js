@@ -9,6 +9,7 @@ import {
   buildTimetable, timetableState, timetableNote, MAX_PERIODS,
   weekStartYmd, isMondayYmd, normalizeWeekOffset, MAX_WEEK_OFFSET, weekStartFor, weekRangeLabel, dayMark, timetableGrid, buildWeekTimetable, timetableNeedsNextPage,
   TIMETABLE_PAGE_SIZE, TIMETABLE_MAX_PAGES,
+  KEYLESS_MAX_ROWS, hasNeisKey, buildSchoolByCodeUrl, keylessSearchTruncated, parseScheduleChunk, collectKeylessSchedule, KEYLESS_SCHEDULE_MAX_REQUESTS, MAX_UPCOMING,
 } from './neis.js';
 
 // 시험용 값. 실제 키·학교 코드가 아니다.
@@ -560,7 +561,9 @@ const OK = { kind: 'ok', code: 'INFO-000' };
 test('neisStatusText: 설정·요청 결과·캐시를 보인다 (표)', () => {
   const rows = [
     ['모두 정상', { ...READY, meal: OK, schedule: OK, cacheHit: true }, [/인증키: 저장됨 \(모양 맞음\)/, /교육청 코드: 저장됨 \(모양 맞음\)/, /급식 요청: 정상/, /학사일정 요청: 정상/, /캐시에 있음/, /서버 쪽은 정상/]],
-    ['아무 설정 없음', { ...READY, keySaved: false, keyShapeOk: false, officeSaved: false, officeShapeOk: false, schoolSaved: false, schoolShapeOk: false, meal: null, schedule: null }, [/인증키: 없음/, /교육청 코드: 없음/, /학교 코드: 없음/, /NEIS 요청: 하지 않음/, /급식 요청: 요청하지 않음/]],
+    ['아무 설정 없음', { ...READY, keySaved: false, keyShapeOk: false, officeSaved: false, officeShapeOk: false, schoolSaved: false, schoolShapeOk: false, meal: null, schedule: null }, [/인증키: 없음 \(선택/, /교육청 코드: 없음/, /학교 코드: 없음/, /NEIS 요청: 하지 않음.*처음 설정/, /급식 요청: 요청하지 않음/]],
+    ['키 없이 학교만 (이슈 #187)', { ...READY, keySaved: false, keyShapeOk: false, meal: OK, schedule: OK }, [/인증키: 없음 \(선택: 주간 시간표에만/, /급식 요청: 정상/, /주간 시간표: 인증키가 있어야 나옵니다/, /서버 쪽은 정상/]],
+    ['키 있음이면 시간표도', { ...READY, meal: OK, schedule: OK }, [/주간 시간표: 인증키로 가져옴/]],
     ['코드 모양이 틀림', { ...READY, officeShapeOk: false, meal: null, schedule: null }, [/교육청 코드: 저장됨 \(모양이 맞지 않음\)/, /NEIS 요청: 하지 않음/]],
     ['키 거부', { ...READY, meal: { kind: 'bad_key', code: 'ERROR-290' }, schedule: { kind: 'bad_key', code: 'ERROR-290' } }, [/급식 요청: 키 거부됨.*\[ERROR-290\]/, /학사일정 요청: 키 거부됨/]],
     ['한도와 통신', { ...READY, meal: { kind: 'limit', code: null }, schedule: { kind: 'network', code: null } }, [/급식 요청: 요청 한도 초과/, /학사일정 요청: 통신 오류/]],
@@ -580,4 +583,159 @@ test('neisStatusText: 키 값·주소 모양이 어떤 입력에서도 나오지
   const probe = probeStatus({ thrown: `실패 ${url}`, http: null }, 'x');
   const text = neisStatusText({ ...READY, key: SECRET_KEY, office: 'X99', school: '7654321', meal: probe, schedule: probe });
   assert.ok(!text.includes(SECRET_KEY) && !text.includes('KEY=') && !/https?:/.test(text) && !text.includes('X99') && !text.includes('7654321'));
+});
+
+// ---------- 인증키 없이 (이슈 #187, docs/design-admin-setup.md 2-4) ----------
+test('키 없는 요청 주소: KEY 인자를 빼고 나머지는 같다', () => {
+  const NOKEY = { key: null, office: 'X99', school: '1234567' };
+  assert.equal(hasNeisKey(NOKEY), false);
+  assert.equal(hasNeisKey(CFG), true);
+  for (const url of [buildMealUrl(NOKEY, '20261210'), buildScheduleUrl(NOKEY, '20261210', '20261220'), buildSchoolKindUrl(NOKEY), buildSchoolSearchUrl(null, '가나다'), buildSchoolByCodeUrl(null, '1234567')]) {
+    const q = new URL(url).searchParams;
+    assert.equal(q.has('KEY'), false, url);
+    assert.ok(!url.includes('KEY='), url);
+  }
+  assert.equal(new URL(buildMealUrl(NOKEY, '20261210')).searchParams.get('MLSV_YMD'), '20261210', '급식은 하루 단위 그대로');
+  assert.equal(new URL(buildSchoolByCodeUrl(FAKE_KEY, '1234567')).searchParams.get('KEY'), FAKE_KEY, '키가 있으면 넣는다');
+  assert.equal(new URL(buildSchoolByCodeUrl(null, '1234567')).searchParams.get('SD_SCHUL_CODE'), '1234567');
+  assert.equal(new URL(buildSchoolByCodeUrl(null, '1234567')).searchParams.has('ATPT_OFCDC_SC_CODE'), false, '교육청 코드를 몰라도 된다');
+  for (const bad of ['123', '', null, '1234567&x=1']) assert.equal(buildSchoolByCodeUrl(null, bad), null, String(bad));
+  assert.equal(KEYLESS_MAX_ROWS, 5);
+});
+
+test('키 없는 학교 찾기: 전체 개수가 받은 후보보다 많으면 잘린 것이다 (표)', () => {
+  const five = Array.from({ length: 5 }, (_, i) => srow({ SD_SCHUL_CODE: String(7000100 + i) }));
+  const rows = [
+    ['5곳 중 5곳', parseSchoolResponse(schools(five, 5)), false],
+    ['8곳 중 5곳', parseSchoolResponse(schools(five, 8)), true],
+    ['1곳', parseSchoolResponse(schools([srow()], 1)), false],
+    ['너무 많음(11곳)은 잘림이 아니라 too_many', parseSchoolResponse(schools(five, 11)), false],
+    ['없음', parseSchoolResponse({ RESULT: { CODE: 'INFO-200' } }), false],
+    ['오류', parseSchoolResponse(null), false],
+    ['값 없음', null, false],
+  ];
+  for (const [name, found, want] of rows) assert.equal(keylessSearchTruncated(found), want, name);
+});
+
+// 키 없는 NEIS 학사일정 흉내: 범위 안의 행을 날짜순으로 앞에서 KEYLESS_MAX_ROWS개만 주고, 전체 개수는 맞게 준다
+const evRow = (ymd, title) => ({ AA_YMD: ymd, EVENT_NM: title });
+function keylessNeis(all) {
+  const calls = [];
+  const fetchRange = (from, to) => {
+    calls.push([from, to]);
+    const inRange = all.filter((r) => r.AA_YMD >= from && r.AA_YMD <= to).sort((a, b) => (a.AA_YMD < b.AA_YMD ? -1 : a.AA_YMD > b.AA_YMD ? 1 : 0));
+    if (inRange.length === 0) return parseScheduleChunk({ RESULT: { CODE: 'INFO-200', MESSAGE: '없음' } });
+    return parseScheduleChunk({ SchoolSchedule: [{ head: [{ list_total_count: inRange.length }, { RESULT: { CODE: 'INFO-000' } }] }, { row: inRange.slice(0, KEYLESS_MAX_ROWS) }] });
+  };
+  return { calls, fetchRange };
+}
+const T0 = '20261210';
+const T30 = '20270109';
+const titles = (r) => r.events.map((e) => `${e.ymd.slice(4)} ${e.title}`);
+
+test('학사일정 조각 읽기: 받은 행 수·전체 개수·마지막 날짜', () => {
+  const c = parseScheduleChunk({ SchoolSchedule: [{ head: [{ list_total_count: 12 }, { RESULT: { CODE: 'INFO-000' } }] }, { row: [evRow('20261212', '가'), evRow('20261211', '나'), evRow('20261211', '나'), evRow('x', '다'), evRow('20261213', '')] }] });
+  assert.equal(c.status, 'ok');
+  assert.equal(c.rawCount, 5);
+  assert.equal(c.total, 12);
+  assert.equal(c.lastYmd, '20261213', '제목이 빈 행도 날짜는 센다');
+  assert.deepEqual(c.events, [{ ymd: '20261211', title: '나' }, { ymd: '20261212', title: '가' }], '중복은 빼고 날짜순');
+  assert.deepEqual(parseScheduleChunk(null), { status: 'error', events: [], rawCount: 0, total: 0, lastYmd: null });
+  assert.equal(parseScheduleChunk({ RESULT: { CODE: 'INFO-200' } }).status, 'empty');
+});
+
+test('키 없는 학사일정: 좁혀 가며 받기 (표)', () => {
+  const rows = [
+    {
+      name: '5행 이하면 한 번에 끝',
+      all: [evRow(T0, '오늘 행사'), evRow('20261222', '방학식')],
+      calls: 1,
+      want: ['1210 오늘 행사', '1222 방학식'],
+    },
+    {
+      name: '일정 없음은 empty, 한 번만 부른다',
+      all: [],
+      calls: 1,
+      want: [],
+      status: 'empty',
+    },
+    {
+      name: '잘렸지만 앞쪽에서 오늘 + 다가오는 3개가 채워지면 한 번에 멈춘다 (마지막 날 것은 버림)',
+      all: [evRow(T0, '오늘'), evRow('20261211', 'a'), evRow('20261212', 'b'), evRow('20261213', 'c'), evRow('20261214', 'd'), evRow('20261215', 'e'), evRow('20261216', 'f')],
+      calls: 1,
+      want: ['1210 오늘', '1211 a', '1212 b', '1213 c'],
+    },
+    {
+      name: '오늘에 행이 많으면 마지막 날짜부터 다시 부른다',
+      all: [evRow(T0, '가'), evRow(T0, '나'), evRow(T0, '다'), evRow('20261211', '라'), evRow('20261211', '마'), evRow('20261211', '바'), evRow('20261220', '사'), evRow('20261225', '아')],
+      calls: 2,
+      want: ['1210 가', '1210 나', '1210 다', '1211 라', '1211 마', '1211 바', '1220 사', '1225 아'],
+    },
+    {
+      name: '한 날짜만으로 5행을 넘으면 받은 만큼 담고 다음 날로 (같은 요청을 되풀이하지 않는다)',
+      all: [...['가', '나', '다', '라', '마', '바', '사'].map((t) => evRow(T0, t)), evRow('20261218', '자')],
+      calls: 2,
+      want: ['1210 가', '1210 나', '1210 다', '1210 라', '1210 마', '1218 자'],
+    },
+    {
+      name: '날마다 행이 2개여도 오늘 + 다가오는 3개가 차면 멈춘다',
+      all: Array.from({ length: 31 }, (_, i) => [evRow(addDaysYmd(T0, i), '휴업' + i), evRow(addDaysYmd(T0, i), '행사' + i)]).flat(),
+      calls: 2,
+      wantFirst: ['1210 휴업0', '1210 행사0', '1211 휴업1', '1211 행사1'],
+    },
+    {
+      name: '날마다 같은 행이 6개(중복)라 한 요청에 하루씩이어도 요청은 최대 4번',
+      all: Array.from({ length: 31 }, (_, i) => Array.from({ length: 6 }, () => evRow(addDaysYmd(T0, i), `행사${i}`))).flat(),
+      calls: KEYLESS_SCHEDULE_MAX_REQUESTS,
+      want: ['1210 행사0', '1211 행사1', '1212 행사2', '1213 행사3'],
+    },
+  ];
+  for (const r of rows) {
+    const neis = keylessNeis(r.all);
+    const out = collectKeylessSchedule(neis.fetchRange, T0, T30);
+    assert.equal(neis.calls.length, r.calls, r.name + ': 요청 수');
+    assert.equal(out.requests, r.calls, r.name);
+    assert.equal(out.status, r.status ?? 'ok', r.name);
+    if (r.want) assert.deepEqual(titles(out), r.want, r.name);
+    if (r.wantFirst) assert.deepEqual(titles(out).slice(0, r.wantFirst.length), r.wantFirst, r.name);
+    assert.equal(neis.calls[0][0], T0, r.name + ': 첫 요청은 오늘부터');
+    for (const [from, to] of neis.calls) assert.ok(from <= to && to === T30, r.name);
+    // 같은 범위를 두 번 부르지 않는다
+    assert.equal(new Set(neis.calls.map((c) => c.join())).size, neis.calls.length, r.name + ': 같은 요청 반복 없음');
+  }
+});
+
+test('키 없는 학사일정: 요청 상한(maxRequests)을 넘기지 않는다', () => {
+  const all = Array.from({ length: 31 }, (_, i) => Array.from({ length: 6 }, () => evRow(addDaysYmd(T0, i), `행사${i}`))).flat();
+  const neis = keylessNeis(all);
+  const out = collectKeylessSchedule(neis.fetchRange, T0, T30, 2);
+  assert.equal(neis.calls.length, 2);
+  assert.deepEqual(titles(out), ['1210 행사0', '1211 행사1']);
+});
+
+test('키 없는 학사일정: 받은 것은 키 있는 한 번 요청과 같은 오늘·다가오는 일정이 된다', () => {
+  const all = [evRow(T0, '가'), evRow(T0, '나'), evRow(T0, '다'), evRow('20261211', '라'), evRow('20261211', '마'), evRow('20261211', '바'), evRow('20261220', '사'), evRow('20261225', '아')];
+  const out = collectKeylessSchedule(keylessNeis(all).fetchRange, T0, T30);
+  const full = parseScheduleResponse({ SchoolSchedule: [{ head: [{ list_total_count: all.length }, { RESULT: { CODE: 'INFO-000' } }] }, { row: all }] });
+  assert.deepEqual(summarizeEvents(out.events, T0), summarizeEvents(full.events, T0));
+  assert.equal(summarizeEvents(out.events, T0).upcoming.length, MAX_UPCOMING);
+});
+
+test('키 없는 학사일정: 실패 처리 (첫 요청 실패는 error, 나중 실패는 완전한 날까지)', () => {
+  const failFirst = collectKeylessSchedule(() => parseScheduleChunk(null), T0, T30);
+  assert.deepEqual(failFirst, { status: 'error', events: [], requests: 1 });
+  const throws = collectKeylessSchedule(() => { throw new Error('통신'); }, T0, T30);
+  assert.equal(throws.status, 'error');
+  const all = [evRow(T0, '가'), evRow(T0, '나'), evRow(T0, '다'), evRow('20261211', '라'), evRow('20261212', '마'), evRow('20261212', '바'), evRow('20261213', '사')];
+  const neis = keylessNeis(all);
+  let n = 0;
+  const later = collectKeylessSchedule((f, t) => (++n === 1 ? neis.fetchRange(f, t) : parseScheduleChunk(null)), T0, T30);
+  assert.equal(later.status, 'ok');
+  assert.deepEqual(titles(later), ['1210 가', '1210 나', '1210 다', '1211 라'], '잘린 마지막 날(12일)은 쓰지 않는다');
+  assert.deepEqual(collectKeylessSchedule(() => { throw new Error('부르면 안 됨'); }, '20261211', '20261210'), { status: 'error', events: [], requests: 0 }, '범위가 거꾸로면 부르지 않는다');
+});
+
+test('시간표 상태 no_key: 보드에 그대로 가고 날짜 칸은 비운다 (이전 화면은 none으로 읽어 숨긴다)', () => {
+  assert.deepEqual(buildTimetable({ status: 'no_key', days: [{ ymd: T0, periods: [{ period: 1, subject: 'x' }] }] }), { status: 'no_key', days: [] });
+  assert.deepEqual(timetableState({ timetable: { status: 'no_key' } }), { status: 'no_key', code: null });
 });

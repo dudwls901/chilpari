@@ -547,29 +547,61 @@ const schoolFetches = (t) => t.fetched.filter((u) => u.includes('schoolInfo'));
 const others = [SROW({ ATPT_OFCDC_SC_CODE: 'Y88', ATPT_OFCDC_SC_NM: '다른교육청', SD_SCHUL_CODE: '7000002', ORG_RDNMA: '다른시 가구 나로 3' })];
 const neisProps = (t) => Object.keys(t.props).filter((k) => k.startsWith('NEIS_'));
 
-test('설정 메뉴: 키, 학교 이름, 번호를 받아 NEIS가 준 코드를 저장하고 안내창에는 키를 보이지 않는다', () => {
+const SCHOOL_ONLY = { configured: false, props: { NEIS_OFFICE_CODE: OFFICE, NEIS_SCHOOL_CODE: SCHOOL } };
+
+test('인증키 넣기: 학교가 아직 없으면 키 → 학교 이름 → 번호를 받아 키와 NEIS가 준 코드를 저장하고 안내창에는 키를 보이지 않는다', () => {
   const t = open({ configured: false, answers: answers(KEY, '가나다', '1') });
   t.run('menuNeisSetup()');
   assert.equal(t.props.NEIS_OFFICE_CODE, OFFICE);
   assert.equal(t.props.NEIS_SCHOOL_CODE, SCHOOL);
   assert.equal(t.props.NEIS_API_KEY, KEY);
+  assert.equal(t.props.NEIS_SCHOOL_KIND, '초등학교', '시간표가 쓰는 학교급');
   assert.equal(t.prompts.length, 3);
-  assert.equal(t.alerts.at(-1).title, 'NEIS 설정을 저장했습니다');
+  assert.match(t.prompts[0].title, /NEIS 인증키 넣기 \(선택\)/);
+  assert.match(t.prompts[0].msg, /주간 시간표에만 필요합니다. 급식·학사일정은 인증키 없이도 나옵니다/);
+  assert.equal(t.alerts.at(-1).title, 'NEIS 인증키를 저장했습니다');
   assert.match(t.alerts.at(-1).msg, /가나다초등학교/);
   const q = new URL(schoolFetches(t)[0]).searchParams;
   assert.equal(q.get('SCHUL_NM'), '가나다');
   assert.equal(q.get('pSize'), '10');
+  assert.equal(q.get('KEY'), KEY, '넣은 키로 찾는다');
   for (const text of [JSON.stringify(t.alerts), JSON.stringify(t.prompts), JSON.stringify(t.events)]) assert.ok(!text.includes(KEY));
   assert.equal(t.info().configured, true, '저장 뒤 바로 쓸 수 있다');
 });
 
-test('설정 메뉴: 고른 학교의 학교급(시간표용)도 저장하고, 다른 학교를 고르면 바꾼다', () => {
-  const t = open({ configured: false, answers: answers(KEY, '가나다', '1') });
+test('인증키 넣기: 학교가 이미 있으면(학교 등록으로 정함) 키만 묻고, 그 학교로 키를 확인한 뒤 저장한다. 학교는 그대로', () => {
+  const t = open({ ...SCHOOL_ONLY, props: { ...SCHOOL_ONLY.props, NEIS_SCHOOL_KIND: '중학교' }, answers: answers(KEY) });
+  t.info();
+  assert.ok(t.cache.NEIS_INFO);
   t.run('menuNeisSetup()');
-  assert.equal(t.props.NEIS_SCHOOL_KIND, '초등학교');
-  const other = open({ responses: { school: SCHOOLS([SROW({ SCHUL_KND_SC_NM: '중학교' })]) }, props: { NEIS_SCHOOL_KIND: '초등학교' }, answers: answers('가나다', '1') });
-  other.run('menuNeisSetup()');
-  assert.equal(other.props.NEIS_SCHOOL_KIND, '중학교');
+  assert.equal(t.prompts.length, 1, '학교를 묻지 않는다');
+  assert.equal(t.props.NEIS_API_KEY, KEY);
+  assert.equal(t.props.NEIS_SCHOOL_CODE, SCHOOL);
+  assert.equal(t.props.NEIS_SCHOOL_KIND, '중학교', '학교급도 그대로');
+  assert.equal(t.cache.NEIS_INFO, undefined, '캐시를 비운다');
+  const check = new URL(schoolFetches(t).at(-1)).searchParams;
+  assert.equal(check.get('KEY'), KEY);
+  assert.equal(check.get('SD_SCHUL_CODE'), SCHOOL);
+  assert.equal(t.alerts.at(-1).title, 'NEIS 인증키를 저장했습니다');
+  assert.match(t.alerts.at(-1).msg, /주간 시간표가 나옵니다/);
+});
+
+test('인증키 넣기: 이미 키가 있어도 새 키를 넣으면 바꾼다 (지금 키는 보여 주지 않는다)', () => {
+  const NEW = 'n'.repeat(10) + 'fedcba9876543210';
+  const t = open({ answers: answers(NEW) });
+  t.run('menuNeisSetup()');
+  assert.match(t.prompts[0].msg, /지금 저장된 키가 있습니다/);
+  assert.ok(!JSON.stringify(t.prompts).includes(KEY));
+  assert.equal(t.props.NEIS_API_KEY, NEW);
+});
+
+test('인증키 넣기: 그 학교로 확인했더니 키 거부면 저장하지 않고, 키는 안내창에 보이지 않는다', () => {
+  const t = open({ ...SCHOOL_ONLY, responses: { school: KEY_ERR }, answers: answers(KEY) });
+  t.run('menuNeisSetup()');
+  assert.equal(t.props.NEIS_API_KEY, undefined);
+  assert.equal(t.alerts.at(-1).title, '인증키를 확인해 주세요');
+  assert.match(t.alerts.at(-1).msg, /인증키가 없어도 급식·학사일정은 나옵니다/);
+  assert.ok(!JSON.stringify(t.alerts).includes(KEY));
 });
 
 test('설정 메뉴: 후보가 하나여도 번호 확인을 받고, 목록에 학교급·교육청·주소 앞부분이 보인다', () => {
@@ -588,21 +620,6 @@ test('설정 메뉴: 후보가 여러 곳이면 고른 번호의 코드를 저�
   assert.match(t.prompts[2].msg, /2\. 가나다초등학교 \(초등학교\) \/ 다른교육청 \/ 다른시 가구 나로/);
   assert.equal(t.props.NEIS_OFFICE_CODE, 'Y88');
   assert.equal(t.props.NEIS_SCHOOL_CODE, '7000002');
-});
-
-test('설정 메뉴: 이미 키가 있으면 키를 묻지 않고, 코드를 바꾸면 캐시를 비운다', () => {
-  const t = open({ responses: { school: SCHOOLS([SROW(), ...others]) }, answers: answers('가나다', '2') });
-  t.info();
-  assert.ok(t.cache.NEIS_INFO);
-  t.run('menuNeisSetup()');
-  assert.equal(t.prompts.length, 2, '키 입력창이 없다');
-  assert.ok(!/인증키/.test(t.prompts[0].title + t.prompts[0].msg), '이미 저장된 키는 묻지 않는다');
-  assert.equal(t.props.NEIS_API_KEY, KEY);
-  assert.equal(t.props.NEIS_OFFICE_CODE, 'Y88');
-  assert.equal(t.props.NEIS_SCHOOL_CODE, '7000002');
-  assert.equal(t.cache.NEIS_INFO, undefined);
-  assert.ok(!JSON.stringify(t.prompts).includes(KEY), '현재 키를 입력창에 보여 주지 않는다');
-  assert.ok(schoolFetches(t)[0].includes(KEY), '저장된 키로 조회한다');
 });
 
 test('설정 메뉴: 입력이 틀리거나 취소하면 아무것도 저장하지 않는다', () => {
@@ -645,14 +662,6 @@ test('설정 메뉴: 결과 없음·후보 너무 많음·인증키 오류·오�
       assert.ok(!text.includes('open.neis.go.kr'), name + ': 요청 주소가 새지 않는다');
     }
   }
-});
-
-test('설정 메뉴: 저장된 키가 틀려도 키를 보이지 않고 지우고 다시 하라고 안내한다', () => {
-  const t = open({ responses: { school: KEY_ERR }, answers: answers('가나다') });
-  t.run('menuNeisSetup()');
-  assert.match(t.alerts.at(-1).msg, /NEIS 설정 지우기/);
-  assert.equal(t.props.NEIS_OFFICE_CODE, OFFICE, '기존 설정은 그대로');
-  assert.ok(!JSON.stringify(t.alerts).includes(KEY));
 });
 
 test('설정 메뉴: 편집자가 아니면 거부하고 아무것도 저장하지 않는다', () => {
@@ -777,4 +786,104 @@ test('상태 확인: 편집자만 실행하고, 아니면 NEIS를 부르지 않�
   t.run('menuNeisStatus()');
   assert.equal(t.fetched.length, 0);
   assert.match(statusAlert(t).msg, /편집자/);
+});
+
+// ---------- 인증키 없이 (이슈 #187, docs/design-admin-setup.md 2-4) ----------
+// 키 없는 NEIS 흉내: 범위 안 행을 날짜순 앞에서 5개만 주고 전체 개수는 맞게 준다
+const keylessSchedule = (rows) => (url) => {
+  const q = new URL(url).searchParams;
+  const hit = rows.filter((r) => r.AA_YMD >= q.get('AA_FROM_YMD') && r.AA_YMD <= q.get('AA_TO_YMD'));
+  if (hit.length === 0) return NO_DATA;
+  return { SchoolSchedule: [{ head: [{ list_total_count: hit.length }, { RESULT: { CODE: 'INFO-000' } }] }, { row: q.has('KEY') ? hit : hit.slice(0, 5) }] };
+};
+
+test('키 없음: 학교만 있으면 키 없이 급식(오늘 하루)·학사일정을 가져오고, 시간표는 부르지 않고 no_key', () => {
+  const t = open({ ...SCHOOL_ONLY, props: { ...SCHOOL_ONLY.props, NEIS_SCHOOL_KIND: '초등학교' } });
+  const res = t.info(TOKEN, 2, 3);
+  assert.equal(res.configured, true);
+  assert.equal(res.info.meals.status, 'ok');
+  assert.deepEqual(res.info.events.today, ['가명 행사']);
+  assert.deepEqual(res.info.timetable, { status: 'no_key', days: [], weekOffset: 0 });
+  assert.equal(t.fetched.filter((u) => u.includes('Timetable')).length, 0, '시간표는 부르지 않는다');
+  assert.ok(t.fetched.length > 0 && t.fetched.every((u) => !new URL(u).searchParams.has('KEY')), '모든 요청에 KEY가 없다');
+  assert.equal(new URL(t.fetched.find((u) => u.includes('mealServiceDietInfo'))).searchParams.get('MLSV_YMD'), TODAY);
+  const n = t.fetched.length;
+  t.info(TOKEN, 2, 3);
+  assert.equal(t.fetched.length, n, '캐시는 키가 있을 때와 같다');
+});
+
+test('키 없음: 학사일정이 5행에서 잘리면 마지막 날짜부터 좁혀 다시 부르고, 키 있을 때와 같은 오늘·다가오는 일정이 나온다', () => {
+  const rows = [
+    { AA_YMD: TODAY, EVENT_NM: '가명 행사 가' }, { AA_YMD: TODAY, EVENT_NM: '가명 행사 나' }, { AA_YMD: TODAY, EVENT_NM: '가명 행사 다' },
+    { AA_YMD: '20261211', EVENT_NM: '가명 라' }, { AA_YMD: '20261211', EVENT_NM: '가명 마' }, { AA_YMD: '20261211', EVENT_NM: '가명 바' },
+    { AA_YMD: '20261219', EVENT_NM: '가명 사' }, { AA_YMD: '20261222', EVENT_NM: '가명 방학식' },
+  ];
+  const keyless = open({ ...SCHOOL_ONLY, responses: { schedule: keylessSchedule(rows) } });
+  const a = keyless.info();
+  const calls = keyless.fetched.filter((u) => u.includes('SchoolSchedule')).map((u) => new URL(u).searchParams.get('AA_FROM_YMD'));
+  assert.deepEqual(calls, [TODAY, '20261211'], '두 번째 요청은 잘린 마지막 날짜부터');
+  const keyed = open({ responses: { schedule: keylessSchedule(rows) } });
+  const b = keyed.info();
+  assert.equal(keyed.fetched.filter((u) => u.includes('SchoolSchedule')).length, 1, '키가 있으면 한 번');
+  assert.deepEqual(a.info.events, b.info.events);
+  assert.equal(a.info.events.upcoming.length, 3);
+});
+
+test('키 없음: 첫 학사일정 요청이 실패하면 지금처럼 error, 5분 쉬고 마지막 성공값을 쓴다', () => {
+  const t = open({ ...SCHOOL_ONLY, responses: { schedule: 'throw' } });
+  const res = t.info();
+  assert.equal(res.info.events.status, 'error');
+  assert.equal(res.info.meals.status, 'ok');
+  assert.ok(t.cache.NEIS_FAIL);
+});
+
+test('키 모양이 틀리게 저장돼 있으면 키 없이 부른다 (틀린 키를 주소에 싣지 않는다)', () => {
+  const t = open({ ...SCHOOL_ONLY, props: { ...SCHOOL_ONLY.props, NEIS_API_KEY: '짧음' } });
+  assert.equal(t.info().configured, true);
+  assert.ok(t.fetched.every((u) => !u.includes('KEY=')));
+});
+
+test('등록 기록만 있는 서버(이슈 #187 전): boardInfo가 등록한 학교 코드로 교육청 코드를 한 번 찾아 저장하고 급식을 준다', () => {
+  const t = open({ configured: false, props: { DIRECTORY_CODE: SCHOOL } });
+  const res = t.info();
+  assert.equal(res.configured, true);
+  assert.equal(t.props.NEIS_OFFICE_CODE, OFFICE);
+  assert.equal(t.props.NEIS_SCHOOL_CODE, SCHOOL);
+  assert.equal(t.props.NEIS_SCHOOL_KIND, '초등학교');
+  const lookup = new URL(schoolFetches(t)[0]).searchParams;
+  assert.equal(lookup.get('SD_SCHUL_CODE'), SCHOOL);
+  assert.equal(lookup.has('KEY'), false);
+  const n = schoolFetches(t).length;
+  t.info();
+  assert.equal(schoolFetches(t).length, n, '한 번 채우면 다시 찾지 않는다');
+});
+
+test('등록 기록으로 학교를 못 찾으면 configured: false이고 5분 동안 다시 찾지 않는다', () => {
+  const t = open({ configured: false, props: { DIRECTORY_CODE: SCHOOL }, responses: { school: 'throw' } });
+  assert.deepEqual(t.info(), { ok: true, configured: false, apiVersion: 1 });
+  assert.deepEqual(t.info(), { ok: true, configured: false, apiVersion: 1 });
+  assert.equal(schoolFetches(t).length, 1);
+  assert.equal(t.props.NEIS_SCHOOL_CODE, undefined);
+  assert.ok(!JSON.stringify(t.events).includes('실패 https'), '예외 문구(요청 주소)를 남기지 않는다');
+});
+
+test('상태 확인: 키가 없어도 학교가 있으면 한 번씩 부르고, 시간표는 인증키가 있어야 나온다고 보인다', () => {
+  const t = open(SCHOOL_ONLY);
+  t.run('menuNeisStatus()');
+  assert.equal(t.fetched.length, 2);
+  assert.ok(t.fetched.every((u) => !u.includes('KEY=')));
+  assert.match(statusAlert(t).msg, /인증키: 없음 \(선택/);
+  assert.match(statusAlert(t).msg, /급식 요청: 정상/);
+  assert.match(statusAlert(t).msg, /주간 시간표: 인증키가 있어야 나옵니다/);
+});
+
+test('`NEIS 설정 지우기`를 했으면 boardInfo가 등록한 학교로 다시 채우지 않는다. 학교를 직접 고르면(인증키 넣기) 다시 나온다', () => {
+  const t = open({ props: { DIRECTORY_CODE: SCHOOL }, answers: { alerts: ['YES'], prompts: [{ button: 'OK', text: KEY }, { button: 'OK', text: '가나다' }, { button: 'OK', text: '1' }] } });
+  t.run('menuNeisClear()');
+  assert.equal(t.props.SCHOOL_INFO_OFF, '1');
+  assert.deepEqual(t.info(), { ok: true, configured: false, apiVersion: 1 });
+  assert.equal(schoolFetches(t).length, 0, '등록 기록으로 찾지 않는다');
+  t.run('menuNeisSetup()');
+  assert.equal(t.props.SCHOOL_INFO_OFF, undefined);
+  assert.equal(t.info().configured, true);
 });
