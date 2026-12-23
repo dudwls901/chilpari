@@ -111,7 +111,19 @@ export function parseArgs(args) {
   return out;
 }
 
-// method를 주면 식 평가 대신 그 CDP 명령을 보낸다. `Page.crash`처럼 응답 없이 연결이 끊기는 명령은 연결이 닫히면 성공이다.
+// CDP가 "페이지(렌더러)가 사라졌다"고 알리는 이벤트를 알아본다. 아니면 null.
+// 렌더러가 죽으면 브라우저 쪽 점검 서버가 먼저 `Inspector.detached`(reason "Render process gone.")나
+// `Inspector.targetCrashed`를 보내고, 소켓은 앱이 죽은 WebView를 치운 뒤에야 닫힌다(이슈 #177).
+export function targetGoneEvent(msg) {
+  if (!msg || typeof msg.method !== 'string') return null;
+  if (msg.method === 'Inspector.targetCrashed') return 'targetCrashed';
+  if (msg.method === 'Inspector.detached') return `detached(${msg.params?.reason ?? ''})`;
+  return null;
+}
+
+// method를 주면 식 평가 대신 그 CDP 명령을 보낸다. `Page.crash`처럼 응답 없이 페이지가 사라지는 명령은
+// 사라졌다는 이벤트(targetGoneEvent)나 명령을 보낸 뒤의 연결 끊김을 성공으로 보고 { gone: '<무엇을 봤는지>' }를 돌려준다.
+// 응답(id 1)이 오면 { result }를 돌려준다. timeoutMs는 /json 조회와 소켓 대기에 각각 걸린다.
 export async function evaluate({ port, expr, timeoutMs, method, params }) {
   const list = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(timeoutMs) })).json();
   const page = list.find((p) => p.type === 'page' && p.webSocketDebuggerUrl);
@@ -121,17 +133,21 @@ export async function evaluate({ port, expr, timeoutMs, method, params }) {
   wsUrl.port = String(port);
   return await new Promise((resolve, reject) => {
     const ws = new WebSocket(wsUrl.toString());
-    const timer = setTimeout(() => { try { ws.close(); } catch (e) { /* 이미 닫힘 */ } reject(new Error('timeout')); }, timeoutMs);
-    ws.onopen = () => ws.send(JSON.stringify(method ? { id: 1, method, params: params ?? {} } : { id: 1, method: 'Runtime.evaluate', params: { expression: expr, returnByValue: true } }));
-    ws.onerror = () => { clearTimeout(timer); if (method) resolve(null); else reject(new Error('ws_error')); };
-    ws.onclose = () => { if (method) { clearTimeout(timer); resolve(null); } };
+    let sent = false;
+    let settled = false;
+    const finish = (fn, v) => { if (settled) return; settled = true; clearTimeout(timer); try { ws.close(); } catch (e) { /* 이미 닫힘 */ } fn(v); };
+    const timer = setTimeout(() => finish(reject, new Error('timeout')), timeoutMs);
+    ws.onopen = () => { ws.send(JSON.stringify(method ? { id: 1, method, params: params ?? {} } : { id: 1, method: 'Runtime.evaluate', params: { expression: expr, returnByValue: true } })); sent = true; };
+    // 명령을 보내기 전의 오류·끊김은 실패다(페이지가 사라졌다는 증거가 아니다).
+    ws.onerror = () => { if (method && sent) finish(resolve, { gone: 'socket_error' }); else finish(reject, new Error('ws_error')); };
+    ws.onclose = () => { if (method && sent) finish(resolve, { gone: 'socket_closed' }); else finish(reject, new Error('ws_closed')); };
     ws.onmessage = (ev) => {
       const msg = JSON.parse(String(ev.data));
+      const gone = method ? targetGoneEvent(msg) : null;
+      if (gone) { finish(resolve, { gone }); return; }
       if (msg.id !== 1) return;
-      clearTimeout(timer);
-      ws.close();
-      if (msg.error || msg.result?.exceptionDetails) reject(new Error('eval_error'));
-      else resolve(method ? (msg.result ?? null) : msg.result?.result?.value);
+      if (msg.error || msg.result?.exceptionDetails) finish(reject, new Error('eval_error'));
+      else finish(resolve, method ? { result: msg.result ?? null } : msg.result?.result?.value);
     };
   });
 }

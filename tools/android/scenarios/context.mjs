@@ -7,6 +7,7 @@ import { judge } from './judge.mjs';
 
 export const PKG = 'kr.chilpari.board';
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const CRASH_WAIT_MS = 15000; // Page.crash 뒤 페이지가 사라졌다는 알림을 기다리는 한도(crashRenderer)
 
 // 조건이 참이 될 때까지 기다린다. 참이 된 값을 돌려주고, 시간이 지나면 null.
 export async function until(fn, timeoutMs, stepMs = 500) {
@@ -98,11 +99,20 @@ export async function createContext({ adb, apk, log = () => {} }) {
   }
   const probeInfo = () => probe(INFO_PROBE);
   const probeStandby = () => probe(STANDBY_PROBE);
+  // 렌더러를 죽이고 { ok, detail }을 돌려준다. ok는 CDP가 페이지가 사라졌다고 알렸거나(Inspector.detached·targetCrashed)
+  // 명령을 보낸 뒤 연결이 끊겼다는 뜻이다. 에뮬레이터에서는 Page.crash 뒤 그 알림까지 2~3초 걸릴 때가 있어
+  // 예전 3초 한도에 걸려 렌더러가 실제로 죽었는데도 실패로 나왔다(이슈 #177). 기다림은 넉넉히 15초로 둔다.
   async function crashRenderer() {
     const p = await webPort();
-    if (p === null) return false;
-    try { await evaluate({ port: p, method: 'Page.crash', timeoutMs: 3000 }); } catch (e) { return false; }
-    return true;
+    if (p === null) return { ok: false, detail: '점검 포트 없음' };
+    const t0 = Date.now();
+    try {
+      const r = await evaluate({ port: p, method: 'Page.crash', timeoutMs: CRASH_WAIT_MS });
+      if (r && r.gone) return { ok: true, detail: `${r.gone}, ${Date.now() - t0}ms` };
+      return { ok: false, detail: 'Page.crash에 응답이 왔다(페이지가 살아 있다)' };
+    } catch (e) {
+      return { ok: false, detail: `${e.message}, ${Date.now() - t0}ms` };
+    }
   }
   const isShown = (pr, number) => !!pr && pr.visible.includes('call') && new RegExp(`^${number}번 \\S+`).test(pr.title);
 
