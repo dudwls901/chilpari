@@ -63,3 +63,21 @@ test('웹앱 주소: Directory.js의 DIRECTORY_URL 한 줄만 통과한다', asy
   ];
   for (const [path, text, want] of rows) assert.equal(findContentViolations([{ path, text }]).length, want, `${path}: ${text.slice(0, 60)}`);
 });
+
+test('화면 코드 공개 페이지 주소: ScreenUpdate.js의 SCREEN_PAGE_URL 한 줄만 통과한다 (호스트는 그 줄에서 읽는다)', async () => {
+  const { findContentViolations, screenPageHost } = await import('./check-repo-hygiene.mjs');
+  const host = 'example-owner.github.io'; // 시험용 가짜 호스트
+  const line = `const SCREEN_PAGE_URL = 'https://${host}/chilpari/';`;
+  const screen = { path: 'server/ScreenUpdate.js', text: `// 설명\n${line}\nconst SCREEN_PUBLIC_KEY = '';\n` };
+  assert.equal(screenPageHost(screen.text), host);
+  const rows = [
+    [[screen], 0],
+    [[screen, { path: 'docs/a.md', text: `주소는 https://${host}/chilpari/api1/ 이다\n` }], 1],
+    [[screen, { path: 'android/app/build.gradle.kts', text: `val h = "${host.toUpperCase()}"\n` }], 1],
+    [[{ path: 'server/ScreenUpdate.js', text: `${line}\nconst X = '${host}';\n` }], 1], // 같은 파일의 다른 줄
+    [[screen, { path: 'docs/a.md', text: '`<계정>.github.io`는 괜찮다\n' }], 0],
+    [[{ path: 'server/ScreenUpdate.js', text: 'const SCREEN_PAGE_URL = PAGE;\n' }], 1], // 한 줄을 찾지 못함
+    [[{ path: 'docs/a.md', text: `https://${host}/\n` }], 0], // ScreenUpdate.js가 없는 목록(다른 시험)
+  ];
+  for (const [files, want] of rows) assert.equal(findContentViolations(files).length, want, JSON.stringify(files).slice(0, 160));
+});

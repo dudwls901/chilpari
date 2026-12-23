@@ -74,6 +74,21 @@ export function serverApiLine(api, need = PAGE_NEEDS_API_VERSION) {
   return `학교 서버 버전: API ${api}`;
 }
 
+// 화면 코드 한 줄 (docs/design-auto-update.md 7장 2단계). screen: 껍데기가 둔 window.chilpariScreen { source, reason, version }.
+// 이유는 고정 문구로만 바꾼다(받은 글을 그대로 보이지 않는다).
+const SCREEN_REASONS = {
+  off: '관리자가 자동 업데이트를 끔', no_key: '서명 공개키 없음', no_crypto: '이 기기에서 서명 확인 불가', no_storage: '기기 저장소 막힘',
+  config: '설정 오류', timeout: '시간 초과', fetch_manifest: '공개 페이지에 닿지 못함', fetch_bundle: '공개 페이지에 닿지 못함',
+  signature: '서명 불일치', older_than_builtin: '공개 페이지가 더 오래됨', crashed_before: '이전에 깨진 화면이라 건너뜀',
+};
+export function screenLine(screen) {
+  if (!screen || typeof screen !== 'object') return '화면 코드: 확인 전';
+  const version = typeof screen.version === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(screen.version) ? screen.version : '?';
+  if (screen.source === 'remote') return `화면 코드: 공개 페이지 ${version}`;
+  if (screen.source === 'builtin') return `화면 코드: 학교 서버 내장본 ${version} (${Object.prototype.hasOwnProperty.call(SCREEN_REASONS, screen.reason) ? SCREEN_REASONS[screen.reason] : '확인 실패'})`;
+  return '화면 코드: 확인 전';
+}
+
 export function buildReport(diag, env) {
   const stats = responseStats(diag);
   const lines = [
@@ -93,5 +108,6 @@ export function buildReport(diag, env) {
   ];
   if ('timetable' in env) lines.push(`시간표: ${timetableLabel(env.timetable)}`);
   if ('serverApi' in env) lines.push(serverApiLine(env.serverApi));
+  if ('screen' in env) lines.push(screenLine(env.screen));
   return lines.join('\n');
 }

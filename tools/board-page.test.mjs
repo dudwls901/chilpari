@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
-import { setup } from './fake-apps-script.mjs';
+import { setup, screenScripts } from './fake-apps-script.mjs';
 
 const PAGE = readFileSync(new URL('../server/BoardPage.html', import.meta.url), 'utf8');
 const U1 = '3f2b8c1e-9a4d-4e6f-8b7a-0c1d2e3f4a5b';
@@ -34,7 +34,7 @@ test('doGet: ?page=board는 보드 화면을 내려 주고 core 묶음이 들어
 // ---------- 정적 검사: 보드 화면이 하면 안 되는 일 ----------
 // PAGE는 파일 그대로(core 묶음 자리에 템플릿 표시만 있다), EXPANDED는 서버가 내려 주는 모양(core 묶음이 들어감)
 const EXPANDED = setup().run("doGet({ parameter: { page: 'board' } })").content;
-const scripts = [...EXPANDED.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+const scripts = screenScripts(EXPANDED);
 const PAGE_SCRIPT = scripts.at(-1);
 
 test('외부 주소·외부 자원·네트워크 API를 쓰지 않는다 (절대 규칙 2)', () => {
@@ -2323,7 +2323,7 @@ const THEME_KEY = 'chilpari.board.theme';
 const storedTheme = (lay, mode) => JSON.stringify({ v: 1, lay, mode });
 const localAt = (h, m = 0, day = 10) => new Date(2026, 11, day, h, m, 0).getTime(); // 기기 시간대 기준 2026-12-10(목)
 const pageWithPreview = (parameter) => setup().run(`doGet({ parameter: ${JSON.stringify({ page: 'board', ...parameter })} })`).content;
-const scriptOf = (html) => [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).at(-1);
+const scriptOf = (html) => screenScripts(html).at(-1);
 
 test('테마: 저장값이 없으면 히어로(a)·다크로 시작하고, 저장하지 않는다', () => {
   const p = openPage({ stored: saved() });

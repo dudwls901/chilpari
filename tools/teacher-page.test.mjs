@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
-import { setup, TEST_TEACHER_KEY } from './fake-apps-script.mjs';
+import { setup, TEST_TEACHER_KEY, screenScripts } from './fake-apps-script.mjs';
 
 const PAGE = readFileSync(new URL('../server/TeacherPage.html', import.meta.url), 'utf8');
 const KEY = 'chilpari.teacher';
@@ -34,7 +34,7 @@ test('doGet: 보드와 기본 응답은 그대로다', () => {
 
 // ---------- 정적 검사 ----------
 const EXPANDED = setup().run("doGet({ parameter: { page: 'teacher' } })").content;
-const scripts = [...EXPANDED.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+const scripts = screenScripts(EXPANDED);
 const PAGE_SCRIPT = scripts.at(-1);
 
 // 교사용 링크 열쇠(2026-12-21): 서버(doGet)가 주소의 열쇠와 '서버에 열쇠가 있나'를 화면에 끼워 준다. 경우마다 한 번만 만든다.
@@ -44,7 +44,7 @@ function pageScripts({ urlKey, required }) {
   if (!scriptCache.has(id)) {
     const parameter = urlKey === null ? { page: 'teacher' } : { page: 'teacher', k: urlKey };
     const html = setup({ teacherKey: required ? TK : null }).run(`doGet(${JSON.stringify({ parameter })})`).content;
-    scriptCache.set(id, [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]));
+    scriptCache.set(id, screenScripts(html));
   }
   return scriptCache.get(id);
 }

@@ -22,6 +22,10 @@ export const CLIENT_OUT_FILE = join(ROOT, 'server', 'core_client.html');
 export const DIRECTORY_CORE_DIR = join(ROOT, 'directory', 'core');
 export const DIRECTORY_OUT_FILE = join(ROOT, 'directory', 'core_generated.js');
 // 브라우저(웹 보드·교사용 웹 화면·명단 등록 창)에서도 쓰는 core 파일. 이 파일들(과 이들이 불러오는 파일)만 화면용 묶음에 들어간다.
+// 화면 코드 껍데기(server/screen_loader.html)에만 들어가는 core 파일. 화면용 묶음(core_client)에는 넣지 않는다:
+// 공개 페이지 화면의 core를 실행할 때 껍데기가 이미 만든 전역 이름과 겹치면 안 되기 때문이다(docs/design-auto-update.md 2단계).
+export const LOADER_MODULE = 'screen-update';
+export const LOADER_OUT_FILE = join(ROOT, 'server', 'screen_loader.html');
 export const CLIENT_MODULES = ['board-ui', 'board-queue', 'tts-text', 'neis', 'diag', 'config', 'teacher-ui', 'teacher-view', 'teacher-detail', 'roster-file', 'notice', 'board-theme', 'board-view', 'bell', 'teacher-key', 'pairing', 'version'];
 
 const HEADER = `// 자동 생성 파일입니다. 직접 고치지 마세요.
@@ -107,6 +111,18 @@ export function buildClientBundle(files, modules = CLIENT_MODULES) {
   return `<script>\n${js}</script>\n`;
 }
 
+// 껍데기용 묶음: screen-update.js 한 파일만. 다른 core 파일을 불러오면 안 되고(전역 이름이 겹침), 화면용 묶음에 들어가도 안 된다.
+export function buildLoaderBundle(files, clientModules = CLIENT_MODULES) {
+  const f = files.find((x) => x.base === LOADER_MODULE);
+  if (!f) throw new Error(`core/${LOADER_MODULE}.js가 없습니다`);
+  if (/^import\b/m.test(f.source)) throw new Error(`core/${LOADER_MODULE}.js는 다른 core 파일을 불러오지 않습니다 (껍데기와 화면 코드의 전역 이름이 겹친다)`);
+  const client = buildClientBundle(files, clientModules);
+  if (client.includes(`const ${moduleVar(LOADER_MODULE)} =`)) throw new Error(`화면용 묶음에 core/${LOADER_MODULE}.js가 들어가면 안 됩니다`);
+  const js = buildBundle([f]);
+  if (/<\/script|<\?/i.test(js)) throw new Error("껍데기 묶음에 '</script' 또는 '<?'가 들어 있습니다 (HTML을 깨뜨립니다)");
+  return `<script>\n${js}</script>\n`;
+}
+
 // 목록 서비스 묶음: directory/core의 파일 전부 + 그 파일들이 불러오는 core/ 파일(이어서 불러오는 것까지).
 // 같은 이름의 파일이 두 폴더에 있으면 막는다(상수 이름이 겹친다).
 export function buildDirectoryBundle(dirFiles, coreFiles) {
@@ -139,6 +155,7 @@ function main() {
   const outputs = [
     [OUT_FILE, buildBundle(files), 'server/core_generated.js'],
     [CLIENT_OUT_FILE, buildClientBundle(files), 'server/core_client.html'],
+    [LOADER_OUT_FILE, buildLoaderBundle(files), 'server/screen_loader.html'],
     [DIRECTORY_OUT_FILE, buildDirectoryBundle(readCoreFiles(DIRECTORY_CORE_DIR), files), 'directory/core_generated.js'],
   ];
   if (process.argv.includes('--check')) {

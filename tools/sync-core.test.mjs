@@ -197,3 +197,15 @@ test('목록 서비스 묶음에는 학생·호출을 다루는 파일이 없다
   for (const name of ['callRecord_', 'rosterParse_', 'poll_', 'report_', 'schema_']) assert.doesNotMatch(js, new RegExp(`^const ${name} =`, 'm'), name);
   assert.match(js, /^const directory_ =/m);
 });
+
+test('껍데기 묶음(screen_loader): screen-update.js만 넣고, 다른 core를 불러오거나 화면용 묶음에 들어가면 막는다', async () => {
+  const { buildLoaderBundle, readCoreFiles } = await import('./sync-core.mjs');
+  const files = readCoreFiles();
+  const out = buildLoaderBundle(files);
+  assert.ok(out.startsWith('<script>\n') && out.endsWith('</script>\n'));
+  assert.equal((out.match(/^const [a-zA-Z]+_ = \(\(\) => \{$/gm) || []).length, 1, '전역 이름은 screenUpdate_ 하나');
+  assert.ok(out.includes('const screenUpdate_ = (() => {'));
+  const withImport = files.map((f) => (f.base === 'screen-update' ? { ...f, source: "import { CONFIG } from './config.js';\n" + f.source } : f));
+  assert.throws(() => buildLoaderBundle(withImport), /불러오지 않습니다/);
+  assert.throws(() => buildLoaderBundle(files, ['board-ui', 'screen-update']), /화면용 묶음/);
+});

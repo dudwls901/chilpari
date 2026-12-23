@@ -200,10 +200,10 @@ test('onOpen: 알림이 실패해도(권한·속성 오류) 메뉴는 이미 만
   assert.equal(u.menus.length, 1);
 });
 
-test('관리자 메뉴 항목은 늘지 않는다 (관리자 흐름 변화 없음)', () => {
+test('버전 확인(0단계)은 메뉴를 늘리지 않는다. 업데이트 메뉴는 2단계의 선택 메뉴 `화면 자동 업데이트 켜기·끄기` 하나뿐이다', () => {
   const t = env();
   t.run('onOpen()');
-  assert.ok(!t.menus[0].items.some(([label]) => /업데이트|버전/.test(label)));
+  assert.deepEqual(t.menus[0].items.filter(([label]) => /업데이트|버전/.test(label)), [['화면 자동 업데이트 켜기·끄기', 'menuScreenUpdate']]);
 });
 
 // ---------- 주소는 한 곳에만 ----------

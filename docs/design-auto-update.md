@@ -4,6 +4,8 @@
 >
 > 2026-12-23: 시험 결과. S-B(학교 서버 페이지 안에서 외부 스크립트 실행)는 데스크톱 Chrome에서 통과(보드 앱은 호스트 허용 변경 뒤 확인). S-A(Apps Script API로 자기 업데이트)는 실패: 기본 Cloud 프로젝트에서는 API가 꺼져 있어 403이고, 켜려면 학교마다 표준 Cloud 프로젝트가 필요하다. 그래서 1단계는 하지 않고, 서버 코드 자동 업데이트는 알려진 문제로 둔다(이슈 #180).
 >
+> 2026-12-23: 2단계(화면 코드 ①-b, 서명 확인 포함) 구현 PR이 열렸다(7장 `2단계 진행`). 서명 키를 넣기 전까지는 모든 학교가 내장본을 쓴다.
+>
 > 2026-12-23: 사용자가 화면 코드 ①-b(8장 1번)를 허용했다. 결정 내용은 `decisions.md`의 `화면 코드 업데이트`. 업데이트는 **자동이 기본, 관리자가 끌 수 있게**(8장 4번 답). 1단계의 관리자 첫 설정 1개 증가와 시험(S-A·S-B)도 사용자가 승인했다.
 
 상태: **[제안]** 검토용 문서다. 정해진 것은 없다. 구현하지 않았다. 사용자(개발자)의 결정이 필요한 것은 8장에 모았다.
@@ -234,6 +236,19 @@ GitHub는 개발자가 쓰는 외부 서비스다. 위 요청에 학생 정보·
 - [ ] 사람이 확인(needs-device-test): 실제 시트에서 `onOpen` 알림이 뜨는지, 트리거에서 raw.githubusercontent.com을 읽는지
 - 0단계에서는 화면이 서버와 함께 배포되므로 안내가 뜰 일이 없다. 2단계(화면 코드를 개발자 공개 페이지에서 받음)부터 쓰인다
 - 요청이 GitHub에 남기는 것: 구글 서버의 IP와 Apps Script의 기본 User-Agent뿐이다(학교 이름·주소·토큰·학생 정보 없음). GitHub raw 접근 기록은 저장소 주인(개발자)이 볼 수 없다
+
+### 2단계 진행 (2026-12-23, 이슈 #182)
+
+- [x] 껍데기: `?page=board`·`?page=teacher`는 지금처럼 학교 서버가 연다. 화면 파일(`BoardPage.html`·`TeacherPage.html`)이 내장본(스타일·화면 틀·실행되지 않는 글 `text/x-chilpari-builtin`의 core·화면 JS)과 맨 뒤의 껍데기(`server/screen_loader.html`, 원본 `core/screen-update.js`)를 함께 가진다. 서버가 끼워 주는 값(`PREVIEW`, `URL_KEY`·`KEY_REQUIRED`·`APPROVE_BASE`)은 따로 떼어 내장본과 공개 페이지 화면이 같은 전역을 쓴다(이 약속을 호환되지 않게 바꾸면 API 버전을 올린다)
+- [x] 받기와 확인: 껍데기가 공개 페이지의 `/api<API_VERSION>/manifest.json`·`manifest.sig`를 받아 WebCrypto(ECDSA P-256)로 서명을 확인하고, 목록의 SHA-256·크기와 화면 묶음(`board.json`·`teacher.json`)이 맞을 때만 실행한다. 목록의 `api`는 서버와 같아야 하고 `version`은 서버(`SERVER_VERSION`, 내장본)보다 오래되면 안 된다(옛 서명 묶음으로 되돌리기 막기). 요청은 주소만 있는 GET(`credentials: 'omit'`, `referrerPolicy: 'no-referrer'`)
+- [x] 예비: 공개키가 자리표시자, `crypto.subtle`·`fetch` 없음, 기기 저장소 막힘, 5초 초과, 받기 실패, 서명·해시 불일치면 내장본. 받기 실패와 시간 초과가 함께 와도 한 번만 정한다(`createOnce`). 서명된 화면이 실행 중에 깨지면 내장본을 겹쳐 돌리지 않고 이 기기에 그 묶음 표시를 남긴 뒤 다시 연다(다음에는 내장본). 정하기 전에는 화면을 가린다
+- [x] 공개 페이지 주소는 `server/ScreenUpdate.js`의 `SCREEN_PAGE_URL` 한 줄뿐(위생 검사가 다른 곳의 호스트를 막는다). 공개키 `SCREEN_PUBLIC_KEY`는 지금 자리표시자(`''`)라 **진짜 키를 넣기 전까지 모든 학교가 내장본만 쓴다**(닫힌 쪽으로 실패)
+- [x] 묶음 만들기 `tools/build-screen-site.mjs`(같은 원본이면 같은 결과, 서명 키의 공개키가 저장소 상수와 다르면 만들지 않음), 키 도우미 `tools/screen-key.mjs`, 워크플로우 `.github/workflows/screen-pages.yml`(`main`에서만, Secret `SCREEN_SIGNING_KEY`가 없으면 경고만 남기고 배포를 건너뜀). 절차: `docs/screen-signing.md`
+- [x] 시트 메뉴 `화면 자동 업데이트 켜기·끄기`(Script Properties `SCREEN_UPDATE`='off'면 내장본만, 기본 켜짐). 보드 진단 화면(B4)에 `화면 코드: 공개 페이지 0.1.0` / `학교 서버 내장본 (이유)` 한 줄
+- [ ] 사람이 할 것: 서명 키 만들기·백업, 공개키 상수 PR, Secret 등록, GitHub Pages(Source: GitHub Actions) 켜기 (`docs/screen-signing.md`)
+- [ ] 사람이 확인(needs-device-test): 실제 HtmlService 페이지에서 공개 페이지 `fetch`(CORS)와 동적 `<script>` 실행·`google.script.run`이 되는지(S-B는 `<script src>` 방식으로 데스크톱 Chrome 통과. 이 PR은 `fetch` + 서명 확인 뒤 글로 실행하므로 다시 확인), 보드 WebView(Android 11·13)의 `crypto.subtle`(S-C), 학교망에서 github.io가 열리는지(S-D), 깨졌을 때 다시 열기(`location.reload`)가 HtmlService 안에서 되는지
+- [ ] 앱 WebView가 공개 페이지 호스트를 하위 자원으로 허용(별도 PR)
+- 남은 한계: Pages 배포는 한 번에 사이트 전체를 바꾼다. API 버전을 올릴 때 옛 `/api<N>/`도 계속 내려 주도록 워크플로우가 옛 버전 묶음을 함께 만들어야 한다(그때 고친다. 그 전까지 옛 서버는 내장본을 쓸 뿐 깨지지 않는다)
 
 이유:
 - 지금까지 기능 대부분이 서버를 바꿨으므로 **서버를 쉽게 올리는 1단계가 가장 효과가 크다**. 새 신뢰 없이 관리자 단계를 6 → 2로 줄인다.

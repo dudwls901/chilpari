@@ -21,6 +21,7 @@ function onOpen() {
     .addSeparator()
     .addItem('칠판 연결 기록 보기', 'menuPairLog')
     .addItem('NEIS 상태 확인', 'menuNeisStatus')
+    .addItem('화면 자동 업데이트 켜기·끄기', 'menuScreenUpdate')
     .addSeparator()
     .addItem('연결 코드 보기 (예비)', 'menuConnectionCode')
     .addItem('NEIS 설정 지우기', 'menuNeisClear')

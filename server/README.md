@@ -48,6 +48,8 @@
 | `Bell.js` | 관리 메뉴 `칠팔이 > 교시 시간 설정`과 창이 부르는 `bellSave`·`bellClear`(편집자만, 서버가 표를 다시 검사, Script Properties `BELL_SCHEDULE`). `boardInfo`가 `bellsField_`로 `bells`를 싣는다 (공개 함수 9개 그대로) |
 | `BellPage.html` | 종 시간 설정 창(700x600): 입력 칸 → 계산된 표(직접 수정 가능) → 오류 표시 → 저장·초기화 |
 | `core_client.html` | 자동 생성. 화면에서 쓰는 core 로직(`npm run sync:core`) |
+| `screen_loader.html` | 자동 생성. 보드·교사용 화면의 껍데기(원본 `core/screen-update.js`, `npm run sync:core`). 개발자 공개 페이지의 서명된 화면을 받아 확인하고, 아니면 내장본을 실행한다 |
+| `ScreenUpdate.js` | 화면 코드 업데이트 2단계(`docs/design-auto-update.md` 7장, `docs/screen-signing.md`). 공개 페이지 주소 `SCREEN_PAGE_URL`(저장소에서 이 한 줄뿐)·서명 공개키 `SCREEN_PUBLIC_KEY`(자리표시자 `''`면 내장본만), doGet이 껍데기에 끼우는 값(`screenShellFields_`), 시트 메뉴 `화면 자동 업데이트 켜기·끄기`(Script Properties `SCREEN_UPDATE`='off') |
 | `Board.js` | 보드용 서버 함수 `boardPoll`(토큰 검사 → 마지막 신호 갱신 → 새 호출 돌려주기), `boardReport`(수신·표시 시도 보고를 전이표대로 반영) |
 | `Status.js` | 교사용 서버 함수 `getCallStatuses`(호출 상태와 보드 마지막 신호를 읽기만 한다. 보드 토큰은 받지 않고 교사용 열쇠를 받는다) |
 | `Roster.js` | 관리 메뉴 `칠팔이 > 가명 명단 만들기`: 시험용 가명 학생 명단을 학생 시트에 채운다. 편집자만 실행 |

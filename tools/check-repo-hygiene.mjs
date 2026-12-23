@@ -75,14 +75,47 @@ export function hasForbiddenWebAppUrl(path, text) {
   return false;
 }
 
+// 화면 코드를 내려 주는 개발자 공개 페이지 주소(2026-12-23 결정): 공개 값이지만 저장소에는 server/ScreenUpdate.js의
+// `const SCREEN_PAGE_URL = '<주소>';` 한 줄에만 쓴다(앱은 빌드할 때 이 줄을 읽는다). 그 호스트가 다른 파일·줄에 있으면 막는다.
+// 호스트는 이 파일에 쓰지 않고 그 한 줄에서 읽는다.
+export const SCREEN_URL_FILE = 'server/ScreenUpdate.js';
+const SCREEN_URL_LINE = /^const SCREEN_PAGE_URL = 'https:\/\/([a-z0-9.-]+)\/[^'\n]*';$/;
+
+export function screenPageHost(text) {
+  for (const line of text.split('\n')) {
+    const m = SCREEN_URL_LINE.exec(line);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+// 공개 페이지 호스트가 있는 줄이 허용된 한 줄 밖에 있으면 true
+export function hasForbiddenScreenUrl(path, text, host) {
+  if (!host) return false;
+  let allowedUsed = false;
+  for (const line of text.split('\n')) {
+    if (!line.toLowerCase().includes(host)) continue;
+    if (path === SCREEN_URL_FILE && !allowedUsed && SCREEN_URL_LINE.test(line)) {
+      allowedUsed = true;
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
 export function findContentViolations(files) {
   const violations = [];
+  const screenFile = files.find((f) => f.path.replace(/\\/g, '/') === SCREEN_URL_FILE);
+  const screenHost = screenFile ? screenPageHost(screenFile.text) : null;
+  if (screenFile && !screenHost) violations.push({ path: SCREEN_URL_FILE, reason: 'SCREEN_PAGE_URL 한 줄을 찾지 못했다' });
   for (const { path, text } of files) {
     const p = path.replace(/\\/g, '/');
     if (PEM_PRIVATE.test(text)) violations.push({ path: p, reason: '개인 키(PEM) 내용이 들어 있다' });
     else if (PASSWORD_LITERAL.test(text)) violations.push({ path: p, reason: '서명 비밀번호로 보이는 값이 글자로 박혀 있다' });
     else if (BASE64_BLOB.test(text)) violations.push({ path: p, reason: '긴 base64 덩어리(keystore일 수 있음)가 들어 있다' });
     else if (hasForbiddenWebAppUrl(p, text)) violations.push({ path: p, reason: `웹앱 배포 주소가 들어 있다 (허용: ${DIRECTORY_URL_FILE}의 DIRECTORY_URL 한 줄뿐)` });
+    else if (hasForbiddenScreenUrl(p, text, screenHost)) violations.push({ path: p, reason: `화면 코드 공개 페이지 주소가 들어 있다 (허용: ${SCREEN_URL_FILE}의 SCREEN_PAGE_URL 한 줄뿐)` });
   }
   return violations;
 }

@@ -41,7 +41,7 @@ test('릴리스 워크플로우는 수동 실행과 v* 태그에서만 돌고 PR
   assert.match(release, /^\s+environment: release$/m);
 });
 
-test('GitHub Secrets는 release 워크플로우의 env 에서만 쓰고, 다른 워크플로우는 GITHUB_TOKEN 밖을 쓰지 않는다', () => {
+test('GitHub Secrets는 release 워크플로우와 화면 코드 배포(screen-pages)의 env 에서만 쓰고, 다른 워크플로우는 GITHUB_TOKEN 밖을 쓰지 않는다', () => {
   for (const f of workflows) {
     const text = read(`.github/workflows/${f}`);
     const refs = [...text.matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]);
@@ -49,6 +49,8 @@ test('GitHub Secrets는 release 워크플로우의 env 에서만 쓰고, 다른 
       assert.deepEqual([...new Set(refs)].sort(), [
         'CHILPARI_KEYSTORE_BASE64', 'CHILPARI_KEYSTORE_PASSWORD', 'CHILPARI_KEY_ALIAS', 'CHILPARI_KEY_PASSWORD',
       ]);
+    } else if (f === 'screen-pages.yml') {
+      assert.deepEqual([...new Set(refs)], ['SCREEN_SIGNING_KEY']);
     } else {
       for (const r of refs) assert.equal(r, 'GITHUB_TOKEN', `${f} 가 ${r} 를 쓴다`);
     }
@@ -177,4 +179,19 @@ test('점검기: 평문 HTTP를 허용하는 네트워크 설정을 거부한다
   const good = 'A: http://schemas.android.com/apk/res/android:cleartextTrafficPermitted(0x0101055f)=false';
   assert.equal(checkXmlDump('res/xml/n.xml', bad).length, 1);
   assert.deepEqual(checkXmlDump('res/xml/n.xml', good), []);
+});
+
+test('화면 코드 배포 워크플로우: main에서만, PR 이벤트 없음, 비밀은 env로만 넣고 run에서 출력하지 않는다. 키가 없으면 배포를 건너뛴다', () => {
+  const yml = noComments(read('.github/workflows/screen-pages.yml'));
+  const on = yml.split(/^permissions:/m)[0];
+  assert.match(on, /push:\n\s+branches: \[main\]/);
+  assert.doesNotMatch(yml, /pull_request|workflow_run|schedule:/);
+  assert.match(yml, /if: github\.ref == 'refs\/heads\/main'/);
+  const runs = runBlocks(yml);
+  assert.doesNotMatch(runs, /secrets\./);
+  assert.doesNotMatch(runs, /echo[^\n]*\$\{?SCREEN_SIGNING_KEY/, '키 값을 출력하지 않는다');
+  assert.doesNotMatch(yml, /set -x|xtrace|ACTIONS_STEP_DEBUG/);
+  assert.match(runs, /if \[ -z "\$\{SCREEN_SIGNING_KEY\}" \]/);
+  assert.match(yml, /needs\.build\.outputs\.has_key == 'true'/, '키가 없으면 배포 작업이 돌지 않는다');
+  assert.match(yml, /^\s+environment:\n\s+name: github-pages$/m);
 });
