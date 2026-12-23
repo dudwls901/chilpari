@@ -9,6 +9,7 @@
 | [spec-poc1.md](spec-poc1.md) | PoC-1 기술 명세: 시트 스키마, 상태 전이표, 서버 함수, 테스트 목록 |
 | [spec-poc2.md](spec-poc2.md) | PoC-2 기술 명세 [제안]: 안드로이드 보드 앱 구조, U4 측정 도구, 시험 전략, 이슈 분해 |
 | [spec-board-pairing.md](spec-board-pairing.md) | 칠판 QR 연결 설계 [결정 2026-12-21]: 학교 고르기 → 학년·반 → QR → 교사 폰 승인(교사용 링크 열쇠), 연결 기록, 공개 학교 목록, 기술 시험 결과 |
+| [design-auto-update.md](design-auto-update.md) | 업데이트를 학교에 전하는 방법 [제안, 설계 검토]: 바뀌는 것의 종류, 선택지(업데이트 메뉴·개발자 공개 페이지·라이브러리 등) 비교, 신뢰·보안, 추천 단계, 사용자 결정 |
 | [spike-sheet-text-write.md](spike-sheet-text-write.md) | 실험 결과: 스크립트로 쓴 글이 시트에 어떻게 저장되나 (수식·날짜·숫자 변환) |
 | [spike-webview-background.md](spike-webview-background.md) | 스파이크 #84: 서비스가 쥔 WebView가 앱이 뒤에 있어도 사는가 (측정 전, 절차와 표) |
 | [research-offline-tts.md](research-offline-tts.md) | 조사 #75 [제안]: 오프라인 한국어 음성 엔진 후보의 크기·구조·라이선스 비교, 보드 점검 순서 |
