@@ -20,16 +20,22 @@ const KEY = pem(generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey);
 const OTHER = pem(generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey);
 const PUB = publicKeyOf(KEY);
 const REPO = readRepo();
-const withKey = (repo, pub) => ({ ...repo, screenUpdateJs: repo.screenUpdateJs.replace("const SCREEN_PUBLIC_KEY = '';", `const SCREEN_PUBLIC_KEY = '${pub}';`) });
+// 저장소의 공개키 줄을 시험용 값으로 바꾼다 (진짜 비밀 키는 시험에 없으므로 일회용 키로 바꿔 서명한다)
+const KEY_LINE = /const SCREEN_PUBLIC_KEY = '[^']*';/;
+const setKey = (src, pub) => {
+  assert.match(src, KEY_LINE);
+  return src.replace(KEY_LINE, `const SCREEN_PUBLIC_KEY = '${pub}';`);
+};
+const withKey = (repo, pub) => ({ ...repo, screenUpdateJs: setKey(repo.screenUpdateJs, pub) });
 const CONST = readScreenConstants(REPO.screenUpdateJs);
 const enc = (s) => new TextEncoder().encode(s);
 const dec = (b) => new TextDecoder().decode(b);
 
 // ---------- 저장소의 상수 ----------
-test('server/ScreenUpdate.js: 공개 페이지 주소는 https 폴더 모양이고, 공개키는 지금 자리표시자라 학교 화면은 내장본만 쓴다(닫힌 쪽으로 실패)', () => {
+test('server/ScreenUpdate.js: 공개 페이지 주소는 https 폴더 모양이고, 공개키는 P-256 공개키 모양이다', () => {
   assert.ok(isBaseUrl(CONST.url), CONST.url);
-  assert.equal(CONST.publicKey, '', '진짜 공개키를 넣을 때 이 시험을 함께 고친다 (docs/screen-signing.md)');
-  assert.equal(isPublicKeyText(CONST.publicKey), false);
+  assert.equal(isPublicKeyText(CONST.publicKey), true, CONST.publicKey);
+  assert.equal(isPublicKeyText(''), false, '자리표시자는 공개키가 아니다(닫힌 쪽으로 실패)');
 });
 
 // ---------- 묶음 만들기 ----------
@@ -74,7 +80,7 @@ test('묶음: 같은 원본이면 같은 결과다 (만든 시각을 넣지 않�
 });
 
 test('묶음: 공개키가 자리표시자이거나 서명 키와 다르거나 P-256이 아니면 만들지 않는다', () => {
-  assert.throws(() => buildSite({ ...REPO, privateKeyPem: KEY }), /자리표시자/);
+  assert.throws(() => buildSite({ ...withKey(REPO, ''), privateKeyPem: KEY }), /자리표시자/);
   assert.throws(() => buildSite({ ...withKey(REPO, publicKeyOf(OTHER)), privateKeyPem: KEY }), /다릅니다/);
   const rsa = pem(generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey);
   assert.throws(() => buildSite({ ...withKey(REPO, PUB), privateKeyPem: rsa }), /P-256/);
@@ -124,7 +130,7 @@ test('doGet: 보드·교사용 화면은 껍데기 설정을 끼운다. 기본�
     const on = shellParts(pageHtml(page)).boot;
     assert.ok(on.includes(`mode: 'on'`), page);
     assert.ok(on.includes(`base: '${CONST.url}'`));
-    assert.ok(on.includes(`publicKey: ''`));
+    assert.ok(on.includes(`publicKey: '${CONST.publicKey}'`));
     assert.ok(on.includes(`api: Number('${API_VERSION}')`));
     assert.ok(on.includes(`serverVersion: '${SERVER_VERSION}'`));
     assert.ok(on.includes(`page: '${page}'`));
@@ -185,9 +191,10 @@ function runShell(html, { files = null, stored = {} } = {}) {
   return { win, ran, inert, fetchLog, reloads, store };
 }
 
-test('껍데기(doGet HTML): 공개키가 자리표시자인 지금은 공개 페이지에 묻지 않고 내장본 core → 화면 JS를 실행한다', () => {
+test('껍데기(doGet HTML): 공개키가 자리표시자이면 공개 페이지에 묻지 않고 내장본 core → 화면 JS를 실행한다', () => {
+  const patch = { 'ScreenUpdate.js': (src) => setKey(src, '') };
   for (const page of ['board', 'teacher']) {
-    const s = runShell(pageHtml(page));
+    const s = runShell(pageHtml(page, { patch }));
     assert.equal(s.fetchLog.length, 0);
     assert.equal(s.win.chilpariScreen.source, 'builtin');
     assert.equal(s.win.chilpariScreen.reason, 'no_key');
@@ -198,7 +205,7 @@ test('껍데기(doGet HTML): 공개키가 자리표시자인 지금은 공개 �
 });
 
 test('껍데기(doGet HTML): 끄면 공개키가 있어도 묻지 않는다', () => {
-  const patch = { 'ScreenUpdate.js': (src) => src.replace("const SCREEN_PUBLIC_KEY = '';", `const SCREEN_PUBLIC_KEY = '${PUB}';`) };
+  const patch = { 'ScreenUpdate.js': (src) => setKey(src, PUB) };
   const s = runShell(pageHtml('board', { patch, props: { SCREEN_UPDATE: 'off' } }));
   assert.equal(s.fetchLog.length, 0);
   assert.equal(s.win.chilpariScreen.reason, 'off');
@@ -210,7 +217,7 @@ async function settle(s) {
 }
 
 test('껍데기(doGet HTML): 공개키를 넣고 서명된 묶음이 있으면 공개 페이지 화면을 쓰고, 막히면 내장본', async () => {
-  const patch = { 'ScreenUpdate.js': (src) => src.replace("const SCREEN_PUBLIC_KEY = '';", `const SCREEN_PUBLIC_KEY = '${PUB}';`) };
+  const patch = { 'ScreenUpdate.js': (src) => setKey(src, PUB) };
   const files = buildSite({ ...withKey(REPO, PUB), privateKeyPem: KEY });
   for (const page of ['board', 'teacher']) {
     const s = runShell(pageHtml(page, { patch }), { files });

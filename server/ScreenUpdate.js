@@ -13,7 +13,7 @@
 
 const SCREEN_PAGE_URL = 'https://dudwls901.github.io/chilpari/';
 // 화면 코드 서명 공개키 (ECDSA P-256, 압축하지 않은 점 65바이트의 base64). 자리표시자: ''
-const SCREEN_PUBLIC_KEY = '';
+const SCREEN_PUBLIC_KEY = 'BJtVaL4i4xyjKMejiMPnKU8C6eEA7KyVLHfnS/j57FCZ5ojr3nX/GQNkJoX0UkX3bJADXDxxNOVYAKaLaLwV74Q=';
 
 // 자동 업데이트가 켜져 있나. 값이 없거나 'off'가 아니면 켜짐(기본)
 function screenUpdateEnabled_() {
