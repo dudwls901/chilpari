@@ -3,7 +3,8 @@
 학교 관리자의 구글 계정에서 도는 Apps Script 웹앱과 구글 시트(학생, 호출 두 탭). 학생 정보는 여기에만 있다.
 
 - 화면에서 부를 수 있는 함수 13개: `listClasses`, `listStudents`, `sendCall`, `getCallStatuses`, `boardPoll`, `boardReport`, 보드용 `boardInfo`(이슈 #92·#93), 교사용 공지 `listNotices`·`saveNotices`(이슈 #139), 칠판 QR 연결 `pairStart`·`pairClaim`·`pairInfo`·`pairDecide`(`docs/spec-board-pairing.md`) (docs/decisions.md). 교사용 6개(`listClasses`·`listStudents`·`sendCall`·`getCallStatuses`·`listNotices`·`saveNotices`)는 첫 인자로 **교사용 링크 열쇠**를 받는다(2026-12-21 결정, `docs/spec-board-pairing.md` 9장)
-- 메뉴(관리자 흐름 순서, 2026-12-22): 초기화, 명단 등록 창(붙여넣기, xlsx/csv 올리기), 가명 명단 만들기, NEIS 급식·일정 설정, 교시 시간 설정, 학교 등록, 교사용 링크 복사 / 칠판 연결 기록 보기, NEIS 상태 확인 / 예비·되돌리기 어려운 메뉴: 연결 코드 보기 (예비), NEIS 설정 지우기, 학교 등록 해제, 교사용 열쇠 새로 만들기, 칠판 토큰 새로 만들기
+- 메뉴(관리자 흐름 순서, 2026-12-23 이슈 #187): **처음 설정** / 명단 등록 창(붙여넣기, xlsx/csv 올리기), 가명 명단 만들기, 학교 등록, 교사용 링크 복사, 교시 시간 설정, NEIS 인증키 넣기 (선택, 시간표용) / 칠판 연결 기록 보기, NEIS 상태 확인, 화면 자동 업데이트 켜기·끄기 / 예비·되돌리기 어려운 메뉴: 초기화, 연결 코드 보기 (예비), NEIS 설정 지우기, 학교 등록 해제, 교사용 열쇠 새로 만들기, 칠판 토큰 새로 만들기
+- 처음 설치는 메뉴 `칠팔이 > 처음 설정` 하나로 한다(`docs/design-admin-setup.md`). 창이 체크리스트와 다음 할 일 단추를 보이고, 시트·정리 작업은 알아서 준비한다. NEIS 인증키는 선택이다(없어도 급식·학사일정은 나오고 주간 시간표만 숨긴다)
 - 배포: `clasp push` (사용자 Mac에서, 테스트 계정으로). `.clasp.json`은 커밋하지 않고 `.clasp.json.example`만 둔다
 - 실제 학교의 값(NEIS 키, 보드 토큰 해시 `BOARD_TOKEN_HASH`와 평문 `BOARD_TOKEN`, 교사용 열쇠 `TEACHER_KEY`, 웹앱 주소 `WEB_APP_URL`, 연결 기록 `PAIR_LOG`)은 Script Properties에만 둔다
 
@@ -34,10 +35,12 @@
 | `Code.js` | 웹앱 진입점. `doGet`(화면·상태 글자, `?page=approve` 승인 화면), `doPost`(화면 없는 보드용 JSON 진입점: `boardPoll`·`boardReport`와 칠판 연결 `pairClasses`·`pairStart`·`pairClaim`만 열고 같은 함수를 부른다, 명세 5-3b) |
 | `Pairing.js` | 칠판 QR 연결: `pairStart`(요청, 캐시 10분, 10분 30건), `pairClaim`(S 확인, 승인되면 토큰), `pairInfo`·`pairDecide`(승인 화면, 교사 열쇠 필수), `doPost` 전용 `pairClassesPost_`(학년·반 번호 쌍), 연결 기록 `PAIR_LOG`와 메뉴 `칠판 연결 기록 보기`. 시트를 건드리지 않는다 |
 | `ApprovePage.html` | 칠판 연결 승인 화면(교사 폰). 열쇠는 이 기기 저장소에서만 꺼내고, 없으면 요청번호를 10분 기억해 교사 화면의 `이어서 승인`으로 잇는다. 부르는 서버 함수는 `pairInfo`, `pairDecide` 둘뿐 |
-| `Setup.js` | 관리 메뉴 `칠팔이 > 초기화`: 학생·호출 시트와 머리글을 만든다. 편집자만 실행 |
+| `Setup.js` | 메뉴 만들기(`onOpen`)와 관리 메뉴 `칠팔이 > 초기화`(예비): 학생·호출 시트와 머리글을 만든다. 편집자만 실행 |
+| `SetupWizard.js` | `처음 설정`(이슈 #187): 메뉴 `menuSetup`과 창이 부르는 `setupRun({ action })` 하나(편집자만, 공개 함수 13개 그대로). 자동 초기화 `ensureSetup_`(시트·정리 작업 트리거를 멱등하게 준비, 시트가 필요한 메뉴가 먼저 부른다), 체크리스트 상태(규칙은 `core/admin-setup.js`), 창 안의 학교 찾기·등록·교사용 링크, `onOpen` 알림 `setupNoticeOnOpen_`(시트 머리글과 Script Properties만 읽는다). 상태 응답에는 주소·열쇠·토큰이 없다 |
+| `SetupPage.html` | 처음 설정 창(720x640). `google.script.run.setupRun`만 부르고 글자는 textContent로만 넣는다. 확인이 필요한 단계(이전 서버의 칠판 토큰, 교사용 열쇠 처음 만들기)는 창 안에서 묻는다 |
 | `Calls.js` | 화면에서 부르는 서버 함수 `sendCall`(호출 보내기). 잠금 안에서 순번을 정하고 한 줄을 쓴다 |
 | `Classes.js` | 화면에서 부르는 서버 함수 `listClasses`(학급 목록), `listStudents`(한 학급의 학생 목록). 읽기만 한다 |
-| `Info.js` | 보드용 `boardInfo`(오늘 급식·학사일정, NEIS)와 메뉴 `NEIS 급식·일정 설정`(인증키 → 학교 이름 → 후보에서 번호 선택, 코드는 직접 입력하지 않음)·`NEIS 상태 확인`(설정 저장 여부와 NEIS 응답 종류를 고정 문구로 보여 줌, 키·코드 값은 보이지 않음)·`NEIS 설정 지우기`. 키·학교 코드는 Script Properties에만 둔다 |
+| `Info.js` | 보드용 `boardInfo`(오늘 급식·학사일정, NEIS. 인증키는 선택: 없으면 키 없이 급식·학사일정을 가져오고 주간 시간표는 `no_key`, 등록 기록만 있는 서버는 학교 코드로 교육청 코드를 한 번 채운다)와 학교 찾기(`neisFindSchools_`, 학교 서버가 NEIS를 직접 부른다), 메뉴 `NEIS 인증키 넣기 (선택, 시간표용)`(함수 `menuNeisSetup`. 학교가 없을 때만 학교 이름 → 후보 번호)·`NEIS 상태 확인`(설정 저장 여부와 NEIS 응답 종류를 고정 문구로 보여 줌, 키·코드 값은 보이지 않음)·`NEIS 설정 지우기`. 키·학교 코드는 Script Properties에만 둔다 |
 | `Directory.js` | 관리 메뉴 `학교 등록`·`학교 등록 해제`(공개 학교 목록, `docs/spec-board-pairing.md` 8장)와 `doGet ?page=listcheck`(목록 서비스의 등록 확인에 캐시의 1회용 확인값으로만 답함). 목록 서비스 주소 `DIRECTORY_URL`은 **저장소에서 웹앱 주소를 쓸 수 있는 유일한 한 줄**(8-2a, 위생 검사)이고 비어 있으면 메뉴가 `목록 서비스 준비 중`을 보인다. 등록 비밀은 Script Properties `DIRECTORY_SECRET`·`DIRECTORY_CODE`에만. 등록에 싣는 웹앱 주소는 `webAppUrlForMenu_`(TeacherKey.js)가 `?page=listcheck` 점검을 통과시킨 것만 쓴다(옛 코드·없어진 배포면 붙여 넣게 하고, 그것도 안 되면 배포 관리 안내로 멈춘다). QR 연결 준비(`pairReadiness_`: 교사 열쇠·토큰 평문·웹앱 주소) 중 빠진 열쇠·토큰은 마지막 확인 뒤에 만든다(해시만 있는 이전 서버는 먼저 묻는다). 웹앱 주소를 모르면 안내하고 멈춘다 |
 | `TeacherKey.js` | 교사용 링크 열쇠: 교사 함수 6개가 맨 먼저 부르는 `checkTeacherKey_`(상수 시간 비교, 틀리면 `bad_key`, 열쇠가 없는 서버는 이행 규칙으로 통과), `doGet`이 교사 화면에 끼우는 값, 메뉴 `교사용 링크 복사`·`교사용 열쇠 새로 만들기`(편집자만). 열쇠는 Script Properties `TEACHER_KEY`에만. 메뉴가 쓰는 웹앱 주소(`webAppUrlForMenu_`)는 저장한 주소 → `getUrl()` 순으로 `webAppSelfCheck_`(`?page=listcheck`를 불러 `ok`/`old`/`unreachable`, 주소는 로그에 남기지 않음)를 통과한 것만 쓰고 `WEB_APP_URL`에 저장한다(`getUrl()`이 없어진 배포 주소를 줄 수 있다, 2026-12-22 실제 시트). QR 승인 주소(`webAppUrl_`, Pairing.js)도 저장한 주소가 먼저 |
 | `TeacherLinkPage.html` | 교사용 링크 창. [복사]는 창 안에서만 클립보드에 넣는다. 서버 함수를 부르지 않는다 |

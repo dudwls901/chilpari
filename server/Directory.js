@@ -7,6 +7,8 @@
 // - 등록 비밀은 Script Properties DIRECTORY_SECRET에만 둔다. 안내창·로그에 쓰지 않는다. 목록은 해시만 둔다.
 // - 1회용 확인값은 Script Properties에 5분 기한과 함께 둔다(스크립트 캐시는 메뉴 실행과 웹앱 실행 사이에 바로 보이지 않아 실제 시트에서 등록이 실패했다, 2026-12-22). ?page=listcheck는 그 값과 같은지만 답하고 아무것도 바꾸지 않는다.
 // - 메뉴 함수는 편집자만(assertEditor_). 화면용 공개 함수는 늘지 않는다.
+// - 학교 찾기는 학교 서버가 NEIS를 직접 부른다(Info.js neisFindSchools_, 이슈 #187). 키 없이 찾은 후보가 5곳을 넘을 때만 목록 서비스의 NEIS 후보 찾기를 쓴다.
+// - 등록한 학교는 NEIS 학교(급식·학사일정)로도 저장한다(비어 있을 때만). `학교 등록`이 끝나면 교사용 링크 창을 바로 연다.
 
 // 공개 학교 목록 서비스 주소 (8-2a). 저장소 전체에서 웹앱 주소를 쓸 수 있는 곳은 이 한 줄뿐이다(위생 검사가 확인한다).
 // 운영자 배포 전에는 빈 값이고, 그동안 `학교 등록`은 "목록 서비스 준비 중"을 보인다.
@@ -16,6 +18,7 @@ const DIRECTORY_URL = 'https://script.google.com/macros/s/AKfycbyfPOAKUZlD6uHYjy
 
 const DIRECTORY_SECRET_PROP = 'DIRECTORY_SECRET';
 const DIRECTORY_CODE_PROP = 'DIRECTORY_CODE';
+const DIRECTORY_NAME_PROP = 'DIRECTORY_NAME'; // 등록한 학교 이름(공개 값). `처음 설정` 창에 보일 때만 쓴다
 const DIRECTORY_NONCE_KEY = 'DIR_NONCE';
 
 const directoryReady_ = () => directoryLink_.isWebAppUrl(DIRECTORY_URL);
@@ -80,7 +83,8 @@ const DIRECTORY_READY_NOTES = Object.freeze({
   board_token: "· 칠판 토큰을 준비하지 못했습니다. 메뉴 '칠판 토큰 새로 만들기'를 한 뒤 다시 해 주세요.",
   url: "· 웹앱 주소를 모릅니다. 메뉴 '교사용 링크 복사'에서 웹앱 주소를 한 번 알려 주세요.",
 });
-const DIRECTORY_TEACHER_LINK_NOTE = "교사용 링크를 새로 만들었습니다. 메뉴 '교사용 링크 복사'로 링크를 복사해 선생님들께 보내 주세요. 관리자 폰에서도 한 번 열어 두어야 칠판 연결을 승인할 수 있습니다.";
+const DIRECTORY_TEACHER_LINK_NOTE = '교사용 링크를 새로 만들었습니다. 아래 링크를 복사해 선생님들께 보내 주세요. 관리자 폰에서도 한 번 열어 두어야 칠판 연결을 승인할 수 있습니다.';
+const DIRECTORY_TEACHER_LINK_NOTE_MENU = "교사용 링크를 새로 만들었습니다. 메뉴 '교사용 링크 복사'로 링크를 복사해 선생님들께 보내 주세요. 관리자 폰에서도 한 번 열어 두어야 칠판 연결을 승인할 수 있습니다.";
 
 function directoryMissing_() {
   const ready = pairReadiness_();
@@ -91,86 +95,109 @@ function directoryReadyAlert_(ui, missing) {
   ui.alert('학교 등록 전에 준비가 필요합니다', missing.map((m) => DIRECTORY_READY_NOTES[m] || '· 알 수 없는 준비 항목이 있습니다.').join('\n'), ui.ButtonSet.OK);
 }
 
-// 무엇을 만들지 정한다(아직 바꾸지 않는다). 결과 { teacherKey, boardToken } 또는 null(멈춤, 안내는 여기서)
-function directoryPlanReady_(ui) {
+// 무엇을 만들지 정한다(아직 바꾸지 않는다, 안내창 없음). `처음 설정` 창과 메뉴가 같이 쓴다.
+// 결과 { rest: 만들 수 없는 빠진 것(url 등), teacherKey, boardToken, tokenNeedsConfirm(해시만 있는 이전 서버라 한 번 물어야 함) }
+function directoryReadyPlan_() {
   const missing = directoryMissing_();
-  const rest = missing.filter((m) => m !== 'teacher_key' && m !== 'board_token');
-  if (rest.length > 0) {
-    directoryReadyAlert_(ui, rest);
-    return null;
-  }
-  const plan = { teacherKey: missing.includes('teacher_key'), boardToken: false };
+  const plan = { rest: missing.filter((m) => m !== 'teacher_key' && m !== 'board_token'), teacherKey: missing.includes('teacher_key'), boardToken: false, tokenNeedsConfirm: false };
   if (missing.includes('board_token')) {
     const state = boardTokenState_();
-    if (state === 'hash_only') {
-      const answer = ui.alert('칠판 토큰을 QR 연결용으로 새로 만듭니다', BOARD_TOKEN_RECONNECT_NOTE + ' 계속할까요?', ui.ButtonSet.YES_NO);
-      if (answer !== ui.Button.YES) return null;
-    }
+    plan.tokenNeedsConfirm = state === 'hash_only';
     plan.boardToken = state !== 'ok';
   }
   return plan;
 }
 
-// 정한 준비를 만들고 다시 본다. 준비되면 true, 아니면 안내하고 false
-function directoryApplyReady_(ui, plan) {
+// 메뉴용: 무엇을 만들지 정하고 필요하면 묻는다. 결과 plan 또는 null(멈춤, 안내는 여기서)
+function directoryPlanReady_(ui) {
+  const plan = directoryReadyPlan_();
+  if (plan.rest.length > 0) {
+    directoryReadyAlert_(ui, plan.rest);
+    return null;
+  }
+  if (plan.tokenNeedsConfirm) {
+    const answer = ui.alert('칠판 토큰을 QR 연결용으로 새로 만듭니다', BOARD_TOKEN_RECONNECT_NOTE + ' 계속할까요?', ui.ButtonSet.YES_NO);
+    if (answer !== ui.Button.YES) return null;
+  }
+  return plan;
+}
+
+// 정한 준비를 만들고 다시 본다. 결과: 아직 빠진 것 목록(빈 배열이면 준비됨)
+function directoryApplyReadyPlan_(plan) {
   if (plan.teacherKey) PropertiesService.getScriptProperties().setProperty(TEACHER_KEY_PROP, newTeacherKey_());
   if (plan.boardToken) makeBoardToken_();
-  const missing = directoryMissing_();
-  if (missing.length === 0) return true;
-  directoryReadyAlert_(ui, missing);
-  return false;
+  return directoryMissing_();
 }
 
 // 웹앱 주소는 webAppUrlForMenu_(TeacherKey.js)가 ?page=listcheck 점검까지 마친 것을 받는다. 목록 서비스도 같은 주소로 확인한다.
 
 // ---- 학교 고르기 ----
-// NEIS 설정이 있으면 그 학교(학교 NEIS 키로 학교기본정보 한 번), 없거나 못 읽으면 학교 이름 → 목록 서비스의 NEIS 후보 → 번호.
-// 결과: { code, name, region, kind } 또는 null(취소·실패, 안내는 여기서 한다)
+// 등록에 쓰는 학교 모양: { code, name, region, kind, office(교육청 코드, 모르면 null) }. NEIS 후보(core/neis.js parseSchoolResponse 모양)에서 바꾼다.
+const directorySchoolOf_ = (s) => ({ code: s.school, name: s.name, region: s.officeName || '', kind: s.kind || '', office: neis_.isOfficeCode(s.office) ? s.office : null });
+
+// NEIS 학교가 저장돼 있으면 그 학교(이슈 #187: 학교는 한 번만 고른다. 키가 없어도 된다), 없거나 못 읽으면 학교 이름 → 후보 → 번호(Info.js neisPickSchoolByPrompt_).
+// 결과: 위 모양 또는 null(취소·실패, 안내는 여기서 한다)
 function directoryChooseSchool_(ui) {
   const cfg = neisConfig_();
   if (cfg !== null) {
-    const found = neisFetchParsed_(neis_.buildSchoolKindUrl(cfg), neis_.parseSchoolResponse);
-    const s = found.status === 'ok' ? found.schools.find((x) => x.school === cfg.school) : null;
-    if (s) return { code: s.school, name: s.name, region: s.officeName, kind: s.kind };
+    const s = neisSchoolByCode_(cfg.school);
+    if (s) return directorySchoolOf_(s);
   }
-  const typed = neisPrompt_(ui, '학교 등록 1/3: 학교 이름', '공개 학교 목록에 올릴 학교 이름을 두 글자 이상 입력하세요 (예: 샘플중). 다음 단계에서 NEIS에서 찾은 학교 목록을 보여 드립니다.');
-  if (typed === null) return null;
-  const q = directoryLink_.normalizeSearchQuery(typed);
-  if (q === null) {
-    ui.alert('학교 이름을 확인해 주세요', '학교 이름을 2~20자로 입력해 주세요.', ui.ButtonSet.OK);
-    return null;
+  const picked = neisPickSchoolByPrompt_(ui, { name: '학교 등록 1/3: 학교 이름', pick: '학교 등록 2/3: 학교 선택' });
+  return picked === null ? null : directorySchoolOf_(picked);
+}
+
+// ---- 등록 (메뉴 `학교 등록`과 `처음 설정` 창이 같이 쓴다) ----
+// 준비(plan)를 만들고 목록 서비스에 등록한다. 성공하면 등록 비밀·학교 코드를 저장하고, 고른 학교를 NEIS 학교로도 저장한다(비어 있을 때만).
+// 결과: { ok: 등록됨(목록이 ok로 답함), notice: { title, message }, teacherKeyMade, missing?: 준비가 덜 됨 }
+function directoryRegisterSchool_(school, url, plan) {
+  const missing = directoryApplyReadyPlan_(plan);
+  if (missing.length > 0) return { ok: false, missing, teacherKeyMade: plan.teacherKey };
+  const props = PropertiesService.getScriptProperties();
+  const savedSecret = props.getProperty(DIRECTORY_SECRET_PROP);
+  const nonce = directoryLink_.makeNonce(Utilities.getUuid());
+  directoryNonceWrite_(nonce);
+  let res;
+  try {
+    const body = { action: 'register', code: school.code, url, nonce };
+    // 저장된 비밀은 같은 학교 코드로 등록했을 때만 보낸다(다른 학교의 항목을 고치는 데 쓰이지 않게)
+    if (directoryLink_.isSecret(savedSecret) && props.getProperty(DIRECTORY_CODE_PROP) === school.code) body.secret = savedSecret;
+    res = directoryPost_(body);
+  } finally {
+    try {
+      directoryNonceClear_();
+    } catch (e) {
+      // 기한(5분)이 지나면 읽어도 무효다
+    }
   }
-  const res = directoryPost_({ action: 'neisSearch', q });
-  if (!res || res.ok !== true) {
-    directoryAlert_(ui, directoryLink_.directoryNotice('neisSearch', res));
-    return null;
+  const ok = Boolean(res && res.ok === true);
+  if (ok) {
+    if (directoryLink_.isSecret(res.secret)) props.setProperty(DIRECTORY_SECRET_PROP, res.secret);
+    props.setProperty(DIRECTORY_CODE_PROP, school.code);
+    const name = res.school && typeof res.school.name === 'string' && res.school.name !== '' ? res.school.name : school.name;
+    if (name) props.setProperty(DIRECTORY_NAME_PROP, String(name).slice(0, 40)); // 처음 설정 창에 보일 학교 이름(공개 값)
+    // 학교는 한 번만 고른다(이슈 #187): 급식·학사일정에도 이 학교를 쓴다. 교육청 코드를 모르면 NEIS에서 학교 코드로 읽는다(키 없이 됨)
+    try {
+      neisAdoptSchool_({ office: school.office, school: school.code, kind: school.kind });
+      if (!neis_.isOfficeCode(school.office)) {
+        const found = neisSchoolByCode_(school.code);
+        if (found) neisAdoptSchool_(found);
+      }
+    } catch (e) {
+      // 등록은 끝났다. NEIS 학교는 boardInfo가 나중에 등록 기록으로 채운다(neisAdoptRegisteredSchool_)
+    }
   }
-  if (res.status === 'too_many') {
-    neisNotice_(ui, 'too_many');
-    return null;
-  }
-  const list = directoryLink_.readCandidates(res);
-  if (list.length === 0) {
-    neisNotice_(ui, 'empty');
-    return null;
-  }
-  const lines = neis_.schoolCandidateText(list.map((s) => ({ name: s.name, kind: s.kind, officeName: s.region, address: s.address })));
-  const pick = neisPrompt_(ui, '학교 등록 2/3: 학교 선택', '찾은 학교입니다. 등록할 학교의 번호를 입력하세요. 이름이 같은 학교가 다른 지역에 있을 수 있으니 교육청과 주소를 확인하세요.\n\n' + lines);
-  if (pick === null) return null;
-  const index = neis_.parseSchoolChoice(pick, list.length);
-  if (index === null) {
-    neisNotice_(ui, 'bad_choice');
-    return null;
-  }
-  const c = list[index];
-  return { code: c.code, name: c.name, region: c.region, kind: c.kind };
+  const notice = directoryLink_.directoryNotice('register', res, directoryLink_.schoolLabel(res && res.school ? res.school : school));
+  return { ok, notice, teacherKeyMade: plan.teacherKey };
 }
 
 // ---- 시트 메뉴 `학교 등록` ----
+// 성공하면 다음 할 일인 교사용 링크 창을 바로 연다(이슈 #187). 창 위쪽에 등록 결과를 적는다.
 function menuDirectoryRegister() {
   const ui = SpreadsheetApp.getUi();
   try {
     assertEditor_();
+    ensureSetupQuietly_(); // 시트·정리 작업이 없으면 조용히 준비한다(server/SetupWizard.js)
     if (!directoryReady_()) {
       ui.alert('목록 서비스 준비 중', '공개 학교 목록 서비스가 아직 준비되지 않았습니다. 그동안 칠판은 `연결 코드 보기 (예비)`의 연결 코드로 연결해 주세요.', ui.ButtonSet.OK);
       return;
@@ -184,31 +211,18 @@ function menuDirectoryRegister() {
     const school = directoryChooseSchool_(ui);
     if (school === null) return;
     if (ui.alert('학교 등록 3/3: 확인', directoryLink_.registerConfirmText(school), ui.ButtonSet.YES_NO) !== ui.Button.YES) return;
-    if (!directoryApplyReady_(ui, plan)) return;
-
-    const props = PropertiesService.getScriptProperties();
-    const savedSecret = props.getProperty(DIRECTORY_SECRET_PROP);
-    const nonce = directoryLink_.makeNonce(Utilities.getUuid());
-    directoryNonceWrite_(nonce);
-    let res;
-    try {
-      const body = { action: 'register', code: school.code, url, nonce };
-      // 저장된 비밀은 같은 학교 코드로 등록했을 때만 보낸다(다른 학교의 항목을 고치는 데 쓰이지 않게)
-      if (directoryLink_.isSecret(savedSecret) && props.getProperty(DIRECTORY_CODE_PROP) === school.code) body.secret = savedSecret;
-      res = directoryPost_(body);
-    } finally {
-      try {
-        directoryNonceClear_();
-      } catch (e) {
-        // 기한(5분)이 지나면 읽어도 무효다
-      }
+    const done = directoryRegisterSchool_(school, url, plan);
+    if (done.missing) {
+      directoryReadyAlert_(ui, done.missing);
+      return;
     }
-    if (res && res.ok === true) {
-      if (directoryLink_.isSecret(res.secret)) props.setProperty(DIRECTORY_SECRET_PROP, res.secret);
-      props.setProperty(DIRECTORY_CODE_PROP, school.code);
+    const key = PropertiesService.getScriptProperties().getProperty(TEACHER_KEY_PROP);
+    if (done.ok && teacherKey_.isTeacherKeyShape(key)) {
+      const next = done.teacherKeyMade ? DIRECTORY_TEACHER_LINK_NOTE : '다음 할 일: 아래 교사용 링크를 선생님들께 보내 주세요. 관리자 폰에서도 한 번 열어 두어야 칠판 연결을 승인할 수 있습니다.';
+      showTeacherLink_(ui, teacherKey_.buildTeacherLink(url, key), done.notice.title + '. ' + done.notice.message + '\n' + next);
+      return;
     }
-    const notice = directoryLink_.directoryNotice('register', res, directoryLink_.schoolLabel(res && res.school ? res.school : school));
-    directoryAlert_(ui, plan.teacherKey ? { title: notice.title, message: notice.message + '\n\n' + DIRECTORY_TEACHER_LINK_NOTE } : notice);
+    directoryAlert_(ui, done.teacherKeyMade ? { title: done.notice.title, message: done.notice.message + '\n\n' + DIRECTORY_TEACHER_LINK_NOTE_MENU } : done.notice);
   } catch (e) {
     ui.alert('학교를 등록하지 못했습니다', e && e.code === 'forbidden' ? String(e.message) : '알 수 없는 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.', ui.ButtonSet.OK);
   }
@@ -235,6 +249,7 @@ function menuDirectoryUnregister() {
     if (res && (res.ok === true || res.error === 'not_found')) {
       props.deleteProperty(DIRECTORY_SECRET_PROP);
       props.deleteProperty(DIRECTORY_CODE_PROP);
+      props.deleteProperty(DIRECTORY_NAME_PROP);
     }
     directoryAlert_(ui, directoryLink_.directoryNotice('unregister', res));
   } catch (e) {

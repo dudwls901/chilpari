@@ -108,11 +108,12 @@ for (const [name, prompts, expected] of BAD_INPUT) {
   });
 }
 
-test("'학생' 시트가 없으면 초기화부터 하라고 알린다", () => {
+test("'학생' 시트가 없으면 조용히 만들고 이어 간다 (이슈 #187: 초기화를 잊어도 된다)", () => {
   const t = setup({ sheets: [], answers: { prompts: [ok(''), ok('')] } });
   run(t);
-  assert.match(t.alerts.at(-1).msg, /초기화/);
-  assert.equal(t.prompts.length, 0, '묻기 전에 막는다');
+  assert.ok(t.ss.getSheetByName('학생'));
+  assert.equal(t.prompts.length, 2, '묻고 만든다');
+  assert.match(t.alerts.at(-1).msg, /가명 명단 \d+명/);
 });
 
 test('머리글이 다른 시트에는 쓰지 않는다', () => {

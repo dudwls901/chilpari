@@ -6,6 +6,7 @@ function menuPseudonymRoster() {
   const ui = SpreadsheetApp.getUi();
   try {
     assertEditor_();
+    ensureSetupQuietly_(); // 시트·정리 작업이 없으면 조용히 준비한다(이슈 #187, server/SetupWizard.js)
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const sheet = ss.getSheetByName(schema_.SHEET_NAMES.STUDENTS);
     if (sheet === null) throw new Error("'학생' 시트가 없습니다. 먼저 메뉴 '칠팔이 > 초기화'를 실행하세요.");
