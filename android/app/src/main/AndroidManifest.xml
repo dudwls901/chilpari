@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 신호 기록기(#71): 네트워크 연결/끊김을 본다(일반 권한, 승인 화면 없음). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 상시 서비스(폴러). 유형은 specialUse(spec-poc2 3-7). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Android 13 이상: 알림 권한(런타임 요청, 거부해도 서비스는 돈다). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 부분 웨이크락·와이파이락. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 배터리 최적화 제외 요청 화면(직접 설치 배포라 스토어 정책 대상 아님, 허용은 사람이 누른다). -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 호출 화면을 다른 앱 위에 띄우는 오버레이 창(#66). 특수 권한이라 설정 화면에서 사람이 허용한다. 없으면 소리·알림만 쓴다. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- 부팅·앱 업데이트 뒤 서비스 재시작(#64). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- Android 11 이상: 설치된 TextToSpeech 엔진을 볼 수 있어야 음성 목록·엔진 지정이 된다. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:supportsRtl="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|smallestScreenSize"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 칠판 QR 연결(docs/spec-board-pairing.md). 연결 안 된 앱의 첫 화면. 앱 안에서만 연다(exported=false).
+             방향·크기가 바뀌면 화면이 스스로 다시 그린다(진행 중인 요청과 S를 잃지 않게 다시 만들지 않는다). -->
+        <activity
+            android:name=".pairing.PairingActivity"
+            android:theme="@style/Theme.Chilpari.Settings"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|smallestScreenSize|density|uiMode"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- B1 연결 설정. 앱 안에서만 연다(exported=false). 방향이 바뀌어도 다시 만들지 않아 입력을 유지한다. -->
+        <activity
+            android:name=".ui.SettingsActivity"
+            android:theme="@style/Theme.Chilpari.Settings"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|smallestScreenSize"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 권한 세 가지를 차례로 받는 한 화면(칠판 연결 직후, 앱을 켤 때 빠진 것이 있으면). 앱 안에서만 연다(exported=false).
+             시스템 창·설정 화면에서 돌아오면 다시 읽으므로 방향이 바뀌어도 다시 만들지 않는다. -->
+        <activity
+            android:name=".ui.PermissionSetupActivity"
+            android:theme="@style/Theme.Chilpari.Settings"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|smallestScreenSize|density|uiMode"
+            android:exported="false" />
+
+        <!-- U4 측정 화면(#72, 5개 조건 실험 모드). 연결 설정 화면의 버튼으로만 연다(exported=false, intent-filter 없음).
+             release에서 측정 조건을 정하는 길은 이 화면뿐이다. -->
+        <activity
+            android:name=".experiment.ExperimentActivity"
+            android:exported="false" />
+
+        <!-- 폴러를 쥔 포그라운드 서비스. 앱 안에서만 시작한다(exported=false). -->
+        <service
+            android:name=".BoardService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <!-- 사용 이유: 교실 전자칠판에 학생 호출을 띄우려고, 앱 화면이 뒤에 있어도 서버를 짧은 주기로 조회한다.
+                 (서버에서 받아야 하는 시점을 예측할 수 없고, 일정 시간 안에 끝나는 전송 작업이 아니다.) -->
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="classroom-call-board-poller" />
+        </service>
+
+        <!-- 부팅 완료·앱 업데이트 뒤 재시작(#64). 방송은 시스템이 보내므로 exported=false여도 받는다.
+             directBootAware를 두지 않아 사용자 잠금 해제 전에는 깨어나지 않는다(앱 저장소가 잠겨 있다). -->
+        <receiver
+            android:name=".boot.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

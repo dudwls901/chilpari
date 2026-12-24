@@ -3,7 +3,19 @@
 | 문서 | 내용 |
 |---|---|
 | [decisions.md](decisions.md) | 결정 / 제안 / 미정 요약. 기획서와 다르면 이쪽이 최신 |
+| [admin-flow.md](admin-flow.md) | 학교 관리자 설치 흐름(사무실 한 번 + 교실마다). 모든 변경의 기준 |
+| [board-check.md](board-check.md) | 칠판 확인 목록: 실제 칠판(A13·A11)과 폰에서 할 확인을 하는 순서대로 모은 표(준비 → 설치·권한 → QR 연결 → 소리 → 호출 → 대기 화면 → 재부팅 → 5개 조건 → A11 → 자동 업데이트) |
 | [workflow.md](workflow.md) | 브랜치, 커밋, PR, 리뷰, 역할, 컨텍스트 이어받기 |
 | [dev-environment.md](dev-environment.md) | Mac 설정: Claude Code, Android Studio, gh, clasp |
+| [spec-poc1.md](spec-poc1.md) | PoC-1 기술 명세: 시트 스키마, 상태 전이표, 서버 함수, 테스트 목록 |
+| [poc2-results.md](poc2-results.md) | PoC-2 칠판 실측 결과 표(5개 조건). 앱이 만드는 표 틀과 같아야 한다(JVM 시험이 비교) |
+| [poc2-field-notes.md](poc2-field-notes.md) | 칠판 현장 확인 기록: 날짜별로 본 것과 고친 것(2026-12-24 첫 현장 확인) |
+| [spec-poc2.md](spec-poc2.md) | PoC-2 기술 명세 [제안]: 안드로이드 보드 앱 구조, U4 측정 도구, 시험 전략, 이슈 분해 |
+| [spec-board-pairing.md](spec-board-pairing.md) | 칠판 QR 연결 설계 [결정 2026-12-21]: 학교 고르기 → 학년·반 → QR → 교사 폰 승인(교사용 링크 열쇠), 연결 기록, 공개 학교 목록, 기술 시험 결과 |
+| [design-auto-update.md](design-auto-update.md) | 업데이트를 학교에 전하는 방법 [제안, 설계 검토]: 바뀌는 것의 종류, 선택지(업데이트 메뉴·개발자 공개 페이지·라이브러리 등) 비교, 신뢰·보안, 추천 단계, 사용자 결정 |
+| [design-class-link.md](design-class-link.md) | 수업 링크 [결정 2026-12-24]: 교사용 웹에 링크를 넣어 두면 그 학급 칠판에 `공유 링크 보기` 단추, 눌러서 큰 QR + 다듬은 주소를 켜고 끔. 그 교시 뒤 쉬는 시간 끝에 사라짐. 간편주소 선택지, 공지 함수 재사용 |
+| [spike-sheet-text-write.md](spike-sheet-text-write.md) | 실험 결과: 스크립트로 쓴 글이 시트에 어떻게 저장되나 (수식·날짜·숫자 변환) |
+| [spike-webview-background.md](spike-webview-background.md) | 스파이크 #84: 서비스가 쥔 WebView가 앱이 뒤에 있어도 사는가 (측정 전, 절차와 표) |
+| [research-offline-tts.md](research-offline-tts.md) | 조사 #75 [제안]: 오프라인 한국어 음성 엔진 후보의 크기·구조·라이선스 비교, 보드 점검 순서 |
 
-앞으로 추가할 문서: 아키텍처, 기술 명세(함수 시그니처, 시트 스키마, 상태 전이표, 테스트 목록), 실험 결과(spike).
+앞으로 추가할 문서: 아키텍처, 그 밖의 실험 결과(spike).

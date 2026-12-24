@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 스파이크 #84 전용(디버그 빌드에만 들어간다, 제품 코드 아님). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 신호 기록기(#71): 다른 앱이 앞에 있는지는 민감해서 측정용 debug 빌드에만 둔다. release에는 이 권한이 없다(ManifestTest). -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+
+    <application>
+        <activity
+            android:name=".spike.SpikeActivity"
+            android:exported="true" />
+
+        <!-- adb에서 명령을 보내려고 exported. 디버그 빌드 한정. -->
+        <service
+            android:name=".spike.SpikeService"
+            android:exported="true"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="spike-webview-heartbeat" />
+        </service>
+
+        <!-- #65: adb로 가짜 연결 코드를 넣는 입구. debug 빌드에만 있고 main 매니페스트에는 없다(ManifestTest). -->
+        <receiver
+            android:name="kr.chilpari.board.debug.DebugConnectionReceiver"
+            android:exported="true" />
+
+        <!-- 칠판 QR 연결: adb로 가짜 공개 학교 목록 주소를 넣는 입구. debug 빌드에만 있다. -->
+        <receiver
+            android:name="kr.chilpari.board.debug.DebugDirectoryReceiver"
+            android:exported="true" />
+
+        <!-- #69: 기기 시나리오 ③이 앱 프로세스를 죽이는 입구. debug 빌드에만 있다. -->
+        <receiver
+            android:name="kr.chilpari.board.debug.DebugKillReceiver"
+            android:exported="true" />
+
+        <!-- #71: 신호 기록기의 조건 표시·요약 내보내기를 adb로 부르는 입구. debug 빌드에만 있다. -->
+        <receiver
+            android:name="kr.chilpari.board.debug.DebugSignalReceiver"
+            android:exported="true" />
+
+        <!-- #73: U4 음성 점검 화면. debug 빌드에만 있다(adb로 열려고 exported). main 매니페스트에는 없다. -->
+        <activity
+            android:name="kr.chilpari.board.debug.VoiceCheckActivity"
+            android:exported="true" />
+
+        <!-- #69: 기기 시나리오 ⑨가 문장 횟수를 세는 가짜 TTS 엔진. debug 빌드에만 있다(FakeTtsReachabilityTest). -->
+        <service
+            android:name="kr.chilpari.board.debug.FakeTtsService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.TTS_SERVICE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+
+        <!-- adb 시나리오(tools/android-service-scenario.sh)에서 서비스를 시작하려고 debug 빌드에서만 exported.
+             main 매니페스트는 exported=false이고 ManifestTest가 지킨다. -->
+        <service
+            android:name="kr.chilpari.board.BoardService"
+            android:exported="true"
+            tools:replace="android:exported" />
+    </application>
+</manifest>

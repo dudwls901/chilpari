@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<!--
+  U1 교사용 링크 창. 시트 메뉴 `칠팔이 > 교사용 링크 복사`, `교사용 열쇠 새로 만들기`가 연다 (server/TeacherKey.js).
+  규칙
+  - 이 창은 서버 함수를 부르지 않고 외부 주소로 아무것도 보내지 않는다(google.script.run·fetch·XMLHttpRequest 없음).
+  - 링크는 창이 열릴 때 한 번 끼워지고(자동 이스케이프), 화면 글자는 textContent로만 다룬다.
+  - [복사]는 이 창(브라우저) 안에서 클립보드에 넣을 뿐이다. 클립보드를 쓸 수 없으면 링크 칸을 골라 두고 직접 복사하라고 안내한다.
+  - QR: 관리자가 폰 카메라로 찍어 바로 열 수 있게 링크를 QR로 그린다. 창 안에서 화면용 core의 qr_(core/qr.js)로 캔버스에 그릴 뿐 링크를 어디에도 보내지 않는다.
+  - 디자인은 교사용 웹과 같은 언어(포인트 색 주황 하나, 나머지는 무채색 유리, 라이트는 #FAF3EE 바탕).
+-->
+<style>
+  :root {
+    color-scheme: light dark;
+    --font: -apple-system, "SF Pro Display", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", system-ui, sans-serif;
+    --base: #FAF3EE; --g: rgba(255,255,255,.55); --gl: rgba(255,255,255,.8); --line: rgba(30,30,40,.14); --field: rgba(255,255,255,.75);
+    --ink: #1D1D1F; --ink2: rgba(29,29,31,.78); --ink3: rgba(29,29,31,.62);
+    --acc: #F2531F; --acc-rgb: 242,83,31; --acc-btn: #DE4616; --acc-ink: #fff; --acc-text: #B93508; --okc: #0B7A3A; --badc: #C4271C;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --base: #0C0D11; --g: rgba(255,255,255,.075); --gl: rgba(255,255,255,.16); --line: rgba(255,255,255,.14); --field: rgba(255,255,255,.07);
+      --ink: #F5F5F7; --ink2: rgba(245,245,247,.78); --ink3: rgba(245,245,247,.6);
+      --acc: #FF7A45; --acc-rgb: 255,122,69; --acc-btn: #FF7A45; --acc-ink: #1C0B02; --acc-text: #FF9C73; --okc: #62E39C; --badc: #FF8A80;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font-family: var(--font); font-size: 15px; line-height: 1.5; color: var(--ink); padding: 18px; -webkit-font-smoothing: antialiased;
+    background: radial-gradient(520px 360px at 0% -10%, rgba(var(--acc-rgb), .14) 0, transparent 62%), var(--base); min-height: 100vh; }
+  h1 { font-size: 18px; font-weight: 700; margin: 0 0 6px; display: flex; align-items: center; gap: 10px; letter-spacing: -.3px; }
+  h1::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--acc); flex: none; }
+  p { margin: 0 0 10px; color: var(--ink2); }
+  .card { background: var(--g); border: 1px solid var(--gl); border-radius: 22px; padding: 14px; box-shadow: 0 10px 34px rgba(60,40,30,.10); }
+  textarea { width: 100%; height: 84px; resize: none; font: 14px ui-monospace, Menlo, Consolas, monospace; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px;
+    background: var(--field); color: var(--ink); word-break: break-all; }
+  .row { display: flex; gap: 10px; margin-top: 12px; }
+  button { font: inherit; font-weight: 600; min-height: 44px; padding: 8px 22px; border-radius: 999px; border: 1px solid transparent; background: var(--acc-btn); color: var(--acc-ink); cursor: pointer;
+    box-shadow: 0 6px 18px rgba(var(--acc-rgb), .28); }
+  button.secondary { background: var(--g); color: var(--ink); border-color: var(--line); box-shadow: none; }
+  button:focus-visible, textarea:focus-visible { outline: 3px solid rgba(var(--acc-rgb), .45); outline-offset: 2px; }
+  #note { font-weight: 700; color: var(--acc-text); white-space: pre-line; }
+  #note:empty, #message:empty { display: none; }
+  #message { margin-top: 10px; font-weight: 600; color: var(--okc); }
+  #message.bad { color: var(--badc); }
+  .hint { font-size: 14px; color: var(--ink3); margin: 12px 0 0; }
+  .linkrow { display: flex; gap: 14px; align-items: center; }
+  .linkrow textarea { flex: 1; height: 132px; }
+  .qr { flex: none; text-align: center; font-size: 12px; color: var(--ink3); }
+  #qr { display: block; width: 132px; height: 132px; image-rendering: pixelated; background: #fff; border-radius: 10px; }
+</style>
+</head>
+<body>
+<h1>교사용 링크</h1>
+<p id="note"><?= note ?></p>
+<p>선생님들께 이 링크를 보내 주세요(교사 단톡방 등). 링크를 아는 사람은 호출·공지를 보낼 수 있습니다. 학생에게는 보내지 마세요.</p>
+<div class="card">
+  <div class="linkrow">
+    <textarea id="link" readonly><?= link ?></textarea>
+    <div class="qr" id="qr-box" hidden><canvas id="qr" width="0" height="0" role="img" aria-label="교사용 링크 QR 코드"></canvas>폰으로 찍어 열기</div>
+  </div>
+  <div class="row">
+    <button type="button" id="copy">복사</button>
+    <button type="button" id="close" class="secondary">닫기</button>
+  </div>
+  <p id="message" role="status" aria-live="polite"></p>
+</div>
+<p class="hint">선생님들은 이 링크를 즐겨찾기(또는 홈 화면에 추가)해 두고 씁니다. 링크가 새어 나갔으면 메뉴 ‘교사용 열쇠 새로 만들기’로 바꾸세요. 이 창은 메뉴에서 언제든 다시 열 수 있습니다.</p>
+<?!= include_('core_client') ?>
+<script>
+(function () {
+  var box = document.getElementById('link');
+  // 링크를 QR로 그린다(창 안에서만). 못 그리면 QR 칸을 숨긴 채 둔다
+  try {
+    var canvas = document.getElementById('qr');
+    var qr = qr_.encodeText(box.value.trim(), 'M');
+    var ctx = qr && canvas.getContext ? canvas.getContext('2d') : null;
+    if (ctx) {
+      var fit = qr_.fitScale(qr.size, 264);
+      canvas.width = fit.px;
+      canvas.height = fit.px;
+      qr_.paintQr(ctx, qr, fit.scale);
+      document.getElementById('qr-box').hidden = false;
+    }
+  } catch (e) { /* QR 없이 링크·복사만 */ }
+  var message = document.getElementById('message');
+  function done(ok) {
+    message.className = ok ? '' : 'bad';
+    message.textContent = ok ? '복사했습니다. 단톡방 등에 붙여 넣으세요.' : '자동으로 복사하지 못했습니다. 링크 칸이 골라져 있으니 Ctrl+C(맥은 ⌘+C)로 복사하세요.';
+  }
+  function fallbackCopy() {
+    box.focus();
+    box.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    done(ok);
+  }
+  box.addEventListener('focus', function () { box.select(); });
+  document.getElementById('close').addEventListener('click', function () { google.script.host.close(); });
+  document.getElementById('copy').addEventListener('click', function () {
+    var text = box.value.trim();
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { done(true); }, fallbackCopy);
+        return;
+      }
+    } catch (e) { /* 아래로 */ }
+    fallbackCopy();
+  });
+})();
+</script>
+</body>
+</html>

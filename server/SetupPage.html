@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<!--
+  U1 `처음 설정` 창 (이슈 #187, docs/design-admin-setup.md 2-1). 시트 메뉴 `칠팔이 > 처음 설정`이 연다 (server/SetupWizard.js).
+  규칙
+  - 서버와의 통신은 google.script.run.setupRun({ action, ... }) 하나뿐이다. 외부 주소로 아무것도 보내지 않는다.
+  - 체크리스트는 서버가 준 상태로만 그린다. 단계가 끝날 때마다 서버가 다시 읽은 상태(state)로 다시 그린다.
+  - 화면 글자는 textContent로만 넣는다(학교 이름·안내문도). innerHTML을 쓰지 않는다.
+  - 다음 할 일 하나에만 큰 단추를 둔다. 안내창(alert·prompt)을 띄우지 않고 이 창 안에서 묻는다.
+  - 디자인은 교사용 링크 창과 같은 언어(포인트 색 주황 하나).
+  - 교사용 링크 단계는 링크를 QR로도 그린다(관리자 폰으로 찍어 바로 열기). 창 안에서 화면용 core의 qr_로 캔버스에 그릴 뿐 링크를 어디에도 보내지 않는다.
+-->
+<style>
+  :root {
+    color-scheme: light dark;
+    --font: -apple-system, "SF Pro Display", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", system-ui, sans-serif;
+    --base: #FAF3EE; --g: rgba(255,255,255,.55); --gl: rgba(255,255,255,.8); --line: rgba(30,30,40,.14); --field: rgba(255,255,255,.75);
+    --ink: #1D1D1F; --ink2: rgba(29,29,31,.78); --ink3: rgba(29,29,31,.62);
+    --acc: #F2531F; --acc-rgb: 242,83,31; --acc-btn: #DE4616; --acc-ink: #fff; --acc-text: #B93508; --okc: #0B7A3A; --badc: #C4271C;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --base: #0C0D11; --g: rgba(255,255,255,.075); --gl: rgba(255,255,255,.16); --line: rgba(255,255,255,.14); --field: rgba(255,255,255,.07);
+      --ink: #F5F5F7; --ink2: rgba(245,245,247,.78); --ink3: rgba(245,245,247,.6);
+      --acc: #FF7A45; --acc-rgb: 255,122,69; --acc-btn: #FF7A45; --acc-ink: #1C0B02; --acc-text: #FF9C73; --okc: #62E39C; --badc: #FF8A80;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font-family: var(--font); font-size: 15px; line-height: 1.5; color: var(--ink); padding: 16px 18px; -webkit-font-smoothing: antialiased;
+    background: radial-gradient(520px 360px at 0% -10%, rgba(var(--acc-rgb), .14) 0, transparent 62%), var(--base); min-height: 100vh; }
+  [hidden] { display: none !important; }
+  p { margin: 0 0 8px; color: var(--ink2); }
+  #lead { color: var(--ink3); font-size: 14px; }
+  ol.steps { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; gap: 6px; }
+  ol.steps li { display: grid; grid-template-columns: 30px 1fr; gap: 2px 10px; align-items: start; padding: 8px 12px; border-radius: 14px; border: 1px solid transparent; }
+  ol.steps li.now { background: var(--g); border-color: var(--gl); box-shadow: 0 6px 22px rgba(60,40,30,.08); }
+  .mark { grid-row: span 2; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px;
+    border: 1.5px solid var(--line); color: var(--ink3); }
+  li.done .mark { background: var(--okc); border-color: var(--okc); color: #fff; }
+  li.now .mark { border-color: var(--acc); color: var(--acc-text); }
+  .t { font-weight: 700; }
+  li.done .t { color: var(--ink2); }
+  .d { font-size: 13.5px; color: var(--ink3); }
+  .card { background: var(--g); border: 1px solid var(--gl); border-radius: 20px; padding: 14px; box-shadow: 0 10px 34px rgba(60,40,30,.10); }
+  .card h2 { font-size: 16px; margin: 0 0 6px; }
+  .card ol { margin: 4px 0 8px; padding-left: 22px; color: var(--ink2); font-size: 14px; }
+  input[type=text], textarea { font: inherit; width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); color: var(--ink); }
+  textarea { height: 70px; resize: none; font: 13.5px ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
+  .linkrow { display: flex; gap: 12px; align-items: center; }
+  .linkrow textarea { flex: 1; height: 120px; }
+  .qr { flex: none; text-align: center; font-size: 12px; color: var(--ink3); }
+  #link-qr { display: block; width: 120px; height: 120px; image-rendering: pixelated; background: #fff; border-radius: 10px; }
+  .row { display: flex; gap: 8px; margin-top: 10px; align-items: center; flex-wrap: wrap; }
+  .row input[type=text] { flex: 1; min-width: 200px; }
+  button { font: inherit; font-weight: 600; min-height: 40px; padding: 7px 18px; border-radius: 999px; border: 1px solid transparent; background: var(--acc-btn); color: var(--acc-ink); cursor: pointer;
+    box-shadow: 0 6px 18px rgba(var(--acc-rgb), .28); }
+  button.secondary { background: var(--g); color: var(--ink); border-color: var(--line); box-shadow: none; }
+  button:disabled { opacity: .45; cursor: default; }
+  button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid rgba(var(--acc-rgb), .45); outline-offset: 2px; }
+  .cands { display: grid; gap: 4px; margin-top: 8px; max-height: 190px; overflow: auto; }
+  .cands label { display: flex; gap: 8px; align-items: baseline; padding: 6px 8px; border-radius: 10px; border: 1px solid var(--line); cursor: pointer; font-size: 14px; }
+  .cands small { color: var(--ink3); }
+  #message { margin: 10px 0 0; font-weight: 600; color: var(--okc); white-space: pre-line; }
+  #message.bad { color: var(--badc); }
+  #message.warn { color: var(--acc-text); }
+  #message:empty { display: none; }
+  .extras { margin-top: 12px; font-size: 13.5px; color: var(--ink3); }
+  .extras li { margin: 2px 0; }
+  .extras button { min-height: 30px; padding: 2px 12px; font-size: 13px; margin-left: 6px; }
+  .foot { display: flex; justify-content: flex-end; margin-top: 12px; }
+</style>
+</head>
+<body>
+<p id="lead">위에서부터 차례로 하면 됩니다. 끝난 항목에는 ✓가 붙고, 지금 할 일에만 단추가 있습니다.</p>
+<ol class="steps" id="steps"></ol>
+
+<div class="card" id="panel">
+  <h2 id="panel-title">상태를 읽는 중입니다...</h2>
+  <p id="panel-text"></p>
+
+  <div id="p-sheets" hidden>
+    <div class="row"><button type="button" id="init-btn">시트 준비하기</button></div>
+  </div>
+
+  <div id="p-webapp" hidden>
+    <ol id="deploy-steps"></ol>
+    <div class="row">
+      <input type="text" id="webapp-url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" spellcheck="false">
+      <button type="button" id="webapp-btn">주소 확인</button>
+    </div>
+  </div>
+
+  <div id="p-roster" hidden>
+    <div class="row"><button type="button" id="roster-btn">명단 등록 창 열기</button></div>
+  </div>
+
+  <div id="p-school" hidden>
+    <div class="row">
+      <input type="text" id="school-q" placeholder="학교 이름 (예: 샘플중)" autocomplete="off" maxlength="30">
+      <button type="button" id="search-btn" class="secondary">찾기</button>
+    </div>
+    <div class="cands" id="cands"></div>
+    <div class="row"><button type="button" id="register-btn" disabled>이 학교로 등록</button></div>
+  </div>
+
+  <div id="p-link" hidden>
+    <div class="linkrow">
+      <textarea id="link" readonly hidden></textarea>
+      <div class="qr" id="link-qr-box" hidden><canvas id="link-qr" width="0" height="0" role="img" aria-label="교사용 링크 QR 코드"></canvas>폰으로 찍어 열기</div>
+    </div>
+    <div class="row">
+      <button type="button" id="link-btn">교사용 링크 만들기</button>
+      <button type="button" id="copy-btn" class="secondary" hidden>복사</button>
+    </div>
+  </div>
+
+  <div id="p-confirm" hidden>
+    <div class="row">
+      <button type="button" id="confirm-yes">계속</button>
+      <button type="button" id="confirm-no" class="secondary">그만두기</button>
+    </div>
+  </div>
+
+  <p id="message" role="status" aria-live="polite"></p>
+</div>
+
+<div class="extras">
+  선택 (하지 않아도 됩니다)
+  <ul id="extras"></ul>
+</div>
+
+<div class="foot"><button type="button" id="close-btn" class="secondary">닫기</button></div>
+
+<?!= include_('core_client') ?>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var NETWORK = '서버에 닿지 못했습니다. 잠시 뒤 다시 눌러 주세요.';
+  var ERRORS = {
+    forbidden: '이 시트의 편집자만 할 수 있습니다.',
+    server_error: '알 수 없는 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.',
+    bad_request: '요청이 올바르지 않습니다. 창을 닫고 다시 열어 주세요.',
+    mismatch: "'학생' 또는 '호출' 탭의 머리글이 칠팔이와 다릅니다. 그 탭 이름을 바꾸면(예: 학생_예전) 새로 만듭니다.",
+    trigger: '정리 작업(1시간마다)을 켜지 못했습니다. 구글 권한 승인을 마친 뒤 다시 눌러 주세요.',
+    bad_url: 'https://script.google.com/ 로 시작하고 /exec 로 끝나는 주소를 붙여 넣어 주세요. (/dev 로 끝나는 시험 주소는 쓸 수 없습니다)',
+    old: '이 주소는 옛 코드로 배포돼 있습니다. 배포 > 배포 관리에서 그 배포를 새 버전으로 바꾸거나(연필 > 버전: 새 버전 > 배포) 옛 배포를 보관한 뒤 다시 눌러 주세요.',
+    unreachable: '이 주소에 닿지 못했습니다. 배포가 남아 있는지, 액세스가 "모든 사용자"인지 확인해 주세요.',
+    webapp: '웹앱 주소를 먼저 확인해야 합니다. 위 웹앱 배포 항목을 마쳐 주세요.',
+    directory_not_ready: '공개 학교 목록 서비스가 아직 준비되지 않았습니다.'
+  };
+  var PANEL = {
+    sheets: ['시트를 준비합니다', '학생·호출 탭을 만들고 정리 작업(1시간마다 지난 호출 정리)을 켭니다. 처음이면 구글이 권한 승인을 묻습니다.'],
+    webapp: ['웹앱으로 배포합니다', '칠판과 교사 화면이 이 시트에 닿으려면 웹앱 주소가 있어야 합니다. 아래 순서대로 한 뒤 주소를 붙여 넣으세요.'],
+    roster: ['학생 명단을 넣습니다', '명단 등록 창에서 학년·반을 고르고 엑셀의 번호·이름을 붙여 넣거나 파일을 올립니다. 등록한 뒤 그 창의 [처음 설정으로]를 누르면 여기로 돌아옵니다.'],
+    school: ['학교를 찾아 등록합니다', '칠판 앱이 학교 이름으로 이 서버를 찾게 공개 학교 목록에 올립니다. 학교 이름·학교 코드·서버 주소만 올라가고 학생 정보는 올라가지 않습니다. 같은 학교로 급식·학사일정도 나옵니다.'],
+    link: ['교사용 링크를 보냅니다', '선생님들이 호출을 보내는 링크입니다. 관리자 폰에서도 한 번 열어 두어야 칠판 연결을 승인할 수 있습니다.'],
+    done: ['모두 끝났습니다', '이제 교실마다 칠판에 앱을 설치하고, 칠판에서 학교 고르기 → 학년·반 → 선생님 폰의 교사용 웹 맨 위에 뜨는 연결 요청을 승인하면 됩니다(숫자 확인).']
+  };
+  var state = null;
+  var working = false;
+  var pending = null; // 확인이 필요한 요청 { action, ... } (칠판 토큰·교사용 열쇠)
+  var picked = '';    // 고른 학교 코드
+
+  function say(text, kind) { $('message').textContent = text || ''; $('message').className = kind || ''; }
+  function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+  function errorText(res) { return (res && res.message) || (res && ERRORS[res.error]) || ERRORS.server_error; }
+
+  function run(req, done) {
+    if (working) return;
+    working = true;
+    setBusy(true);
+    google.script.run
+      .withSuccessHandler(function (res) { working = false; setBusy(false); if (res && res.state) render(res.state); done(res || { ok: false, error: 'server_error' }); })
+      .withFailureHandler(function () { working = false; setBusy(false); say(NETWORK, 'bad'); })
+      .setupRun(req);
+  }
+
+  function setBusy(on) {
+    ['init-btn', 'webapp-btn', 'roster-btn', 'search-btn', 'link-btn', 'confirm-yes'].forEach(function (id) { $(id).disabled = on; });
+    $('register-btn').disabled = on || picked === '';
+  }
+
+  function render(s) {
+    state = s;
+    var list = $('steps');
+    clear(list);
+    (s.steps || []).forEach(function (step, i) {
+      var li = el('li', step.done ? 'done' : step.id === s.next ? 'now' : '');
+      li.appendChild(el('span', 'mark', step.done ? '✓' : String(i + 1)));
+      li.appendChild(el('span', 't', step.title));
+      li.appendChild(el('span', 'd', step.detail));
+      list.appendChild(li);
+    });
+    var extras = $('extras');
+    clear(extras);
+    (s.extras || []).forEach(function (x) {
+      var li = el('li', '', (x.done ? '✓ ' : '') + x.title + ' · ' + x.detail);
+      if (x.id === 'bells') {
+        var b = el('button', 'secondary', '열기');
+        b.type = 'button';
+        b.addEventListener('click', function () { run({ action: 'bells' }, function () {}); });
+        li.appendChild(b);
+      }
+      extras.appendChild(li);
+    });
+    showPanel(s.next || 'done');
+  }
+
+  function showPanel(id) {
+    pending = null;
+    $('p-confirm').hidden = true;
+    ['sheets', 'webapp', 'roster', 'school', 'link'].forEach(function (p) { $('p-' + p).hidden = p !== id; });
+    if (id === 'done') {
+      $('p-link').hidden = false; // 끝난 뒤에도 링크를 다시 볼 수 있다
+      if ($('link').hidden) $('link-btn').textContent = '교사용 링크 다시 보기';
+    }
+    var text = PANEL[id] || PANEL.done;
+    $('panel-title').textContent = text[0];
+    $('panel-text').textContent = text[1];
+    if (id === 'webapp') {
+      var ol = $('deploy-steps');
+      clear(ol);
+      (state.deploySteps || []).forEach(function (line) { ol.appendChild(el('li', '', line)); });
+      if (state.webapp === 'old') say(ERRORS.old, 'warn');
+      else if (state.webapp === 'unreachable') say(ERRORS.unreachable, 'warn');
+    }
+    if (id === 'school') {
+      if (!state.directoryReady) { say(ERRORS.directory_not_ready, 'warn'); $('search-btn').disabled = true; return; }
+      if ($('cands').children.length === 0) run({ action: 'search', q: '' }, showCandidates); // 저장된 NEIS 학교가 있으면 제안한다
+    }
+  }
+
+  function showCandidates(res) {
+    var box = $('cands');
+    clear(box);
+    picked = '';
+    $('register-btn').disabled = true;
+    if (!res || !res.ok) { say(errorText(res), 'bad'); return; }
+    if (res.notice) { say(res.notice.title + '. ' + res.notice.message, 'bad'); return; }
+    (res.schools || []).forEach(function (c, i) {
+      var label = el('label');
+      var radio = el('input');
+      radio.type = 'radio';
+      radio.name = 'school';
+      radio.value = c.code;
+      radio.addEventListener('change', function () { picked = c.code; $('register-btn').disabled = working; });
+      label.appendChild(radio);
+      label.appendChild(el('span', '', c.name + (c.kind ? ' (' + c.kind + ')' : '')));
+      label.appendChild(el('small', '', [c.region, c.address].filter(function (x) { return x; }).join(' / ')));
+      box.appendChild(label);
+      if (res.suggested && i === 0) { radio.checked = true; picked = c.code; $('register-btn').disabled = false; }
+    });
+    say(res.suggested ? '이미 저장된 학교입니다. 맞으면 [이 학교로 등록]을 누르세요. 다른 학교면 이름으로 찾으세요.' : (res.schools || []).length > 0 ? '이름이 같은 학교가 다른 지역에 있을 수 있으니 교육청과 주소를 확인하고 고르세요.' : '', '');
+  }
+
+  function askConfirm(res, req) {
+    pending = req;
+    $('p-confirm').hidden = false;
+    say(res.message || '', 'warn');
+  }
+
+  $('init-btn').addEventListener('click', function () {
+    say('준비하는 중입니다...', '');
+    run({ action: 'init' }, function (res) { say(res.ok ? '준비했습니다.' : errorText(res), res.ok ? '' : 'bad'); });
+  });
+
+  $('webapp-btn').addEventListener('click', function () {
+    var url = $('webapp-url').value.trim();
+    if (url === '') { say(ERRORS.bad_url, 'bad'); return; }
+    say('주소를 확인하는 중입니다...', '');
+    run({ action: 'webapp', url: url }, function (res) { say(res.ok ? '웹앱 주소를 확인했습니다.' : errorText(res), res.ok ? '' : 'bad'); });
+  });
+
+  $('roster-btn').addEventListener('click', function () {
+    run({ action: 'roster' }, function (res) { if (!res.ok) say(errorText(res), 'bad'); });
+  });
+
+  function search() {
+    var q = $('school-q').value.trim();
+    if (q === '') { say('학교 이름을 입력하세요.', 'bad'); return; }
+    say('찾는 중입니다...', '');
+    run({ action: 'search', q: q }, showCandidates);
+  }
+  $('search-btn').addEventListener('click', search);
+  $('school-q').addEventListener('keydown', function (e) { if (e.key === 'Enter') search(); });
+
+  function register(req) {
+    say('등록하는 중입니다... (목록 서비스가 이 서버를 확인합니다)', '');
+    run(req, function (res) {
+      if (res.error === 'confirm_token') { askConfirm(res, { action: 'register', code: req.code, confirmToken: true }); return; }
+      if (res.notice) { say(res.notice.title + '. ' + res.notice.message, res.ok ? '' : 'bad'); return; }
+      say(res.ok ? '등록했습니다.' : errorText(res), res.ok ? '' : 'bad');
+    });
+  }
+  $('register-btn').addEventListener('click', function () { if (picked) register({ action: 'register', code: picked }); });
+
+  function showLink(req) {
+    run(req, function (res) {
+      if (res.error === 'confirm_key') { askConfirm(res, { action: 'link', confirm: true }); return; }
+      if (!res.ok) { say(errorText(res), 'bad'); return; }
+      $('p-link').hidden = false;
+      $('link').hidden = false;
+      $('link').value = res.link;
+      drawLinkQr(res.link);
+      $('copy-btn').hidden = false;
+      $('link-btn').textContent = '교사용 링크 다시 보기';
+      say((res.note ? res.note + ' ' : '') + '[복사]로 링크를 복사해 선생님들께 보내고, 관리자 폰에서도 한 번 여세요.', '');
+    });
+  }
+  $('link-btn').addEventListener('click', function () { showLink({ action: 'link' }); });
+
+  // 교사용 링크 QR(창 안에서만 그린다). 못 그리면 QR 칸을 숨긴다
+  function drawLinkQr(link) {
+    var shown = false;
+    try {
+      var canvas = $('link-qr');
+      var qr = typeof qr_ !== 'undefined' ? qr_.encodeText(String(link || ''), 'M') : null;
+      var ctx = qr && canvas.getContext ? canvas.getContext('2d') : null;
+      if (ctx) {
+        var fit = qr_.fitScale(qr.size, 240);
+        canvas.width = fit.px;
+        canvas.height = fit.px;
+        qr_.paintQr(ctx, qr, fit.scale);
+        shown = true;
+      }
+    } catch (e) { shown = false; }
+    $('link-qr-box').hidden = !shown;
+  }
+
+  $('confirm-yes').addEventListener('click', function () {
+    var req = pending;
+    $('p-confirm').hidden = true;
+    pending = null;
+    if (!req) return;
+    if (req.action === 'register') register(req); else showLink(req);
+  });
+  $('confirm-no').addEventListener('click', function () { pending = null; $('p-confirm').hidden = true; say('그만두었습니다. 아무것도 바꾸지 않았습니다.', ''); });
+
+  $('copy-btn').addEventListener('click', function () {
+    var box = $('link');
+    var text = box.value.trim();
+    function fallback() {
+      box.focus();
+      box.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      say(ok ? '복사했습니다. 단톡방 등에 붙여 넣으세요.' : '자동으로 복사하지 못했습니다. 링크 칸이 골라져 있으니 Ctrl+C(맥은 ⌘+C)로 복사하세요.', ok ? '' : 'bad');
+    }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { say('복사했습니다. 단톡방 등에 붙여 넣으세요.', ''); }, fallback);
+        return;
+      }
+    } catch (e) { /* 아래로 */ }
+    fallback();
+  });
+
+  $('close-btn').addEventListener('click', function () { google.script.host.close(); });
+
+  run({ action: 'state' }, function (res) { if (!res.ok) say(errorText(res), 'bad'); });
+})();
+</script>
+</body>
+</html>

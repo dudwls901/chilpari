@@ -1,0 +1,1847 @@
+<!DOCTYPE html>
+<html lang="ko" data-lay="a" data-mode="dark">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<!--
+  U3 웹 보드: B1 연결 설정, B2 대기 화면, B3 호출 화면 (이슈 #21, #22).
+  규칙
+  - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run(boardPoll, boardReport, boardInfo와 칠판 QR 연결의 pairStart, pairClaim)뿐이다. boardInfo(급식·학사일정·시간표, 이슈 #92·#93)는 꾸밈일 뿐이라 실패해도 아무것도 보이지 않는다.
+  - 연결 코드는 주소 표시줄·콘솔·화면에 남기지 않는다. 입력은 가려서 받고, 저장한 뒤에는 입력칸을 비운다.
+  - 칠판 QR 연결(docs/spec-board-pairing.md 11장, 13장 5단계): 처음 열면 학년·반 숫자 단추 → QR + 확인 숫자를 보이고 교사 폰의 승인을 기다린다.
+    S는 crypto.getRandomValues, h는 crypto.subtle의 SHA-256으로 화면 안에서 만들고(S는 메모리에만), QR은 core의 qr_로 캔버스에 그린다(외부 자원 없음).
+    승인되면 받은 토큰·학년·반을 연결 코드로 저장할 때와 같은 저장소(chilpari.board)에 같은 모양으로 저장한다. 연결 코드 입력은 예비로 남긴다.
+  - 수업 링크(2026-12-24 결정, docs/design-class-link.md): boardInfo 응답의 classLink가 있을 때만 대기 화면 아래 막대에 `공유 링크 보기` 단추가 생긴다.
+    누르면 큰 QR(core의 qr_로 캔버스에, 늘 흰 바탕)과 주소가 대기 화면 위에 켜지고, 카드를 누르거나 단추를 다시 누르면 꺼진다. 링크는 열지 않는다(a 요소 없음, 글자는 textContent).
+    끝 시각은 서버가 준 남은 초로 이 기기에서 센다. 소리·음성·서버 보고는 없다. 호출이 오면 대기 화면째 가려지고 호출이 닫히면 켠 그대로 돌아온다.
+  - 논리는 core/(아래 core_client)에 있고, 여기는 화면을 그리고 이어 주기만 한다.
+  - 앱 모드(이슈 #85): window.ChilpariBoardBridge가 있으면 앱(WebView) 안이다. 이때 화면은 자기 폴링·보고·소리·토큰 처리를 모두 끄고
+    서비스가 쌓아 둔 사건을 다리로 당겨 받는다(docs/spec-poc2.md 3-3). 다리가 없으면 아래 웹 동작과 같다.
+  - 화면 모양: 대기 화면(B2)과 호출 화면(B3)은 1920x1080 캔버스를 화면에 맞춰 줄이고 늘려 그린다(16:9가 아니면 위아래·좌우가 비는 레터박스).
+    배치 3종(a 히어로 주황 / b 타임라인 초록 / c 센터 보라) x 밝기(다크·라이트·자동). 한 화면에 포인트 색은 하나, 나머지는 무채색 유리.
+    선택은 이 보드의 localStorage(chilpari.board.theme)에만 둔다. 주소의 ?lay=&mode=는 미리보기라 저장값보다 우선하고 저장하지 않는다.
+  - 화면 코드 업데이트(docs/design-auto-update.md 7장 2단계, server/ScreenUpdate.js): 이 파일은 껍데기와 내장본을 함께 가진다.
+    스타일(바로 뒤에 가림 스타일 chilpari-wait)·화면 틀(body 처음부터 chilpari-screen-end 표시까지)·실행되지 않는 글(text/x-chilpari-builtin)의 화면 JS가 내장본이고,
+    맨 아래 껍데기(screen_loader)가 개발자 공개 페이지의 서명된 화면을 쓸지 내장본을 쓸지 한 번 정한다.
+    서버가 끼워 주는 값(아래 '서버가 끼워 주는 값' 스크립트)은 내장본과 공개 페이지 화면이 함께 쓰는 약속이라, 호환되지 않게 바꾸면 API_VERSION을 올린다.
+    화면 틀과 화면 JS는 tools/build-screen-site.mjs가 공개 페이지용 묶음으로 만든다.
+-->
+<style>
+  /* ===== 색·글꼴 (한 화면에 포인트 색 하나, 나머지는 무채색 유리) ===== */
+  :root { --font: -apple-system, "SF Pro Display", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", system-ui, sans-serif; --bad: #FF453A; --good: #34C759; }
+  html[data-mode="dark"] {
+    --base: #0C0D11; --glow2: rgba(120,130,160,.20); --gs: #1B1D24;
+    --g: rgba(255,255,255,.075); --g2: rgba(255,255,255,.05); --gl: rgba(255,255,255,.16); --line: rgba(255,255,255,.12);
+    --ink: #F5F5F7; --ink2: rgba(245,245,247,.74); --ink3: rgba(245,245,247,.54);
+    --sheen: rgba(255,255,255,.10); --sh: 0 18px 50px rgba(0,0,0,.45); --scrim: rgba(8,8,12,.62); --okc: #62E39C; --badc: #FF8A80;
+  }
+  html[data-mode="light"] {
+    --base: #ECEBE8; --glow2: rgba(255,255,255,.95); --gs: #F6F3EF;
+    --g: rgba(255,255,255,.42); --g2: rgba(255,255,255,.26); --gl: rgba(255,255,255,.7); --line: rgba(30,30,40,.13);
+    --ink: #1D1D1F; --ink2: rgba(29,29,31,.78); --ink3: rgba(29,29,31,.62);
+    --sheen: rgba(255,255,255,.55); --sh: 0 14px 40px rgba(40,40,60,.12); --scrim: rgba(240,240,244,.55); --okc: #0B7A3A; --badc: #C4271C;
+  }
+  html[data-lay="a"][data-mode="dark"]  { --acc: #FF7A45; --acc-rgb: 255,122,69; --acc-ink: #1C0B02; --acc-text: #FF9C73; }
+  html[data-lay="a"][data-mode="light"] { --base: #FAF3EE; --glow2: rgba(255,250,247,.9); --gs: #FBEAE0; --acc: #F2531F; --acc-rgb: 242,83,31; --acc-ink: #fff; --acc-text: #C93C0A; }
+  html[data-lay="b"][data-mode="dark"]  { --acc: #3FD283; --acc-rgb: 63,210,131; --acc-ink: #03210F; --acc-text: #62E39C; }
+  html[data-lay="b"][data-mode="light"] { --base: #F0F6F2; --glow2: rgba(247,252,249,.9); --gs: #E6F3EA; --acc: #119A4C; --acc-rgb: 17,154,76; --acc-ink: #fff; --acc-text: #0B7A3A; }
+  html[data-lay="c"][data-mode="dark"]  { --acc: #A184FF; --acc-rgb: 161,132,255; --acc-ink: #120726; --acc-text: #BBA6FF; }
+  html[data-lay="c"][data-mode="light"] { --base: #F3F0FA; --glow2: rgba(250,248,254,.9); --gs: #ECE6FB; --acc: #6A3CF2; --acc-rgb: 106,60,242; --acc-ink: #fff; --acc-text: #5A2BE0; }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--base); color: var(--ink); font-family: var(--font); -webkit-font-smoothing: antialiased; }
+  [hidden] { display: none !important; }
+  main { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; }
+  /* 설정·진단 같은 보조 화면도 같은 바탕과 글꼴, 유리 패널과 단추를 쓴다 */
+  main#settings, main#app-setup, main#diag, main#theme { background: radial-gradient(1100px 800px at 6% -6%, rgba(var(--acc-rgb),.14) 0, transparent 62%), radial-gradient(1000px 760px at 100% 104%, var(--glow2) 0, transparent 62%), var(--base); }
+  h1 { font-size: 30px; margin: 0 0 16px; letter-spacing: -.5px; }
+  label { display: block; margin: 12px 0 4px; font-size: 18px; text-align: left; color: var(--ink2); }
+  input, select, button, textarea { font: inherit; font-size: 22px; padding: 12px 16px; border-radius: 16px; border: 1px solid var(--line); background: var(--g); color: var(--ink); }
+  input, select { width: 100%; }
+  button { cursor: pointer; margin: 8px 6px 0; font-weight: 600; background: var(--acc); border-color: transparent; color: var(--acc-ink); min-height: 56px; }
+  button.secondary { background: var(--g); border-color: var(--line); color: var(--ink); }
+  button:disabled { opacity: 0.4; cursor: default; }
+  .form { width: min(640px, 100%); padding: 28px 32px; border-radius: 34px; background: var(--g); border: 1px solid var(--gl); box-shadow: var(--sh), inset 0 1px 0 var(--sheen); }
+  .row { display: flex; gap: 12px; }
+  .row > div { flex: 1; }
+  #message { min-height: 2.4em; margin-top: 12px; font-size: 20px; }
+  /* 칠판 QR 연결: 큰 숫자 단추(멀리서 누르기 쉽게), QR은 화면 높이의 60% 안팎, 늘 흰 바탕(다크에서도 폰 카메라가 읽게) */
+  #pair-panel.wide { width: min(1400px, 100%); }
+  #pair-sub { font-size: 26px; font-weight: 700; margin: 0 0 16px; }
+  .pair-grid { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+  .pair-grid button { margin: 0; min-width: 132px; min-height: 88px; font-size: 34px; }
+  #pair-qr-box { display: flex; gap: 40px; align-items: center; justify-content: center; }
+  #pair-qr { width: min(60vh, 620px); height: min(60vh, 620px); image-rendering: pixelated; background: #fff; border-radius: 18px; flex: none; }
+  #pair-side { text-align: left; max-width: 520px; }
+  #pair-side .lab { font-size: 24px; color: var(--ink2); font-weight: 700; }
+  #pair-check { font-size: 120px; font-weight: 800; letter-spacing: 6px; line-height: 1.1; color: var(--acc-text); font-variant-numeric: tabular-nums; }
+  #pair-guide { font-size: 22px; color: var(--ink2); }
+  #pair-remaining { font-size: 24px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+  #pair-msg { min-height: 1.6em; margin-top: 14px; font-size: 24px; }
+  #pair-msg.good { color: var(--okc); font-size: 40px; font-weight: 800; }
+  #pair-msg.bad { color: var(--badc); }
+  .good { color: var(--okc); } .bad { color: var(--badc); }
+
+  /* ===== 유리 카드 ===== */
+  .g { position: relative; background: var(--g); border: 1px solid var(--gl); border-radius: 34px; box-shadow: var(--sh), inset 0 1px 0 var(--sheen); -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6); overflow: hidden; }
+  .g::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: linear-gradient(135deg, var(--sheen), transparent 38%); }
+  .g > * { position: relative; }
+  /* blur를 못 쓰는 기기(느린 보드)는 반투명 대신 불투명에 가까운 단색 카드 */
+  html.noblur .g, html.noblur .p, html.noblur main#diag textarea { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--gs); }
+  html.noblur .g::before { display: none; }
+  html.noblur #now.accent { background: var(--acc); }
+  html.noblur #now.bad { background: #D93025; }
+  html.noblur .p.past { background: transparent; }
+  h2 { font-size: 30px; font-weight: 700; letter-spacing: -.5px; margin: 0; color: var(--ink); }
+  .empty { color: var(--ink3); font-size: 28px; font-weight: 600; }
+
+  /* ===== 대기 화면(B2)·호출 화면(B3): 1920x1080 캔버스를 화면에 맞춘다 ===== */
+  #standby, #call { position: fixed; inset: 0; display: block; padding: 0; min-height: 0; overflow: hidden; text-align: left; }
+  .canvas { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; overflow: hidden; }
+  #canvas { display: grid; gap: 14px; padding: 24px 44px 14px;
+    background: radial-gradient(1100px 800px at 6% -6%, rgba(var(--acc-rgb),.30) 0, transparent 62%), radial-gradient(1000px 760px at 100% 104%, var(--glow2) 0, transparent 62%), var(--base); }
+  html[data-mode="light"] #canvas { background: radial-gradient(1100px 800px at 6% -6%, rgba(var(--acc-rgb),.08) 0, transparent 62%), radial-gradient(1000px 760px at 100% 104%, var(--glow2) 0, transparent 62%), var(--base); }
+  #canvas > * { min-width: 0; min-height: 0; }
+
+  /* 시계 */
+  #top { display: flex; flex-direction: column; justify-content: center; padding-left: 6px; grid-area: clk; }
+  #clock { font-weight: 700; line-height: .86; letter-spacing: -.045em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #clock i { font-style: normal; color: var(--acc-text); }
+  #dateline { margin-top: 12px; font-size: 42px; font-weight: 600; letter-spacing: -.5px; white-space: nowrap; }
+  #class-name { font-weight: 600; color: var(--acc-text); margin-left: 16px; }
+
+  /* 지금 카드 */
+  #now { grid-area: now; display: flex; flex-direction: column; justify-content: space-between; padding: 28px 34px; }
+  #now .lab { font-size: 30px; font-weight: 700; color: var(--ink2); }
+  #now .sub { font-size: 104px; font-weight: 700; letter-spacing: -.04em; line-height: 1.05; overflow-wrap: anywhere; word-break: keep-all; }
+  #now .sub.xl { font-size: 150px; } #now .sub.m { font-size: 78px; } #now .sub.s { font-size: 56px; letter-spacing: -.03em; }
+  #now .rem { font-size: 38px; font-weight: 700; color: var(--ink2); }
+  #now .bar { height: 14px; border-radius: 7px; background: var(--line); overflow: hidden; margin-top: 14px; }
+  #now .bar i { display: block; height: 100%; background: currentColor; opacity: .9; border-radius: 7px; transition: width .6s; }
+  #now.accent { background: var(--acc); color: var(--acc-ink); border-color: rgba(255,255,255,.28); }
+  #now.accent::before { background: linear-gradient(135deg, rgba(255,255,255,.28), transparent 45%); }
+  #now.accent .lab, #now.accent .rem { color: var(--acc-ink); opacity: .88; }
+  #now.accent .bar { background: rgba(0,0,0,.2); }
+  #now.bad { background: rgba(255,69,58,.92); color: #fff; border-color: rgba(255,255,255,.3); }
+  #now.bad .lab, #now.bad .rem { color: #fff; opacity: .9; }
+
+  /* 오늘 하루 카드(가로, A·C) */
+  #strip { grid-area: strip; display: flex; gap: 12px; }
+  #strip > .empty, #tl > .empty { margin: auto; }
+  .p { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 16px 10px; border-radius: 30px; background: var(--g); border: 1px solid var(--gl); box-shadow: inset 0 1px 0 var(--sheen); -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6); text-align: center; }
+  #strip.bell .p { justify-content: space-between; gap: 0; }
+  .p .n { font-size: 24px; font-weight: 600; color: var(--ink2); }
+  .p .s { font-size: 46px; font-weight: 700; letter-spacing: -.03em; color: var(--ink); line-height: 1.1; overflow-wrap: anywhere; word-break: keep-all; }
+  .p .s.m { font-size: 34px; } .p .s.s { font-size: 26px; letter-spacing: -.02em; }
+  .p .s.none { color: var(--ink3); font-weight: 600; }
+  .p .t { font-size: 24px; font-weight: 600; color: var(--ink3); font-variant-numeric: tabular-nums; }
+  .p .t:empty { display: none; }
+  .p .t2 { display: none; }
+  .p.past { background: transparent; box-shadow: none; border-color: var(--line); }
+  .p.past .s, .p.past .n, .p.past .t { color: var(--ink3); font-weight: 600; }
+  .p.next { border: 3px solid var(--acc); }
+  .p.next .n { color: var(--acc-text); }
+  .p.now { flex: 1.8; background: var(--acc); border-color: rgba(255,255,255,.3); color: var(--acc-ink); box-shadow: 0 12px 36px rgba(var(--acc-rgb),.38); }
+  .p.now .n, .p.now .s, .p.now .t, .p.now .t2 { color: var(--acc-ink); }
+  .p.now .s { font-size: 72px; } .p.now .s.m { font-size: 52px; } .p.now .s.s { font-size: 38px; }
+  .p.now .t2 { display: inline; }
+  .p.now .n::before { content: "지금 "; font-weight: 700; }
+  .p.lunch { flex: .8; background: var(--g2); border-style: dashed; border-color: var(--line); box-shadow: none; }
+  .p.lunch.on { border: 3px solid var(--acc); }
+  .p.lunch .s { font-size: 36px; color: var(--ink2); }
+
+  /* 주간 시간표 */
+  #timetable { grid-area: week; padding: 20px 26px 18px; display: flex; flex-direction: column; touch-action: pan-y; }
+  #tt-head { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+  #tt-head .ttl { margin-right: auto; min-width: 0; }
+  #tt-week { font-size: 30px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #tt-note { font-size: 18px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 700px; }
+  #tt-note:empty { display: none; }
+  #tt-head button { margin: 0; min-height: 64px; min-width: 76px; border-radius: 32px; border: 1px solid var(--line); background: var(--g2); color: var(--ink); font-size: 26px; font-weight: 700; padding: 0 22px; }
+  #tt-head button#tt-this { background: var(--acc); color: var(--acc-ink); border-color: transparent; font-size: 24px; min-width: 120px; }
+  #tt-head button:disabled { opacity: .35; }
+  #tt-head button#tt-this:disabled { background: var(--g2); color: var(--ink3); border-color: var(--line); opacity: .8; }
+  #tt-table { flex: 1; min-height: 0; }
+  #tt-table.loading { opacity: .45; }
+  #tt-table:empty { display: none; }
+  #tt-table table { width: 100%; height: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-variant-numeric: tabular-nums; }
+  #tt-table th { font-size: 24px; font-weight: 600; color: var(--ink3); padding: 6px 0 4px; height: 1px; text-align: center; }
+  #tt-table th.period { width: 44px; }
+  #tt-table .tt-dow { display: inline; } #tt-table .tt-md { display: inline; font-size: 22px; font-weight: 500; margin-left: 5px; }
+  #tt-table td, #tt-table th.period { text-align: center; font-size: 30px; font-weight: 600; color: var(--ink2); border-top: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; }
+  #tt-table th.period { font-size: 22px; color: var(--ink3); font-weight: 500; }
+  #tt-table td.m { font-size: 24px; } #tt-table td.s { font-size: 19px; white-space: normal; line-height: 1.1; }
+  #tt-table .past { color: var(--ink3); }
+  #tt-table th.future, #tt-table td.future { color: var(--ink); }
+  #tt-table th.today, #tt-table td.today { background: rgba(var(--acc-rgb), .16); }
+  #tt-table th.today { color: var(--acc-text); font-weight: 700; border-radius: 18px 18px 0 0; }
+  #tt-table td.today { color: var(--ink); font-weight: 700; }
+  #tt-table tr:last-child td.today { border-radius: 0 0 18px 18px; }
+  #tt-table td.cur { background: var(--acc); color: var(--acc-ink); border-radius: 14px; border-top-color: transparent; }
+  #tt-table.r8 td { font-size: 26px; } #tt-table.r8 td.m { font-size: 21px; } #tt-table.r8 td.s { font-size: 17px; }
+  #tt-table.r9 td { font-size: 22px; } #tt-table.r9 td.m { font-size: 19px; } #tt-table.r9 td.s { font-size: 16px; }
+  #tt-msg { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 30px; font-weight: 600; color: var(--ink3); padding: 0 24px; }
+  #tt-msg[hidden] { display: none; }
+
+  /* 급식 / 학사일정 / 공지 */
+  #meal { grid-area: meal; } #ev { grid-area: ev; }
+  #meal, #ev { padding: 22px 26px; display: flex; flex-direction: column; }
+  #meal .hd, #ev .hd { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+  #meal .hd em { font-style: normal; margin-left: auto; font-size: 24px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+  #meal-list { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow: hidden; }
+  #meal-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 32px; font-weight: 600; line-height: 1.28; color: var(--ink); break-inside: avoid; }
+  #meal-list li small { font-size: 20px; color: var(--ink3); font-weight: 500; }
+  #meal-list.n7 li { font-size: 27px; } #meal-list.n9 li { font-size: 23px; }
+  #meal .tag { font-size: 20px; font-weight: 700; padding: 3px 12px; border-radius: 14px; background: var(--g2); border: 1px solid var(--line); color: var(--ink2); }
+  #meal .empty, #ev .empty { margin: auto; text-align: center; }
+  #ev-list { display: flex; flex-direction: column; gap: 9px; flex: 1; min-height: 0; overflow: hidden; }
+  .ei { display: grid; grid-template-columns: 86px 1fr; align-items: center; gap: 12px; padding: 8px 14px; border-radius: 22px; background: var(--g2); border: 1px solid var(--line); }
+  .ei .d { font-size: 32px; font-weight: 700; color: var(--ink3); font-variant-numeric: tabular-nums; }
+  .ei .w { font-size: 30px; font-weight: 600; line-height: 1.15; min-width: 0; overflow-wrap: anywhere; }
+  .ei .w small { display: block; font-size: 21px; font-weight: 500; color: var(--ink3); }
+  .ei.today { background: var(--acc); border-color: rgba(255,255,255,.3); color: var(--acc-ink); padding: 14px 16px; box-shadow: 0 10px 30px rgba(var(--acc-rgb),.34); }
+  .ei.today .d { color: var(--acc-ink); font-size: 36px; }
+  .ei.today .w { font-size: 38px; font-weight: 700; }
+  .ei.today .w small { color: var(--acc-ink); opacity: .8; }
+  #notice-card { grid-area: notice; padding: 16px 28px; display: flex; gap: 22px; align-items: center; }
+  #notice-card .tag { flex: none; font-size: 26px; font-weight: 700; padding: 8px 20px; border-radius: 22px; background: var(--acc); color: var(--acc-ink); }
+  #notices { list-style: none; margin: 0; padding: 0; flex: 1; min-width: 0; }
+  #notices li { display: flex; gap: 16px; align-items: baseline; font-size: 32px; font-weight: 600; line-height: 1.35; min-width: 0; }
+  #notices li .notice-date { flex: none; font-size: 22px; font-weight: 600; color: var(--ink3); font-variant-numeric: tabular-nums; }
+  #notices li .notice-text { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; word-break: keep-all; overflow-wrap: anywhere; }
+  #notices-empty { font-size: 28px; }
+
+  /* 바닥 줄: 연결 상태·안내, 소리 시작, 진단·화면 설정·연결 설정 (터치하기 쉬운 크기) */
+  #bottom { grid-area: foot; display: flex; align-items: center; gap: 14px; font-size: 22px; color: var(--ink3); padding: 0 8px; }
+  #status { font-weight: 600; white-space: nowrap; }
+  #status.good { color: var(--okc); } #status.bad { color: var(--badc); }
+  #note { color: var(--badc); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 520px; }
+  #sound-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 420px; }
+  #bottom .sp { flex: 1; }
+  #bottom button { margin: 0; min-height: 64px; border-radius: 32px; padding: 0 26px; font-size: 24px; font-weight: 600; background: var(--g); color: var(--ink2); border: 1px solid var(--line); }
+  #bottom button#sound-btn { background: var(--acc); color: var(--acc-ink); border-color: transparent; font-weight: 700; flex: none; }
+  /* 수업 링크 단추: 그 학급에 링크가 있을 때만 보인다. 포인트 색 테두리로 눈에 띄되 덮지 않는다 */
+  #bottom button#link-btn { flex: none; background: rgba(var(--acc-rgb), .16); color: var(--acc-text); border: 2px solid var(--acc); font-weight: 700; }
+
+  /* ===== 배치 A: 히어로 ===== */
+  html[data-lay="a"] #canvas { grid-template-columns: 640px 1fr 1fr; grid-template-rows: 232px 1fr 256px 64px; grid-template-areas: "clk strip strip" "now week week" "notice meal ev" "foot foot foot"; }
+  html[data-lay="a"] #clock { font-size: 190px; }
+  html[data-lay="a"] #tl { display: none; }
+  html[data-lay="a"] #notice-card { flex-direction: column; align-items: flex-start; gap: 8px; justify-content: center; }
+  html[data-lay="a"] #notices { width: 100%; }
+  html[data-lay="a"] #notices li { font-size: 26px; }
+  html[data-lay="a"] #notices li:nth-child(n+3) { display: none; }
+  html[data-lay="a"] #notices li .notice-text { -webkit-line-clamp: 2; }
+  html[data-lay="a"] #meal-list { columns: 2; column-gap: 28px; }
+  html[data-lay="a"] #meal-list li { font-size: 29px; } html[data-lay="a"] #meal-list li small { display: none; }
+  html[data-lay="a"] #meal-list.n7 li { font-size: 25px; } html[data-lay="a"] #meal-list.n9 li { font-size: 21px; }
+  html[data-lay="a"] .ei:nth-child(n+3) { display: none; }
+  /* ===== 배치 B: 타임라인 ===== */
+  #tl { grid-area: tl; display: flex; flex-direction: column; gap: 10px; padding: 20px 22px; }
+  .tr { flex: 1; min-height: 0; display: grid; grid-template-columns: 74px 1fr auto; align-items: center; gap: 6px; padding: 0 24px; border-radius: 26px; border: 1px solid transparent; }
+  .tr .n { font-size: 26px; font-weight: 600; color: var(--ink3); }
+  .tr .s { font-size: 44px; font-weight: 700; letter-spacing: -.03em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tr .s.m { font-size: 36px; } .tr .s.s { font-size: 30px; }
+  .tr .s.none { color: var(--ink3); }
+  .tr .t { font-size: 26px; font-weight: 600; color: var(--ink3); font-variant-numeric: tabular-nums; }
+  .tr.past .s { color: var(--ink3); font-weight: 600; }
+  .tr.next { border: 3px solid var(--acc); }
+  .tr.next .n { color: var(--acc-text); }
+  .tr.now { flex: 2; background: var(--acc); color: var(--acc-ink); box-shadow: 0 12px 36px rgba(var(--acc-rgb),.38); }
+  .tr.now .n, .tr.now .t { color: var(--acc-ink); opacity: .85; }
+  .tr.now .s { font-size: 76px; } .tr.now .s.m { font-size: 56px; } .tr.now .s.s { font-size: 40px; }
+  .tr.lunch { flex: .7; background: var(--g2); border: 1px dashed var(--line); }
+  .tr.lunch .s { font-size: 30px; color: var(--ink2); }
+  .tr.lunch.on { border: 3px solid var(--acc); }
+  html[data-lay="b"] #canvas { grid-template-columns: 600px 1fr 640px; grid-template-rows: 236px 1fr 270px 96px 64px; grid-template-areas: "clk tl week" "now tl week" "meal tl ev" "notice notice notice" "foot foot foot"; }
+  html[data-lay="b"] #clock { font-size: 184px; }
+  html[data-lay="b"] #dateline { font-size: 36px; }
+  html[data-lay="b"] #strip { display: none; }
+  html[data-lay="b"] #now { padding: 22px 30px; }
+  html[data-lay="b"] #now .sub { font-size: 80px; } html[data-lay="b"] #now .sub.xl { font-size: 96px; } html[data-lay="b"] #now .sub.m { font-size: 62px; } html[data-lay="b"] #now .sub.s { font-size: 46px; }
+  html[data-lay="b"] #now .rem { font-size: 32px; }
+  html[data-lay="b"] #tt-note { display: none; }
+  html[data-lay="b"] #timetable { padding: 18px 22px 16px; }
+  html[data-lay="b"] #tt-week { font-size: 28px; }
+  html[data-lay="b"] #tt-head button { min-width: 64px; padding: 0 14px; } html[data-lay="b"] #tt-head button#tt-this { min-width: 96px; font-size: 22px; }
+  html[data-lay="b"] #tt-table td { font-size: 26px; } html[data-lay="b"] #tt-table td.m { font-size: 21px; } html[data-lay="b"] #tt-table td.s { font-size: 17px; }
+  html[data-lay="b"] #tt-table.r8 td { font-size: 24px; }
+  html[data-lay="b"] #tt-table th { font-size: 22px; } html[data-lay="b"] #tt-table .tt-md { display: none; }
+  html[data-lay="b"] #meal, html[data-lay="b"] #ev { padding: 18px 22px; }
+  html[data-lay="b"] #meal-list li { font-size: 24px; line-height: 1.25; } html[data-lay="b"] #meal-list.n7 li { font-size: 21px; } html[data-lay="b"] #meal-list.n9 li { font-size: 19px; }
+  html[data-lay="b"] #meal-list.n7, html[data-lay="b"] #meal-list.n9 { columns: 2; column-gap: 20px; }
+  html[data-lay="b"] .ei:nth-child(n+3) { display: none; }
+  html[data-lay="b"] .ei .w { font-size: 26px; } html[data-lay="b"] .ei.today .w { font-size: 32px; }
+  html[data-lay="b"] #notices li { font-size: 30px; } html[data-lay="b"] #notices li:nth-child(n+3) { display: none; }
+  /* ===== 배치 C: 센터 ===== */
+  html[data-lay="c"] #canvas { grid-template-columns: 740px 1fr 1fr; grid-template-rows: 200px 64px 160px 1fr 96px 64px; grid-template-areas: "clk clk clk" "now now now" "strip strip strip" "week meal ev" "notice notice notice" "foot foot foot"; }
+  html[data-lay="c"] #tl { display: none; }
+  html[data-lay="c"] #top { align-items: center; text-align: center; padding: 0; }
+  html[data-lay="c"] #clock { font-size: 164px; }
+  html[data-lay="c"] #dateline { margin-top: 6px; font-size: 36px; }
+  html[data-lay="c"] #now { flex-direction: row; align-items: center; justify-content: center; gap: 28px; padding: 0 40px; border-radius: 32px; }
+  html[data-lay="c"] #now .lab { font-size: 30px; }
+  html[data-lay="c"] #now .sub { font-size: 48px; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 900px; } html[data-lay="c"] #now .mid { min-width: 0; }
+  html[data-lay="c"] #now .sub.xl, html[data-lay="c"] #now .sub.m, html[data-lay="c"] #now .sub.s { font-size: 48px; }
+  html[data-lay="c"] #now .rem { font-size: 32px; }
+  html[data-lay="c"] #now .bot { display: flex; align-items: center; } html[data-lay="c"] #now .bar { display: none; }
+  html[data-lay="c"] #timetable { padding: 14px 22px 12px; }
+  html[data-lay="c"] #tt-head { margin-bottom: 0; }
+  html[data-lay="c"] #tt-note { display: none; }
+  html[data-lay="c"] #tt-head button { min-height: 56px; min-width: 64px; padding: 0 14px; } html[data-lay="c"] #tt-head button#tt-this { min-width: 100px; font-size: 22px; }
+  html[data-lay="c"] #tt-table td { font-size: 26px; } html[data-lay="c"] #tt-table td.m { font-size: 20px; } html[data-lay="c"] #tt-table td.s { font-size: 16px; }
+  html[data-lay="c"] #tt-table.r8 td { font-size: 23px; } html[data-lay="c"] #tt-table.r9 td { font-size: 20px; }
+  html[data-lay="c"] #tt-table th { padding: 2px 0; font-size: 22px; } html[data-lay="c"] #tt-table .tt-md { font-size: 19px; }
+  html[data-lay="c"] #meal, html[data-lay="c"] #ev { padding: 18px 22px; }
+  html[data-lay="c"] #meal-list li { font-size: 28px; } html[data-lay="c"] #meal-list.n7 li { font-size: 25px; } html[data-lay="c"] #meal-list.n9 li { font-size: 22px; }
+  html[data-lay="c"] .ei { padding: 5px 12px; }
+  html[data-lay="c"] .ei .w { font-size: 25px; } html[data-lay="c"] .ei .w small { font-size: 19px; } html[data-lay="c"] .ei .d { font-size: 26px; }
+  html[data-lay="c"] .ei.today .w { font-size: 30px; }
+  html[data-lay="c"] .ei:nth-child(n+4) { display: none; }
+  html[data-lay="c"] #notices li { font-size: 28px; } html[data-lay="c"] #notices li:nth-child(n+3) { display: none; }
+  html[data-lay="c"] .p .s { font-size: 44px; } html[data-lay="c"] .p .s.m { font-size: 33px; } html[data-lay="c"] .p .s.s { font-size: 25px; }
+  html[data-lay="c"] .p.now .s { font-size: 64px; } html[data-lay="c"] .p.now .s.m { font-size: 48px; } html[data-lay="c"] .p.now .s.s { font-size: 36px; }
+
+  /* ===== 호출 화면(B3) ===== */
+  #call { cursor: pointer; }
+  #call-canvas { background: radial-gradient(1200px 900px at 50% 40%, rgba(var(--acc-rgb),.55), transparent 70%), var(--base); display: flex; align-items: center; justify-content: center; }
+  #call-card { width: 1500px; padding: 64px 80px 48px; text-align: center; border-radius: 80px; }
+  #call-card.pop { animation: pop .45s cubic-bezier(.2,.9,.25,1.15); }
+  @keyframes pop { 0% { opacity: 0; transform: scale(.88) translateY(24px); } 100% { opacity: 1; transform: none; } }
+  #call .who { font-size: 40px; font-weight: 700; color: var(--acc-text); letter-spacing: .02em; }
+  #call-title { font-weight: 700; letter-spacing: -.04em; line-height: 1.05; margin: 10px 0 6px; font-size: 280px; word-break: keep-all; overflow-wrap: anywhere; }
+  #call-title.l { font-size: 230px; } #call-title.m { font-size: 190px; } #call-title.s { font-size: 160px; } #call-title.xs { font-size: 120px; }
+  #call-place { font-size: 72px; font-weight: 700; color: var(--acc-text); margin-top: 6px; min-height: 0; } #call-place:empty { display: none; }
+  #call-message { font-size: 64px; font-weight: 600; color: var(--ink2); margin-top: 8px; word-break: keep-all; overflow-wrap: anywhere; } #call-message:empty { display: none; }
+  #call-bar { margin: 44px auto 0; width: 900px; height: 14px; border-radius: 7px; background: var(--line); overflow: hidden; }
+  #call-bar-fill { height: 100%; width: 100%; background: var(--acc); border-radius: 7px; transition: width .25s linear; }
+  #call-waiting { margin-top: 18px; font-size: 28px; color: var(--ink2); min-height: 1.3em; font-weight: 600; }
+  #call .hint { margin-top: 4px; font-size: 24px; color: var(--ink3); }
+
+  /* ===== 수업 링크 카드: 대기 화면 위에 켜고 끄는 큰 QR + 주소 (호출이 오면 대기 화면째 가려진다) ===== */
+  #link-layer { position: absolute; inset: 0; z-index: 5; background: var(--scrim); cursor: pointer; }
+  #link-canvas { display: flex; align-items: center; justify-content: center; }
+  #link-card { width: 1800px; height: 1000px; display: flex; gap: 64px; align-items: center; padding: 50px 64px; border-radius: 64px; }
+  #link-qr { flex: none; width: 880px; height: 880px; image-rendering: pixelated; background: #fff; border-radius: 28px; }
+  #link-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 22px; }
+  #link-side .who { font-size: 34px; font-weight: 700; color: var(--acc-text); }
+  #link-title { font-size: 68px; font-weight: 700; letter-spacing: -.03em; line-height: 1.15; word-break: keep-all; overflow-wrap: anywhere; } #link-title:empty { display: none; }
+  #link-address { font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Roboto Mono", "Noto Sans Mono", monospace; font-size: 60px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; color: var(--ink); }
+  #link-hint { font-size: 36px; font-weight: 600; color: var(--ink2); }
+  #link-until { font-size: 30px; font-weight: 600; color: var(--ink3); } #link-until:empty { display: none; }
+  #link-close-btn { align-self: flex-start; margin: 18px 0 0; min-height: 104px; min-width: 260px; font-size: 38px; border-radius: 52px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    #call-card.pop { animation: none; }
+    #call-bar-fill, #now .bar i { transition: none; }
+  }
+
+  /* ===== 연결 설정·진단·화면 설정 ===== */
+  #diag { align-items: stretch; text-align: left; padding: 3vh 4vw; }
+  #diag h1 { font-size: 4vw; margin: 0 0 1vh; }
+  #diag-report { width: 100%; height: 42vh; font: inherit; font-size: 2.2vw; background: var(--g); color: var(--ink); border: 1px solid var(--line); border-radius: 20px; padding: 12px; resize: none; }
+  #diag-msg { min-height: 1.6em; font-size: 2vw; color: var(--ink2); margin-top: 1vh; }
+  #diag-app { font-size: 2vw; color: var(--ink2); white-space: pre-line; margin-top: 1vh; }
+  #diag-guide { font-size: 2vw; color: var(--acc-text); white-space: pre-line; margin-top: 1vh; }
+  #diag button { min-height: 64px; }
+  #theme .form { width: min(1100px, 100%); }
+  #theme h1 { font-size: 40px; }
+  #theme .grp { text-align: left; font-size: 26px; font-weight: 700; color: var(--ink2); margin: 22px 0 10px; }
+  #theme .opts { display: flex; gap: 16px; }
+  #theme .opt { flex: 1; margin: 0; min-height: 96px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 12px 10px; border-radius: 24px; background: var(--g2); color: var(--ink); border: 2px solid var(--line); font-size: 30px; }
+  #theme .opt b { font-size: 32px; }
+  #theme .opt small { font-size: 20px; font-weight: 500; color: var(--ink3); }
+  #theme .opt .sw { display: inline-block; width: 22px; height: 22px; border-radius: 50%; margin-right: 10px; vertical-align: -2px; }
+  #theme .opt .sw.a { background: #FF7A45; } #theme .opt .sw.b { background: #3FD283; } #theme .opt .sw.c { background: #A184FF; }
+  #theme .opt.on { border-color: var(--acc); background: rgba(var(--acc-rgb), .18); }
+  #theme .opt.on b::after { content: " ✓"; color: var(--acc-text); }
+  #theme-msg { min-height: 2em; margin-top: 14px; font-size: 22px; color: var(--ink2); }
+  #theme-close-btn { min-height: 72px; min-width: 240px; font-size: 28px; border-radius: 36px; margin-top: 8px; }
+</style>
+<style id="chilpari-wait">body { visibility: hidden; }</style><!-- 껍데기가 화면을 정할 때까지 가린다 -->
+</head>
+<body>
+
+<main id="settings" hidden>
+  <div id="pair-panel" class="form" hidden>
+    <h1>칠판 연결</h1>
+    <p id="pair-sub"></p>
+    <div id="pair-grid" class="pair-grid"></div>
+    <div id="pair-qr-box" hidden>
+      <canvas id="pair-qr" width="0" height="0" role="img" aria-label="연결 QR 코드"></canvas>
+      <div id="pair-side">
+        <div class="lab">확인 숫자</div>
+        <div id="pair-check"></div>
+        <p id="pair-guide">교사용 웹 맨 위에 뜬 요청의 숫자가 이 숫자와 같을 때만 승인하세요. 교사용 웹의 ‘칠판 QR 찍기’로 이 QR을 찍어도 됩니다.</p>
+        <div id="pair-remaining"></div>
+      </div>
+    </div>
+    <div id="pair-msg" role="status"></div>
+    <div>
+      <button id="pair-retry-btn" type="button" hidden>다시 요청</button>
+      <button id="pair-back-btn" type="button" class="secondary" hidden>학년 다시 고르기</button>
+      <button id="pair-code-btn" type="button" class="secondary">연결 코드로 연결</button>
+      <button id="pair-cancel-btn" type="button" class="secondary" hidden>취소</button>
+    </div>
+  </div>
+  <div id="code-panel" class="form">
+    <h1>보드 연결 설정</h1>
+    <label for="code">연결 코드</label>
+    <input id="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="관리자가 만든 연결 코드를 붙여넣으세요">
+    <p id="saved-hint" hidden>저장된 연결 코드가 있습니다 (<span id="masked"></span>). 바꾸려면 새 코드를 붙여넣으세요.</p>
+    <div class="row">
+      <div>
+        <label for="grade">학년</label>
+        <select id="grade"><option>1</option><option>2</option><option>3</option></select>
+      </div>
+      <div>
+        <label for="klass">반</label>
+        <input id="klass" type="number" min="1" max="99" inputmode="numeric" value="1">
+      </div>
+    </div>
+    <div>
+      <button id="test-btn" type="button">연결 테스트</button>
+      <button id="save-btn" type="button" disabled>저장</button>
+      <button id="cancel-btn" type="button" class="secondary" hidden>취소</button>
+      <button id="code-qr-btn" type="button" class="secondary">QR로 연결</button>
+    </div>
+    <div id="message" role="status"></div>
+  </div>
+</main>
+
+<main id="app-setup" hidden>
+  <div class="form">
+    <h1>앱에서 연결 설정이 필요합니다</h1>
+    <div>
+      <button id="app-setup-btn" type="button">연결 설정 열기</button>
+    </div>
+  </div>
+</main>
+
+<main id="standby" hidden>
+  <div id="canvas" class="canvas">
+    <div id="top">
+      <div id="clock">--:--</div>
+      <div id="dateline"><span id="date"></span><b id="class-name"></b></div>
+    </div>
+    <section id="now" class="g neutral">
+      <div id="now-lab" class="lab"></div>
+      <div class="mid"><div id="now-sub" class="sub"></div></div>
+      <div class="bot"><div id="now-rem" class="rem"></div><div id="now-bar" class="bar"><i id="now-bar-fill"></i></div></div>
+    </section>
+    <div id="strip"></div>
+    <section id="tl" class="g"></section>
+    <section id="timetable" class="g">
+      <div id="tt-head">
+        <div class="ttl"><h2 id="tt-week"></h2><div id="tt-note"></div></div>
+        <button id="tt-prev" type="button" aria-label="지난 주">◀</button>
+        <button id="tt-this" type="button">이번 주</button>
+        <button id="tt-next" type="button" aria-label="다음 주">▶</button>
+      </div>
+      <div id="tt-table"></div>
+      <div id="tt-msg" hidden></div>
+    </section>
+    <section id="meal" class="g">
+      <div class="hd"><h2>오늘 급식</h2><span id="meal-tag" class="tag" hidden></span><em id="meal-kcal"></em></div>
+      <ul id="meal-list" hidden></ul>
+      <div id="meal-msg" class="empty"></div>
+    </section>
+    <section id="ev" class="g">
+      <div class="hd"><h2>학사일정</h2></div>
+      <div id="ev-list" hidden></div>
+      <div id="ev-msg" class="empty"></div>
+    </section>
+    <section id="notice-card" class="g">
+      <span class="tag">공지</span>
+      <ul id="notices" hidden></ul>
+      <div id="notices-empty" class="empty">등록된 공지가 없습니다</div>
+    </section>
+    <div id="bottom">
+      <span id="status"></span>
+      <span id="note"></span>
+      <button id="sound-btn" type="button">시작하기 (소리 켜기)</button>
+      <span id="sound-note"></span>
+      <span class="sp"></span>
+      <button id="link-btn" type="button" hidden>공유 링크 보기</button>
+      <button id="diag-btn" type="button" title="진단" aria-label="진단">진단</button>
+      <button id="theme-btn" type="button" title="화면 설정" aria-label="화면 설정">화면 설정</button>
+      <button id="gear" type="button" title="연결 설정" aria-label="설정">연결 설정</button>
+    </div>
+  </div>
+  <div id="link-layer" hidden>
+    <div id="link-canvas" class="canvas">
+      <div id="link-card" class="g">
+        <canvas id="link-qr" width="0" height="0" role="img" aria-label="수업 링크 QR 코드"></canvas>
+        <div id="link-side">
+          <div class="who">공유 링크</div>
+          <div id="link-title"></div>
+          <div id="link-address"></div>
+          <div id="link-hint"></div>
+          <div id="link-until"></div>
+          <button id="link-close-btn" type="button">닫기</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<main id="theme" hidden>
+  <div class="form">
+    <h1>화면 설정</h1>
+    <div class="grp">화면 모양 · 색</div>
+    <div class="opts">
+      <button id="theme-lay-a" type="button" class="opt"><b><span class="sw a"></span>히어로</b><small>주황 · 큰 시계와 오늘 수업</small></button>
+      <button id="theme-lay-b" type="button" class="opt"><b><span class="sw b"></span>타임라인</b><small>초록 · 오늘 수업을 세로로</small></button>
+      <button id="theme-lay-c" type="button" class="opt"><b><span class="sw c"></span>센터</b><small>보라 · 시계가 가운데</small></button>
+    </div>
+    <div class="grp">밝기</div>
+    <div class="opts">
+      <button id="theme-mode-dark" type="button" class="opt"><b>다크</b></button>
+      <button id="theme-mode-light" type="button" class="opt"><b>라이트</b></button>
+      <button id="theme-mode-auto" type="button" class="opt"><b>자동</b><small>07~18시는 라이트, 그 밖은 다크</small></button>
+    </div>
+    <div id="theme-msg" role="status"></div>
+    <button id="theme-close-btn" type="button">완료</button>
+  </div>
+</main>
+
+<main id="diag" hidden>
+  <h1>보드 진단</h1>
+  <textarea id="diag-report" readonly aria-label="진단 리포트"></textarea>
+  <div>
+    <button id="diag-sound-btn" type="button">소리 테스트</button>
+    <button id="diag-voice-btn" type="button">음성 테스트</button>
+    <button id="diag-copy-btn" type="button">진단 리포트 복사</button>
+    <button id="diag-close-btn" type="button" class="secondary">닫기</button>
+  </div>
+  <div id="diag-app" hidden></div>
+  <div id="diag-guide" hidden></div>
+  <div><button id="diag-settings-btn" type="button" hidden>권한 허용하기</button></div>
+  <div id="diag-msg" role="status"></div>
+</main>
+
+<main id="call" hidden>
+  <div id="call-canvas" class="canvas">
+    <div id="call-card" class="g">
+      <div class="who">호출</div>
+      <div id="call-title"></div>
+      <div id="call-place"></div>
+      <div id="call-message"></div>
+      <div id="call-bar"><div id="call-bar-fill"></div></div>
+      <div id="call-waiting"></div>
+      <div class="hint">화면을 터치하면 닫힙니다</div>
+    </div>
+  </div>
+</main>
+
+<template id="chilpari-screen-end"></template>
+<script>
+  // 서버가 끼워 주는 값 (내장본과 공개 페이지 화면이 함께 쓴다)
+  var PREVIEW = { lay: '<?= previewLay ?>', mode: '<?= previewMode ?>' }; // 주소의 미리보기 값(서버가 허용한 것만). 저장하지 않는다
+</script>
+<?!= includeBuiltin_('core_client') ?>
+<script type="text/x-chilpari-builtin" data-part="page">
+  var STORAGE_KEY = 'chilpari.board';
+  var POLL_INTERVAL_SEC = 3;
+
+  var settings = null;       // { token, grade, class } 저장된(또는 이번에 저장한) 설정
+  var testedOk = false;      // 지금 입력한 값으로 연결 테스트를 통과했나
+  var cursor = 0;
+  var lastOkAt = null;
+  var failures = 0;
+  var lastNote = '';
+  var pollTimer = null;
+  var pollRun = 0;           // 값이 바뀌면 이전 폴링 고리는 멈춘다
+  var diag = diag_.createDiag(); // 진단 기록 (이 화면 안에서만 쓰고 서버로 보내지 않는다)
+  var queue = boardQueue_.createQueue(0); // 호출 큐 (받은 호출, 띄운 호출)
+  var offsetMs = 0;          // 서버 시계 - 기기 시계. 만료 판단은 서버 시계에 맞춘다
+  var SHOWN_KEY = 'chilpari.board.shown';
+  var THEME_KEY = 'chilpari.board.theme';
+
+  // ---- 앱 모드: 다리(bridge) ----
+  // 다리 표지는 객체의 존재뿐이다. 없으면 지금까지의 웹 동작 그대로다.
+  // 화면이 부르는 다리 함수는 이 목록(docs/spec-poc2.md 3-3)뿐이고, 연결 코드(주소)는 어느 것에도 건네지 않고, 급식·학사일정용 토큰은 getInfoToken 한 곳으로만 받는다.
+  var BRIDGE_FUNCS = ['getSettings', 'pageReady', 'takeEvents', 'reportShown', 'saveShownSeq', 'resetCursor', 'speak', 'stopSpeech', 'setCallVisible', 'getAppInfo', 'getInfoToken', 'openSettings'];
+  var bridge = (typeof window !== 'undefined' && window && window.ChilpariBoardBridge) ? window.ChilpariBoardBridge : null;
+  var appMode = bridge !== null;
+  var PULL_INTERVAL_MS = 250;
+  var callVisible = false;   // 호스트에 알린 호출 화면 상태
+  var speechCallId = null;   // 지금 읽는 중인 호출 (앱 모드)
+  var appVoiceOk = true;     // novoice 사건이 오면 거짓
+  var appInfoText = '';
+
+  function bridgeCall(name, a, b, c) {
+    if (!bridge || BRIDGE_FUNCS.indexOf(name) < 0) return undefined;
+    try {
+      var f = bridge[name];
+      if (typeof f !== 'function') return undefined;
+      var n = arguments.length - 1;
+      return n === 0 ? bridge[name]() : n === 1 ? bridge[name](a) : bridge[name](a, b, c);
+    } catch (e) { return undefined; }
+  }
+  // 다리는 문자열(JSON)로 값을 준다. 객체가 와도 받는다. 읽지 못하면 null.
+  function bridgeJson(v) {
+    if (v === null || v === undefined) return null;
+    if (typeof v === 'string') { if (v === '') return null; try { return JSON.parse(v); } catch (e) { return null; } }
+    return v;
+  }
+
+  function $(id) { return document.getElementById(id); }
+
+  function showScreen(name) {
+    if (name === 'settings') stopSpeech();
+    $('settings').hidden = name !== 'settings';
+    $('standby').hidden = name !== 'standby';
+    $('call').hidden = name !== 'call';
+    $('diag').hidden = name !== 'diag';
+    $('theme').hidden = name !== 'theme';
+    $('app-setup').hidden = name !== 'app-setup';
+    if (name === 'standby' || name === 'call') fitCanvases();
+  }
+
+  // ---- 화면 모양(테마): 배치 3종 x 밝기. 이 보드의 localStorage에만 저장한다 (저장하지 못해도 화면은 그대로 동작) ----
+  var themeRoot = (typeof document !== 'undefined' && document.documentElement) ? document.documentElement : null;
+  var themePref = loadTheme();   // 사람이 고른 값 { lay, mode: dark|light|auto }
+  var themeApplied = null;       // 지금 입힌 값 { lay, mode } (다크·라이트로 정해진 값)
+  function loadTheme() {
+    try { return boardTheme_.parseStoredTheme(localStorage.getItem(THEME_KEY)); } catch (e) { return boardTheme_.parseStoredTheme(null); }
+  }
+  function storeTheme(t) {
+    try { localStorage.setItem(THEME_KEY, boardTheme_.serializeTheme(t)); return true; } catch (e) { return false; }
+  }
+  // 저장값(과 미리보기)에 지금 시각을 더해 html 속성에 입힌다. 자동 밝기는 시계가 부를 때마다 다시 본다.
+  function applyTheme() {
+    var eff = boardTheme_.effectiveTheme(themePref, PREVIEW, new Date().getHours());
+    if (themeRoot && themeRoot.dataset && (!themeApplied || themeApplied.lay !== eff.lay || themeApplied.mode !== eff.mode)) {
+      themeRoot.dataset.lay = eff.lay;
+      themeRoot.dataset.mode = eff.mode;
+    }
+    themeApplied = { lay: eff.lay, mode: eff.mode };
+    return eff;
+  }
+  // blur(backdrop-filter)를 못 쓰는 기기는 불투명에 가까운 단색 카드로 바꾼다
+  function detectBlur() {
+    var ok = false;
+    try { ok = typeof CSS !== 'undefined' && !!CSS.supports && (CSS.supports('backdrop-filter', 'blur(1px)') || CSS.supports('-webkit-backdrop-filter', 'blur(1px)')); } catch (e) { ok = false; }
+    if (!ok && themeRoot) {
+      try { if (themeRoot.classList) themeRoot.classList.add('noblur'); else themeRoot.className = ((themeRoot.className || '') + ' noblur').trim(); } catch (e) { /* 모양만 달라진다 */ }
+    }
+    return ok;
+  }
+  // 1920x1080 캔버스를 화면에 맞춰 줄이거나 늘린다. 16:9가 아니면 남는 쪽이 비는 레터박스 (가운데 정렬)
+  function fitCanvases() {
+    try {
+      var w = window.innerWidth, h = window.innerHeight;
+      if (!(w > 0) || !(h > 0)) return;
+      var scale = Math.min(w / 1920, h / 1080);
+      ['canvas', 'call-canvas', 'link-canvas'].forEach(function (id) {
+        var c = $(id);
+        if (!c || !c.style) return;
+        c.style.transform = 'scale(' + scale + ')';
+        c.style.left = Math.round((w - 1920 * scale) / 2) + 'px';
+        c.style.top = Math.round((h - 1080 * scale) / 2) + 'px';
+      });
+    } catch (e) { /* 창 크기를 알 수 없으면 그대로 둔다 */ }
+  }
+  try { if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', fitCanvases); } catch (e) { /* 크기가 바뀌어도 다시 맞추지 못할 뿐이다 */ }
+
+  var THEME_LAYS = ['a', 'b', 'c'];
+  var THEME_MODES = ['dark', 'light', 'auto'];
+  function renderThemeScreen() {
+    THEME_LAYS.forEach(function (l) { $('theme-lay-' + l).className = 'opt' + (themePref.lay === l ? ' on' : ''); setPressed($('theme-lay-' + l), themePref.lay === l); });
+    THEME_MODES.forEach(function (m) { $('theme-mode-' + m).className = 'opt' + (themePref.mode === m ? ' on' : ''); setPressed($('theme-mode-' + m), themePref.mode === m); });
+  }
+  function setPressed(el, on) { try { if (el && typeof el.setAttribute === 'function') el.setAttribute('aria-pressed', on ? 'true' : 'false'); } catch (e) { /* 모양만 */ } }
+  function openThemeScreen() {
+    $('theme-msg').textContent = PREVIEW.lay || PREVIEW.mode ? '주소의 미리보기 값이 켜져 있어, 고른 값은 저장되지만 이 화면은 바뀌지 않습니다.' : '';
+    renderThemeScreen();
+    showScreen('theme');
+  }
+  // 고른 즉시 입히고 저장한다. 저장하지 못해도(시크릿 모드·앱 저장소 없음) 이번에는 바뀐 채로 동작한다.
+  function chooseTheme(patch) {
+    themePref = boardTheme_.normalizeTheme({ lay: patch.lay || themePref.lay, mode: patch.mode || themePref.mode });
+    var stored = storeTheme(themePref);
+    applyTheme();
+    renderThemeScreen();
+    var preview = PREVIEW.lay || PREVIEW.mode ? '주소의 미리보기 값이 켜져 있어, 고른 값은 저장되지만 이 화면은 바뀌지 않습니다.' : '';
+    $('theme-msg').textContent = stored ? preview : '이 보드는 설정을 저장하지 못합니다. 지금은 바뀌지만 다시 켜면 처음 모양으로 돌아옵니다.';
+    renderStandby();
+  }
+  THEME_LAYS.forEach(function (l) { $('theme-lay-' + l).addEventListener('click', function () { chooseTheme({ lay: l }); }); });
+  THEME_MODES.forEach(function (m) { $('theme-mode-' + m).addEventListener('click', function () { chooseTheme({ mode: m }); }); });
+  $('theme-btn').addEventListener('click', openThemeScreen);
+  $('theme-close-btn').addEventListener('click', function () { showScreen('standby'); });
+  applyTheme();
+  detectBlur();
+
+  // ---- 저장소 ----
+  function loadSettings() {
+    try { return boardUi_.parseStoredSettings(localStorage.getItem(STORAGE_KEY)); } catch (e) { return null; }
+  }
+  function storeSettings(s) {
+    try { localStorage.setItem(STORAGE_KEY, boardUi_.serializeSettings(s)); return true; } catch (e) { return false; }
+  }
+
+  // ---- B1 연결 설정 ----
+  function setMessage(text, kind) {
+    var el = $('message');
+    el.textContent = text;
+    el.className = kind || '';
+  }
+
+  function openSettings() {
+    if (appMode) { bridgeCall('openSettings'); return; } // 연결 설정은 앱(네이티브)이 맡는다
+    stopPairing();
+    $('pair-panel').hidden = true;
+    $('code-panel').hidden = false;
+    pollRun++;
+    clearTimeout(pollTimer);
+    queue = boardQueue_.createQueue(0);
+    testedOk = false;
+    $('save-btn').disabled = true;
+    $('code').value = '';
+    $('saved-hint').hidden = settings === null;
+    $('masked').textContent = boardUi_.MASKED_CODE;
+    $('cancel-btn').hidden = settings === null;
+    if (settings) { $('grade').value = String(settings.grade); $('klass').value = String(settings.class); }
+    setMessage('', '');
+    showScreen('settings');
+  }
+
+  function readForm() {
+    return boardUi_.validateSettings({
+      code: $('code').value,
+      grade: $('grade').value,
+      klass: $('klass').value,
+      savedToken: settings ? settings.token : ''
+    });
+  }
+
+  var FORM_ERRORS = {
+    bad_code: '연결 코드 모양이 맞지 않습니다. 관리자가 만든 코드를 그대로 붙여넣으세요.',
+    bad_grade: '학년을 확인하세요.',
+    bad_class: '반을 확인하세요.'
+  };
+
+  function runTest() {
+    testedOk = false;
+    $('save-btn').disabled = true;
+    var checked = readForm();
+    if (!checked.ok) { setMessage(FORM_ERRORS[checked.error], 'bad'); return; }
+    setMessage('연결을 확인하는 중입니다…', '');
+    $('test-btn').disabled = true;
+    google.script.run
+      .withSuccessHandler(function (result) {
+        $('test-btn').disabled = false;
+        var d = boardUi_.describePollResult(result);
+        setMessage(d.text, d.ok ? 'good' : 'bad');
+        testedOk = d.ok;
+        $('save-btn').disabled = !d.ok;
+      })
+      .withFailureHandler(function () {
+        $('test-btn').disabled = false;
+        setMessage('서버에 닿지 않았습니다. 인터넷 연결을 확인하세요.', 'bad');
+      })
+      .boardPoll(checked.settings.token, checked.settings.grade, checked.settings.class, 0);
+  }
+
+  function saveForm() {
+    var checked = readForm();
+    if (!testedOk || !checked.ok) { setMessage('먼저 연결 테스트를 통과해야 합니다.', 'bad'); return; }
+    $('code').value = ''; // 입력칸에서 연결 코드를 지운다
+    var stored = applySettings(checked.settings);
+    startStandby();
+    if (!stored) setNote('이 브라우저는 설정을 저장하지 못합니다(시크릿 모드 등). 다시 열면 연결 코드를 다시 입력해야 합니다.');
+  }
+
+  // 연결 코드로든 QR로든 연결이 끝나면 여기서 같은 저장소에 같은 모양({ token, grade, class })으로 저장한다
+  function applySettings(s) {
+    settings = s;
+    return storeSettings(s);
+  }
+
+  // ---- B1 칠판 QR 연결 (docs/spec-board-pairing.md 11장): 학년·반 숫자 단추 → QR + 확인 숫자 → 교사 폰 승인 ----
+  var pairing = null;
+  var pairDrawn = '';         // 지금 캔버스에 그린 승인 주소 (같은 주소면 다시 그리지 않는다)
+  var pairBackAction = null;  // [학년 다시 고르기]·[학년·반 바꾸기]
+
+  // S(무작위 32바이트, 16진수)와 h = SHA-256(S 원본 바이트). 이 브라우저가 못 하면 done(null, null)
+  function makePairSecret(done) {
+    var c = typeof crypto !== 'undefined' ? crypto : null;
+    if (!c || typeof c.getRandomValues !== 'function' || !c.subtle || typeof c.subtle.digest !== 'function') { done(null, null); return; }
+    var bytes = new Uint8Array(32);
+    c.getRandomValues(bytes);
+    var s = boardPairing_.bytesToHex(bytes);
+    c.subtle.digest('SHA-256', bytes).then(function (buf) { done(s, boardPairing_.bytesToHex(new Uint8Array(buf))); }, function () { done(null, null); });
+  }
+
+  function pairCall(name, args, ok, fail) {
+    if (name === 'pairStart') google.script.run.withSuccessHandler(ok).withFailureHandler(fail).pairStart(args[0], args[1], args[2]);
+    else if (name === 'pairClaim') google.script.run.withSuccessHandler(ok).withFailureHandler(fail).pairClaim(args[0], args[1]);
+  }
+
+  function pairFlow() {
+    if (pairing) return pairing;
+    pairing = boardPairing_.createPairingFlow({
+      call: pairCall,
+      schedule: function (ms, fn) { var id = setTimeout(fn, ms); return function () { clearTimeout(id); }; },
+      now: function () { return Date.now(); },
+      makeSecret: makePairSecret,
+      save: function (s) {
+        var checked = boardUi_.validateSettings({ code: '', grade: s.grade, klass: s['class'], savedToken: s.token });
+        return checked.ok ? applySettings(checked.settings) : false;
+      },
+      done: function (stored) {
+        if (!settings) { openPairing(); return; } // 저장할 값이 틀렸다(그럴 일은 없다)
+        stopPairing();
+        startStandby();
+        if (!stored) setNote('이 브라우저는 설정을 저장하지 못합니다(시크릿 모드 등). 다시 열면 다시 연결해야 합니다.');
+      },
+      render: renderPairing
+    });
+    return pairing;
+  }
+
+  function stopPairing() {
+    if (pairing) pairing.stop();
+    pairDrawn = '';
+  }
+
+  // 처음 열 때(저장된 설정 없음)와 [QR로 연결]
+  function openPairing() {
+    if (appMode) { bridgeCall('openSettings'); return; }
+    openSettings();
+    $('code-panel').hidden = true;
+    $('pair-panel').hidden = false;
+    $('pair-cancel-btn').hidden = settings === null;
+    pairFlow().start();
+  }
+
+  function addPairButton(text, onClick) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    b.addEventListener('click', onClick);
+    $('pair-grid').appendChild(b);
+  }
+
+  function drawPairQr(link) {
+    if (link === pairDrawn) return;
+    var canvas = $('pair-qr');
+    var qr = qr_.encodeText(link, 'M');
+    if (!qr || !canvas || typeof canvas.getContext !== 'function') return;
+    var ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    var fit = qr_.fitScale(qr.size, 640);
+    canvas.width = fit.px;
+    canvas.height = fit.px;
+    qr_.paintQr(ctx, qr, fit.scale);
+    pairDrawn = link;
+  }
+
+  var PAIR_FAIL_TEXT = {
+    unreachable: boardPairing_.TEXT.failUnreachable,
+    unsupported: boardPairing_.TEXT.failUnsupported,
+    not_ready: boardPairing_.TEXT.failNotReady,
+    no_crypto: boardPairing_.TEXT.failNoCrypto
+  };
+
+  function renderPairing(ui) {
+    var T = boardPairing_.TEXT;
+    var STEP = boardPairing_.STEP;
+    var Q = boardPairing_.QR_STATE;
+    var sub = '';
+    var msg = '';
+    var kind = '';
+    var retry = '';
+    var back = '';
+    pairBackAction = null;
+    $('pair-grid').textContent = '';
+    if (ui.step === STEP.GRADE) {
+      sub = T.pickGrade;
+      boardPairing_.gradeChoices().forEach(function (g) { addPairButton(g + '학년', function () { pairFlow().pickGrade(g); }); });
+    } else if (ui.step === STEP.CLASS) {
+      sub = T.pickClass(ui.grade);
+      boardPairing_.classChoices().forEach(function (c) { addPairButton(c + '반', function () { pairFlow().pickClass(c); }); });
+      back = T.backToGrades;
+      pairBackAction = function () { pairFlow().backToGrades(); };
+    } else if (ui.step === STEP.QR) {
+      sub = T.qrTitle(ui.grade, ui.klass);
+      back = T.changeClass;
+      pairBackAction = function () { pairFlow().changeClass(); };
+      if (ui.qr === Q.STARTING) msg = T.starting;
+      else if (ui.qr === Q.BUSY) msg = T.busy;
+      else if (ui.qr === Q.SAVING) msg = T.saving;
+      else if (ui.qr === Q.REJECTED) { msg = T.rejected; kind = 'bad'; retry = T.retry; }
+      else if (ui.qr === Q.TIMED_OUT) { msg = T.timedOut; kind = 'bad'; retry = T.restart; }
+    } else if (ui.step === STEP.CONNECTED) {
+      msg = T.connected + ' · ' + T.connectedClass(ui.grade, ui.klass);
+      kind = 'good';
+    } else if (ui.step === STEP.FAILED) {
+      msg = PAIR_FAIL_TEXT[ui.failure] || T.failUnreachable;
+      kind = 'bad';
+      if (ui.failure !== 'no_crypto') retry = T.tryAgain;
+      back = T.changeClass;
+      pairBackAction = function () { pairFlow().changeClass(); };
+    }
+    var waiting = ui.step === STEP.QR && ui.qr === Q.WAITING && ui.request;
+    $('pair-panel').className = 'form' + (ui.step === STEP.QR ? ' wide' : '');
+    $('pair-sub').textContent = sub;
+    $('pair-qr-box').hidden = !waiting;
+    if (waiting) {
+      drawPairQr(ui.request.link);
+      $('pair-check').textContent = pairing_.spacedCheck(ui.request.check);
+      $('pair-remaining').textContent = T.remaining(boardPairing_.formatRemaining(ui.remainingSec));
+    } else {
+      pairDrawn = '';
+      $('pair-check').textContent = '';
+    }
+    $('pair-msg').textContent = msg;
+    $('pair-msg').className = kind;
+    $('pair-retry-btn').hidden = retry === '';
+    $('pair-retry-btn').textContent = retry;
+    $('pair-back-btn').hidden = back === '';
+    $('pair-back-btn').textContent = back;
+    $('pair-code-btn').hidden = ui.step === STEP.CONNECTED;
+  }
+
+  $('pair-retry-btn').addEventListener('click', function () { pairFlow().retry(); });
+  $('pair-back-btn').addEventListener('click', function () { if (pairBackAction) pairBackAction(); });
+  $('pair-code-btn').addEventListener('click', openSettings);
+  $('pair-cancel-btn').addEventListener('click', function () { stopPairing(); if (settings) startStandby(); });
+  $('code-qr-btn').addEventListener('click', openPairing);
+
+  // 입력을 바꾸면 이전 테스트 결과는 무효
+  ['code', 'grade', 'klass'].forEach(function (id) {
+    $(id).addEventListener('input', function () { testedOk = false; $('save-btn').disabled = true; });
+    $(id).addEventListener('change', function () { testedOk = false; $('save-btn').disabled = true; });
+  });
+  $('test-btn').addEventListener('click', runTest);
+  $('save-btn').addEventListener('click', saveForm);
+  $('cancel-btn').addEventListener('click', function () { if (settings) startStandby(); });
+  $('gear').addEventListener('click', openSettings);
+  $('sound-btn').addEventListener('click', startSound);
+  $('app-setup-btn').addEventListener('click', function () { bridgeCall('openSettings'); });
+
+  // ---- B2 대기 화면 ----
+  function setNote(text) { lastNote = text; $('note').textContent = text; }
+
+  // 시계 글자는 HH:MM 그대로 두고, 가운데 ':'만 포인트 색 칸(<i>)으로 감싼다 (글자 값은 바뀌지 않는다)
+  function setClock(text) {
+    var c = $('clock');
+    if (c.textContent === text) return;
+    c.textContent = text;
+    try {
+      var t = c.firstChild;
+      if (t && typeof t.splitText === 'function') {
+        var mid = t.splitText(2);
+        mid.splitText(1);
+        var i = document.createElement('i');
+        c.insertBefore(i, mid);
+        i.appendChild(mid);
+      }
+    } catch (e) { /* 색만 빠진다 */ }
+  }
+  var renderedKey = '';
+
+  function tickClock() {
+    var now = new Date();
+    setClock(boardUi_.formatClock(now));
+    $('date').textContent = boardUi_.formatDate(now);
+    applyTheme(); // 자동 밝기는 시각이 지나면 바뀐다
+    if (settings) {
+      var s = boardUi_.connectionState({ lastOkAt: lastOkAt, failures: failures, now: Date.now() });
+      var checked = lastOkAt === null ? '' : '  (마지막 확인 ' + boardUi_.formatClockSeconds(new Date(lastOkAt)) + ')';
+      $('status').textContent = s.label + checked;
+      $('status').className = s.connected ? 'good' : 'bad';
+    }
+    if (!$('diag').hidden) renderDiag();
+    // 분이 바뀌거나 연결 상태가 바뀌면 지금 카드·하루 카드·시간표 강조를 다시 그린다 (매초 그리지 않는다)
+    var key = boardUi_.formatClock(now) + '|' + (isOffline() ? 1 : 0);
+    if (settings && key !== renderedKey) { renderedKey = key; renderStandby(); }
+    if (ttOffset !== 0 && Date.now() - ttActAt >= TT_RETURN_MS) setTimetableWeek(0); // 기본 주가 아닌 주를 오래 보여 두지 않는다
+    refreshInfoIfDue();
+    expireLink();
+  }
+
+  function loadShownSeq() {
+    if (appMode) return settings && Number.isInteger(settings.shownSeq) && settings.shownSeq > 0 ? settings.shownSeq : 0;
+    try { return boardUi_.parseShown(localStorage.getItem(SHOWN_KEY), settings.grade, settings.class); } catch (e) { return 0; }
+  }
+  function saveShownSeq(seq) {
+    if (appMode) { bridgeCall('saveShownSeq', seq); return; }
+    try { localStorage.setItem(SHOWN_KEY, boardUi_.serializeShown(settings.grade, settings.class, seq)); } catch (e) { /* 저장하지 못해도 호출 표시는 계속한다 */ }
+  }
+
+
+  // ---- 급식·학사일정·주간 시간표 (이슈 #92·#93·#138): 꾸밈 정보다. 못 받으면 조용히 숨기고, 호출 폴링에는 영향이 없다 ----
+  var INFO_REFRESH_MS = 30 * 60 * 1000;
+  var TT_RETURN_MS = 60 * 1000; // 기본 주가 아닌 주를 마지막으로 조작한 뒤 이 시간이 지나면 기본 주로 돌아온다
+  var TT_MAX_OFFSET = 26;       // 서버가 받는 범위(core MAX_WEEK_OFFSET)와 같다: 기본 주에서 ±26주
+  var infoLoadedAt = 0;
+  var infoRun = 0;
+  var infoBusyId = 0; // 지금 기다리는 boardInfo 요청의 번호 (없으면 0). 공지 번호가 바뀌어 받을 때는 이미 기다리는 요청이 있으면 합친다
+  var infoSeq = 0;
+  var infoDirty = false; // 기다리는 동안 공지를 다시 받으라는 요청이 왔다: 끝난 뒤 한 번만 더 받는다
+  var noticeRev = null; // 폴링 응답이 알려 준 마지막 공지 번호 (글자가 아니다). 달라질 때만 공지를 새로 받는다
+  var timetableStatus = null; // 진단 화면용: 이번 주 시간표의 마지막 상태 { status, code } (받지 못했으면 null)
+  var serverApi = null; // 학교 서버 API 버전 (폴링·boardInfo 성공 응답의 apiVersion, docs/design-auto-update.md 6장). 진단 화면에만 쓴다(학생 앞 화면에는 안내를 띄우지 않는다)
+  var infoState = null; // 진단 화면의 '급식·일정' 줄용: 마지막 boardInfo 결과의 종류만 둔다 (토큰·키·학교 정보는 두지 않는다)
+  var todayYmd = '';    // 서버가 알려 준 오늘(한국 시간). 오늘 열 강조는 기기 시계가 아니라 이 값으로 가른다
+  var ttOffset = 0;     // 지금 보는 주: 기본 주(평일 이번 주, 주말 다음 주)에서 몇 주 떨어졌는지 (음수=지난 주)
+  var ttWeeks = {};     // 주 이동 값 → { tt, at }: 주마다 마지막으로 받은 시간표 (buildTimetable 모양)와 받은 시각. 0은 30분 주기 새로고침이 채운다
+  var ttBusy = false;   // 다른 주를 요청하는 중 (하나만 보낸다)
+  var ttFailedOff = null; // 마지막으로 받지 못한 주 이동 값 (그 주로 다시 오면 지운다)
+  var ttActAt = 0;      // 기본 주가 아닌 주를 마지막으로 조작한 시각 (버튼·스와이프마다 새로 센다)
+  var ttShown = null;   // 마지막으로 그린 표: 다음 주를 받는 동안 깜빡이지 않게 흐리게 남겨 둔다
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  var lastInfo = null;          // 마지막으로 받은 info (급식·학사일정을 그리는 데 쓴다)
+  var todayEventName = '';      // 오늘 학사일정 이름 (지금 카드가 수업이 없는 날 보인다)
+  var bells = null;             // 종 시간(교시 시간표). boardInfo 응답의 bells(시트 메뉴 `교시 시간 설정`)가 공급한다(applyBells). null이면 "오늘 N교시" 모양
+  function setBells(b) {
+    bells = boardView_.parseBells(b) ? b : null;
+    renderedKey = '';
+    renderStandby();
+  }
+  // boardInfo가 성공으로 왔을 때만 부른다. bells가 없으면 종 시간이 없는 것(삭제 포함)이라 "오늘 N교시" 모양으로 돌아간다. 실패한 요청은 이 함수를 부르지 않아 지금 값을 그대로 둔다.
+  // 바뀐 것이 없으면 다시 그리지 않는다(30분마다 오는 같은 값으로 화면이 깜빡이지 않게).
+  function applyBells(result) {
+    try {
+      if (!result || result.ok !== true) return;
+      var next = boardView_.parseBells(result.bells) ? result.bells : null;
+      if (JSON.stringify(next) !== JSON.stringify(bells)) setBells(next);
+    } catch (e) { /* 종 시간은 꾸밈이다: 호출에는 영향이 없다 */ }
+  }
+  try { if (typeof window !== 'undefined' && window) window.chilpariSetBells = setBells; } catch (e) { /* 종 시간을 꽂을 길이 없을 뿐이다 */ }
+
+  function isOffline() {
+    if (!settings) return false;
+    if (lastOkAt === null) return failures >= 2; // 막 켠 뒤 첫 응답을 기다리는 동안은 끊김으로 보이지 않는다
+    return !boardUi_.connectionState({ lastOkAt: lastOkAt, failures: failures, now: Date.now() }).connected;
+  }
+  function nowMinutes() { var d = new Date(); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; }
+  function clearEl(e) { e.textContent = ''; }
+
+  function renderInfo(info) {
+    try {
+      timetableStatus = neis_.timetableState(info);
+      todayYmd = info && typeof info.ymd === 'string' && /^\d{8}$/.test(info.ymd) ? info.ymd : '';
+      var tt = info && info.timetable ? neis_.buildTimetable(info.timetable) : null;
+      var prevBase = ttWeeks[0] && ttWeeks[0].tt;
+      if (tt && prevBase && tt.weekStartYmd && prevBase.weekStartYmd && tt.weekStartYmd !== prevBase.weekStartYmd) ttWeeks = {}; // 기본 주가 넘어갔으면 받아 둔 다른 주는 낡았다
+      if (tt) ttWeeks[0] = { tt: tt, at: Date.now() }; else delete ttWeeks[0];
+      lastInfo = info && typeof info === 'object' ? info : null;
+    } catch (e) {
+      timetableStatus = null;
+      delete ttWeeks[0];
+      lastInfo = null; // 그리지 못하면 비운다 (호출에는 영향이 없다)
+    }
+    renderStandby();
+  }
+
+  // 대기 화면의 정보 구획을 모두 다시 그린다 (급식·학사일정·시간표·지금 카드·하루 카드). 하나가 실패해도 다른 구획과 호출에는 영향이 없다.
+  function renderStandby() {
+    try { renderMeal(); } catch (e) { /* 급식만 비어 보인다 */ }
+    try { renderEvents(); } catch (e) { /* 학사일정만 비어 보인다 */ }
+    renderTimetable();
+    renderToday();
+  }
+
+  function renderMeal() {
+    var v = boardView_.mealView(lastInfo);
+    var list = $('meal-list');
+    clearEl(list);
+    var ok = v.state === 'ok';
+    list.hidden = !ok;
+    $('meal-tag').hidden = !ok;
+    $('meal-tag').textContent = ok ? v.tag : '';
+    $('meal-kcal').textContent = ok ? v.kcal : '';
+    $('meal-msg').hidden = ok;
+    $('meal-msg').textContent = ok ? '' : (v.state === 'empty' ? '오늘 급식 정보가 없습니다' : '급식 정보가 없습니다');
+    if (!ok) { list.className = ''; return; }
+    list.className = v.dishes.length >= 9 ? 'n9' : v.dishes.length >= 7 ? 'n7' : '';
+    v.dishes.forEach(function (d) {
+      var li = el('li', '', d.name);
+      if (d.nums) li.appendChild(el('small', '', d.nums));
+      list.appendChild(li);
+    });
+  }
+
+  function renderEvents() {
+    var items = boardView_.eventItems(lastInfo, todayYmd);
+    var list = $('ev-list');
+    clearEl(list);
+    todayEventName = items.length > 0 && items[0].today ? items[0].title : '';
+    list.hidden = items.length === 0;
+    $('ev-msg').hidden = items.length > 0;
+    $('ev-msg').textContent = items.length > 0 ? '' : '예정된 학사일정이 없습니다';
+    items.forEach(function (it) {
+      var row = el('div', it.today ? 'ei today' : 'ei');
+      row.appendChild(el('div', 'd', it.d));
+      var w = el('div', 'w', it.title);
+      if (it.sub) w.appendChild(el('small', '', it.sub));
+      row.appendChild(w);
+      list.appendChild(row);
+    });
+  }
+
+  // 지금 카드와 오늘 하루 카드(가로 A·C, 세로 타임라인 B). 종 시간(bells)이 없으면 시계로 "지금"을 가르지 않는다.
+  // 시간표가 없어도(NEIS 인증키 없음 등) 종 시간이 있으면 평일에는 종 시간의 교시 수로 "지금 N교시"·진행 막대를 보인다(과목은 비운다).
+  var NO_CLASS_TEXT = '오늘은 수업 정보가 없습니다';
+  function renderToday() {
+    try {
+      var base = ttWeeks[0] && ttWeeks[0].tt;
+      var ts = boardView_.todayPlan({ timetable: base || null, todayYmd: todayYmd, bells: bells, dow: new Date().getDay() });
+      var state = bells && ts.count > 0 ? boardView_.currentPeriod(bells, nowMinutes(), ts.count) : null;
+      var card = boardView_.nowCard({ state: state, count: ts.count, subjects: ts.subjects, todayEvent: todayEventName, date: boardView_.dateParts(new Date()), offline: isOffline(), fromBells: ts.source === 'bells' });
+      $('now').className = 'g ' + card.tone;
+      $('now-lab').textContent = card.lab;
+      $('now-sub').textContent = card.sub;
+      $('now-sub').className = 'sub ' + boardView_.nowSizeClass(card.sub);
+      $('now-rem').textContent = card.rem;
+      $('now-bar').hidden = !card.bar;
+      $('now-bar-fill').style.width = Math.round(card.frac * 100) + '%';
+      var items = boardView_.periodCards({ count: ts.count, subjects: ts.subjects, bells: bells, state: state });
+      var strip = $('strip');
+      var tl = $('tl');
+      clearEl(strip); clearEl(tl);
+      strip.className = state ? 'bell' : '';
+      if (items.length === 0) {
+        strip.appendChild(el('div', 'empty', NO_CLASS_TEXT));
+        tl.appendChild(el('div', 'empty', NO_CLASS_TEXT));
+        return;
+      }
+      items.forEach(function (it) {
+        var p = el('div', it.cls ? 'p ' + it.cls : 'p');
+        var r = el('div', it.cls ? 'tr ' + it.cls : 'tr');
+        if (it.lunch) {
+          p.appendChild(el('div', 'n', '점심')); p.appendChild(el('div', 's', '급식')); p.appendChild(el('div', 't', it.start));
+          r.appendChild(el('div', 'n', '점심')); r.appendChild(el('div', 's', '급식')); r.appendChild(el('div', 't', it.start + '–' + it.end));
+        } else {
+          var sz = boardView_.sizeClass(it.subject);
+          var name = it.subject === '' ? '—' : it.subject;
+          var cls = 's' + (sz ? ' ' + sz : '') + (it.subject === '' ? ' none' : '');
+          p.appendChild(el('div', 'n', it.n + '교시')); p.appendChild(el('div', cls, name));
+          var t = el('div', 't', it.start);
+          if (it.end) t.appendChild(el('span', 't2', '–' + it.end));
+          p.appendChild(t);
+          r.appendChild(el('div', 'n', it.n + '교시')); r.appendChild(el('div', cls, name)); r.appendChild(el('div', 't', it.start ? it.start + '–' + it.end : ''));
+        }
+        strip.appendChild(p);
+        tl.appendChild(r);
+      });
+    } catch (e) { /* 지금 카드만 멈춘다 (호출에는 영향이 없다) */ }
+  }
+
+  // 시간표 카드. 이번 주를 못 받았거나 쓸 수 없으면(오류·미지원·학급 모름·설정 없음) 표 대신 안내 글을 보인다.
+  // 다음 주를 보는 중에는 받는 중·실패·내용 없음을 글로 알려 주고 버튼은 남긴다. 과목 글자는 textContent로만 넣는다.
+  function ttUnavailable(base) {
+    $('tt-week').textContent = '주간 시간표';
+    ['tt-prev', 'tt-this', 'tt-next'].forEach(function (id) { $(id).hidden = true; });
+    clearEl($('tt-table'));
+    $('tt-table').className = '';
+    $('tt-note').textContent = '';
+    $('tt-msg').textContent = base && base.status === 'error' ? '시간표를 불러오지 못했습니다.' : (infoState === null ? '시간표를 불러오는 중입니다.' : '시간표 정보가 없습니다.');
+    $('tt-msg').hidden = false;
+  }
+  function renderTimetable() {
+    try {
+      var base = ttWeeks[0] && ttWeeks[0].tt;
+      var usable = base && (base.status === 'ok' || base.status === 'empty');
+      if (!usable || todayYmd === '') { ttUnavailable(base); return; }
+      ['tt-prev', 'tt-this', 'tt-next'].forEach(function (id) { $(id).hidden = false; });
+      $('tt-week').textContent = neis_.weekRangeLabel(todayYmd, ttOffset);
+      $('tt-prev').disabled = ttOffset <= -TT_MAX_OFFSET;
+      $('tt-next').disabled = ttOffset >= TT_MAX_OFFSET;
+      $('tt-this').textContent = neis_.weekRangeLabel(todayYmd, 0).replace(/ \d.*$/, ''); // 평일은 '이번 주', 주말은 기본 주인 '다음 주'
+      $('tt-this').disabled = ttOffset === 0;
+      var entry = ttWeeks[ttOffset];
+      var tt = entry ? entry.tt : null;
+      var loading = !tt && ttFailedOff !== ttOffset && ttOffset !== 0;
+      var holder = $('tt-table');
+      holder.textContent = '';
+      var grid = neis_.timetableGrid(tt || (loading ? ttShown : null), todayYmd);
+      holder.className = [loading && ttShown ? 'loading' : '', grid && grid.rows.length >= 9 ? 'r9' : grid && grid.rows.length === 8 ? 'r8' : ''].filter(Boolean).join(' '); // 받는 동안은 이전 표를 흐리게 남겨 깜빡임과 높이 변화를 막는다
+      var msg = '';
+      if (grid) {
+        // 종 시간이 있고 지금이 수업 중이면 오늘 열의 그 교시 칸을 포인트 색으로 칠한다 (시계 기반 "지금"은 종 시간이 있을 때만)
+        var curRow = -1;
+        if (bells && ttOffset === 0 && ttWeeks[0] && tt === ttWeeks[0].tt) {
+          var ts = boardView_.todaySubjects(tt, todayYmd);
+          var st = ts.count > 0 ? boardView_.currentPeriod(bells, nowMinutes(), ts.count) : null;
+          if (st && st.k === 'class') curRow = st.i;
+        }
+        var table = el('table');
+        var head = el('tr');
+        head.appendChild(el('th', 'period', ''));
+        grid.days.forEach(function (d) {
+          var th = el('th', d.mark);
+          th.appendChild(el('span', 'tt-dow', d.label));
+          th.appendChild(el('span', 'tt-md', d.md));
+          head.appendChild(th);
+        });
+        table.appendChild(head);
+        grid.rows.forEach(function (r) {
+          var tr = el('tr');
+          tr.appendChild(el('th', 'period', String(r.period)));
+          r.cells.forEach(function (c, i) {
+            var sz = boardView_.sizeClass(c);
+            tr.appendChild(el('td', grid.days[i].mark + (sz ? ' ' + sz : '') + (curRow === r.period - 1 && grid.days[i].mark === 'today' && c !== '' ? ' cur' : ''), c));
+          });
+          table.appendChild(tr);
+        });
+        holder.appendChild(table);
+        if (tt) ttShown = tt;
+      } else if (!tt && ttOffset !== 0) {
+        msg = ttFailedOff === ttOffset ? '시간표를 불러오지 못했습니다. 다른 주로 넘겼다가 다시 와 주세요.' : '시간표를 불러오는 중입니다.';
+      } else if (tt && tt.status === 'error') {
+        msg = '시간표를 불러오지 못했습니다.';
+      } else {
+        msg = '이 주의 시간표가 없습니다. 아직 올라오지 않았거나 쉬는 날일 수 있습니다.';
+      }
+      $('tt-msg').textContent = msg;
+      $('tt-msg').hidden = msg === '';
+      $('tt-note').textContent = tt && grid ? neis_.timetableNote(tt) : '';
+    } catch (e) {
+      try { ttUnavailable(null); } catch (e2) { /* 호출에는 영향이 없다 */ }
+    }
+  }
+  // 공지(이슈 #139): boardInfo 응답의 notices([{ text }])를 글자로만 그린다. 없거나 모양이 틀리면 안내 글을 보인다. 호출에는 영향이 없다.
+  var NOTICE_SHOW_MAX = 3;
+  function renderNotices(result) {
+    var box = $('notices');
+    try {
+      var list = result && result.ok === true && Array.isArray(result.notices) ? result.notices : [];
+      box.textContent = '';
+      var shown = 0;
+      list.forEach(function (n) {
+        if (shown >= NOTICE_SHOW_MAX || !n || typeof n.text !== 'string' || n.text === '') return;
+        var li = document.createElement('li');
+        li.className = 'notice';
+        if (typeof n.date === 'string' && /^\d{1,2}\/\d{1,2}$/.test(n.date)) {
+          var when = document.createElement('span');
+          when.className = 'notice-date';
+          when.textContent = n.date;
+          li.appendChild(when);
+        }
+        var body = document.createElement('span');
+        body.className = 'notice-text';
+        body.textContent = n.text;
+        li.appendChild(body);
+        box.appendChild(li);
+        shown++;
+      });
+      box.hidden = shown === 0;
+      $('notices-empty').hidden = shown !== 0;
+    } catch (e) {
+      box.hidden = true;
+      $('notices-empty').hidden = false;
+    }
+  }
+  // ---- 수업 링크 (2026-12-24 결정): 단추로 켜고 끄는 큰 QR 카드. 꾸밈이라 어떤 실패도 호출에 영향이 없다 ----
+  var linkState = { link: null, open: false }; // core/class-link.js의 칠판 상태 (link.endsAt은 이 기기 시계)
+  var linkDrawn = '';                           // 마지막으로 QR을 그린 주소 (같으면 다시 그리지 않는다)
+  // boardInfo가 성공으로 왔을 때만 부른다. classLink가 없으면 링크가 없거나 끝난 것이라 단추·카드를 모두 없앤다.
+  function applyClassLink(result) {
+    try {
+      if (!result || result.ok !== true) return;
+      setClassLink(classLink_.readBoardLink(result.classLink, Date.now()));
+    } catch (e) { /* 수업 링크는 꾸밈이다 */ }
+  }
+  function setClassLink(incoming) {
+    linkState = classLink_.applyBoardLink(linkState, incoming);
+    renderLink();
+  }
+  function renderLink() {
+    try {
+      var l = linkState.link;
+      var open = !!(l && linkState.open);
+      $('link-btn').hidden = !l;
+      $('link-btn').textContent = open ? '공유 링크 닫기' : classLink_.LINK_TEXT.chip;
+      setPressed($('link-btn'), open);
+      $('link-layer').hidden = !open;
+      if (!open) return;
+      $('link-title').textContent = l.title;
+      $('link-address').textContent = l.display;
+      $('link-hint').textContent = l.typeable ? classLink_.LINK_TEXT.scanHint + ' · 주소를 쳐도 됩니다' : classLink_.LINK_TEXT.qrOnly;
+      $('link-until').textContent = l.untilText;
+      drawLinkQr(l.url);
+      fitCanvases();
+    } catch (e) { /* 그리지 못하면 대기 화면만 보인다 */ }
+  }
+  // QR은 이 화면 안에서만 만든다 (주소를 어디에도 보내지 않는다). 같은 버전 안에서 오류 정정을 가장 높게(qr_가 올린다)
+  function drawLinkQr(url) {
+    if (url === linkDrawn) return;
+    var canvas = $('link-qr');
+    var qr = qr_.encodeText(url, 'L');
+    if (!qr || !canvas || typeof canvas.getContext !== 'function') return;
+    var ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    var fit = qr_.fitScale(qr.size, 880);
+    canvas.width = fit.px;
+    canvas.height = fit.px;
+    qr_.paintQr(ctx, qr, fit.scale);
+    linkDrawn = url;
+  }
+  // 시계가 1초마다 부른다: 끝 시각이 지났으면 단추·카드를 없앤다
+  function expireLink() {
+    if (!linkState || !linkState.link) return;
+    var next = classLink_.expireBoardLink(linkState, Date.now());
+    if (next !== linkState) { linkState = next; renderLink(); }
+  }
+  $('link-btn').addEventListener('click', function () { linkState = classLink_.toggleBoardLink(linkState); renderLink(); });
+  // 카드 어디를 눌러도(닫기 단추 포함) 꺼진다. 서버에는 아무것도 보내지 않는다
+  $('link-layer').addEventListener('click', function () { linkState = { link: linkState.link, open: false }; renderLink(); });
+
+  // 앱 모드의 토큰은 부를 때마다 다리에서 받아 그 자리에서만 쓰고 어디에도 두지 않는다(변수·localStorage·진단·콘솔).
+  // 연결 코드가 바뀌거나 지워졌으면 빈 값이 와서 급식 표시를 숨긴다.
+  function appInfoToken() {
+    var t = bridgeCall('getInfoToken');
+    return typeof t === 'string' && /^[0-9a-f]{64}$/.test(t) ? t : '';
+  }
+  function loadInfo(run) {
+    if (run !== infoRun || !settings) return;
+    infoLoadedAt = Date.now();
+    var token = appMode ? appInfoToken() : settings.token;
+    if (appMode && !token) { infoState = neis_.infoOutcome({ noToken: true }); renderInfo(null); renderNotices(null); setClassLink(null); return; }
+    var id = ++infoSeq;
+    infoBusyId = id;
+    // 끝났을 때: 받는 동안 공지 번호가 또 달라졌다고 알려 왔으면 한 번만 더 받는다
+    var finish = function () {
+      if (infoBusyId === id) infoBusyId = 0;
+      if (run !== infoRun || !infoDirty || infoBusyId !== 0) return;
+      infoDirty = false;
+      loadInfo(run);
+    };
+    try {
+      google.script.run
+        .withSuccessHandler(function (result) {
+          if (run !== infoRun) return;
+          infoState = neis_.infoOutcome({ result: result });
+          noteServerApi(result);
+          if (result && result.ok === true && result.configured === true) renderInfo(result.info); else renderInfo(null);
+          renderNotices(result);
+          applyClassLink(result);
+          applyBells(result);
+          finish();
+        })
+        .withFailureHandler(function () { if (run === infoRun) { infoState = neis_.infoOutcome({ failed: true }); /* 지금 보이는 것은 그대로 둔다 */ finish(); } else if (infoBusyId === id) infoBusyId = 0; })
+        .boardInfo(token, Number(settings.grade), Number(settings['class']), 0);
+    } catch (e) { if (infoBusyId === id) infoBusyId = 0; /* 꾸밈 정보라 무시한다 */ }
+  }
+  // 폴링 응답의 공지 번호를 본다: 처음 받은 값이거나 이전과 달라졌으면 boardInfo를 곧바로 한 번 부른다 (같으면 아무것도 안 한다).
+  // 이상한 값(모양이 틀림)은 무시한다. 호출 처리에는 영향이 없다: 아래 어떤 오류도 폴링 결과 처리를 막지 않는다.
+  function applyNoticeRev(value) {
+    try {
+      var act = notice_.noticeRevAction(noticeRev, value);
+      noticeRev = act.rev;
+      if (!act.refresh || !settings) return;
+      if (infoBusyId !== 0) infoDirty = true; // 이미 받는 중이면 합친다 (끝난 뒤 한 번 더)
+      else loadInfo(infoRun);
+    } catch (e) { /* 공지는 꾸밈이다 */ }
+  }
+  // 다른 주 시간표: 사용자가 그 주로 넘겼을 때만 서버를 부른다 (기본 주 데이터는 위의 기존 주기로 새로고침한다). 진단 상태·급식 줄은 건드리지 않는다.
+  // 받는 중에 또 넘기면 요청을 더 보내지 않고, 끝난 뒤 지금 보는 주만 한 번 받는다 (연타는 하나로 합쳐진다). 받아 둔 주는 30분 안이면 다시 받지 않는다.
+  function ensureTimetableWeek() {
+    var off = ttOffset;
+    var entry = ttWeeks[off];
+    if (off === 0 || ttBusy || !settings || (entry && Date.now() - entry.at < INFO_REFRESH_MS)) return;
+    var token = appMode ? appInfoToken() : settings.token;
+    if (!token) { ttFailedOff = off; renderTimetable(); return; }
+    var run = infoRun;
+    ttBusy = true;
+    var done = function (tt) {
+      ttBusy = false;
+      if (run !== infoRun) return;
+      if (tt) { ttWeeks[off] = { tt: tt, at: Date.now() }; if (ttFailedOff === off) ttFailedOff = null; } else if (!ttWeeks[off] && ttOffset === off) ttFailedOff = off;
+      renderTimetable();
+      if (ttOffset !== off) ensureTimetableWeek(); // 받는 동안 다른 주로 넘어갔다: 마지막에 보는 주만 받는다
+    };
+    try {
+      google.script.run
+        .withSuccessHandler(function (result) {
+          var ok = result && result.ok === true && result.configured === true && result.info && result.info.timetable;
+          done(ok ? neis_.buildTimetable(result.info.timetable) : null);
+        })
+        .withFailureHandler(function () { done(null); })
+        .boardInfo(token, Number(settings.grade), Number(settings['class']), off);
+    } catch (e) { ttBusy = false; }
+  }
+  // 보는 주를 바꾼다 (기본 주 기준 정수, ±26 안). 조작마다 60초 복귀 시간을 새로 센다.
+  function setTimetableWeek(offset) {
+    if (!Number.isInteger(offset) || Math.abs(offset) > TT_MAX_OFFSET) return;
+    ttOffset = offset;
+    ttActAt = Date.now();
+    ttFailedOff = null; // 그 주로 다시 오면 다시 받아 본다
+    renderTimetable();
+    ensureTimetableWeek();
+  }
+  function moveTimetableWeek(delta) { setTimetableWeek(ttOffset + delta); }
+  $('tt-prev').addEventListener('click', function () { moveTimetableWeek(-1); });
+  $('tt-next').addEventListener('click', function () { moveTimetableWeek(1); });
+  $('tt-this').addEventListener('click', function () { setTimetableWeek(0); });
+  // 시간표 영역 스와이프: 좌→우는 지난 주, 우→좌는 다음 주. 가로로 충분히(SWIPE_MIN_PX) 움직였고 세로보다 확실히 클 때만 센다 (세로 스크롤·기울어진 터치는 무시).
+  var SWIPE_MIN_PX = 80;
+  var swipeFrom = null;
+  function touchPoint(e, key) { var list = e && e[key]; return list && list.length ? list[0] : null; }
+  $('timetable').addEventListener('touchstart', function (e) {
+    var t = touchPoint(e, 'touches');
+    swipeFrom = t && e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null;
+  }, { passive: true });
+  $('timetable').addEventListener('touchend', function (e) {
+    var from = swipeFrom;
+    swipeFrom = null;
+    var t = touchPoint(e, 'changedTouches');
+    if (!from || !t) return;
+    var dx = t.clientX - from.x;
+    var dy = t.clientY - from.y;
+    if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < Math.abs(dy) * 2) return;
+    moveTimetableWeek(dx > 0 ? -1 : 1);
+  }, { passive: true });
+  $('timetable').addEventListener('touchcancel', function () { swipeFrom = null; }, { passive: true });
+  function startInfo() {
+    infoRun++;
+    infoState = null;
+    infoBusyId = 0; infoDirty = false; noticeRev = null; // 새로 시작하면 번호도 처음부터 (처음 받는 번호로 한 번 새로 받는다)
+    ttOffset = 0; ttWeeks = {}; ttBusy = false; ttFailedOff = null; ttShown = null;
+    renderInfo(null);
+    renderNotices(null);
+    setClassLink(null);
+    var run = infoRun;
+    loadInfo(run);
+  }
+  // 시계가 1초마다 부르는 tickClock이 30분이 지났는지만 본다 (타이머를 더 만들지 않는다)
+  function refreshInfoIfDue() {
+    if (settings && infoLoadedAt > 0 && !$('standby').hidden && Date.now() - infoLoadedAt >= INFO_REFRESH_MS) loadInfo(infoRun);
+  }
+
+  // ---- B4 진단 ----
+  function diagReport() {
+    var s = settings || {};
+    var conn = boardUi_.connectionState({ lastOkAt: lastOkAt, failures: failures, now: Date.now() });
+    return diag_.buildReport(diag, { now: Date.now(), grade: s.grade, klass: s.class, connected: conn.connected, failures: failures, soundOn: appMode ? true : soundOn, hasSynth: appMode ? true : !!synth(), voiceLang: appMode ? (appVoiceOk ? 'ko-KR' : null) : (voice ? voice.lang : null), info: infoState, timetable: timetableStatus, serverApi: serverApi, screen: window.chilpariScreen || null });
+  }
+  function renderDiag() { $('diag-report').value = diagReport(); if (appMode) renderAppInfo(); }
+
+  // 앱이 알려 주는 값(B4에만 보인다). 정해 둔 항목만, 모양이 맞는 값만 보이고 값이 없는 항목은 숨긴다. 진단 리포트에는 더하지 않는다.
+  var APP_INFO_FIELDS = [
+    ['appVersion', '앱 버전'], ['androidVersion', 'Android'], ['apiLevel', 'API 레벨'], ['overlayPermission', '다른 앱 위에 표시 권한'],
+    ['batteryOptimizationExempt', '배터리 최적화 제외'], ['notificationPermission', '알림 권한'], ['soundState', '소리'],
+    ['voiceState', '음성'], ['hostMode', '표시 방식']
+  ];
+  // 음량(호출 소리는 미디어 음량으로 난다). 값은 n/max 모양만 보인다.
+  var APP_VOLUME_FIELDS = [['mediaVolume', '미디어'], ['notificationVolume', '알림']];
+  function isVolume(v) { return typeof v === 'string' && /^[0-9]{1,3}\/[0-9]{1,3}$/.test(v); }
+  // 권한이 없을 때(값이 false일 때만) 무엇을 하면 되는지 한 줄. 허용은 사람이 앱의 설정 화면에서 누른다.
+  var APP_INFO_GUIDE = [
+    ['overlayPermission', '다른 앱 위에 표시를 허용하면 다른 앱을 쓰는 중에도 호출이 뜹니다. 허용하지 않으면 이 앱이 앞에 있을 때만 뜨고 아니면 알림음만 납니다.'],
+    ['batteryOptimizationExempt', '배터리 최적화에서 제외하면 오래 켜 두어도 호출 수신이 멈추지 않습니다.'],
+    ['notificationPermission', '알림을 허용하면 호출을 화면에 띄우지 못할 때 알림과 알림음이 나옵니다.']
+  ];
+  function renderAppInfo() {
+    var info = bridgeJson(bridgeCall('getAppInfo'));
+    var lines = [];
+    if (info && typeof info === 'object') {
+      APP_INFO_FIELDS.forEach(function (f) {
+        var v = info[f[0]];
+        if (typeof v === 'boolean') v = v ? '있음' : '없음';
+        else if (typeof v !== 'string' || !/^[A-Za-z0-9 ._+\-]{1,40}$/.test(v)) return;
+        lines.push(f[1] + ': ' + v);
+      });
+      var vol = [];
+      APP_VOLUME_FIELDS.forEach(function (f) { if (isVolume(info[f[0]])) vol.push(f[1] + ' ' + info[f[0]]); });
+      if (vol.length) lines.push('음량: ' + vol.join(' · '));
+    }
+    appInfoText = lines.join('\n');
+    $('diag-app').textContent = appInfoText;
+    $('diag-app').hidden = lines.length === 0;
+    var guide = [];
+    if (info && typeof info === 'object') {
+      APP_INFO_GUIDE.forEach(function (g) { if (info[g[0]] === false) guide.push(g[1]); });
+    }
+    var mutedHint = info && typeof info === 'object' && isVolume(info.mediaVolume) && /^0\//.test(info.mediaVolume);
+    $('diag-settings-btn').hidden = guide.length === 0; // 설정 화면(네이티브)이 권한 안내와 버튼을 가지고 있다
+    // 음량 0은 권한이 아니라 칠판의 음량 단추로 고친다(설정 화면 버튼과 상관없다)
+    if (mutedHint) guide.unshift('미디어 음량이 0이라 호출 소리가 나지 않습니다. 칠판의 음량 단추나 빠른 설정의 음량 막대를 올리세요.');
+    $('diag-guide').textContent = guide.join('\n');
+    $('diag-guide').hidden = guide.length === 0;
+  }
+  function diagMessage(text) { $('diag-msg').textContent = text; }
+
+  $('diag-btn').addEventListener('click', function () { diagMessage(''); showScreen('diag'); renderDiag(); });
+  // 앱 모드의 소리·음성 테스트는 네이티브가 낸다(알림음 한 번 뒤 문장). 화면의 소리는 따로 내지 않아 이중 소리가 없다.
+  var APP_TEST_ID = 'ffffffffffffffffffffffffffffffff';
+  function appSpeechTest(text, message) {
+    speechCallId = APP_TEST_ID;
+    speaking = true; speakStartedAt = Date.now();
+    bridgeCall('speak', APP_TEST_ID, text, 1);
+    diagMessage(message);
+    renderDiag();
+  }
+  $('diag-settings-btn').addEventListener('click', function () { bridgeCall('openSettings'); });
+  $('diag-close-btn').addEventListener('click', function () {
+    if (!appMode || speechCallId === APP_TEST_ID) stopSpeech(); // 앱 모드에서는 테스트를 읽는 중일 때만 멈춘다(진짜 호출의 소리는 건드리지 않는다)
+    showScreen('standby');
+  });
+  $('diag-sound-btn').addEventListener('click', function () {
+    if (appMode) { appSpeechTest('소리 테스트입니다.', '알림음을 냈습니다. 들리지 않으면 기기 음량과 음소거를 확인하세요.'); return; }
+    if (!soundOn) startSound(); else beep(null); // 처음 누르는 것이 소리를 켜는 사람 동작이다
+    diagMessage(audioCtx ? '알림음을 냈습니다. 들리지 않으면 기기 음량과 음소거를 확인하세요.' : '이 브라우저는 알림음을 낼 수 없습니다.');
+    renderDiag();
+  });
+  $('diag-voice-btn').addEventListener('click', function () {
+    if (appMode) { appSpeechTest('음성 테스트입니다. 가명 학생, 과학실로 오세요.', '음성을 읽는 중입니다. 들리지 않으면 기기 음량과 음성 설정을 확인하세요.'); return; }
+    if (!soundOn) startSound();
+    refreshVoice();
+    var sy = synth();
+    if (!sy || !voice) { diagMessage('이 기기에는 한국어 기기 음성이 없어 읽을 수 없습니다.'); renderDiag(); return; }
+    stopSpeech();
+    var u = new SpeechSynthesisUtterance('음성 테스트입니다. 가명 학생, 과학실로 오세요.');
+    u.lang = 'ko-KR';
+    u.voice = voice;
+    try { sy.speak(u); diagMessage('음성을 읽는 중입니다. 들리지 않으면 기기 음량을 확인하세요.'); } catch (e) { diagMessage('음성을 읽지 못했습니다.'); }
+    renderDiag();
+  });
+  $('diag-copy-btn').addEventListener('click', function () {
+    var text = diagReport();
+    $('diag-report').value = text;
+    var fallback = function () {
+      try {
+        $('diag-report').select();
+        if (typeof document.execCommand === 'function' && document.execCommand('copy')) { diagMessage('복사했습니다.'); return; }
+      } catch (e) { /* 아래 안내로 */ }
+      diagMessage('자동으로 복사하지 못했습니다. 위 글을 직접 선택해 복사하세요.');
+    };
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { diagMessage('복사했습니다.'); }, fallback);
+        return;
+      }
+    } catch (e) { /* 아래 방법으로 */ }
+    fallback();
+  });
+
+  function startStandby() {
+    showScreen('standby');
+    $('class-name').textContent = boardUi_.className(settings.grade, settings.class);
+    // 지난번에 띄운 순번부터 이어 받는다 (껐다 켜도 같은 호출을 또 띄우지 않는다. 아직 못 띄운 호출은 다시 받는다)
+    queue = boardQueue_.createQueue(loadShownSeq());
+    cursor = queue.lastShownSeq;
+    lastOkAt = null; failures = 0;
+    setNote('');
+    tickClock();
+    pollRun++;
+    startInfo();
+    if (appMode) { bridgeCall('pageReady', queue.lastShownSeq); return; } // 폴링은 서비스가 한다. 사건은 pullEvents가 당겨 온다
+    poll(pollRun);
+  }
+
+  // 성공 응답의 apiVersion을 기억한다. partial: 앱 모드의 폴링 사건(옛 앱은 이 칸을 싣지 않는다). 그때는 칸이 있을 때만 고치고,
+  // 없으면 boardInfo 응답으로 안 값을 그대로 둔다(0으로 덮으면 거짓 "학교 서버 업데이트 필요"가 뜬다)
+  function noteServerApi(result, partial) {
+    serverApi = version_.nextServerApi(serverApi, result, !!partial);
+  }
+
+  // 폴링 응답 한 번의 처리 (웹의 poll()과 앱의 poll 사건이 함께 쓴다).
+  // ok: 서버와 통신이 됐나, result: 서버 응답(통신이 안 됐으면 null), startedAt·finishedAt: 기기 시계(ms)
+  function applyPollOutcome(ok, result, startedAt, finishedAt, fromApp) {
+    if (ok && result && result.ok) {
+      failures = 0; lastOkAt = finishedAt;
+      diag = diag_.recordPoll(diag, { ok: true, at: finishedAt, ms: finishedAt - startedAt });
+      if (boardQueue_.seqWentBack(result.lastSeq, Math.max(cursor, queue.lastShownSeq))) {
+        // 호출 시트가 비워져 순번이 처음부터 다시 시작했다: 기억한 순번을 버리고 다음 폴링부터 처음부터 받는다
+        queue = boardQueue_.createQueue(0);
+        cursor = 0;
+        saveShownSeq(0);
+        if (appMode) bridgeCall('resetCursor');
+      } else if (typeof result.cursor === 'number') {
+        cursor = result.cursor;
+      }
+      offsetMs = boardQueue_.clockOffsetMs(result.serverTime, finishedAt);
+      noteServerApi(result, fromApp);
+      applyNoticeRev(result.noticeRev);
+      var got = boardQueue_.receive(queue, result.calls || [], nowMs());
+      queue = got.state;
+      // 수신 보고는 웹에서만 화면이 한다. 앱에서는 서비스가 한다(두 곳이 따로 보고하지 않게)
+      got.received.forEach(function (id) { if (!appMode) reportCall(id, 'RECEIVED', '', 0); diag = diag_.recordCall(diag, id); });
+      step();
+      setNote('');
+    } else {
+      failures++;
+      diag = diag_.recordPoll(diag, { ok: false, at: finishedAt, ms: finishedAt - startedAt, error: ok && result ? result.error : 'network' });
+      setNote(ok ? boardUi_.describePollResult(result).text : '서버에 닿지 않습니다. 인터넷 연결을 확인하세요.');
+    }
+    tickClock();
+  }
+
+  // 이전 응답이 온 뒤에 다음 폴링을 예약한다 (응답이 느려도 요청이 겹치지 않는다).
+  function poll(run) {
+    if (appMode || run !== pollRun || !settings) return;
+    var startedAt = Date.now();
+    var done = function (ok, result) {
+      if (run !== pollRun) return;
+      var finishedAt = Date.now();
+      applyPollOutcome(ok, result, startedAt, finishedAt);
+      pollTimer = setTimeout(function () { poll(run); }, boardUi_.nextPollDelayMs({ startedAt: startedAt, finishedAt: finishedAt, intervalSec: POLL_INTERVAL_SEC, failures: failures }));
+    };
+    google.script.run
+      .withSuccessHandler(function (result) { done(true, result); })
+      .withFailureHandler(function () { done(false, null); })
+      .boardPoll(settings.token, settings.grade, settings.class, cursor);
+  }
+
+  // ---- 앱 모드: 서비스가 쌓아 둔 사건을 당겨 온다 ----
+  function finiteOr(v, fallback) { return typeof v === 'number' && isFinite(v) ? v : fallback; }
+
+  function handlePollEvent(ev) {
+    var finishedAt = finiteOr(ev.finishedAt, Date.now());
+    var startedAt = finiteOr(ev.startedAt, finishedAt);
+    if (ev.ok === true) {
+      applyPollOutcome(true, { ok: true, calls: ev.calls, cursor: ev.cursor, lastSeq: ev.lastSeq, serverTime: ev.serverTime, noticeRev: ev.noticeRev, apiVersion: ev.apiVersion }, startedAt, finishedAt, true);
+    } else if (typeof ev.error === 'string' && ev.error !== 'network') {
+      applyPollOutcome(true, { ok: false, error: ev.error }, startedAt, finishedAt); // 서버가 거부했다 (연결 코드 오류 등)
+    } else {
+      applyPollOutcome(false, null, startedAt, finishedAt);
+    }
+  }
+
+  // 음성 사건: 읽는 중이면 자동 닫힘을 미룬다. 다른(이전) 호출의 사건은 무시한다.
+  function handleSpeechEvent(ev) {
+    if (ev.callId !== speechCallId) return;
+    if (ev.state === 'start') { speaking = true; speakStartedAt = Date.now(); appVoiceOk = true; }
+    else if (ev.state === 'done' || ev.state === 'error') { speaking = false; }
+    else if (ev.state === 'novoice') { speaking = false; appVoiceOk = false; } // B4 진단에 '한국어 기기 음성 없음'으로 보인다
+  }
+
+  function pullEvents() {
+    if (!appMode) return;
+    if (!settings) { // 연결 설정이 끝나면 곧바로 시작한다
+      var s = readAppSettings();
+      if (s) { settings = s; startStandby(); }
+      return;
+    }
+    var events = bridgeJson(bridgeCall('takeEvents'));
+    if (!Array.isArray(events)) return;
+    events.forEach(function (ev) {
+      if (!ev || typeof ev !== 'object') return;
+      if (ev.type === 'poll') handlePollEvent(ev);
+      else if (ev.type === 'speech') handleSpeechEvent(ev);
+    });
+  }
+
+  // 학년·반(과 이어 받을 순번)만 받는다. 연결 코드는 오지 않고, 왔더라도 쓰지 않는다.
+  function readAppSettings() {
+    var v = bridgeJson(bridgeCall('getSettings'));
+    if (!v || typeof v !== 'object' || !Number.isInteger(v.grade) || v.grade < 1 || !Number.isInteger(v.class) || v.class < 1) return null;
+    return { token: '', grade: v.grade, class: v.class, shownSeq: Number.isInteger(v.shownSeq) && v.shownSeq > 0 ? v.shownSeq : 0 };
+  }
+
+  // ---- B3 호출 화면 ----
+  function nowMs() { return Date.now() + offsetMs; }
+
+  // ---- 소리와 음성 (기기 안에서만) ----
+  // 브라우저는 사람이 한 번 누르기 전에는 소리를 내지 못하게 한다. 그래서 [시작하기]를 눌러야 켜지고, 기기를 다시 켜면 다시 눌러야 한다.
+  // 이름이 든 문장은 기기에 설치된 한국어 음성으로만 읽는다. 그런 음성이 없으면 알림음만 낸다.
+  var SPEECH_GUARD_MS = 30000; // 음성이 끝났다는 알림이 오지 않아도 이 시간 뒤에는 자동 닫힘을 막지 않는다
+  var soundOn = false;
+  var audioCtx = null;
+  var voice = null;
+  var speaking = false;
+  var speakStartedAt = 0;
+  var speechRun = 0;         // 값이 바뀌면 이전 호출의 음성 고리는 멈춘다
+
+  function synth() { return (typeof speechSynthesis !== 'undefined') ? speechSynthesis : null; }
+
+  function refreshVoice() {
+    var s = synth();
+    voice = s ? ttsText_.pickKoreanVoice(s.getVoices()) : null;
+    $('sound-note').textContent = !soundOn ? '' : (voice ? '' : '이 기기에 한국어 음성이 없어 알림음만 냅니다.');
+  }
+
+  function startSound() {
+    try {
+      var AC = typeof AudioContext !== 'undefined' ? AudioContext : null;
+      if (AC && !audioCtx) audioCtx = new AC();
+      if (audioCtx && audioCtx.resume) audioCtx.resume();
+    } catch (e) { audioCtx = null; }
+    soundOn = true;
+    $('sound-btn').hidden = true;
+    refreshVoice();
+    var s = synth();
+    if (s) {
+      s.onvoiceschanged = refreshVoice; // 음성 목록은 늦게 채워지는 기기가 있다
+      try { s.speak(new SpeechSynthesisUtterance('')); } catch (e) { /* 소리 없이 간다 */ }
+    }
+    beep(null);
+  }
+
+  // 짧은 두 음. 끝나면 done을 부른다 (소리를 낼 수 없으면 바로 부른다)
+  function beep(done) {
+    if (!audioCtx) { if (done) done(); return; }
+    try {
+      var t = audioCtx.currentTime;
+      var osc = audioCtx.createOscillator();
+      var gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, t);
+      osc.frequency.setValueAtTime(1175, t + 0.25);
+      gain.gain.setValueAtTime(0.3, t);
+      gain.gain.setValueAtTime(0, t + 0.5);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.onended = function () { if (done) done(); };
+      osc.start(t);
+      osc.stop(t + 0.5);
+    } catch (e) { if (done) done(); }
+  }
+
+  function stopSpeech() {
+    speechRun++;
+    speaking = false;
+    if (appMode) { speechCallId = null; bridgeCall('stopSpeech'); return; }
+    var s = synth();
+    if (s) { try { s.cancel(); } catch (e) { /* 이미 멈춘 것으로 본다 */ } }
+  }
+
+  function isSpeaking() {
+    return speaking && (Date.now() - speakStartedAt) < SPEECH_GUARD_MS;
+  }
+
+  // 호출이 뜰 때: 알림음 뒤에 문장을 ALERT_REPEAT번 읽는다. 문장은 한 번만 만든다.
+  function announce(call) {
+    if (appMode) {
+      // 소리는 서비스가 낸다 (알림음 한 번 뒤 문장을 repeat번). 화면은 문장을 한 번 만들어 건넬 뿐이다.
+      speechCallId = call.id;
+      speaking = true; speakStartedAt = Date.now();
+      bridgeCall('speak', call.id, ttsText_.buildSpeech(call, settings.grade, settings.class, config_.CONFIG), config_.CONFIG.ALERT_REPEAT);
+      return;
+    }
+    if (!soundOn) return;
+    stopSpeech();
+    var run = speechRun;
+    var s = synth();
+    var text = ttsText_.buildSpeech(call, settings.grade, settings.class, config_.CONFIG);
+    var repeat = config_.CONFIG.ALERT_REPEAT;
+    var canSpeak = !!(s && voice);
+    if (canSpeak) { speaking = true; speakStartedAt = Date.now(); }
+    beep(function () {
+      if (run !== speechRun || !canSpeak) { if (run === speechRun) speaking = false; return; }
+      var speakOnce = function (n) {
+        if (run !== speechRun) return;
+        var u = new SpeechSynthesisUtterance(text);
+        u.lang = 'ko-KR';
+        u.voice = voice;
+        var next = function () { if (run !== speechRun) return; if (n + 1 < repeat) speakOnce(n + 1); else speaking = false; };
+        u.onend = next;
+        u.onerror = function () { if (run === speechRun) speaking = false; };
+        try { s.speak(u); } catch (e) { speaking = false; }
+      };
+      speakOnce(0);
+    });
+  }
+
+  // 서버에 알린다. "수신"은 받았을 때, "표시 시도"는 화면에 띄운 직후에만 보낸다.
+  // 자동 닫힘과 터치는 보고하지 않는다(절대 규칙 8). 통신 실패는 몇 번 다시 시도한다.
+  function reportCall(id, stage, displayState, tries) {
+    var s = settings;
+    if (!s || appMode) return; // 앱 모드의 화면은 서버에 아무것도 보내지 않는다
+    var attempt = tries + 1;
+    var handle = function (result) {
+      if (boardQueue_.reportPolicy(result, attempt) === 'retry') {
+        setTimeout(function () { reportCall(id, stage, displayState, attempt); }, 2000 * attempt);
+      }
+    };
+    google.script.run
+      .withSuccessHandler(handle)
+      .withFailureHandler(function () { handle(null); })
+      .boardReport(s.token, id, stage, displayState);
+  }
+
+  function renderCall(call) {
+    var title = boardQueue_.callTitle(call, settings.grade, settings.class);
+    $('call-title').textContent = title;
+    $('call-title').className = boardView_.callSize(title); // 이름이 길수록 글자를 줄여 카드 안에 담는다
+    $('call-place').textContent = call.place ? '장소: ' + call.place : '';
+    $('call-message').textContent = call.message || '';
+    restartPop();
+    renderBar();
+  }
+
+  // 호출 카드가 뜰 때 0.5초 안의 짧은 등장 모션 (모션 줄이기 설정이면 CSS가 끈다). 호출이 이어서 바뀔 때도 다시 보이게 한다.
+  function restartPop() {
+    var c = $('call-card');
+    c.className = 'g';
+    try { void c.offsetWidth; } catch (e) { /* 모션만 빠진다 */ }
+    c.className = 'g pop';
+  }
+
+  function renderBar() {
+    var fraction = boardQueue_.remainingFraction(queue, nowMs(), config_.CONFIG);
+    $('call-bar-fill').style.width = fraction === null ? '0%' : Math.round(fraction * 100) + '%';
+    var waiting = boardQueue_.waitingCount(queue);
+    $('call-waiting').textContent = waiting > 0 ? '다음 호출 ' + waiting + '건 대기 중' : '';
+  }
+
+  // 시간이 흐른 것을 반영한다: 자동 닫힘, 다음 호출 띄우기
+  function step() {
+    if (!settings || !$('settings').hidden) return;
+    var r = boardQueue_.advance(queue, nowMs(), { speaking: isSpeaking(), config: config_.CONFIG });
+    queue = r.state;
+    if (r.shown) {
+      saveShownSeq(queue.lastShownSeq);
+      renderCall(r.shown);
+      showScreen('call');
+      setCallVisible(true);
+      if (appMode) bridgeCall('reportShown', r.shown.id); // 화면에 그린 뒤에만 알린다. 서버 보고는 서비스가 한다
+      else reportCall(r.shown.id, 'DISPLAYED', 'UNKNOWN', 0); // 화면에 그린 뒤에만 보고한다
+      announce(r.shown);
+    } else if (queue.showing) {
+      renderBar();
+    } else if (!$('call').hidden) {
+      showScreen('standby');
+      setCallVisible(false);
+    }
+  }
+
+  // 호출 화면이 떴다/닫혔다를 앱에 알린다 (바뀔 때만)
+  function setCallVisible(visible) {
+    if (!appMode || visible === callVisible) return;
+    callVisible = visible;
+    bridgeCall('setCallVisible', visible);
+  }
+
+  // 화면을 터치하면 호출 화면만 닫는다. 서버에는 아무것도 보내지 않는다.
+  $('call').addEventListener('click', function () {
+    stopSpeech();
+    queue = boardQueue_.dismiss(queue).state;
+    step();
+  });
+
+  setInterval(tickClock, 1000);
+  setInterval(step, 250);
+
+  // ---- 시작 ----
+  if (appMode) {
+    // B1 입력 폼과 연결 설정용 localStorage는 쓰지 않는다(화면 모양 선택만 localStorage에 둔다). 학년·반은 다리에서 받는다.
+    $('sound-btn').hidden = true;
+    settings = readAppSettings();
+    if (settings) startStandby(); else showScreen('app-setup');
+    setInterval(pullEvents, PULL_INTERVAL_MS);
+  } else {
+    settings = loadSettings();
+    if (settings) startStandby(); else openPairing();
+  }
+</script>
+<?!= include_('screen_loader') ?>
+<script>
+  // 화면 코드 업데이트 껍데기: 공개 페이지의 서명된 화면 또는 위의 내장본 중 하나를 한 번만 실행한다 (core/screen-update.js)
+  screenUpdate_.boot(screenUpdate_.browserEnv(window), { mode: '<?= screenMode ?>', base: '<?= screenBase ?>', publicKey: '<?= screenKey ?>', api: Number('<?= screenApi ?>'), serverVersion: '<?= screenVersion ?>', page: 'board' });
+</script>
+</body>
+</html>

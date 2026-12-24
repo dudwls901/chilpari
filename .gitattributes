@@ -1,0 +1,4 @@
+# 샘플은 바이트가 그대로 보존돼야 한다 (CRLF CSV, CP949, xlsx). 줄바꿈 변환을 하지 않는다.
+# tools/make-samples.mjs가 만든 바이트와 같은지 npm test가 검사한다.
+samples/* -text
+samples/README.md text

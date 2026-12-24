@@ -13,7 +13,7 @@ spike/<이름>               버릴 실험. 질문 하나에 답을 얻으면 �
 ```
 
 - `develop`에서 갈라져 `develop`으로 PR을 연다. 릴리스는 `develop` → `main` PR.
-- 병합 방식(제안): feature → develop은 **squash**(이력이 이슈 단위로 깔끔), develop → main은 **merge commit**(릴리스 지점이 남음).
+- 병합 방식: feature·fix → develop, develop → main 모두 **merge commit**. 브랜치에서 작업 단위별로 나눠 쌓은 커밋이 이력에 그대로 남아 각각 무엇을 했는지 추적할 수 있다. squash와 rebase는 쓰지 않는다. 그래서 브랜치 안에서도 커밋을 "한 커밋에 한 가지"로 나눠 쓴다.
 - 브랜치 보호 규칙은 비공개 저장소에서 플랜에 따라 쓸 수 없을 수 있다. 쓸 수 없으면 "main에는 직접 push하지 않는다"는 규칙(`CLAUDE.md`)으로 지킨다.
 
 ## 이슈와 라벨

@@ -20,3 +20,6 @@ tags = ["chilpari", "privacy"]
 [allowlist]
 description = "예시 값은 허용"
 regexes = ['''EXAMPLE_[A-Z_]+''', '''<여기에[^>]*>''']
+# 계약 기준 파일은 tools/make-board-fixtures.mjs가 만든 가짜 값뿐이다(연결 코드 모양을 시험하려고 UUID 모양의 가짜 토큰을 쓴다).
+# 진짜 값이 들어가지 않는 것은 tools/make-board-fixtures.test.mjs가 확인한다. 현재 gitleaks(8.24)는 규칙별 예외를 못 써서 이 폴더의 JSON만 통째로 뺀다.
+paths = ['''android/app/src/test/resources/contract/[^/]+\.json''']

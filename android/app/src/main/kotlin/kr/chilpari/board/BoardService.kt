@@ -1,0 +1,211 @@
+package kr.chilpari.board
+
+import android.app.Service
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.util.Log
+import kr.chilpari.board.appinfo.AndroidAppFacts
+import kr.chilpari.board.appinfo.AppInfoAssembler
+import kr.chilpari.board.bridge.BoardBridge
+import kr.chilpari.board.bridge.BridgeCore
+import kr.chilpari.board.bridge.DisplayGate
+import kr.chilpari.board.bridge.InfoTokenSource
+import kr.chilpari.board.bridge.ScreenSettingsSource
+import kr.chilpari.board.host.ActivitySlot
+import kr.chilpari.board.host.ActivityWebViewPort
+import kr.chilpari.board.host.AndroidOverlayPermission
+import kr.chilpari.board.host.AndroidSettingsOpener
+import kr.chilpari.board.host.OpenStep
+import kr.chilpari.board.host.SettingsOpenPlan
+import kr.chilpari.board.service.StopReason
+import kr.chilpari.board.host.AndroidScreenState
+import kr.chilpari.board.host.BoardHostParts
+import kr.chilpari.board.host.HostController
+import kr.chilpari.board.host.HostObserver
+import kr.chilpari.board.host.LivePollerPort
+import kr.chilpari.board.host.MainPoster
+import kr.chilpari.board.host.MainScheduler
+import kr.chilpari.board.host.MainThreadHost
+import kr.chilpari.board.host.OverlayWebViewHost
+import kr.chilpari.board.host.PageReadyTap
+import kr.chilpari.board.host.SoundOnlyNotifier
+import kr.chilpari.board.net.BoardLog
+import kr.chilpari.board.settings.PollerSettingsResult
+import kr.chilpari.board.speech.AndroidSpeech
+import kr.chilpari.board.speech.SpeechEvents
+import kr.chilpari.board.platform.AndroidLocks
+import kr.chilpari.board.platform.ForegroundNotification
+import kr.chilpari.board.platform.PlatformPolicy
+import kr.chilpari.board.poller.PollerClock
+import kr.chilpari.board.service.DefaultPollerFactory
+import kr.chilpari.board.service.MonitorWaiter
+import kr.chilpari.board.service.PollLoop
+import kr.chilpari.board.service.PollWorker
+import kr.chilpari.board.service.PollerHostHolder
+import kr.chilpari.board.service.PollerSettingsSource
+import kr.chilpari.board.service.ServiceController
+import kr.chilpari.board.service.ServiceLocks
+import kr.chilpari.board.service.ServiceShell
+import kr.chilpari.board.service.WorkerFactory
+import kr.chilpari.board.settings.SettingsStores
+import kr.chilpari.board.signal.SignalEvent
+import kr.chilpari.board.signal.SignalHub
+import kr.chilpari.board.signal.SignalPollerObserver
+import kr.chilpari.board.signal.SystemSignalWatchers
+
+/**
+ * 폴링 포그라운드 서비스(spec-poc2 3-4). 시스템 콜백을 [ServiceController]에 넘기기만 하는 얇은 껍데기다.
+ * 결정(시작·멈춤·락·재시작)은 모두 컨트롤러와 순수 클래스에 있고 JVM 시험이 있다.
+ *
+ * 시작: `startForegroundService`로만 시작한다([start]). 불린 뒤 5초 안에 `startForeground`를 부른다(컨트롤러가 가장 먼저 한다).
+ * 멈춤: `stopService`([stop]) 또는 서비스 스스로(연결 코드 없음, bad_token). 어느 길이든 `onDestroy`에서 락을 놓는다.
+ */
+class BoardService : Service() {
+    private var controller: ServiceController? = null
+    private var watchers: SystemSignalWatchers? = null
+    private var host: MainThreadHost? = null
+    private var speech: AndroidSpeech? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val log = BoardLog { Log.i(TAG, it) }
+        val policy = PlatformPolicy(Build.VERSION.SDK_INT)
+        val store = SettingsStores.create(applicationContext)
+        val main = Handler(Looper.getMainLooper())
+        val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        val signals = SignalHub.sink(this)
+        signals.record(SignalEvent.ServiceStart)
+        watchers = SystemSignalWatchers(this, signals, SignalHub.gate(this), foregroundAllowed = debuggable).also { it.start() }
+        val hostParts = buildHost(store, log, main, debuggable)
+        host = hostParts?.host
+        speech = hostParts?.speech
+        val observer = SignalPollerObserver(signals).let { base -> host?.let { HostObserver(it, base) } ?: base }
+        controller = ServiceController(
+            settings = PollerSettingsSource { store.readForPoller() },
+            factory = DefaultPollerFactory(store, PollerClock { System.currentTimeMillis() }, log, allowLocalCleartext = debuggable, observer = observer),
+            locks = ServiceLocks(AndroidLocks.cpuLock(this), AndroidLocks.wifiLock(this, policy.wifiLockKind()), log),
+            foreground = ForegroundNotification(this, policy, log),
+            shell = ServiceShell {
+                main.post {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            },
+            registry = PollerHostHolder.registry,
+            newWorker = WorkerFactory { poller, onEnded ->
+                val waiter = MonitorWaiter()
+                PollWorker(PollLoop(poller, waiter, log), waiter, onEnded)
+            },
+            log = log,
+            onStopped = { reason -> if (reason == StopReason.BAD_TOKEN) main.post { openReconnect(log) } },
+        )
+    }
+
+    /**
+     * 연결 코드(토큰)가 서버에서 거부됐다: 저장된 학교·학년·반으로 QR 다시 연결 화면을 연다(spec-board-pairing 2-4).
+     * 앱 화면이 앞이면 곧바로, 아니면 알림으로(백그라운드에서 화면을 여는 것이 막힐 수 있다, [SettingsOpenPlan]).
+     */
+    private fun openReconnect(log: BoardLog) {
+        val opener = AndroidSettingsOpener(applicationContext, log)
+        val steps = SettingsOpenPlan.plan(
+            activityInFront = ActivitySlot.container() != null,
+            overlayVisible = false,
+            notificationsAllowed = opener.notificationsAllowed(),
+        )
+        for (step in steps) {
+            when (step) {
+                OpenStep.START_DIRECT -> opener.startDirect()
+                OpenStep.POST_NOTIFICATION -> opener.postNotification()
+            }
+        }
+    }
+
+    /**
+     * 오버레이 호스트와 다리를 만든다(spec-poc2 3-2, 3-3). 연결 코드가 없거나 주소가 허용되지 않으면 만들지 않는다
+     * (서비스는 곧 멈춘다). 서로 물려 있는 객체는 [BoardHostParts]의 참조로 잇는다. 모든 호스트 호출은 메인 스레드로 넘어간다.
+     */
+    private fun buildHost(store: kr.chilpari.board.settings.SettingsStore, log: BoardLog, main: Handler, debuggable: Boolean): BoardHostParts? {
+        val serverUrl = (store.readForPoller() as? PollerSettingsResult.Ok)?.settings?.serverUrl ?: return null
+        val boardUrl = BoardHostParts.boardUrl(serverUrl, debuggable) ?: return null
+        val poster = MainPoster { task -> main.post(task) }
+        val scheduler = MainScheduler()
+        val ref = BoardHostParts.Ref()
+        val sp = AndroidSpeech.create(this, SpeechEvents { id, st -> ref.core?.onSpeechEvent(id, st) }, log)
+        val window = arrayOfNulls<OverlayWebViewHost>(1)
+        val gate = DisplayGate { id, r -> ref.host?.confirmDrawn(id, r) ?: r(false) }
+        val core = BridgeCore(
+            poller = PageReadyTap(poster, { window[0]?.pageLoaded() }, LivePollerPort { PollerHostHolder.host.poller() }),
+            gate = gate,
+            speech = sp,
+            host = ref,
+            appInfo = AppInfoAssembler(AndroidAppFacts(this, { sp.voiceState() }, { ref.host?.mode?.wire })),
+            settings = ScreenSettingsSource { store.readForScreen() },
+            log = log,
+            infoToken = InfoTokenSource { (store.readForPoller() as? PollerSettingsResult.Ok)?.settings?.token },
+        )
+        ref.core = core
+        val overlay = OverlayWebViewHost(this, BoardBridge(core), boardUrl, debuggable, scheduler, log, webDebugging = debuggable, screenPageUrl = BuildConfig.SCREEN_PAGE_URL)
+        window[0] = overlay
+        val controller = HostController(
+            window = overlay,
+            permission = AndroidOverlayPermission(this),
+            screen = AndroidScreenState(this),
+            scheduler = scheduler,
+            fallback = SoundOnlyNotifier(this),
+            log = log,
+            activity = ActivityWebViewPort(overlay),
+            opener = AndroidSettingsOpener(this, log),
+        )
+        val host = MainThreadHost(controller, poster)
+        ref.host = host
+        overlay.onRendererGone = { host.onRendererGone() }
+        host.start()
+        // 오버레이 권한이 없을 때 앱 화면이 앞에 오면 호출 화면을 거기에 붙인다(앞/뒤가 바뀔 때마다 알림을 받는다).
+        ActivitySlot.setListener { host.refresh() }
+        return BoardHostParts(host, sp)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // intent가 null이면 시스템이 죽은 서비스를 되살린 것이다(START_STICKY).
+        controller?.onStartCommand(restart = intent == null)
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        watchers?.stop()
+        watchers = null
+        SignalHub.sink(this).record(SignalEvent.ServiceStop)
+        controller?.onDestroy()
+        controller = null
+        ActivitySlot.setListener(null)
+        host?.stop()
+        host = null
+        speech?.shutdown()
+        speech = null
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "ChilpariService"
+
+        /** `startForegroundService`로 시작한다. 시스템이 지금 시작을 허락하지 않으면(백그라운드 제한) false. */
+        fun start(context: Context): Boolean = try {
+            context.startForegroundService(Intent(context, BoardService::class.java))
+            true
+        } catch (e: IllegalStateException) {
+            Log.i(TAG, "start refused kind=${e.javaClass.simpleName}")
+            false
+        }
+
+        /** 서비스를 끝낸다(연결 코드 삭제 때). `stopService`는 백그라운드에서도 허락된다. */
+        fun stop(context: Context): Boolean = context.stopService(Intent().setComponent(ComponentName(context, BoardService::class.java)))
+    }
+}
