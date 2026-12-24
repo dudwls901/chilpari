@@ -4,11 +4,13 @@
 <base target="_top">
 <meta charset="utf-8">
 <!--
-  칠판 연결 승인 화면 (docs/spec-board-pairing.md 2-3, 3-2, 13장 2단계). 교사가 폰 카메라로 칠판의 QR을 찍으면 열린다(<서버주소>?page=approve&r=<요청번호>).
+  칠판 연결 승인 화면 (docs/spec-board-pairing.md 2-3, 3-2, 13장 2단계). 폰 기본 카메라로 칠판의 QR을 찍으면 열린다(<서버주소>?page=approve&r=<요청번호>).
+  2026-12-24 결정부터 승인의 기본 길은 교사용 웹 안(기다리는 요청 카드·`칠판 QR 찍기`)이다. 이 화면은 지름길이다:
+  카메라가 연 브라우저에 교사용 링크 열쇠가 있으면 여기서 바로 승인하고, 없으면 "교사용 웹에서 승인하세요" 안내만 보인다.
   규칙
   - 가입·로그인은 없다. 권한은 교사용 링크 열쇠이고, 열쇠는 주소로 받지 않고 이 기기 저장소(localStorage chilpari.teacherKey, 교사 화면이 기억해 둔 것)에서만 꺼낸다.
   - 이 화면이 부르는 서버 함수는 pairInfo, pairDecide 둘뿐이다. 화면을 여는 것(doGet)만으로는 아무것도 바뀌지 않는다(CSRF, 설계 7장).
-  - 열쇠가 없으면 서버를 부르지 않고 요청번호만 이 기기에 10분 기억한다(chilpari.pairPending). 교사 화면을 교사용 링크로 열면 `이어서 승인` 카드가 뜬다.
+  - 열쇠가 없으면 서버를 부르지 않고 교사용 웹에서 승인하라는 안내만 보인다(교사용 웹이 기다리는 요청을 스스로 보여 주므로 요청번호를 기억하지 않는다).
   - 서버가 bad_key로 답하면 기억한 열쇠를 지운다(교사 이름 기억은 그대로).
   - 확인 숫자는 입력하지 않는다. 칠판과 같은지 눈으로 대조한다(2026-12-21 결정).
   - 기록용 교사 이름은 이 기기의 교사 화면에 기억된 이름이 있을 때만 보낸다.
@@ -129,7 +131,6 @@
   var REQUEST_ID = '<?= requestId ?>'; // 주소의 &r= (서버가 모양을 확인한 값만, 없으면 '')
   var KEY_STORAGE = 'chilpari.teacherKey';
   var TEACHER_STORAGE = 'chilpari.teacher';
-  var PENDING_STORAGE = 'chilpari.pairPending';
   var T = pairing_.TEXT;
   var CONFIG = config_.CONFIG;
   var key = '';
@@ -141,7 +142,6 @@
   function $(id) { return document.getElementById(id); }
 
   function readStorage(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-  function writeStorage(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 기억하지 못해도 QR을 다시 찍으면 된다 */ } }
   function removeStorage(k) { try { localStorage.removeItem(k); } catch (e) { /* 다음 요청이 다시 거부된다 */ } }
 
   function teacherName() {
@@ -149,11 +149,6 @@
       var t = teacherUi_.parseStoredTeacher(readStorage(TEACHER_STORAGE), CONFIG.SENDER_MAX_LEN, CONFIG.PLACE_MAX_LEN);
       return t ? t.name : '';
     } catch (e) { return ''; }
-  }
-
-  // 이 요청이 끝났으면 기억한 요청번호도 지운다
-  function forgetPending() {
-    if (pairing_.parsePending(readStorage(PENDING_STORAGE), Date.now()) === REQUEST_ID) removeStorage(PENDING_STORAGE);
   }
 
   function only(id) {
@@ -170,7 +165,7 @@
     only('notice-box');
   }
 
-  function showGone() { forgetPending(); showNotice('연결 요청이 끝났습니다', T.GONE, '', false); }
+  function showGone() { showNotice('연결 요청이 끝났습니다', T.GONE, '', false); }
   function showBadKey() { removeStorage(KEY_STORAGE); key = ''; showNotice('교사용 링크가 바뀌었습니다', T.BAD_KEY, '', false); }
   function showFail() { showNotice('학교 서버에 닿지 못했습니다', T.FAIL, '', true); }
 
@@ -223,7 +218,6 @@
     google.script.run
       .withSuccessHandler(function (res) {
         if (res && res.ok) {
-          forgetPending();
           var approved = res.decision === 'approve';
           $('result-box').className = approved ? 'ok' : 'no';
           $('result-text').textContent = approved ? T.APPROVED(label) : T.REJECTED;
@@ -245,9 +239,8 @@
     if (!pairing_.isRequestId(REQUEST_ID)) { showNotice('연결 요청이 끝났습니다', T.GONE, '', false); return; }
     var stored = readStorage(KEY_STORAGE);
     if (!teacherKey_.isTeacherKeyShape(stored)) {
-      // 열쇠 없음: 서버를 부르지 않고 요청번호만 기억한다(교사 화면의 `이어서 승인`)
-      writeStorage(PENDING_STORAGE, pairing_.serializePending(REQUEST_ID, Date.now()));
-      showNotice('교사용 링크를 먼저 열어 주세요', T.NO_KEY, T.NO_KEY_AGAIN, false);
+      // 열쇠 없음: 서버를 부르지 않는다. 교사용 웹이 이 요청을 맨 위 카드로 보여 준다
+      showNotice('교사용 웹에서 승인하세요', T.NO_KEY, T.NO_KEY_AGAIN, false);
       return;
     }
     key = stored;

@@ -26,7 +26,7 @@ function env({ props = {}, roster = ROSTER, ...opts } = {}) {
   const realCache = t.sandbox.CacheService.getScriptCache;
   t.sandbox.CacheService.getScriptCache = () => {
     const c = realCache();
-    return { get: c.get, remove: c.remove, put: (k, v, s) => { t.ttl[k] = s; c.put(k, v, s); } };
+    return { get: c.get, getAll: c.getAll, remove: c.remove, put: (k, v, s) => { t.ttl[k] = s; c.put(k, v, s); } };
   };
   t.post = (body) => JSON.parse(t.run('(e) => doPost(e)')({ postData: { contents: JSON.stringify(body), length: Buffer.byteLength(JSON.stringify(body)) } }).getContent());
   t.start = (h = H, g = 1, c = 3) => t.post({ action: 'pairStart', h, grade: g, class: c });
@@ -369,3 +369,73 @@ test('이전 서버(평문 없음)도 연결 코드 보기에서 토큰을 만�
   r.run('menuBoardTokenRenew()');
   assert.equal(r.start().ok, true, '칠판 토큰 새로 만들기(두 번 예)로도 준비된다');
 
+
+// ---- 기다리는 요청 목록 (교사용 웹 안에서 승인, 2026-12-24 결정) ----
+test('목록: pairInfo(열쇠)(요청번호 없이)는 대기 중인 요청을 최근 것부터, h·S·토큰 없이', () => {
+  const t = env();
+  assert.deepEqual(t.info(''), { ok: true, requests: [] });
+  const a = t.start(H, 1, 3);
+  t.later(5);
+  const b = t.start(H, 2, 1);
+  for (const empty of ['', undefined, null]) {
+    const list = t.info(empty);
+    assert.equal(list.ok, true);
+    assert.deepEqual(list.requests.map((q) => [q.r, q.grade, q.class, q.check]), [[b.r, 2, 1, b.check], [a.r, 1, 3, a.check]]);
+    assert.deepEqual(list.requests[0], { r: b.r, grade: 2, class: 1, check: b.check, expiresInSec: 600, ageSec: 0 });
+    const text = JSON.stringify(list);
+    for (const secret of [H, S, TOKEN, TK]) assert.ok(!text.includes(secret));
+  }
+  assert.equal(t.ttl.PAIR_INDEX, 600);
+});
+
+test('목록: 열쇠가 없거나 틀리면(학생) bad_key, 열쇠가 없는 서버도 bad_key', () => {
+  const t = env();
+  t.start();
+  for (const k of ['', 'x', 'A'.repeat(43), null]) assert.deepEqual(t.info('', k), { ok: false, error: 'bad_key' }, String(k));
+  assert.deepEqual(plain(t.run('pairInfo()')), { ok: false, error: 'bad_key' });
+  const u = env({ teacherKey: null });
+  assert.deepEqual(u.info('', ''), { ok: false, error: 'bad_key' });
+});
+
+test('목록: 승인·거절하면 빠지고(모든 교사 화면에서 사라짐), 10분이 지나면 빠진다', () => {
+  const t = env();
+  const a = t.start(H, 1, 3);
+  const b = t.start(H, 1, 4);
+  const c = t.start(H, 1, 5);
+  assert.equal(t.decide(a.r, 'approve', '가명교사').ok, true);
+  assert.equal(t.decide(b.r, 'reject').ok, true);
+  assert.deepEqual(t.info('').requests.map((q) => q.r), [c.r]);
+  assert.deepEqual(JSON.parse(t.cache.PAIR_INDEX).map((x) => x.r), [c.r]);
+  assert.equal(t.log().length, 2, '기록은 그대로 남는다');
+  t.later(600);
+  assert.deepEqual(t.info(''), { ok: true, requests: [] });
+});
+
+test('목록: S를 5번 틀려 지워진 요청도 빠진다, 색인이 깨졌거나 요청이 캐시에서 사라졌으면 그것만 빼고 보인다', () => {
+  const t = env();
+  const a = t.start(H, 1, 3);
+  const b = t.start(H, 1, 4);
+  for (let i = 0; i < 5; i++) t.claim(a.r, 'ff'.repeat(32));
+  assert.deepEqual(t.info('').requests.map((q) => q.r), [b.r]);
+  delete t.cache['PAIR:' + b.r];
+  assert.deepEqual(t.info(''), { ok: true, requests: [] });
+  t.cache.PAIR_INDEX = '{깨짐';
+  assert.deepEqual(t.info(''), { ok: true, requests: [] });
+  const c = t.start(H, 2, 2);
+  assert.deepEqual(t.info('').requests.map((q) => q.r), [c.r], '깨진 색인 위에 다시 쓴다');
+});
+
+test('목록: 목록을 읽는 것은 잠그지 않고 아무것도 바꾸지 않는다', () => {
+  const t = env();
+  t.start();
+  const before = JSON.stringify(t.cache);
+  const locks = t.events.filter((e) => e === 'lock').length;
+  t.info('');
+  assert.equal(JSON.stringify(t.cache), before);
+  assert.equal(t.events.filter((e) => e === 'lock').length, locks);
+});
+
+test('목록: 캐시 오류는 server_error (예외 문구를 내보내지 않는다)', () => {
+  const t = env({ cacheFails: true });
+  assert.deepEqual(t.info(''), { ok: false, error: 'server_error' });
+});
