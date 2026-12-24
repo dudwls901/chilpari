@@ -418,6 +418,8 @@
 
 웹 보드는 학교 서버 주소(`?page=board`)에서 열리므로 학교를 고를 필요가 없고 같은 흐름을 그대로 쓸 수 있다: 화면이 `crypto.getRandomValues`로 S를 만들고(구글 사용자 콘텐츠 iframe은 https라 `crypto.subtle`의 SHA-256을 쓸 수 있다) `google.script.run`으로 `pairStart`·`pairClaim`을 부른다. QR을 그리려면 JS QR 만들기가 필요하다(qrcodegen의 JS판도 MIT라 `core/`에 옮겨 둘 수 있다). 학급 목록은 `pairClasses`가 `doPost` 전용이라 숫자 단추로 시작한다. 다만 웹 보드는 노트북·시험용이라 **첫 단계에서는 연결 코드 그대로 두고**, 앱이 끝난 뒤 선택 단계로 한다(13장 5단계). 웹 보드 주소 자체는 공개돼도 토큰 없이는 아무것도 받지 못한다.
 
+**구현(13장 5단계)**: 저장된 설정이 없으면 웹 보드가 처음부터 QR 연결을 보인다. 학년(1~6)·반(1~20) 숫자 단추 → `pairStart(h, 학년, 반)` → QR(승인 주소, 오류 정정 M, 늘 흰 바탕) + 확인 숫자 + 남은 시간 → 3초마다 `pairClaim(r, s)` → 승인되면 받은 토큰·학년·반을 연결 코드로 저장할 때와 같은 `localStorage`(`chilpari.board`, `{ v: 1, token, grade, class }`)에 저장하고 3초 뒤 대기 화면. 거절·만료(새 QR 최대 3번)·`busy`(10초 뒤)·`not_ready`·이전 서버는 12장 표와 같게 다룬다. `crypto.subtle`이 없는 브라우저는 서버를 부르지 않고 연결 코드로 안내한다. 연결 코드 입력은 `연결 코드로 연결` 단추로 남기고, 이미 연결된 보드의 `연결 설정`은 지금처럼 연결 코드 화면(학년·반만 바꾸기)이며 거기서 `QR로 연결`을 고를 수 있다. 학급 목록은 받지 않는다(`pairClasses`는 doPost 전용, 새 공개 함수 없음). 흐름 규칙은 `core/board-pairing.js`, QR 만들기는 `core/qr.js`(Project Nayuki의 MIT 라이브러리를 옮김, 고지는 저장소 `NOTICE.md`).
+
 ## 12. 실패와 예외
 
 | 상황 | 칠판 | 처리 |
@@ -444,7 +446,7 @@
 | 2 | `feat: 칠판 연결 요청과 승인(서버)` (병합 #162, 2026-12-22. 요청 모양·값 형식은 5-2a) | `core/pairing.js`(R·C·h 모양, 상태 전이, 상한, 만료, 기록 줄 표 시험), `pairClasses`(doPost)·`pairStart`·`pairClaim`·`pairInfo`·`pairDecide`, `doPost` action 3개, `?page=approve` 화면(열쇠 없음 → 요청 기억, 승인/거절), 교사 화면의 `이어서 승인` 카드, `PAIR_LOG`와 메뉴 `칠판 연결 기록 보기`, `BOARD_TOKEN` 평문과 이전 서버 처리, `pairStart`의 열쇠 없음 `not_ready` | `npm test`(전이표: 대기→승인→수령, 대기→거절, 만료, S 틀림 5번, 열쇠 틀림, 두 번 결정), 가짜 보드 서버에 같은 계약 추가(3단계 PR에서: 앱 작업과 겹치지 않게 2단계는 `tools/fake-board-server.mjs`를 고치지 않았다), 실제 배포에서 폰 승인(`needs-device-test`) |
 | 3 | `feat: 앱 QR 연결 화면` (병합 #165) | qrcodegen 의존성, 학교 고르기·학년·반 단추·QR·대기·거절·완료 화면(네이티브), `pairClasses`/`pairStart`/`pairClaim` 클라이언트, `bad_token`이면 바로 QR, 예비 `연결 코드로 연결`, 목록 주소는 8-2a | JVM 시험(S·h 만들기, 상태 기계, QR 비트맵 크기, 학급 단추 목록/숫자 대체), 에뮬레이터 시나리오(가짜 목록 + 가짜 학교 서버에 자동 승인 입구), 실제 칠판 1m·2m·3m 찍기(`needs-device-test`) |
 | 4 | `feat: 공개 학교 목록 서비스` (병합 #163, 운영자 배포 2026-12-22, 테스트 학교 등록·검색 확인 2026-12-22) | `directory/` 운영자 프로젝트(검색·NEIS 후보·등록·해제·확인 콜백·보류), 학교 서버 메뉴 `학교 등록`(열쇠·토큰 평문이 없으면 먼저 만듦)·`학교 등록 해제`, `?page=listcheck`, `server/Directory.js`와 위생 검사 예외(8-2a) | `npm test`(목록 순수 로직: 검색, 등록 규칙 표, 상한), 운영자 테스트 배포 + 테스트 학교 시트로 등록·검색·보류(사용자 배포) |
-| 5 | (선택) `feat: 웹 보드 QR 연결` | 11장 | 웹 보드 가짜 다리 시험 |
+| 5 | (선택) `feat: 웹 보드 QR 연결` | 11장(구현 내용은 11장 끝). `core/qr.js`, `core/board-pairing.js`, `BoardPage.html` | `npm test`(QR을 Java 라이브러리 결과와 표로 비교, 흐름 표 시험, 웹 보드 가짜 `google.script.run` 시험), 노트북 브라우저 + 폰 승인(`needs-device-test`) |
 
 순서 이유: 1(열쇠)은 학교 주소가 공개되기 **전에** 들어가야 하고 2의 승인 권한이기도 하다. 3은 2의 서버 계약만 있으면 가짜 목록으로 먼저 만들 수 있어 4와 나란히 해도 된다. 실제로 학교를 목록에 올리는 것은 1이 배포된 뒤다. 처음 제안의 0단계(기술 시험 A)와 5단계(결정 기록 갱신)는 없어졌다(결정 기록은 이 문서와 같은 PR에서 고쳤다). 각 PR은 고친 계약에 맞춰 `spec-poc1.md` 5장 표·5-3b(`doPost` action)·5-4 메뉴 표, `spec-poc2.md` 3-8(입력: QR 연결이 기본, 연결 코드는 예비)과 `server/README.md` 설치 안내를 함께 고친다.
 

@@ -173,6 +173,705 @@ function boardBells(stored) { // stored: 저장 글자
 return { MIN_PERIODS, MAX_PERIODS, DEFAULT_PARAMS, STORE_VERSION, MAX_STORED_CHARS, normalizeHm, hmToMin, minToHm, checkParams, computeSchedule, validateSchedule, readParams, serializeBells, parseStored, boardBells };
 })();
 
+const token_ = (() => {
+// 보드 토큰과 연결 코드 (docs/spec-poc1.md 5-2, 5-4). 해시 함수는 인자로 받는다(환경에 의존하지 않기 위해).
+// 토큰 평문은 저장하지 않는다. 저장하는 것은 해시뿐이다.
+
+const ERROR_BAD_TOKEN = 'bad_token';
+
+const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+const TOKEN_RE = /^[0-9a-f]{64}$/;
+const HASH_RE = /^[0-9a-f]{64}$/;
+
+// 무작위 UUID 2개(Utilities.getUuid())로 토큰을 만든다: 소문자 16진수 64자
+function makeToken(uuidA, uuidB) {
+  for (const u of [uuidA, uuidB]) {
+    if (typeof u !== 'string' || !UUID_RE.test(u)) throw new Error('토큰을 만들 수 없습니다 (UUID 형식이 아님)');
+  }
+  if (uuidA === uuidB) throw new Error('토큰을 만들 수 없습니다 (같은 UUID)');
+  return (uuidA + uuidB).replace(/-/g, '').toLowerCase();
+}
+
+// sha256Hex: 글자 → 소문자 16진수 64자
+function hashToken(token, sha256Hex) {
+  if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw new Error('토큰 형식이 맞지 않습니다');
+  const h = sha256Hex(token);
+  if (typeof h !== 'string' || !HASH_RE.test(h)) throw new Error('해시를 만들 수 없습니다');
+  return h;
+}
+
+// 길이가 같을 때 모든 글자를 비교한다(맞는 앞부분을 시간차로 알아내지 못하게)
+function constantTimeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+// 요청으로 받은 토큰이 저장된 해시와 맞는지. 토큰이 없거나 틀리거나, 저장된 해시가 없으면(연결 코드 전) bad_token
+function verifyToken(token, storedHash, sha256Hex) {
+  if (typeof token !== 'string' || !TOKEN_RE.test(token)) return { ok: false, error: ERROR_BAD_TOKEN };
+  if (typeof storedHash !== 'string' || !HASH_RE.test(storedHash)) return { ok: false, error: ERROR_BAD_TOKEN };
+  return constantTimeEqual(hashToken(token, sha256Hex), storedHash) ? { ok: true } : { ok: false, error: ERROR_BAD_TOKEN };
+}
+
+// 연결 코드 = 서버 주소 + '#' + 토큰. '#' 뒤는 주소창에서 서버로 보내지지 않는다.
+function makeConnectionCode(serverUrl, token) {
+  if (typeof serverUrl !== 'string' || !/^https:\/\/[^\s#]+$/.test(serverUrl)) throw new Error('서버 주소가 올바르지 않습니다 (웹앱을 먼저 배포해야 합니다)');
+  if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw new Error('토큰 형식이 맞지 않습니다');
+  return `${serverUrl}#${token}`;
+}
+
+function parseConnectionCode(code) {
+  const text = typeof code === 'string' ? code.trim() : '';
+  const at = text.lastIndexOf('#');
+  if (at < 0) return { ok: false, error: 'bad_code' };
+  const serverUrl = text.slice(0, at);
+  const token = text.slice(at + 1);
+  if (!/^https:\/\/[^\s#]+$/.test(serverUrl) || !TOKEN_RE.test(token)) return { ok: false, error: 'bad_code' };
+  return { ok: true, serverUrl, token };
+}
+
+// 화면에 보여 줄 가린 표시: 토큰 앞 4자만
+function maskConnectionCode(code) {
+  const parsed = parseConnectionCode(code);
+  return parsed.ok ? `${parsed.serverUrl.slice(0, 24)}…#${parsed.token.slice(0, 4)}${'•'.repeat(8)}` : '(올바르지 않은 코드)';
+}
+
+return { ERROR_BAD_TOKEN, makeToken, hashToken, constantTimeEqual, verifyToken, makeConnectionCode, parseConnectionCode, maskConnectionCode };
+})();
+
+const pairing_ = (() => {
+// 칠판 QR 연결 (docs/spec-board-pairing.md 4~6장, 2026-12-21 결정).
+// 칠판이 pairStart(h, 학년, 반)로 요청을 만들고, 교사 폰의 승인 화면이 pairInfo·pairDecide로 승인·거절하고,
+// 칠판이 pairClaim(r, s)로 결과(승인이면 토큰)를 받는다. 이 파일은 그 사이의 모양 검사·상태 전이·상한·만료·연결 기록 줄만 다룬다.
+// 캐시·Properties·시계·난수는 인자로 받는다(서버는 server/Pairing.js). 화면용 묶음에도 들어간다(기다리는 요청 기억, 화면 문구).
+const { constantTimeEqual } = token_;
+
+const STATE = Object.freeze({ WAITING: 'waiting', APPROVED: 'approved', REJECTED: 'rejected' });
+const WAIT_SEC = 600; // 요청은 10분
+const DONE_SEC = 120; // 승인·거절 뒤 2분 (끊긴 칠판이 같은 S로 다시 받을 수 있게)
+const START_LIMIT = 30; // pairStart: 10분에 30건 (학교당)
+const START_WINDOW_SEC = 600;
+const MAX_BAD_SECRET = 5; // S 틀림 5번이면 요청을 지운다
+const LOG_MAX = 50; // 연결 기록 최근 50건
+const LOG_MAX_BYTES = 8000; // Script Properties 값 하나 9KB 안
+const NAME_MAX = 20; // 기록에 남기는 교사 이름
+const GRADE_MAX = 6;
+const CLASS_MAX = 99;
+const PENDING_SEC = 600; // 승인 화면이 기억하는 '기다리는 요청번호'
+
+const R_RE = /^[A-Za-z0-9]{16}$/;
+const CHECK_RE = /^[0-9]{4}$/;
+const HEX64_RE = /^[0-9a-fA-F]{64}$/;
+const R_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'; // 62자
+
+function isRequestId(r) {
+  return typeof r === 'string' && R_RE.test(r);
+}
+
+function isCheck(c) {
+  return typeof c === 'string' && CHECK_RE.test(c);
+}
+
+// h와 S는 16진수 64자(대문자도 받는다). 맞으면 소문자로, 아니면 null
+function normalizeHex64(v) {
+  return typeof v === 'string' && HEX64_RE.test(v) ? v.toLowerCase() : null;
+}
+
+// 16진수 글자 → 바이트 배열(0~255)
+function hexToBytes(hex) {
+  const out = [];
+  for (let i = 0; i < hex.length; i += 2) out.push(parseInt(hex.slice(i, i + 2), 16));
+  return out;
+}
+
+// 무작위 바이트(0~255)로 요청번호 R(62자 중 16자, 약 95비트)을 만든다. 치우치지 않게 248 이상은 버린다(248 = 62 × 4).
+// 쓸 바이트가 모자라면 null (서버가 새 바이트로 다시 부른다)
+function makeRequestId(bytes) {
+  let out = '';
+  for (const b of bytes) {
+    if (!Number.isInteger(b) || b < 0 || b > 255) throw new Error('바이트가 아닙니다');
+    if (b >= 248) continue;
+    out += R_ALPHABET[b % 62];
+    if (out.length === 16) return out;
+  }
+  return null;
+}
+
+// 무작위 바이트 2개씩 묶어(0~65535) 60000 미만이면 10000으로 나눈 나머지: 확인 숫자 4자리 글자. 모자라면 null
+function makeCheck(bytes) {
+  for (let i = 0; i + 1 < bytes.length; i += 2) {
+    const n = bytes[i] * 256 + bytes[i + 1];
+    if (!Number.isInteger(n) || n < 0 || n > 65535) throw new Error('바이트가 아닙니다');
+    if (n < 60000) return String(n % 10000).padStart(4, '0');
+  }
+  return null;
+}
+
+const toInt = (v) => {
+  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
+  if (typeof v === 'string' && /^\d{1,3}$/.test(v.trim())) return Number(v.trim());
+  return null;
+};
+
+function validClass(grade, klass) {
+  const g = toInt(grade);
+  const c = toInt(klass);
+  if (g === null || g < 1 || g > GRADE_MAX || c === null || c < 1 || c > CLASS_MAX) return null;
+  return { grade: g, class: c };
+}
+
+// pairStart 인자: h가 16진수 64자가 아니면 bad_request, 학년 1~6·반 1~99 정수가 아니면 bad_class
+function validateStartArgs(h, grade, klass) {
+  const hash = normalizeHex64(h);
+  if (hash === null) return { ok: false, error: 'bad_request' };
+  const gc = validClass(grade, klass);
+  if (gc === null) return { ok: false, error: 'bad_class' };
+  return { ok: true, h: hash, grade: gc.grade, class: gc.class };
+}
+
+// pairStart 상한: 최근 10분 안의 시각(ms) 목록. 넘으면 busy. 들어가면 지금 시각을 더한 목록
+function admitStart(stamps, now) {
+  const recent = (Array.isArray(stamps) ? stamps : []).filter((t) => Number.isFinite(t) && t > now - START_WINDOW_SEC * 1000 && t <= now);
+  if (recent.length >= START_LIMIT) return { ok: false, error: 'busy', stamps: recent };
+  return { ok: true, stamps: [...recent, now] };
+}
+
+function parseStamps(raw) {
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((t) => Number.isFinite(t)) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+// 새 요청. now는 ms
+function newEntry({ h, check, grade, class: klass, now }) {
+  return { h, check, grade, class: klass, state: STATE.WAITING, bad: 0, createdAt: now, expiresAt: now + WAIT_SEC * 1000 };
+}
+
+// 캐시에서 읽은 글자 → 살아 있는 요청 또는 null(없음·깨짐·만료)
+function parseEntry(raw, now) {
+  let e;
+  try {
+    e = JSON.parse(raw);
+  } catch (err) {
+    return null;
+  }
+  if (e === null || typeof e !== 'object') return null;
+  if (normalizeHex64(e.h) === null || !isCheck(e.check) || validClass(e.grade, e.class) === null) return null;
+  if (!Object.values(STATE).includes(e.state) || !Number.isInteger(e.bad) || e.bad < 0) return null;
+  if (!Number.isFinite(e.expiresAt) || now >= e.expiresAt) return null;
+  return e;
+}
+
+// 캐시에 둘 남은 초(올림, 1 이상)
+function ttlSec(entry, now) {
+  return Math.max(1, Math.ceil((entry.expiresAt - now) / 1000));
+}
+
+// S가 h와 맞는지. sha256Bytes(바이트 배열) / sha256Text(글자) → 소문자 16진수 64자.
+// 정식은 S 원본 32바이트의 해시이고, 안전망으로 16진수 글자의 해시도 받는다(설계 5-2a).
+function secretMatches(s, h, sha256Bytes, sha256Text) {
+  const secret = normalizeHex64(s);
+  const hash = normalizeHex64(h);
+  if (secret === null || hash === null) return false;
+  const a = constantTimeEqual(String(sha256Bytes(hexToBytes(secret))).toLowerCase(), hash);
+  const b = constantTimeEqual(String(sha256Text(secret)).toLowerCase(), hash);
+  return a || b;
+}
+
+// pairClaim의 전이. entry: 살아 있는 요청 또는 null. secretOk: S가 맞나.
+// 결과 { response, next } — next: 'keep'(바꾸지 않음) | 'delete' | 새 요청(저장할 값)
+// 승인 응답의 토큰은 서버가 붙인다(response.needsToken).
+function claim(entry, secretOk) {
+  if (entry === null) return { response: { ok: false, error: 'not_found' }, next: 'keep' };
+  if (!secretOk) {
+    const bad = entry.bad + 1;
+    if (bad >= MAX_BAD_SECRET) return { response: { ok: false, error: 'bad_secret' }, next: 'delete' };
+    return { response: { ok: false, error: 'bad_secret' }, next: { ...entry, bad } };
+  }
+  if (entry.state === STATE.WAITING) return { response: { ok: true, state: STATE.WAITING }, next: 'keep' };
+  if (entry.state === STATE.REJECTED) return { response: { ok: true, state: STATE.REJECTED }, next: 'keep' };
+  return { response: { ok: true, state: STATE.APPROVED, grade: entry.grade, class: entry.class }, next: 'keep', needsToken: true };
+}
+
+// pairInfo: 대기 중인 요청만 보여 준다(이미 처리됐으면 not_found)
+function info(entry, now, schoolName) {
+  if (entry === null || entry.state !== STATE.WAITING) return { ok: false, error: 'not_found' };
+  return { ok: true, schoolName: typeof schoolName === 'string' ? schoolName : '', grade: entry.grade, class: entry.class, check: entry.check, expiresInSec: Math.max(0, Math.floor((entry.expiresAt - now) / 1000)) };
+}
+
+// pairDecide의 전이: 대기 → 승인됨|거절됨(2분). 결정은 한 번뿐이다.
+function decide(entry, decision, now) {
+  if (decision !== 'approve' && decision !== 'reject') return { ok: false, error: 'bad_decision' };
+  if (entry === null || entry.state !== STATE.WAITING) return { ok: false, error: 'not_found' };
+  const state = decision === 'approve' ? STATE.APPROVED : STATE.REJECTED;
+  return { ok: true, entry: { ...entry, state, decidedAt: now, expiresAt: now + DONE_SEC * 1000 }, response: { ok: true, decision, grade: entry.grade, class: entry.class } };
+}
+
+// 기록에 남길 교사 이름: 글자가 아니면 '', 제어 문자를 빼고 앞뒤 공백을 지우고 20자까지
+function cleanName(name) {
+  if (typeof name !== 'string') return '';
+  // eslint-disable-next-line no-control-regex
+  return Array.from(name.replace(/[\u0000-\u001f\u007f]/g, '').trim()).slice(0, NAME_MAX).join('').trim();
+}
+
+// 한국 시각(+09:00, 서머타임 없음) 분 단위: '2026-12-21T09:12+09:00'
+function kstMinute(ms) {
+  const d = new Date(ms + 9 * 3600 * 1000);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T${p(d.getUTCHours())}:${p(d.getUTCMinutes())}+09:00`;
+}
+
+// 연결 기록 한 줄. 학생 정보·토큰·열쇠·S·R은 넣지 않는다
+function logLine(entry, decision, now, name) {
+  const line = { at: kstMinute(now), grade: entry.grade, class: entry.class, check: entry.check, result: decision === 'approve' ? 'approved' : 'rejected' };
+  const by = cleanName(name);
+  if (by !== '') line.by = by;
+  return line;
+}
+
+function isLogLine(l) {
+  return l !== null && typeof l === 'object' && typeof l.at === 'string' && validClass(l.grade, l.class) !== null && isCheck(l.check) && (l.result === 'approved' || l.result === 'rejected') && (l.by === undefined || typeof l.by === 'string');
+}
+
+function parseLog(raw) {
+  if (typeof raw !== 'string' || raw === '') return [];
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter(isLogLine) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function utf8Length(text) {
+  let n = 0;
+  for (const ch of text) {
+    const c = ch.codePointAt(0);
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  }
+  return n;
+}
+
+// 새 줄을 맨 앞에 더한다. 최근 50건, 직렬화가 8000바이트를 넘으면 오래된 것부터 버린다. 결과는 저장할 글자
+function appendLog(list, line) {
+  const next = [line, ...list].slice(0, LOG_MAX);
+  let text = JSON.stringify(next);
+  while (next.length > 1 && utf8Length(text) > LOG_MAX_BYTES) {
+    next.pop();
+    text = JSON.stringify(next);
+  }
+  return { list: next, text };
+}
+
+// 시트 메뉴 `칠판 연결 기록 보기`에 보일 줄들
+function formatLog(list) {
+  if (list.length === 0) return '아직 연결 기록이 없습니다.';
+  return list
+    .map((l) => `${l.at.slice(0, 10)} ${l.at.slice(11, 16)}  ${l.grade}학년 ${l.class}반  확인 ${l.check}  ${l.result === 'approved' ? '승인' : '거절'}${l.by ? `  (${l.by})` : ''}`)
+    .join('\n');
+}
+
+// pairStart가 쓸 수 있는지: 교사 열쇠, 토큰 평문(해시와 맞아야), 웹앱 주소
+// tokenHashOk: 평문의 해시가 저장된 해시와 같은가(서버가 계산)
+function readiness({ teacherKey, token, tokenHashOk, url }) {
+  const missing = [];
+  if (typeof teacherKey !== 'string' || teacherKey === '') missing.push('teacher_key');
+  if (normalizeHex64(token) === null || !tokenHashOk) missing.push('board_token');
+  if (typeof url !== 'string' || url === '') missing.push('url');
+  return { ok: missing.length === 0, missing };
+}
+
+function approveUrl(serverUrl, r) {
+  return `${serverUrl}?page=approve&r=${r}`;
+}
+
+// pairClasses: 학생 탭의 학급 목록 → 번호 쌍만(학년 1~6·반 1~99 밖은 뺀다, pairStart가 받지 않으므로)
+function classPairs(classes) {
+  return classes.filter((c) => validClass(c.grade, c.class) !== null).map((c) => ({ grade: c.grade, class: c.class }));
+}
+
+// ---- 화면(승인 화면·교사 화면)이 쓰는 것 ----
+
+// 승인 화면이 열쇠가 없을 때 기억하는 요청번호 (localStorage, 10분)
+function serializePending(r, now) {
+  return JSON.stringify({ r, at: now });
+}
+
+function parsePending(raw, now) {
+  if (typeof raw !== 'string') return null;
+  try {
+    const v = JSON.parse(raw);
+    if (v === null || typeof v !== 'object' || !isRequestId(v.r) || !Number.isFinite(v.at)) return null;
+    if (now < v.at - 60 * 1000 || now >= v.at + PENDING_SEC * 1000) return null; // 시계가 크게 뒤로 가도 버린다
+    return v.r;
+  } catch (e) {
+    return null;
+  }
+}
+
+function classLabel(grade, klass) {
+  return `${grade}학년 ${klass}반`;
+}
+
+// 승인 화면 제목: '샘플중학교 1학년 3반 칠판 연결 요청' (학교 이름이 없으면 빼고)
+function requestTitle(schoolName, grade, klass) {
+  const school = typeof schoolName === 'string' && schoolName.trim() !== '' ? `${schoolName.trim()} ` : '';
+  return `${school}${classLabel(grade, klass)} 칠판 연결 요청`;
+}
+
+// '4827' → '4 8 2 7'
+function spacedCheck(check) {
+  return isCheck(check) ? check.split('').join(' ') : '';
+}
+
+// 남은 시간 한 줄
+function remainingText(sec) {
+  if (!Number.isFinite(sec) || sec <= 0) return '곧 끝납니다';
+  const m = Math.ceil(sec / 60);
+  return `${m}분 안에 승인하세요`;
+}
+
+const TEXT = Object.freeze({
+  CHECK_HINT: '칠판 화면의 숫자와 같은지 확인하세요',
+  WARN: '지금 그 칠판 앞에 있을 때만 승인하세요. 메시지로 받은 링크는 승인하지 마세요.',
+  NO_KEY: '이 폰에서 교사용 링크를 아직 열지 않았습니다. 교사용 링크(단톡방·즐겨찾기)를 한 번 열면 이 요청으로 이어집니다.',
+  NO_KEY_AGAIN: '이미 교사용 링크를 열었다면 칠판의 QR을 한 번 더 찍어 주세요.',
+  BAD_KEY: '교사용 링크가 바뀌었습니다. 학교 관리자에게 새 링크를 받아 연 뒤 QR을 다시 찍어 주세요.',
+  GONE: '이 연결 요청은 끝났습니다(10분이 지났거나 이미 처리됨). 칠판에 뜬 새 QR을 찍어 주세요.',
+  FAIL: '학교 서버에 닿지 못했습니다. 잠시 뒤 다시 시도하세요.',
+  APPROVED: (label) => `${label} 칠판 연결을 승인했습니다. 칠판에 '연결됨'이 뜨는지 확인하세요.`,
+  REJECTED: "거절했습니다. 칠판에는 '연결이 거절됐습니다'가 뜹니다.",
+  CONTINUE_TITLE: '칠판 연결 요청이 기다리고 있습니다',
+  CONTINUE_BUTTON: '이어서 승인',
+});
+
+return { STATE, WAIT_SEC, DONE_SEC, START_LIMIT, START_WINDOW_SEC, MAX_BAD_SECRET, LOG_MAX, LOG_MAX_BYTES, NAME_MAX, GRADE_MAX, CLASS_MAX, PENDING_SEC, isRequestId, isCheck, normalizeHex64, hexToBytes, makeRequestId, makeCheck, validClass, validateStartArgs, admitStart, parseStamps, newEntry, parseEntry, ttlSec, secretMatches, claim, info, decide, cleanName, kstMinute, logLine, parseLog, utf8Length, appendLog, formatLog, readiness, approveUrl, classPairs, serializePending, parsePending, classLabel, requestTitle, spacedCheck, remainingText, TEXT };
+})();
+
+const boardPairing_ = (() => {
+// 웹 보드(노트북 브라우저, ?page=board)의 칠판 QR 연결 흐름 (docs/spec-board-pairing.md 11장, 13장 5단계).
+// 앱의 연결 화면(android PairingPresenter)과 같은 규칙을 웹 보드에 맞게 줄였다:
+// - 웹 보드는 학교 서버가 연 페이지라 학교를 고르지 않는다. 학년·반은 숫자 단추(학년 1~6, 반 1~20)로 고른다
+//   (pairClasses는 doPost 전용이라 화면에서 부르지 않는다, 설계 5-1·11장).
+// - S는 화면이 crypto.getRandomValues로 만들고 h = SHA-256(S의 원본 32바이트)는 crypto.subtle로 만든다(설계 5-2a). 둘 다 인자(makeSecret)로 받는다.
+// - 서버는 google.script.run의 pairStart(h, 학년, 반)·pairClaim(r, s)만 부른다(인자 call). 새 공개 함수는 없다.
+// - 승인되면 받은 토큰·학년·반을 save로 넘긴다(화면이 연결 코드로 저장할 때와 같은 저장소·같은 모양으로 저장한다).
+// - S·토큰은 이 흐름 안에만 있고 ui(화면이 그리는 값)에는 담지 않는다.
+// 시계·타이머·난수·서버 호출은 모두 인자라 Node에서 표로 시험한다(core/board-pairing.test.js).
+const { isRequestId, isCheck, normalizeHex64, WAIT_SEC, GRADE_MAX } = pairing_;
+
+const STEP = Object.freeze({ GRADE: 'grade', CLASS: 'class', QR: 'qr', CONNECTED: 'connected', FAILED: 'failed' });
+const QR_STATE = Object.freeze({ STARTING: 'starting', WAITING: 'waiting', BUSY: 'busy', REJECTED: 'rejected', TIMED_OUT: 'timed_out', SAVING: 'saving' });
+const FAILURE = Object.freeze({ UNREACHABLE: 'unreachable', UNSUPPORTED: 'unsupported', NOT_READY: 'not_ready', NO_CRYPTO: 'no_crypto' });
+
+const FALLBACK_GRADES = 6;
+const FALLBACK_CLASSES = 20;
+const CLAIM_INTERVAL_MS = 3000;
+const TICK_MS = 1000;
+const BUSY_RETRY_MS = 10000;
+const CONNECTED_SHOW_MS = 3000;
+const MAX_RENEWALS = 3; // 요청이 끝나면 새 QR로 저절로 바꾸는 최대 횟수(설계 3-1)
+const URL_MAX = 2000;
+const CLASS_RESULT_MAX = 99;
+
+const TEXT = Object.freeze({
+  title: '칠판 연결',
+  pickGrade: '이 칠판은 몇 학년인가요?',
+  pickClass: (g) => `${g}학년 · 몇 반인가요?`,
+  qrTitle: (g, c) => `${g}학년 ${c}반 · 선생님 폰으로 찍어 주세요`,
+  checkLabel: '확인 숫자',
+  qrGuide: '폰 카메라로 찍고, 폰에 뜬 숫자가 이 숫자와 같을 때만 승인하세요.',
+  remaining: (t) => `남은 시간 ${t}`,
+  starting: '연결 요청을 만드는 중…',
+  busy: '잠시 뒤 다시 시도하세요.',
+  rejected: '연결이 거절됐습니다.',
+  timedOut: '시간이 지났습니다.',
+  saving: '연결하는 중…',
+  connected: '연결됐습니다',
+  connectedClass: (g, c) => `${g}학년 ${c}반`,
+  failUnreachable: '학교 서버에 닿지 못했습니다. 잠시 뒤 다시 시도하세요. 학교 서버가 이전 버전이면 연결 코드로 연결하세요.',
+  failUnsupported: '이 학교 서버는 QR 연결을 아직 지원하지 않습니다. 관리자에게 서버 업데이트를 요청하거나 연결 코드로 연결하세요.',
+  failNotReady: "학교 관리자가 시트 메뉴에서 준비를 마쳐야 합니다('학교 등록'). 그 전에는 연결 코드로 연결하세요.",
+  failNoCrypto: '이 브라우저에서는 QR 연결을 쓸 수 없습니다. 연결 코드로 연결하세요.',
+  retry: '다시 요청',
+  restart: '다시 시작',
+  tryAgain: '다시 시도',
+  backToGrades: '학년 다시 고르기',
+  changeClass: '학년·반 바꾸기',
+  useCode: '연결 코드로 연결',
+  useQr: 'QR로 연결',
+});
+
+// 바이트(0~255) → 소문자 16진수
+function bytesToHex(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
+    if (!Number.isInteger(b) || b < 0 || b > 255) throw new Error('바이트가 아닙니다');
+    out += (b < 16 ? '0' : '') + b.toString(16);
+  }
+  return out;
+}
+
+// 남은 초 → '9:42'
+function formatRemaining(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+// 숫자 단추 목록
+function gradeChoices() {
+  const out = [];
+  for (let g = 1; g <= FALLBACK_GRADES; g++) out.push(g);
+  return out;
+}
+function classChoices() {
+  const out = [];
+  for (let c = 1; c <= FALLBACK_CLASSES; c++) out.push(c);
+  return out;
+}
+
+// pairStart 응답 → { kind: 'ok', r, check, link, expiresInSec } | { kind: 'busy' | 'not_ready' | 'unsupported' }
+function readStart(res) {
+  if (!res || typeof res !== 'object') return { kind: 'unsupported' };
+  if (res.ok === true) {
+    const link = typeof res.approveUrl === 'string' ? res.approveUrl : '';
+    if (!isRequestId(res.r) || !isCheck(res.check) || link.length > URL_MAX || !/^https:\/\/\S+$/.test(link)) return { kind: 'unsupported' };
+    const sec = Number.isInteger(res.expiresInSec) && res.expiresInSec > 0 && res.expiresInSec <= WAIT_SEC ? res.expiresInSec : WAIT_SEC;
+    return { kind: 'ok', r: res.r, check: res.check, link, expiresInSec: sec };
+  }
+  if (res.error === 'busy') return { kind: 'busy' };
+  if (res.error === 'not_ready') return { kind: 'not_ready' };
+  return { kind: 'unsupported' }; // bad_request(이전 서버)·bad_class·server_error·모르는 응답
+}
+
+// pairClaim 응답 → { kind: 'waiting' | 'rejected' | 'expired' | 'not_ready' | 'unsupported' } | { kind: 'approved', token, grade, class }
+// grade·klass: 요청에 실은 학년·반(응답 값이 없거나 범위 밖이면 이 값)
+function readClaim(res, grade, klass) {
+  if (!res || typeof res !== 'object') return { kind: 'waiting' };
+  if (res.ok === true) {
+    if (res.state === 'waiting') return { kind: 'waiting' };
+    if (res.state === 'rejected') return { kind: 'rejected' };
+    if (res.state === 'approved') {
+      const token = normalizeHex64(res.token);
+      if (token === null) return { kind: 'unsupported' };
+      const g = Number.isInteger(res.grade) && res.grade >= 1 && res.grade <= GRADE_MAX ? res.grade : grade;
+      const c = Number.isInteger(res['class']) && res['class'] >= 1 && res['class'] <= CLASS_RESULT_MAX ? res['class'] : klass;
+      return { kind: 'approved', token, grade: g, class: c };
+    }
+    return { kind: 'waiting' };
+  }
+  if (res.error === 'not_found' || res.error === 'bad_secret') return { kind: 'expired' };
+  if (res.error === 'not_ready') return { kind: 'not_ready' };
+  return { kind: 'waiting' }; // busy·server_error: 다음 차례에 다시 묻는다
+}
+
+// 흐름 하나. deps:
+//   call(name, args, onOk, onFail)  name은 'pairStart' | 'pairClaim' (화면은 google.script.run으로 이어 준다)
+//   schedule(ms, fn) → 취소 함수
+//   now() → ms
+//   makeSecret(done)  done(s, h): s·h는 16진수 64자. 만들 수 없으면 done(null, null)
+//   save({ token, grade, class }) → 저장했으면 true (화면이 연결 코드 경로와 같은 저장소에 저장)
+//   done()            연결됨 화면을 잠깐 보인 뒤 대기 화면으로
+//   render(ui)        화면 다시 그리기. ui에는 S·토큰이 없다
+function createPairingFlow(deps) {
+  let ui = { step: STEP.GRADE, grade: null, klass: null, qr: QR_STATE.STARTING, request: null, remainingSec: 0, failure: null, stored: true };
+  let gen = 0;
+  let secret = null;
+  let renewals = 0;
+  let disposed = false;
+  let timers = [];
+
+  const set = (patch) => {
+    ui = Object.assign({}, ui, patch);
+    if (!disposed) deps.render(ui);
+  };
+
+  const schedule = (mine, ms, task) => {
+    if (disposed) return;
+    let cancel = null;
+    cancel = deps.schedule(ms, () => {
+      timers = timers.filter((c) => c !== cancel);
+      if (!disposed && mine === gen) task();
+    });
+    timers.push(cancel);
+  };
+
+  const cancelRequest = () => {
+    gen++;
+    secret = null;
+    const list = timers;
+    timers = [];
+    for (const c of list) {
+      try {
+        if (typeof c === 'function') c();
+      } catch (e) {
+        // 이미 지난 타이머
+      }
+    }
+  };
+
+  const remaining = (req) => {
+    const ms = req.expiresAt - deps.now();
+    return ms <= 0 ? 0 : Math.ceil(ms / 1000);
+  };
+
+  const fail = (failure) => {
+    cancelRequest();
+    set({ step: STEP.FAILED, failure, request: null });
+  };
+
+  const newRequest = (resetRenewals) => {
+    if (ui.grade === null || ui.klass === null) return;
+    cancelRequest();
+    if (resetRenewals) renewals = 0;
+    const mine = gen;
+    const grade = ui.grade;
+    const klass = ui.klass;
+    set({ step: STEP.QR, qr: QR_STATE.STARTING, request: null, remainingSec: 0, failure: null });
+    let made = false;
+    const onSecret = (s, h) => {
+      if (made) return;
+      made = true;
+      if (disposed || mine !== gen) return;
+      const sOk = normalizeHex64(s);
+      const hOk = normalizeHex64(h);
+      if (sOk === null || hOk === null) return fail(FAILURE.NO_CRYPTO);
+      secret = sOk;
+      deps.call('pairStart', [hOk, grade, klass], (res) => {
+        if (disposed || mine !== gen) return;
+        const out = readStart(res);
+        if (out.kind === 'ok') {
+          const request = { r: out.r, check: out.check, link: out.link, expiresAt: deps.now() + out.expiresInSec * 1000 };
+          set({ qr: QR_STATE.WAITING, request, remainingSec: remaining(request) });
+          schedule(mine, TICK_MS, () => tick(mine));
+          schedule(mine, CLAIM_INTERVAL_MS, () => claim(mine));
+        } else if (out.kind === 'busy') {
+          set({ qr: QR_STATE.BUSY });
+          schedule(mine, BUSY_RETRY_MS, () => newRequest(false));
+        } else if (out.kind === 'not_ready') {
+          fail(FAILURE.NOT_READY);
+        } else {
+          fail(FAILURE.UNSUPPORTED);
+        }
+      }, () => {
+        if (disposed || mine !== gen) return;
+        fail(FAILURE.UNREACHABLE);
+      });
+    };
+    try {
+      deps.makeSecret(onSecret);
+    } catch (e) {
+      onSecret(null, null);
+    }
+  };
+
+  const expired = () => {
+    if (renewals >= MAX_RENEWALS) {
+      cancelRequest();
+      set({ qr: QR_STATE.TIMED_OUT, request: null, remainingSec: 0 });
+      return;
+    }
+    renewals++;
+    newRequest(false);
+  };
+
+  const tick = (mine) => {
+    if (mine !== gen || ui.qr !== QR_STATE.WAITING || !ui.request) return;
+    const left = remaining(ui.request);
+    if (left <= 0) return expired();
+    if (left !== ui.remainingSec) set({ remainingSec: left });
+    schedule(mine, TICK_MS, () => tick(mine));
+  };
+
+  const approved = (out) => {
+    cancelRequest();
+    const mine = gen;
+    set({ qr: QR_STATE.SAVING, grade: out.grade, klass: out['class'] });
+    let stored = false;
+    try {
+      stored = deps.save({ token: out.token, grade: out.grade, class: out['class'] }) === true;
+    } catch (e) {
+      stored = false;
+    }
+    set({ step: STEP.CONNECTED, request: null, stored });
+    schedule(mine, CONNECTED_SHOW_MS, () => deps.done(stored));
+  };
+
+  const claim = (mine) => {
+    if (mine !== gen || ui.qr !== QR_STATE.WAITING || !ui.request || secret === null) return;
+    const grade = ui.grade;
+    const klass = ui.klass;
+    deps.call('pairClaim', [ui.request.r, secret], (res) => {
+      if (disposed || mine !== gen || ui.qr !== QR_STATE.WAITING) return;
+      const out = readClaim(res, grade, klass);
+      if (out.kind === 'waiting') schedule(mine, CLAIM_INTERVAL_MS, () => claim(mine));
+      else if (out.kind === 'rejected') {
+        cancelRequest();
+        set({ qr: QR_STATE.REJECTED, request: null });
+      } else if (out.kind === 'expired') expired();
+      else if (out.kind === 'not_ready') fail(FAILURE.NOT_READY);
+      else if (out.kind === 'unsupported') fail(FAILURE.UNSUPPORTED);
+      else approved(out);
+    }, () => {
+      // 잠깐 끊김: 다음 차례에 다시 묻는다
+      if (disposed || mine !== gen || ui.qr !== QR_STATE.WAITING) return;
+      schedule(mine, CLAIM_INTERVAL_MS, () => claim(mine));
+    });
+  };
+
+  // 학년 고르기부터
+  const start = () => {
+    cancelRequest();
+    set({ step: STEP.GRADE, grade: null, klass: null, qr: QR_STATE.STARTING, request: null, remainingSec: 0, failure: null, stored: true });
+  };
+
+  return {
+    state: () => ui,
+    start,
+    pickGrade(g) {
+      if (ui.step !== STEP.GRADE || !Number.isInteger(g) || g < 1 || g > FALLBACK_GRADES) return;
+      set({ step: STEP.CLASS, grade: g, klass: null });
+    },
+    // 반을 누르면 바로 QR로 간다
+    pickClass(c) {
+      if (ui.step !== STEP.CLASS || !Number.isInteger(c) || c < 1 || c > FALLBACK_CLASSES) return;
+      set({ klass: c });
+      newRequest(true);
+    },
+    backToGrades() {
+      if (ui.step !== STEP.CLASS) return;
+      set({ step: STEP.GRADE, grade: null });
+    },
+    // [학년·반 바꾸기]: 진행 중인 요청을 버리고 학년부터
+    changeClass() {
+      if (ui.step !== STEP.QR && ui.step !== STEP.FAILED) return;
+      start();
+    },
+    // 거절·시간 지남 뒤 [다시 요청]·[다시 시작], 실패 화면의 [다시 시도]
+    retry() {
+      if (ui.grade === null || ui.klass === null) return;
+      if ((ui.step === STEP.QR && (ui.qr === QR_STATE.REJECTED || ui.qr === QR_STATE.TIMED_OUT)) || ui.step === STEP.FAILED) newRequest(true);
+    },
+    // 화면을 떠날 때(연결 코드로, 취소): 요청과 타이머를 버린다. 다시 쓰려면 start()
+    stop() {
+      cancelRequest();
+    },
+    dispose() {
+      disposed = true;
+      cancelRequest();
+    },
+  };
+}
+
+return { STEP, QR_STATE, FAILURE, FALLBACK_GRADES, FALLBACK_CLASSES, CLAIM_INTERVAL_MS, TICK_MS, BUSY_RETRY_MS, CONNECTED_SHOW_MS, MAX_RENEWALS, TEXT, bytesToHex, formatRemaining, gradeChoices, classChoices, readStart, readClaim, createPairingFlow };
+})();
+
 const boardQueue_ = (() => {
 // 웹 보드의 호출 큐 (docs/spec-poc1.md 7장). 시계는 인자(밀리초)로 받고, 화면·서버는 건드리지 않는다.
 // 상태는 바꾸지 않고 새 객체를 돌려준다.
@@ -357,74 +1056,6 @@ function effectiveTheme(stored, preview, hour) {
 }
 
 return { LAYOUTS, MODES, DEFAULT_THEME, LAYOUT_INFO, MODE_INFO, AUTO_LIGHT_FROM_HOUR, AUTO_LIGHT_UNTIL_HOUR, isLayout, isMode, normalizeTheme, serializeTheme, parseStoredTheme, resolveMode, parsePreview, effectiveTheme };
-})();
-
-const token_ = (() => {
-// 보드 토큰과 연결 코드 (docs/spec-poc1.md 5-2, 5-4). 해시 함수는 인자로 받는다(환경에 의존하지 않기 위해).
-// 토큰 평문은 저장하지 않는다. 저장하는 것은 해시뿐이다.
-
-const ERROR_BAD_TOKEN = 'bad_token';
-
-const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
-const TOKEN_RE = /^[0-9a-f]{64}$/;
-const HASH_RE = /^[0-9a-f]{64}$/;
-
-// 무작위 UUID 2개(Utilities.getUuid())로 토큰을 만든다: 소문자 16진수 64자
-function makeToken(uuidA, uuidB) {
-  for (const u of [uuidA, uuidB]) {
-    if (typeof u !== 'string' || !UUID_RE.test(u)) throw new Error('토큰을 만들 수 없습니다 (UUID 형식이 아님)');
-  }
-  if (uuidA === uuidB) throw new Error('토큰을 만들 수 없습니다 (같은 UUID)');
-  return (uuidA + uuidB).replace(/-/g, '').toLowerCase();
-}
-
-// sha256Hex: 글자 → 소문자 16진수 64자
-function hashToken(token, sha256Hex) {
-  if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw new Error('토큰 형식이 맞지 않습니다');
-  const h = sha256Hex(token);
-  if (typeof h !== 'string' || !HASH_RE.test(h)) throw new Error('해시를 만들 수 없습니다');
-  return h;
-}
-
-// 길이가 같을 때 모든 글자를 비교한다(맞는 앞부분을 시간차로 알아내지 못하게)
-function constantTimeEqual(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
-// 요청으로 받은 토큰이 저장된 해시와 맞는지. 토큰이 없거나 틀리거나, 저장된 해시가 없으면(연결 코드 전) bad_token
-function verifyToken(token, storedHash, sha256Hex) {
-  if (typeof token !== 'string' || !TOKEN_RE.test(token)) return { ok: false, error: ERROR_BAD_TOKEN };
-  if (typeof storedHash !== 'string' || !HASH_RE.test(storedHash)) return { ok: false, error: ERROR_BAD_TOKEN };
-  return constantTimeEqual(hashToken(token, sha256Hex), storedHash) ? { ok: true } : { ok: false, error: ERROR_BAD_TOKEN };
-}
-
-// 연결 코드 = 서버 주소 + '#' + 토큰. '#' 뒤는 주소창에서 서버로 보내지지 않는다.
-function makeConnectionCode(serverUrl, token) {
-  if (typeof serverUrl !== 'string' || !/^https:\/\/[^\s#]+$/.test(serverUrl)) throw new Error('서버 주소가 올바르지 않습니다 (웹앱을 먼저 배포해야 합니다)');
-  if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw new Error('토큰 형식이 맞지 않습니다');
-  return `${serverUrl}#${token}`;
-}
-
-function parseConnectionCode(code) {
-  const text = typeof code === 'string' ? code.trim() : '';
-  const at = text.lastIndexOf('#');
-  if (at < 0) return { ok: false, error: 'bad_code' };
-  const serverUrl = text.slice(0, at);
-  const token = text.slice(at + 1);
-  if (!/^https:\/\/[^\s#]+$/.test(serverUrl) || !TOKEN_RE.test(token)) return { ok: false, error: 'bad_code' };
-  return { ok: true, serverUrl, token };
-}
-
-// 화면에 보여 줄 가린 표시: 토큰 앞 4자만
-function maskConnectionCode(code) {
-  const parsed = parseConnectionCode(code);
-  return parsed.ok ? `${parsed.serverUrl.slice(0, 24)}…#${parsed.token.slice(0, 4)}${'•'.repeat(8)}` : '(올바르지 않은 코드)';
-}
-
-return { ERROR_BAD_TOKEN, makeToken, hashToken, constantTimeEqual, verifyToken, makeConnectionCode, parseConnectionCode, maskConnectionCode };
 })();
 
 const boardUi_ = (() => {
@@ -2117,316 +2748,478 @@ function noticeRevAction(prev, value) {
 return { MAX_NOTICES, MAX_TEXT_LEN, MAX_BOARD_NOTICES, MAX_STORED_BYTES, MAX_UNTIL_DAYS, MAX_GRADE, MAX_CLASS, NOTICE_ID_RE, NOTICE_REV_RE, cleanNoticeText, kstYmd, resolveUntil, resolveTarget, validateNewNotice, makeNoticeId, isExpired, parseStored, utf8Bytes, serialize, activeNotices, addNotice, removeNotice, postedLabel, selectForBoard, listForTeacher, targetLabel, untilLabel, NOTICE_ERROR_TEXT, describeNoticeError, validNoticeRev, nextNoticeRev, noticeRevAction };
 })();
 
-const pairing_ = (() => {
-// 칠판 QR 연결 (docs/spec-board-pairing.md 4~6장, 2026-12-21 결정).
-// 칠판이 pairStart(h, 학년, 반)로 요청을 만들고, 교사 폰의 승인 화면이 pairInfo·pairDecide로 승인·거절하고,
-// 칠판이 pairClaim(r, s)로 결과(승인이면 토큰)를 받는다. 이 파일은 그 사이의 모양 검사·상태 전이·상한·만료·연결 기록 줄만 다룬다.
-// 캐시·Properties·시계·난수는 인자로 받는다(서버는 server/Pairing.js). 화면용 묶음에도 들어간다(기다리는 요청 기억, 화면 문구).
-const { constantTimeEqual } = token_;
+const qr_ = (() => {
+// QR 코드 만들기 (칠판 QR 연결의 웹 보드, 교사용 링크 창. docs/spec-board-pairing.md 10-3·11장).
+// 화면 안(브라우저)에서만 그린다. 글자를 어디에도 보내지 않는다.
+//
+// 이 파일은 Project Nayuki의 QR Code generator library(MIT License)의 알고리즘을 이 저장소의 문법(순수 함수, 전역 상수 하나)에 맞춰
+// 옮긴 것이다. 앱(android)이 쓰는 io.nayuki:qrcodegen 1.8.0과 같은 결과(버전·마스크·칸)를 내는지 시험(core/qr.test.js)이 확인한다.
+//   Copyright (c) Project Nayuki. (MIT License)
+//   https://www.nayuki.io/page/qr-code-generator-library
+// 라이선스 전문은 저장소 맨 위의 NOTICE.md에 있다.
+//
+// 쓰는 법: encodeText('글자', 'M') → { version, size, ecl, mask, modules } (modules[y][x]가 참이면 검은 칸). 너무 길면 null.
+// 칸 모양만 만든다. 그리는 것(캔버스 등)은 화면이 한다. 여백(조용한 구역 4칸)은 그리는 쪽이 둔다(QUIET_ZONE).
 
-const STATE = Object.freeze({ WAITING: 'waiting', APPROVED: 'approved', REJECTED: 'rejected' });
-const WAIT_SEC = 600; // 요청은 10분
-const DONE_SEC = 120; // 승인·거절 뒤 2분 (끊긴 칠판이 같은 S로 다시 받을 수 있게)
-const START_LIMIT = 30; // pairStart: 10분에 30건 (학교당)
-const START_WINDOW_SEC = 600;
-const MAX_BAD_SECRET = 5; // S 틀림 5번이면 요청을 지운다
-const LOG_MAX = 50; // 연결 기록 최근 50건
-const LOG_MAX_BYTES = 8000; // Script Properties 값 하나 9KB 안
-const NAME_MAX = 20; // 기록에 남기는 교사 이름
-const GRADE_MAX = 6;
-const CLASS_MAX = 99;
-const PENDING_SEC = 600; // 승인 화면이 기억하는 '기다리는 요청번호'
+const QUIET_ZONE = 4;
+const MIN_VERSION = 1;
+const MAX_VERSION = 40;
 
-const R_RE = /^[A-Za-z0-9]{16}$/;
-const CHECK_RE = /^[0-9]{4}$/;
-const HEX64_RE = /^[0-9a-fA-F]{64}$/;
-const R_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'; // 62자
+// 오류 정정 수준: 표의 순서(0~3)와 형식 비트
+const ECL = Object.freeze({
+  L: { ordinal: 0, formatBits: 1 },
+  M: { ordinal: 1, formatBits: 0 },
+  Q: { ordinal: 2, formatBits: 3 },
+  H: { ordinal: 3, formatBits: 2 },
+});
+const ECL_ORDER = ['L', 'M', 'Q', 'H'];
 
-function isRequestId(r) {
-  return typeof r === 'string' && R_RE.test(r);
+// 버전(1~40)별 블록 하나의 오류 정정 코드워드 수. 0번 칸은 쓰지 않는다
+const ECC_CODEWORDS_PER_BLOCK = [
+  [-1, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+  [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28],
+  [-1, 13, 22, 18, 26, 18, 24, 18, 22, 20, 24, 28, 26, 24, 20, 30, 24, 28, 28, 26, 30, 28, 30, 30, 30, 30, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+  [-1, 17, 28, 22, 16, 22, 28, 26, 26, 24, 28, 24, 28, 22, 24, 24, 30, 28, 28, 26, 28, 30, 24, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+];
+// 버전별 오류 정정 블록 수
+const NUM_ERROR_CORRECTION_BLOCKS = [
+  [-1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13, 14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25],
+  [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49],
+  [-1, 1, 1, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10, 12, 16, 12, 17, 16, 18, 21, 20, 23, 23, 25, 27, 29, 34, 34, 35, 38, 40, 43, 45, 48, 51, 53, 56, 59, 62, 65, 68],
+  [-1, 1, 1, 2, 4, 4, 4, 5, 6, 8, 8, 11, 11, 16, 16, 18, 16, 19, 21, 25, 25, 25, 34, 30, 32, 35, 37, 40, 42, 45, 48, 51, 54, 57, 60, 63, 66, 70, 74, 77, 81],
+];
+
+const PENALTY_N1 = 3;
+const PENALTY_N2 = 3;
+const PENALTY_N3 = 40;
+const PENALTY_N4 = 10;
+
+// 부호화 방식: 방식 비트와 버전 구간(1~9, 10~26, 27~40)별 글자 수 비트
+const MODE = Object.freeze({
+  NUMERIC: { bits: 0x1, cc: [10, 12, 14] },
+  ALPHANUMERIC: { bits: 0x2, cc: [9, 11, 13] },
+  BYTE: { bits: 0x4, cc: [8, 16, 16] },
+});
+const ALPHANUMERIC_CHARSET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:';
+const NUMERIC_RE = /^[0-9]*$/;
+const ALPHANUMERIC_RE = /^[A-Z0-9 $%*+.\/:-]*$/;
+
+function charCountBits(mode, version) {
+  return mode.cc[Math.floor((version + 7) / 17)];
 }
 
-function isCheck(c) {
-  return typeof c === 'string' && CHECK_RE.test(c);
+function appendBits(val, len, bb) {
+  for (let i = len - 1; i >= 0; i--) bb.push((val >>> i) & 1);
 }
 
-// h와 S는 16진수 64자(대문자도 받는다). 맞으면 소문자로, 아니면 null
-function normalizeHex64(v) {
-  return typeof v === 'string' && HEX64_RE.test(v) ? v.toLowerCase() : null;
+function getBit(x, i) {
+  return ((x >>> i) & 1) !== 0;
 }
 
-// 16진수 글자 → 바이트 배열(0~255)
-function hexToBytes(hex) {
+// 글자 → UTF-8 바이트(0~255). 짝 없는 대리 문자는 U+FFFD로
+function utf8Bytes(text) {
   const out = [];
-  for (let i = 0; i < hex.length; i += 2) out.push(parseInt(hex.slice(i, i + 2), 16));
+  for (let i = 0; i < text.length; i++) {
+    let c = text.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+      const d = text.charCodeAt(i + 1);
+      if (d >= 0xdc00 && d <= 0xdfff) {
+        c = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00);
+        i++;
+      }
+    }
+    if (c >= 0xd800 && c <= 0xdfff) c = 0xfffd;
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) out.push(0xc0 | (c >>> 6), 0x80 | (c & 0x3f));
+    else if (c < 0x10000) out.push(0xe0 | (c >>> 12), 0x80 | ((c >>> 6) & 0x3f), 0x80 | (c & 0x3f));
+    else out.push(0xf0 | (c >>> 18), 0x80 | ((c >>> 12) & 0x3f), 0x80 | ((c >>> 6) & 0x3f), 0x80 | (c & 0x3f));
+  }
   return out;
 }
 
-// 무작위 바이트(0~255)로 요청번호 R(62자 중 16자, 약 95비트)을 만든다. 치우치지 않게 248 이상은 버린다(248 = 62 × 4).
-// 쓸 바이트가 모자라면 null (서버가 새 바이트로 다시 부른다)
-function makeRequestId(bytes) {
-  let out = '';
-  for (const b of bytes) {
-    if (!Number.isInteger(b) || b < 0 || b > 255) throw new Error('바이트가 아닙니다');
-    if (b >= 248) continue;
-    out += R_ALPHABET[b % 62];
-    if (out.length === 16) return out;
+// 글자 하나를 조각 하나로: 숫자만 → 숫자 방식, 영문 대문자 등 45자만 → 영숫자 방식, 그 밖은 바이트(UTF-8)
+function makeSegments(text) {
+  if (text === '') return [];
+  const bits = [];
+  if (NUMERIC_RE.test(text)) {
+    for (let i = 0; i < text.length; ) {
+      const n = Math.min(text.length - i, 3);
+      appendBits(parseInt(text.substring(i, i + n), 10), n * 3 + 1, bits);
+      i += n;
+    }
+    return [{ mode: MODE.NUMERIC, numChars: text.length, bits }];
   }
-  return null;
-}
-
-// 무작위 바이트 2개씩 묶어(0~65535) 60000 미만이면 10000으로 나눈 나머지: 확인 숫자 4자리 글자. 모자라면 null
-function makeCheck(bytes) {
-  for (let i = 0; i + 1 < bytes.length; i += 2) {
-    const n = bytes[i] * 256 + bytes[i + 1];
-    if (!Number.isInteger(n) || n < 0 || n > 65535) throw new Error('바이트가 아닙니다');
-    if (n < 60000) return String(n % 10000).padStart(4, '0');
+  if (ALPHANUMERIC_RE.test(text)) {
+    let i;
+    for (i = 0; i + 2 <= text.length; i += 2) {
+      appendBits(ALPHANUMERIC_CHARSET.indexOf(text.charAt(i)) * 45 + ALPHANUMERIC_CHARSET.indexOf(text.charAt(i + 1)), 11, bits);
+    }
+    if (i < text.length) appendBits(ALPHANUMERIC_CHARSET.indexOf(text.charAt(i)), 6, bits);
+    return [{ mode: MODE.ALPHANUMERIC, numChars: text.length, bits }];
   }
-  return null;
+  const bytes = utf8Bytes(text);
+  for (const b of bytes) appendBits(b, 8, bits);
+  return [{ mode: MODE.BYTE, numChars: bytes.length, bits }];
 }
 
-const toInt = (v) => {
-  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
-  if (typeof v === 'string' && /^\d{1,3}$/.test(v.trim())) return Number(v.trim());
-  return null;
-};
-
-function validClass(grade, klass) {
-  const g = toInt(grade);
-  const c = toInt(klass);
-  if (g === null || g < 1 || g > GRADE_MAX || c === null || c < 1 || c > CLASS_MAX) return null;
-  return { grade: g, class: c };
-}
-
-// pairStart 인자: h가 16진수 64자가 아니면 bad_request, 학년 1~6·반 1~99 정수가 아니면 bad_class
-function validateStartArgs(h, grade, klass) {
-  const hash = normalizeHex64(h);
-  if (hash === null) return { ok: false, error: 'bad_request' };
-  const gc = validClass(grade, klass);
-  if (gc === null) return { ok: false, error: 'bad_class' };
-  return { ok: true, h: hash, grade: gc.grade, class: gc.class };
-}
-
-// pairStart 상한: 최근 10분 안의 시각(ms) 목록. 넘으면 busy. 들어가면 지금 시각을 더한 목록
-function admitStart(stamps, now) {
-  const recent = (Array.isArray(stamps) ? stamps : []).filter((t) => Number.isFinite(t) && t > now - START_WINDOW_SEC * 1000 && t <= now);
-  if (recent.length >= START_LIMIT) return { ok: false, error: 'busy', stamps: recent };
-  return { ok: true, stamps: [...recent, now] };
-}
-
-function parseStamps(raw) {
-  try {
-    const v = JSON.parse(raw);
-    return Array.isArray(v) ? v.filter((t) => Number.isFinite(t)) : [];
-  } catch (e) {
-    return [];
+function totalBits(segs, version) {
+  let result = 0;
+  for (const seg of segs) {
+    const ccbits = charCountBits(seg.mode, version);
+    if (seg.numChars >= 1 << ccbits) return Infinity;
+    result += 4 + ccbits + seg.bits.length;
   }
+  return result;
 }
 
-// 새 요청. now는 ms
-function newEntry({ h, check, grade, class: klass, now }) {
-  return { h, check, grade, class: klass, state: STATE.WAITING, bad: 0, createdAt: now, expiresAt: now + WAIT_SEC * 1000 };
-}
-
-// 캐시에서 읽은 글자 → 살아 있는 요청 또는 null(없음·깨짐·만료)
-function parseEntry(raw, now) {
-  let e;
-  try {
-    e = JSON.parse(raw);
-  } catch (err) {
-    return null;
+// 버전 하나에서 데이터에 쓸 수 있는 칸 수(기능 칸을 뺀 것)
+function numRawDataModules(ver) {
+  let result = (16 * ver + 128) * ver + 64;
+  if (ver >= 2) {
+    const numAlign = Math.floor(ver / 7) + 2;
+    result -= (25 * numAlign - 10) * numAlign - 55;
+    if (ver >= 7) result -= 36;
   }
-  if (e === null || typeof e !== 'object') return null;
-  if (normalizeHex64(e.h) === null || !isCheck(e.check) || validClass(e.grade, e.class) === null) return null;
-  if (!Object.values(STATE).includes(e.state) || !Number.isInteger(e.bad) || e.bad < 0) return null;
-  if (!Number.isFinite(e.expiresAt) || now >= e.expiresAt) return null;
-  return e;
+  return result;
 }
 
-// 캐시에 둘 남은 초(올림, 1 이상)
-function ttlSec(entry, now) {
-  return Math.max(1, Math.ceil((entry.expiresAt - now) / 1000));
+function numDataCodewords(ver, ecl) {
+  return Math.floor(numRawDataModules(ver) / 8) - ECC_CODEWORDS_PER_BLOCK[ecl.ordinal][ver] * NUM_ERROR_CORRECTION_BLOCKS[ecl.ordinal][ver];
 }
 
-// S가 h와 맞는지. sha256Bytes(바이트 배열) / sha256Text(글자) → 소문자 16진수 64자.
-// 정식은 S 원본 32바이트의 해시이고, 안전망으로 16진수 글자의 해시도 받는다(설계 5-2a).
-function secretMatches(s, h, sha256Bytes, sha256Text) {
-  const secret = normalizeHex64(s);
-  const hash = normalizeHex64(h);
-  if (secret === null || hash === null) return false;
-  const a = constantTimeEqual(String(sha256Bytes(hexToBytes(secret))).toLowerCase(), hash);
-  const b = constantTimeEqual(String(sha256Text(secret)).toLowerCase(), hash);
-  return a || b;
-}
-
-// pairClaim의 전이. entry: 살아 있는 요청 또는 null. secretOk: S가 맞나.
-// 결과 { response, next } — next: 'keep'(바꾸지 않음) | 'delete' | 새 요청(저장할 값)
-// 승인 응답의 토큰은 서버가 붙인다(response.needsToken).
-function claim(entry, secretOk) {
-  if (entry === null) return { response: { ok: false, error: 'not_found' }, next: 'keep' };
-  if (!secretOk) {
-    const bad = entry.bad + 1;
-    if (bad >= MAX_BAD_SECRET) return { response: { ok: false, error: 'bad_secret' }, next: 'delete' };
-    return { response: { ok: false, error: 'bad_secret' }, next: { ...entry, bad } };
+// ---- 리드-솔로몬 (GF(2^8), 원시 다항식 0x11D) ----
+function rsMultiply(x, y) {
+  let z = 0;
+  for (let i = 7; i >= 0; i--) {
+    z = (z << 1) ^ ((z >>> 7) * 0x11d);
+    z ^= ((y >>> i) & 1) * x;
   }
-  if (entry.state === STATE.WAITING) return { response: { ok: true, state: STATE.WAITING }, next: 'keep' };
-  if (entry.state === STATE.REJECTED) return { response: { ok: true, state: STATE.REJECTED }, next: 'keep' };
-  return { response: { ok: true, state: STATE.APPROVED, grade: entry.grade, class: entry.class }, next: 'keep', needsToken: true };
+  return z;
 }
 
-// pairInfo: 대기 중인 요청만 보여 준다(이미 처리됐으면 not_found)
-function info(entry, now, schoolName) {
-  if (entry === null || entry.state !== STATE.WAITING) return { ok: false, error: 'not_found' };
-  return { ok: true, schoolName: typeof schoolName === 'string' ? schoolName : '', grade: entry.grade, class: entry.class, check: entry.check, expiresInSec: Math.max(0, Math.floor((entry.expiresAt - now) / 1000)) };
-}
-
-// pairDecide의 전이: 대기 → 승인됨|거절됨(2분). 결정은 한 번뿐이다.
-function decide(entry, decision, now) {
-  if (decision !== 'approve' && decision !== 'reject') return { ok: false, error: 'bad_decision' };
-  if (entry === null || entry.state !== STATE.WAITING) return { ok: false, error: 'not_found' };
-  const state = decision === 'approve' ? STATE.APPROVED : STATE.REJECTED;
-  return { ok: true, entry: { ...entry, state, decidedAt: now, expiresAt: now + DONE_SEC * 1000 }, response: { ok: true, decision, grade: entry.grade, class: entry.class } };
-}
-
-// 기록에 남길 교사 이름: 글자가 아니면 '', 제어 문자를 빼고 앞뒤 공백을 지우고 20자까지
-function cleanName(name) {
-  if (typeof name !== 'string') return '';
-  // eslint-disable-next-line no-control-regex
-  return Array.from(name.replace(/[\u0000-\u001f\u007f]/g, '').trim()).slice(0, NAME_MAX).join('').trim();
-}
-
-// 한국 시각(+09:00, 서머타임 없음) 분 단위: '2026-12-21T09:12+09:00'
-function kstMinute(ms) {
-  const d = new Date(ms + 9 * 3600 * 1000);
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T${p(d.getUTCHours())}:${p(d.getUTCMinutes())}+09:00`;
-}
-
-// 연결 기록 한 줄. 학생 정보·토큰·열쇠·S·R은 넣지 않는다
-function logLine(entry, decision, now, name) {
-  const line = { at: kstMinute(now), grade: entry.grade, class: entry.class, check: entry.check, result: decision === 'approve' ? 'approved' : 'rejected' };
-  const by = cleanName(name);
-  if (by !== '') line.by = by;
-  return line;
-}
-
-function isLogLine(l) {
-  return l !== null && typeof l === 'object' && typeof l.at === 'string' && validClass(l.grade, l.class) !== null && isCheck(l.check) && (l.result === 'approved' || l.result === 'rejected') && (l.by === undefined || typeof l.by === 'string');
-}
-
-function parseLog(raw) {
-  if (typeof raw !== 'string' || raw === '') return [];
-  try {
-    const v = JSON.parse(raw);
-    return Array.isArray(v) ? v.filter(isLogLine) : [];
-  } catch (e) {
-    return [];
+function rsDivisor(degree) {
+  const result = [];
+  for (let i = 0; i < degree - 1; i++) result.push(0);
+  result.push(1);
+  let root = 1;
+  for (let i = 0; i < degree; i++) {
+    for (let j = 0; j < result.length; j++) {
+      result[j] = rsMultiply(result[j], root);
+      if (j + 1 < result.length) result[j] ^= result[j + 1];
+    }
+    root = rsMultiply(root, 0x02);
   }
+  return result;
 }
 
-function utf8Length(text) {
-  let n = 0;
-  for (const ch of text) {
-    const c = ch.codePointAt(0);
-    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+function rsRemainder(data, divisor) {
+  const result = divisor.map(() => 0);
+  for (const b of data) {
+    const factor = b ^ result.shift();
+    result.push(0);
+    divisor.forEach((coef, i) => {
+      result[i] ^= rsMultiply(coef, factor);
+    });
   }
-  return n;
+  return result;
 }
 
-// 새 줄을 맨 앞에 더한다. 최근 50건, 직렬화가 8000바이트를 넘으면 오래된 것부터 버린다. 결과는 저장할 글자
-function appendLog(list, line) {
-  const next = [line, ...list].slice(0, LOG_MAX);
-  let text = JSON.stringify(next);
-  while (next.length > 1 && utf8Length(text) > LOG_MAX_BYTES) {
-    next.pop();
-    text = JSON.stringify(next);
+function addEccAndInterleave(data, ver, ecl) {
+  const numBlocks = NUM_ERROR_CORRECTION_BLOCKS[ecl.ordinal][ver];
+  const blockEccLen = ECC_CODEWORDS_PER_BLOCK[ecl.ordinal][ver];
+  const rawCodewords = Math.floor(numRawDataModules(ver) / 8);
+  const numShortBlocks = numBlocks - (rawCodewords % numBlocks);
+  const shortBlockLen = Math.floor(rawCodewords / numBlocks);
+  const blocks = [];
+  const divisor = rsDivisor(blockEccLen);
+  for (let i = 0, k = 0; i < numBlocks; i++) {
+    const dat = data.slice(k, k + shortBlockLen - blockEccLen + (i < numShortBlocks ? 0 : 1));
+    k += dat.length;
+    const ecc = rsRemainder(dat, divisor);
+    if (i < numShortBlocks) dat.push(0);
+    blocks.push(dat.concat(ecc));
   }
-  return { list: next, text };
-}
-
-// 시트 메뉴 `칠판 연결 기록 보기`에 보일 줄들
-function formatLog(list) {
-  if (list.length === 0) return '아직 연결 기록이 없습니다.';
-  return list
-    .map((l) => `${l.at.slice(0, 10)} ${l.at.slice(11, 16)}  ${l.grade}학년 ${l.class}반  확인 ${l.check}  ${l.result === 'approved' ? '승인' : '거절'}${l.by ? `  (${l.by})` : ''}`)
-    .join('\n');
-}
-
-// pairStart가 쓸 수 있는지: 교사 열쇠, 토큰 평문(해시와 맞아야), 웹앱 주소
-// tokenHashOk: 평문의 해시가 저장된 해시와 같은가(서버가 계산)
-function readiness({ teacherKey, token, tokenHashOk, url }) {
-  const missing = [];
-  if (typeof teacherKey !== 'string' || teacherKey === '') missing.push('teacher_key');
-  if (normalizeHex64(token) === null || !tokenHashOk) missing.push('board_token');
-  if (typeof url !== 'string' || url === '') missing.push('url');
-  return { ok: missing.length === 0, missing };
-}
-
-function approveUrl(serverUrl, r) {
-  return `${serverUrl}?page=approve&r=${r}`;
-}
-
-// pairClasses: 학생 탭의 학급 목록 → 번호 쌍만(학년 1~6·반 1~99 밖은 뺀다, pairStart가 받지 않으므로)
-function classPairs(classes) {
-  return classes.filter((c) => validClass(c.grade, c.class) !== null).map((c) => ({ grade: c.grade, class: c.class }));
-}
-
-// ---- 화면(승인 화면·교사 화면)이 쓰는 것 ----
-
-// 승인 화면이 열쇠가 없을 때 기억하는 요청번호 (localStorage, 10분)
-function serializePending(r, now) {
-  return JSON.stringify({ r, at: now });
-}
-
-function parsePending(raw, now) {
-  if (typeof raw !== 'string') return null;
-  try {
-    const v = JSON.parse(raw);
-    if (v === null || typeof v !== 'object' || !isRequestId(v.r) || !Number.isFinite(v.at)) return null;
-    if (now < v.at - 60 * 1000 || now >= v.at + PENDING_SEC * 1000) return null; // 시계가 크게 뒤로 가도 버린다
-    return v.r;
-  } catch (e) {
-    return null;
+  const result = [];
+  for (let i = 0; i < blocks[0].length; i++) {
+    blocks.forEach((block, j) => {
+      if (i !== shortBlockLen - blockEccLen || j >= numShortBlocks) result.push(block[i]);
+    });
   }
+  return result;
 }
 
-function classLabel(grade, klass) {
-  return `${grade}학년 ${klass}반`;
+function alignmentPositions(ver, size) {
+  if (ver === 1) return [];
+  const numAlign = Math.floor(ver / 7) + 2;
+  const step = Math.floor((ver * 8 + numAlign * 3 + 5) / (numAlign * 4 - 4)) * 2;
+  const result = [6];
+  for (let pos = size - 7; result.length < numAlign; pos -= step) result.splice(1, 0, pos);
+  return result;
 }
 
-// 승인 화면 제목: '샘플중학교 1학년 3반 칠판 연결 요청' (학교 이름이 없으면 빼고)
-function requestTitle(schoolName, grade, klass) {
-  const school = typeof schoolName === 'string' && schoolName.trim() !== '' ? `${schoolName.trim()} ` : '';
-  return `${school}${classLabel(grade, klass)} 칠판 연결 요청`;
+// ---- 칸 그리기 ----
+function makeGrid(size) {
+  const rows = [];
+  for (let y = 0; y < size; y++) {
+    const row = [];
+    for (let x = 0; x < size; x++) row.push(false);
+    rows.push(row);
+  }
+  return rows;
 }
 
-// '4827' → '4 8 2 7'
-function spacedCheck(check) {
-  return isCheck(check) ? check.split('').join(' ') : '';
+function buildMatrix(ver, ecl, dataCodewords, fixedMask) {
+  const size = ver * 4 + 17;
+  const modules = makeGrid(size);
+  const isFunction = makeGrid(size);
+  const setFunction = (x, y, dark) => {
+    modules[y][x] = dark;
+    isFunction[y][x] = true;
+  };
+
+  const drawFormatBits = (mask) => {
+    const data = (ecl.formatBits << 3) | mask;
+    let rem = data;
+    for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+    const bits = ((data << 10) | rem) ^ 0x5412;
+    for (let i = 0; i <= 5; i++) setFunction(8, i, getBit(bits, i));
+    setFunction(8, 7, getBit(bits, 6));
+    setFunction(8, 8, getBit(bits, 7));
+    setFunction(7, 8, getBit(bits, 8));
+    for (let i = 9; i < 15; i++) setFunction(14 - i, 8, getBit(bits, i));
+    for (let i = 0; i < 8; i++) setFunction(size - 1 - i, 8, getBit(bits, i));
+    for (let i = 8; i < 15; i++) setFunction(8, size - 15 + i, getBit(bits, i));
+    setFunction(8, size - 8, true);
+  };
+
+  const drawVersion = () => {
+    if (ver < 7) return;
+    let rem = ver;
+    for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >>> 11) * 0x1f25);
+    const bits = (ver << 12) | rem;
+    for (let i = 0; i < 18; i++) {
+      const color = getBit(bits, i);
+      const a = size - 11 + (i % 3);
+      const b = Math.floor(i / 3);
+      setFunction(a, b, color);
+      setFunction(b, a, color);
+    }
+  };
+
+  const drawFinder = (x, y) => {
+    for (let dy = -4; dy <= 4; dy++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        const dist = Math.max(Math.abs(dx), Math.abs(dy));
+        const xx = x + dx;
+        const yy = y + dy;
+        if (xx >= 0 && xx < size && yy >= 0 && yy < size) setFunction(xx, yy, dist !== 2 && dist !== 4);
+      }
+    }
+  };
+
+  const drawAlignment = (x, y) => {
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) setFunction(x + dx, y + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+    }
+  };
+
+  // 기능 칸: 타이밍, 찾기 무늬 3개, 정렬 무늬, 형식·버전 정보
+  for (let i = 0; i < size; i++) {
+    setFunction(6, i, i % 2 === 0);
+    setFunction(i, 6, i % 2 === 0);
+  }
+  drawFinder(3, 3);
+  drawFinder(size - 4, 3);
+  drawFinder(3, size - 4);
+  const align = alignmentPositions(ver, size);
+  const numAlign = align.length;
+  for (let i = 0; i < numAlign; i++) {
+    for (let j = 0; j < numAlign; j++) {
+      if (!((i === 0 && j === 0) || (i === 0 && j === numAlign - 1) || (i === numAlign - 1 && j === 0))) drawAlignment(align[i], align[j]);
+    }
+  }
+  drawFormatBits(0);
+  drawVersion();
+
+  // 데이터 칸: 오른쪽 아래부터 두 줄씩 지그재그
+  const all = addEccAndInterleave(dataCodewords, ver, ecl);
+  let bit = 0;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let vert = 0; vert < size; vert++) {
+      for (let j = 0; j < 2; j++) {
+        const x = right - j;
+        const upward = ((right + 1) & 2) === 0;
+        const y = upward ? size - 1 - vert : vert;
+        if (!isFunction[y][x] && bit < all.length * 8) {
+          modules[y][x] = getBit(all[bit >>> 3], 7 - (bit & 7));
+          bit++;
+        }
+      }
+    }
+  }
+
+  const applyMask = (mask) => {
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        let invert;
+        switch (mask) {
+          case 0: invert = (x + y) % 2 === 0; break;
+          case 1: invert = y % 2 === 0; break;
+          case 2: invert = x % 3 === 0; break;
+          case 3: invert = (x + y) % 3 === 0; break;
+          case 4: invert = (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0; break;
+          case 5: invert = ((x * y) % 2) + ((x * y) % 3) === 0; break;
+          case 6: invert = (((x * y) % 2) + ((x * y) % 3)) % 2 === 0; break;
+          default: invert = (((x + y) % 2) + ((x * y) % 3)) % 2 === 0; break;
+        }
+        if (!isFunction[y][x] && invert) modules[y][x] = !modules[y][x];
+      }
+    }
+  };
+
+  const addHistory = (runLength, history) => {
+    if (history[0] === 0) runLength += size; // 첫 줄 앞의 밝은 여백
+    history.pop();
+    history.unshift(runLength);
+  };
+  const countPatterns = (h) => {
+    const n = h[1];
+    const core = n > 0 && h[2] === n && h[3] === n * 3 && h[4] === n && h[5] === n;
+    return (core && h[0] >= n * 4 && h[6] >= n ? 1 : 0) + (core && h[6] >= n * 4 && h[0] >= n ? 1 : 0);
+  };
+  const terminateAndCount = (runColor, runLength, history) => {
+    if (runColor) {
+      addHistory(runLength, history);
+      runLength = 0;
+    }
+    runLength += size; // 줄 끝의 밝은 여백
+    addHistory(runLength, history);
+    return countPatterns(history);
+  };
+
+  const penalty = () => {
+    let result = 0;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let a = 0; a < size; a++) {
+        let runColor = false;
+        let run = 0;
+        const history = [0, 0, 0, 0, 0, 0, 0];
+        for (let b = 0; b < size; b++) {
+          const cell = pass === 0 ? modules[a][b] : modules[b][a];
+          if (cell === runColor) {
+            run++;
+            if (run === 5) result += PENALTY_N1;
+            else if (run > 5) result++;
+          } else {
+            addHistory(run, history);
+            if (!runColor) result += countPatterns(history) * PENALTY_N3;
+            runColor = cell;
+            run = 1;
+          }
+        }
+        result += terminateAndCount(runColor, run, history) * PENALTY_N3;
+      }
+    }
+    for (let y = 0; y < size - 1; y++) {
+      for (let x = 0; x < size - 1; x++) {
+        const c = modules[y][x];
+        if (c === modules[y][x + 1] && c === modules[y + 1][x] && c === modules[y + 1][x + 1]) result += PENALTY_N2;
+      }
+    }
+    let dark = 0;
+    for (const row of modules) for (const c of row) if (c) dark++;
+    const total = size * size;
+    const k = Math.ceil(Math.abs(dark * 20 - total * 10) / total) - 1;
+    result += k * PENALTY_N4;
+    return result;
+  };
+
+  let mask = fixedMask;
+  if (mask === -1) {
+    let minPenalty = Infinity;
+    for (let i = 0; i < 8; i++) {
+      applyMask(i);
+      drawFormatBits(i);
+      const p = penalty();
+      if (p < minPenalty) {
+        mask = i;
+        minPenalty = p;
+      }
+      applyMask(i); // XOR이라 한 번 더 하면 되돌아간다
+    }
+  }
+  applyMask(mask);
+  drawFormatBits(mask);
+  return { size, mask, modules };
 }
 
-// 남은 시간 한 줄
-function remainingText(sec) {
-  if (!Number.isFinite(sec) || sec <= 0) return '곧 끝납니다';
-  const m = Math.ceil(sec / 60);
-  return `${m}분 안에 승인하세요`;
+// 글자 → QR 칸. ecl: 'L' | 'M' | 'Q' | 'H' (기본 'M'). 같은 버전 안에서 더 높은 오류 정정이 들어가면 올린다(boostEcl).
+// options.mask: 0~7로 고정(시험용), 기본은 벌점이 가장 낮은 것. 실패(너무 김, 잘못된 인자)는 null
+function encodeText(text, ecl = 'M', options = {}) {
+  if (typeof text !== 'string' || !Object.prototype.hasOwnProperty.call(ECL, ecl)) return null;
+  const fixedMask = options && Number.isInteger(options.mask) ? options.mask : -1;
+  if (fixedMask < -1 || fixedMask > 7) return null;
+  const segs = makeSegments(text);
+  let level = ECL[ecl];
+  let version;
+  let usedBits = 0;
+  for (version = MIN_VERSION; ; version++) {
+    usedBits = totalBits(segs, version);
+    if (usedBits <= numDataCodewords(version, level) * 8) break;
+    if (version >= MAX_VERSION) return null;
+  }
+  for (const name of ['M', 'Q', 'H']) {
+    if (usedBits <= numDataCodewords(version, ECL[name]) * 8 && ECL[name].ordinal > level.ordinal) level = ECL[name];
+  }
+  const bb = [];
+  for (const seg of segs) {
+    appendBits(seg.mode.bits, 4, bb);
+    appendBits(seg.numChars, charCountBits(seg.mode, version), bb);
+    for (const b of seg.bits) bb.push(b);
+  }
+  const capacity = numDataCodewords(version, level) * 8;
+  appendBits(0, Math.min(4, capacity - bb.length), bb);
+  appendBits(0, (8 - (bb.length % 8)) % 8, bb);
+  for (let pad = 0xec; bb.length < capacity; pad ^= 0xec ^ 0x11) appendBits(pad, 8, bb);
+  const codewords = [];
+  while (codewords.length * 8 < bb.length) codewords.push(0);
+  bb.forEach((b, i) => {
+    codewords[i >>> 3] |= b << (7 - (i & 7));
+  });
+  const m = buildMatrix(version, level, codewords, fixedMask);
+  return { version, size: m.size, ecl: ECL_ORDER[level.ordinal], mask: m.mask, modules: m.modules };
 }
 
-const TEXT = Object.freeze({
-  CHECK_HINT: '칠판 화면의 숫자와 같은지 확인하세요',
-  WARN: '지금 그 칠판 앞에 있을 때만 승인하세요. 메시지로 받은 링크는 승인하지 마세요.',
-  NO_KEY: '이 폰에서 교사용 링크를 아직 열지 않았습니다. 교사용 링크(단톡방·즐겨찾기)를 한 번 열면 이 요청으로 이어집니다.',
-  NO_KEY_AGAIN: '이미 교사용 링크를 열었다면 칠판의 QR을 한 번 더 찍어 주세요.',
-  BAD_KEY: '교사용 링크가 바뀌었습니다. 학교 관리자에게 새 링크를 받아 연 뒤 QR을 다시 찍어 주세요.',
-  GONE: '이 연결 요청은 끝났습니다(10분이 지났거나 이미 처리됨). 칠판에 뜬 새 QR을 찍어 주세요.',
-  FAIL: '학교 서버에 닿지 못했습니다. 잠시 뒤 다시 시도하세요.',
-  APPROVED: (label) => `${label} 칠판 연결을 승인했습니다. 칠판에 '연결됨'이 뜨는지 확인하세요.`,
-  REJECTED: "거절했습니다. 칠판에는 '연결이 거절됐습니다'가 뜹니다.",
-  CONTINUE_TITLE: '칠판 연결 요청이 기다리고 있습니다',
-  CONTINUE_BUTTON: '이어서 승인',
-});
+// 칸을 '1'·'0' 글자 줄로 (시험·비교용)
+function toRows(qr) {
+  return qr.modules.map((row) => row.map((c) => (c ? '1' : '0')).join(''));
+}
 
-return { STATE, WAIT_SEC, DONE_SEC, START_LIMIT, START_WINDOW_SEC, MAX_BAD_SECRET, LOG_MAX, LOG_MAX_BYTES, NAME_MAX, GRADE_MAX, CLASS_MAX, PENDING_SEC, isRequestId, isCheck, normalizeHex64, hexToBytes, makeRequestId, makeCheck, validClass, validateStartArgs, admitStart, parseStamps, newEntry, parseEntry, ttlSec, secretMatches, claim, info, decide, cleanName, kstMinute, logLine, parseLog, utf8Length, appendLog, formatLog, readiness, approveUrl, classPairs, serializePending, parsePending, classLabel, requestTitle, spacedCheck, remainingText, TEXT };
+// 화면에 그릴 크기: 여백 포함 칸 수와, 주어진 픽셀 안에 들어가는 정수 배율(칸이 흐려지지 않게)
+// 성공: { cells, scale, px } (px = cells * scale). 칸이 픽셀보다 많으면 scale 1
+function fitScale(size, maxPx, quiet = QUIET_ZONE) {
+  const cells = size + quiet * 2;
+  const scale = Math.max(1, Math.floor((Number(maxPx) || 0) / cells));
+  return { cells, scale, px: cells * scale };
+}
+
+// 캔버스 2D 문맥(ctx)에 그린다: 흰 바탕(여백 포함) 위에 검은 칸. ctx는 fillStyle·fillRect만 쓴다(화면이 넘겨 준다).
+// 다크 화면에서도 폰 카메라가 읽도록 늘 흰 바탕·검은 칸이다. 그린 한 변의 픽셀 수를 돌려준다
+function paintQr(ctx, qr, scale, quiet = QUIET_ZONE) {
+  const px = (qr.size + quiet * 2) * scale;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, px, px);
+  ctx.fillStyle = '#000000';
+  for (let y = 0; y < qr.size; y++) {
+    for (let x = 0; x < qr.size; x++) {
+      if (qr.modules[y][x]) ctx.fillRect((x + quiet) * scale, (y + quiet) * scale, scale, scale);
+    }
+  }
+  return px;
+}
+
+return { QUIET_ZONE, MIN_VERSION, MAX_VERSION, utf8Bytes, encodeText, toRows, fitScale, paintQr };
 })();
 
 const rosterParse_ = (() => {

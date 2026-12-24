@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { setup, screenScripts } from './fake-apps-script.mjs';
 
 const PAGE = readFileSync(new URL('../server/BoardPage.html', import.meta.url), 'utf8');
@@ -44,9 +45,9 @@ test('외부 주소·외부 자원·네트워크 API를 쓰지 않는다 (절대
   }
 });
 
-test('서버와의 통신은 boardPoll, boardReport, boardInfo뿐이다', () => {
-  const names = new Set([...PAGE_SCRIPT.matchAll(/google\.script\.run[\s\S]*?\.(boardPoll|boardReport|boardInfo|sendCall|listClasses|listStudents|getCallStatuses)\(/g)].map((m) => m[1]));
-  assert.deepEqual([...names].sort(), ['boardInfo', 'boardPoll', 'boardReport']);
+test('서버와의 통신은 boardPoll, boardReport, boardInfo와 QR 연결의 pairStart, pairClaim뿐이다', () => {
+  const names = new Set([...PAGE_SCRIPT.matchAll(/google\.script\.run[\s\S]*?\.(boardPoll|boardReport|boardInfo|pairStart|pairClaim|pairInfo|pairDecide|sendCall|listClasses|listStudents|getCallStatuses|listNotices|saveNotices)\(/g)].map((m) => m[1]));
+  assert.deepEqual([...names].sort(), ['boardInfo', 'boardPoll', 'boardReport', 'pairClaim', 'pairStart']);
 });
 
 test('연결 코드·토큰을 콘솔·주소·화면 글자에 남기지 않는다', () => {
@@ -94,8 +95,11 @@ const KO_LOCAL = { name: 'ko-local', lang: 'ko-KR', localService: true };
 const KO_NET = { name: 'ko-net', lang: 'ko-KR', localService: false };
 const EN_LOCAL = { name: 'en-local', lang: 'en-US', localService: true };
 
-function openPage({ stored = null, storageFails = false, shown = null, theme = null, clock = { now: CLOCK0 }, voices = [EN_LOCAL, KO_NET, KO_LOCAL], bridge = null, pageScript = PAGE_SCRIPT, blur = true } = {}) {
+function openPage({ stored = null, storageFails = false, shown = null, theme = null, clock = { now: CLOCK0 }, voices = [EN_LOCAL, KO_NET, KO_LOCAL], bridge = null, pageScript = PAGE_SCRIPT, blur = true, webCrypto = globalThis.crypto } = {}) {
   const els = makeDom();
+  // QR 캔버스 가짜: 그린 사각형을 기록한다
+  const qrOps = [];
+  els['pair-qr'].getContext = () => ({ fillStyle: '', fillRect(x, y, w, h) { qrOps.push([this.fillStyle, x, y, w, h]); } });
   const storage = {};
   const root = { dataset: { lay: 'a', mode: 'dark' }, className: '' }; // <html>: 테마는 data-lay·data-mode, blur를 못 쓰면 noblur 글자
   if (stored) storage['chilpari.board'] = stored;
@@ -104,6 +108,7 @@ function openPage({ stored = null, storageFails = false, shown = null, theme = n
   const pending = []; // boardPoll: { args, ok(result), fail() }
   const infos = []; // boardInfo: { args, ok(result), fail() }
   const reports = []; // boardReport: { args, ok(result), fail() }
+  const pairs = []; // pairStart·pairClaim: { name, args, ok(result), fail() }
   // 시험이 시계를 직접 움직일 수 있게 Date를 바꿔 끼운다
   class FakeDate extends Date {
     constructor(...a) { if (a.length) super(...a); else super(clock.now); }
@@ -138,6 +143,8 @@ function openPage({ stored = null, storageFails = false, shown = null, theme = n
           return {
             boardPoll: (...args) => pending.push({ args, ok: okFn, fail: failFn }),
             boardInfo: (...args) => infos.push({ args, ok: okFn, fail: failFn }),
+            pairStart: (...args) => pairs.push({ name: 'pairStart', args, ok: okFn, fail: failFn }),
+            pairClaim: (...args) => pairs.push({ name: 'pairClaim', args, ok: okFn, fail: failFn }),
             // 보고를 보내는 순간 화면이 어떤 모습이었는지도 남긴다 (그린 뒤에 보고하는지 확인용)
             boardReport: (...args) => reports.push({ args, ok: okFn, fail: failFn, screen: { callHidden: els.call.hidden, title: els['call-title'].textContent } }),
           };
@@ -150,7 +157,7 @@ function openPage({ stored = null, storageFails = false, shown = null, theme = n
     speechSynthesis: speech.synth,
     SpeechSynthesisUtterance: FakeUtterance,
     CSS: { supports: () => blur },
-    document: { documentElement: root, getElementById: (id) => els[id], createElement: (tag) => ({ tag, className: '', _text: '', get textContent() { return this._text; }, set textContent(v) { this._text = v; if (v === '') this.children = []; }, children: [], appendChild(c) { this.children.push(c); } }) },
+    document: { documentElement: root, getElementById: (id) => els[id], createElement: (tag) => ({ tag, className: '', _text: '', get textContent() { return this._text; }, set textContent(v) { this._text = v; if (v === '') this.children = []; }, children: [], appendChild(c) { this.children.push(c); }, listeners: {}, addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }, fire(type, evt = {}) { (this.listeners[type] ?? []).forEach((fn) => fn(evt)); } }) },
     localStorage: {
       getItem: (k) => (k in storage ? storage[k] : null),
       setItem: (k, v) => { if (storageFails) throw new Error('quota'); storage[k] = v; },
@@ -161,11 +168,13 @@ function openPage({ stored = null, storageFails = false, shown = null, theme = n
     clearTimeout: () => {},
     setInterval: (fn, ms) => { timers.push({ fn, ms, kind: 'interval' }); return timers.length; },
     Date: FakeDate,
+    Uint8Array,
   };
+  if (webCrypto) sandbox.crypto = webCrypto;
   vm.createContext(sandbox);
   vm.runInContext(scripts[0], sandbox);
   vm.runInContext(pageScript, sandbox);
-  return { els, root, storage, pending, infos, reports, timers, sandbox, clock, audio, speech, runAccess, bridge };
+  return { els, root, storage, pending, infos, reports, pairs, qrOps, timers, sandbox, clock, audio, speech, runAccess, bridge };
 }
 const saved = (grade = 2, klass = 5) => JSON.stringify({ v: 1, token: TOKEN, grade, class: klass });
 
@@ -2865,4 +2874,160 @@ test('학교 서버 업데이트 안내는 학생 앞 화면에 띄우지 않는
     assert.ok(!String(el.textContent ?? '').includes('업데이트'), `${id}에 업데이트 안내가 없다`);
   }
   assert.ok(serverApiDiagLine(p).includes(UPDATE_TEXT));
+});
+
+// ---------- 칠판 QR 연결 (docs/spec-board-pairing.md 11장, 13장 5단계) ----------
+const PAIR_R = 'AbCdEfGh12345678';
+const PAIR_LINK = `https://script.google.com/macros/s/EXAMPLE/exec?page=approve&r=${PAIR_R}`;
+const hexToBuf = (hex) => Buffer.from(hex, 'hex');
+const sha256Hex = (buf) => createHash('sha256').update(buf).digest('hex');
+// crypto.subtle은 비동기라 pairStart가 불릴 때까지 기다린다
+async function waitPairs(p, n) {
+  for (let i = 0; i < 200 && p.pairs.length < n; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(p.pairs.length, n, `서버 호출 ${n}번`);
+}
+// 아직 안 돌린 타임아웃 중 ms가 같은 것을 돌린다 (clearTimeout은 가짜라 흐름이 세대 번호로 늦은 것을 버린다)
+function runTimeouts(p, ms) {
+  for (const t of p.timers.filter((x) => x.kind === 'timeout' && x.ms === ms && !x.ran)) { t.ran = true; t.fn(); }
+}
+const pairButtons = (p) => p.els['pair-grid'].children;
+const clickPair = (p, text) => {
+  const b = pairButtons(p).find((x) => x.textContent === text);
+  assert.ok(b, `단추 ${text}`);
+  b.fire('click');
+};
+
+test('QR 연결: 저장된 설정이 없으면 QR 연결(학년 숫자 단추)이 먼저, 연결 코드는 예비 단추', () => {
+  const p = openPage();
+  assert.equal(p.els.settings.hidden, false);
+  assert.equal(p.els['pair-panel'].hidden, false);
+  assert.equal(p.els['code-panel'].hidden, true);
+  assert.deepEqual(pairButtons(p).map((b) => b.textContent), ['1학년', '2학년', '3학년', '4학년', '5학년', '6학년']);
+  assert.equal(p.els['pair-sub'].textContent, '이 칠판은 몇 학년인가요?');
+  assert.equal(p.els['pair-code-btn'].hidden, false);
+  assert.equal(p.els['pair-cancel-btn'].hidden, true, '돌아갈 대기 화면이 없다');
+  assert.equal(p.pairs.length, 0, '고르기 전에는 서버를 부르지 않는다');
+  p.els['pair-code-btn'].fire('click');
+  assert.equal(p.els['code-panel'].hidden, false);
+  assert.equal(p.els['pair-panel'].hidden, true);
+  p.els['code-qr-btn'].fire('click');
+  assert.equal(p.els['pair-panel'].hidden, false);
+});
+
+test('QR 연결: 학년 → 반 → QR·확인 숫자 → 승인되면 연결 코드와 같은 저장소·모양으로 저장하고 대기 화면', async () => {
+  const p = openPage();
+  clickPair(p, '2학년');
+  assert.equal(p.els['pair-sub'].textContent, '2학년 · 몇 반인가요?');
+  assert.equal(pairButtons(p).length, 20);
+  assert.equal(p.els['pair-back-btn'].hidden, false);
+  clickPair(p, '5반');
+  assert.equal(p.els['pair-msg'].textContent, '연결 요청을 만드는 중…');
+  await waitPairs(p, 1);
+  const start = p.pairs[0];
+  assert.equal(start.name, 'pairStart');
+  assert.match(start.args[0], /^[0-9a-f]{64}$/);
+  assert.deepEqual(start.args.slice(1), [2, 5]);
+  start.ok({ ok: true, r: PAIR_R, check: '0427', approveUrl: PAIR_LINK, expiresInSec: 600 });
+  assert.equal(p.els['pair-qr-box'].hidden, false);
+  assert.equal(p.els['pair-check'].textContent, '0 4 2 7');
+  assert.equal(p.els['pair-remaining'].textContent, '남은 시간 10:00');
+  assert.equal(p.els['pair-sub'].textContent, '2학년 5반 · 선생님 폰으로 찍어 주세요');
+  assert.deepEqual(p.qrOps[0].slice(0, 3), ['#ffffff', 0, 0], 'QR을 흰 바탕에 그렸다');
+  assert.ok(p.qrOps.length > 100);
+  assert.equal(p.els['pair-qr'].width, p.els['pair-qr'].height);
+  runTimeouts(p, 3000);
+  const claim = p.pairs[1];
+  assert.equal(claim.name, 'pairClaim');
+  assert.equal(claim.args[0], PAIR_R);
+  assert.equal(sha256Hex(hexToBuf(claim.args[1])), start.args[0], 'h = SHA-256(S 원본 바이트) (설계 5-2a)');
+  claim.ok({ ok: true, state: 'approved', token: TOKEN, grade: 2, class: 5 });
+  assert.equal(p.els['pair-msg'].textContent, '연결됐습니다 · 2학년 5반');
+  assert.equal(p.els['pair-qr-box'].hidden, true);
+  assert.equal(p.storage['chilpari.board'], JSON.stringify({ v: 1, token: TOKEN, grade: 2, class: 5 }), '연결 코드 경로(saveForm)와 같은 글자');
+  for (const v of Object.values(p.storage)) assert.ok(!v.includes(claim.args[1]), 'S는 저장하지 않는다');
+  for (const el of Object.values(p.els)) assert.ok(!String(el.textContent ?? '').includes(TOKEN), '화면 글자에 토큰이 없다');
+  runTimeouts(p, 3000);
+  assert.equal(p.els.standby.hidden, false);
+  assert.equal(p.els['class-name'].textContent, '2학년 5반');
+  assert.deepEqual(p.pending.at(-1).args, [TOKEN, 2, 5, 0], '받은 토큰으로 폴링한다');
+  const n = p.pairs.length;
+  runTimeouts(p, 3000);
+  assert.equal(p.pairs.length, n, '연결 뒤에는 묻지 않는다');
+});
+
+test('QR 연결: 거절되면 안내와 [다시 요청], 다시 누르면 새 S로 pairStart', async () => {
+  const p = openPage();
+  clickPair(p, '1학년');
+  clickPair(p, '3반');
+  await waitPairs(p, 1);
+  p.pairs[0].ok({ ok: true, r: PAIR_R, check: '1234', approveUrl: PAIR_LINK, expiresInSec: 600 });
+  runTimeouts(p, 3000);
+  p.pairs[1].ok({ ok: true, state: 'rejected' });
+  assert.equal(p.els['pair-msg'].textContent, '연결이 거절됐습니다.');
+  assert.equal(p.els['pair-msg'].className, 'bad');
+  assert.equal(p.els['pair-retry-btn'].hidden, false);
+  assert.equal(p.els['pair-retry-btn'].textContent, '다시 요청');
+  assert.equal(p.els['pair-qr-box'].hidden, true);
+  p.els['pair-retry-btn'].fire('click');
+  await waitPairs(p, 3);
+  assert.equal(p.pairs[2].name, 'pairStart');
+  assert.notEqual(p.pairs[2].args[0], p.pairs[0].args[0], '새 h');
+  assert.equal(p.storage['chilpari.board'], undefined);
+});
+
+test('QR 연결: 서버 준비 전(not_ready)·이전 서버·서버에 닿지 않음 → 이유와 연결 코드 단추', async () => {
+  for (const [answer, want] of [
+    [{ ok: false, error: 'not_ready' }, /학교 등록/],
+    [{ ok: false, error: 'bad_request' }, /QR 연결을 아직 지원하지 않습니다/],
+    ['fail', /학교 서버에 닿지 못했습니다/],
+  ]) {
+    const p = openPage();
+    clickPair(p, '1학년');
+    clickPair(p, '1반');
+    await waitPairs(p, 1);
+    if (answer === 'fail') p.pairs[0].fail(new Error('x')); else p.pairs[0].ok(answer);
+    assert.match(p.els['pair-msg'].textContent, want);
+    assert.equal(p.els['pair-code-btn'].hidden, false);
+    assert.equal(p.els['pair-retry-btn'].hidden, false);
+  }
+});
+
+test('QR 연결: crypto.subtle이 없는 브라우저는 서버를 부르지 않고 연결 코드로 안내', async () => {
+  const p = openPage({ webCrypto: null });
+  clickPair(p, '1학년');
+  clickPair(p, '1반');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(p.pairs.length, 0);
+  assert.match(p.els['pair-msg'].textContent, /연결 코드로 연결하세요/);
+  assert.equal(p.els['pair-retry-btn'].hidden, true);
+});
+
+test('QR 연결: 기다리는 중 [연결 코드로 연결]을 누르면 묻기를 멈춘다', async () => {
+  const p = openPage();
+  clickPair(p, '1학년');
+  clickPair(p, '1반');
+  await waitPairs(p, 1);
+  p.pairs[0].ok({ ok: true, r: PAIR_R, check: '1234', approveUrl: PAIR_LINK, expiresInSec: 600 });
+  p.els['pair-code-btn'].fire('click');
+  assert.equal(p.els['code-panel'].hidden, false);
+  runTimeouts(p, 3000);
+  runTimeouts(p, 1000);
+  assert.equal(p.pairs.length, 1, 'pairClaim을 부르지 않는다');
+});
+
+test('QR 연결: 연결된 보드의 [연결 설정]은 연결 코드 화면, [QR로 연결] → [취소]면 대기 화면으로', () => {
+  const p = openPage({ stored: saved(2, 5) });
+  p.els.gear.fire('click');
+  assert.equal(p.els['code-panel'].hidden, false);
+  assert.equal(p.els['pair-panel'].hidden, true);
+  p.els['code-qr-btn'].fire('click');
+  assert.equal(p.els['pair-panel'].hidden, false);
+  assert.equal(p.els['pair-cancel-btn'].hidden, false);
+  p.els['pair-cancel-btn'].fire('click');
+  assert.equal(p.els.standby.hidden, false);
+  assert.equal(p.els['class-name'].textContent, '2학년 5반');
+});
+
+test('QR 연결: 앱 모드에서는 쓰지 않는다(연결은 앱의 네이티브 화면)', () => {
+  assert.ok(/function openPairing\(\) \{\n    if \(appMode\) \{ bridgeCall\('openSettings'\); return; \}/.test(PAGE_SCRIPT));
 });
