@@ -38,6 +38,11 @@ import kr.chilpari.board.settings.PollerSettingsResult
 import kr.chilpari.board.settings.SaveResult
 import kr.chilpari.board.settings.SettingsStores
 import kr.chilpari.board.speech.AudioTrackTone
+import kr.chilpari.board.ui.FitButton
+import kr.chilpari.board.ui.FitMath
+import kr.chilpari.board.ui.FitTextView
+import kr.chilpari.board.ui.LayoutAudit
+import kr.chilpari.board.ui.WrapRow
 import kr.chilpari.board.ui.ServiceStarter
 import kr.chilpari.board.ui.SettingsActivity
 
@@ -58,6 +63,7 @@ class PairingActivity : Activity() {
     private var renderedSchools: List<School>? = null
     private var renderedQrKey: String? = null
     private val tone by lazy { AudioTrackTone() }
+    private var debuggable = false
 
     // 단계마다 다시 만드는 View 참조
     private var queryInput: EditText? = null
@@ -82,7 +88,7 @@ class PairingActivity : Activity() {
         ActivityRevive.run(this)
         val app = applicationContext
         val store = SettingsStores.create(app)
-        val debuggable = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        debuggable = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
         presenter = PairingPresenter(
             net = HttpPairingNetwork(DirectoryUrl.resolve(app), allowLocalCleartext = debuggable),
             background = Worker(main),
@@ -180,6 +186,7 @@ class PairingActivity : Activity() {
             PairingStep.QR -> updateQr(s)
             else -> Unit
         }
+        if (debuggable) root.post { LayoutAudit.run("pairing:" + s.step.name.lowercase(), root) }
     }
 
     // ---- 학교 고르기 ----
@@ -219,15 +226,15 @@ class PairingActivity : Activity() {
         }
         queryInput = input
         row.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(button(getString(R.string.pairing_school_find), primary = true) { presenter.onSearch() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_DP)).apply { setMargins(dp(12), 0, 0, 0) })
+        row.addView(button(getString(R.string.pairing_school_find), primary = true) { presenter.onSearch() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(12), 0, 0, 0) })
         col.addView(row, matchWrap(top = 16))
         searchStatus = body("", secondary = true)
         col.addView(searchStatus, matchWrap(top = 8))
         retrySearch = button(getString(R.string.pairing_retry), primary = false) { presenter.onSearch() }
-        col.addView(retrySearch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_DP)).apply { setMargins(0, dp(8), 0, 0) })
+        col.addView(retrySearch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(8), 0, 0) })
         schoolList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(schoolList, matchWrap(top = 8))
-        col.addView(button(getString(R.string.pairing_use_code), primary = false, small = true) { presenter.onUseCode() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(SMALL_BUTTON_DP)).apply { setMargins(0, dp(28), 0, 0) })
+        col.addView(button(getString(R.string.pairing_use_code), primary = false, small = true) { presenter.onUseCode() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(28), 0, 0) })
         return scroll(col)
     }
 
@@ -301,14 +308,16 @@ class PairingActivity : Activity() {
         if (choices != null) {
             val grade = s.grade
             val numbers = if (grade == null) choices.grades else choices.classesOf(grade)
-            val (cols, cellW) = gridCells()
+            val labels = numbers.map { n -> if (grade == null) getString(R.string.pairing_grade_button, n) else getString(R.string.pairing_class_button, n) }
+            val buttons = numbers.mapIndexed { i, n ->
+                button(labels[i], primary = grade != null, big = true) { if (grade == null) presenter.onGradePicked(n) else presenter.onClassPicked(n) }
+            }
+            val (cols, cellW) = gridCells(buttons, labels)
             val grid = GridLayout(this).apply { columnCount = cols }
-            for ((i, n) in numbers.withIndex()) {
-                val label = if (grade == null) getString(R.string.pairing_grade_button, n) else getString(R.string.pairing_class_button, n)
-                val b = button(label, primary = grade != null, big = true) { if (grade == null) presenter.onGradePicked(n) else presenter.onClassPicked(n) }
+            for ((i, b) in buttons.withIndex()) {
                 grid.addView(b, GridLayout.LayoutParams().apply {
                     width = cellW
-                    height = dp(CLASS_BUTTON_H_DP)
+                    height = ViewGroup.LayoutParams.WRAP_CONTENT // 높이는 최소 110dp, 글자가 크면 그만큼 커진다
                     setMargins(0, 0, if (i % cols == cols - 1) 0 else dp(GAP_DP), dp(GAP_DP)) // 마지막 열은 오른쪽 틈 없음
                 })
             }
@@ -320,25 +329,33 @@ class PairingActivity : Activity() {
         area.addView(row, matchWrap(top = 12))
     }
 
-    /** 학년·반 단추의 열 수와 한 칸 폭(px). 칸은 160dp 이상(설계 3-1), 넓은 화면에서는 220dp까지. 폰도 2열. */
-    private fun gridCells(): Pair<Int, Int> {
-        val availDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density - 2 * padDp()
-        val cols = ((availDp + GAP_DP) / (CLASS_BUTTON_MIN_W_DP + GAP_DP)).toInt().coerceIn(2, 10)
-        val cellDp = ((availDp - GAP_DP * (cols - 1)) / cols).coerceAtMost(CLASS_BUTTON_MAX_W_DP.toFloat())
-        return cols to dp(cellDp.toInt())
+    /**
+     * 학년·반 단추의 열 수와 한 칸 폭(px). 칸은 가장 긴 글자(지금 글자 크기·글자 크기 설정 그대로 잰 값)와 안쪽 여백이 들어가는 폭 이상이고
+     * 160dp 이상(설계 3-1, 폰은 140dp), 자리가 남으면 넓은 칠판에서 글자 폭의 1.6배(최소 220dp)까지 넓힌다. 그래도 칸이 좁으면 단추가 글자를 줄인다.
+     */
+    private fun gridCells(buttons: List<Button>, labels: List<String>): Pair<Int, Int> {
+        val avail = root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val availPx = avail - 2 * dp(padDp())
+        val text = buttons.firstOrNull()?.let { b -> labels.maxOfOrNull { b.paint.measureText(it) } } ?: 0f
+        val needed = text.toInt() + (buttons.firstOrNull()?.let { it.paddingLeft + it.paddingRight } ?: 0) + dp(8)
+        val minCell = dp(if (isNarrow()) 140 else CLASS_BUTTON_MIN_W_DP)
+        val maxCell = maxOf(dp(CLASS_BUTTON_MAX_W_DP), (needed * 1.6f).toInt())
+        return FitMath.grid(availPx, dp(GAP_DP), minCell, maxCell, needed, buttons.size)
     }
 
-    /** 가로가 넓으면 단추를 옆으로, 폰처럼 좁으면 위아래로 쌓는다(글자가 잘리지 않게). */
-    private fun buttonRow(center: Boolean = false): LinearLayout = LinearLayout(this).apply {
-        orientation = if (isNarrow()) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-        gravity = if (center && !isNarrow()) Gravity.CENTER_HORIZONTAL else Gravity.START
-    }
+    /**
+     * 단추 줄. 가로가 넓으면 옆으로 놓다가 자리가 모자라면 다음 줄로 넘기고([WrapRow]), 폰처럼 좁으면 위아래로 쌓는다.
+     * 어느 쪽이든 단추는 남은 폭 안에서 재고, 글자가 길면 단추 안에서 줄을 바꾼다(잘리지 않는다).
+     */
+    private fun buttonRow(): ViewGroup =
+        if (isNarrow()) LinearLayout(this).apply { orientation = LinearLayout.VERTICAL } else WrapRow(this, dp(12), dp(10))
 
-    private fun addRowButton(row: LinearLayout, b: Button) {
-        val narrow = row.orientation == LinearLayout.VERTICAL
-        row.addView(b, LinearLayout.LayoutParams(if (narrow) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_DP)).apply {
-            if (narrow) setMargins(0, if (row.childCount > 0) dp(10) else 0, 0, 0) else setMargins(if (row.childCount > 0) dp(12) else 0, 0, 0, 0)
-        })
+    private fun addRowButton(row: ViewGroup, b: Button) {
+        if (row is LinearLayout) {
+            row.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, if (row.childCount > 0) dp(10) else 0, 0, 0) })
+        } else {
+            row.addView(b, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
     }
 
     private fun isNarrow(): Boolean = resources.displayMetrics.widthPixels / resources.displayMetrics.density < NARROW_DP
@@ -370,8 +387,8 @@ class PairingActivity : Activity() {
         val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = if (landscape) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL }
         qrSide = side
         side.addView(label(getString(R.string.pairing_check_label), 28f, bold = true, secondary = true).apply { gravity = Gravity.CENTER })
-        checkDigits = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(if (landscape) 110f else 64f))
+        checkDigits = FitTextView(this, minSp = 32f).apply {
+            setBaseTextSize(sp(if (landscape) 110f else 64f))
             setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
             setTextColor(color(R.color.cp_acc_text))
             gravity = Gravity.CENTER
@@ -385,7 +402,7 @@ class PairingActivity : Activity() {
         }
         side.addView(remaining, matchWrap(top = 4))
         side.addView(body(getString(R.string.pairing_qr_guide)).apply { gravity = if (landscape) Gravity.START else Gravity.CENTER }, matchWrap(top = 12))
-        val buttons = buttonRow(center = !landscape)
+        val buttons = buttonRow()
         addRowButton(buttons, button(getString(R.string.pairing_change_class), primary = false) { presenter.onChangeClass() })
         addRowButton(buttons, button(getString(R.string.pairing_other_school), primary = false) { presenter.onOtherSchool() })
         side.addView(buttons, matchWrap(top = 16))
@@ -444,7 +461,7 @@ class PairingActivity : Activity() {
         inner.addView(stateText, matchWrap())
         if (action != null) {
             stateButton = button(action, primary = true) { presenter.onRetry() }
-            inner.addView(stateButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_DP)).apply { setMargins(0, dp(20), 0, 0) })
+            inner.addView(stateButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(20), 0, 0) })
         }
         box.addView(inner, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
@@ -455,10 +472,9 @@ class PairingActivity : Activity() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(PAD_DP), dp(PAD_DP), dp(PAD_DP), dp(PAD_DP)) }
         col.addView(View(this).apply { setBackgroundResource(R.drawable.dot_accent) }, LinearLayout.LayoutParams(dp(22), dp(22)))
         col.addView(label(getString(R.string.pairing_connected), 36f, bold = true).apply { gravity = Gravity.CENTER }, matchWrap(top = 16))
-        col.addView(TextView(this).apply {
+        col.addView(FitTextView(this, minSp = 32f).apply {
             text = getString(R.string.pairing_connected_class, s.grade ?: 0, s.klass ?: 0)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(if (isNarrow()) 64f else 96f))
-            setSingleLine(true)
+            setBaseTextSize(sp(if (isNarrow()) 64f else 96f))
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(color(R.color.cp_acc_text))
             gravity = Gravity.CENTER
@@ -482,7 +498,7 @@ class PairingActivity : Activity() {
         addRowButton(row, button(getString(R.string.pairing_retry), primary = true) { presenter.onRetry() })
         addRowButton(row, button(getString(R.string.pairing_use_code), primary = false) { presenter.onUseCode() })
         col.addView(row, matchWrap(top = 24))
-        col.addView(button(getString(R.string.pairing_other_school), primary = false) { presenter.onOtherSchool() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_DP)).apply { setMargins(0, dp(12), 0, 0) })
+        col.addView(button(getString(R.string.pairing_other_school), primary = false) { presenter.onOtherSchool() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(12), 0, 0) })
         return scroll(col)
     }
 
@@ -518,9 +534,12 @@ class PairingActivity : Activity() {
     }
 
     private fun title(text: String, size: Float = 34f): View {
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        row.addView(View(this).apply { setBackgroundResource(R.drawable.dot_accent) }, LinearLayout.LayoutParams(dp(14), dp(14)).apply { setMargins(dp(4), 0, dp(12), 0) })
-        row.addView(label(text, size, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // 제목은 여러 줄로 감싼다(잘리지 않게). 점은 첫 줄 높이에 맞춘다.
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
+        val text = label(text, size, bold = true)
+        val firstLine = text.paint.fontMetricsInt.let { it.descent - it.ascent }
+        row.addView(View(this).apply { setBackgroundResource(R.drawable.dot_accent) }, LinearLayout.LayoutParams(dp(14), dp(14)).apply { setMargins(dp(4), (firstLine - dp(14)) / 2, dp(12), 0) })
+        row.addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         return row
     }
 
@@ -533,15 +552,23 @@ class PairingActivity : Activity() {
         if (bold) setTypeface(typeface, Typeface.BOLD)
     }
 
-    /** 알약 모양 단추. primary는 포인트 색, 아니면 무채색 유리. big은 학년·반 단추(글자 40sp 이상). */
-    private fun button(text: String, primary: Boolean, big: Boolean = false, small: Boolean = false, onClick: () -> Unit): Button = Button(this).apply {
+    /**
+     * 알약 모양 단추. primary는 포인트 색, 아니면 무채색 유리. big은 학년·반 단추(글자 40sp 이상, 한 줄, 칸이 좁으면 글자를 줄인다).
+     * 보통 단추는 높이를 고정하지 않고(최소 높이만) 글자가 길면 단추 안에서 줄을 바꾼다. 글자 크기 설정이 커도 잘리지 않는다.
+     */
+    private fun button(text: String, primary: Boolean, big: Boolean = false, small: Boolean = false, onClick: () -> Unit): Button = (if (big) FitButton(this, minSp = 20f) else Button(this)).apply {
         this.text = text
         isAllCaps = false
         stateListAnimator = null
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(if (big) 40f else if (small) 20f else 24f))
+        if (this is FitButton) setBaseTextSize(sp(40f)) else setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(if (small) 20f else 24f))
         setTypeface(typeface, Typeface.BOLD)
-        setPadding(dp(24), 0, dp(24), 0)
-        setSingleLine(true)
+        setPadding(dp(24), dp(10), dp(24), dp(10))
+        minHeight = dp(if (big) CLASS_BUTTON_H_DP else if (small) SMALL_BUTTON_DP else BUTTON_DP)
+        minimumHeight = minHeight
+        minWidth = dp(if (big) 0 else 96)
+        minimumWidth = minWidth
+        if (!big) maxLines = 3
+        gravity = Gravity.CENTER
         if (primary) {
             setBackgroundResource(R.drawable.bg_btn_primary)
             setTextColor(color(R.color.cp_acc_ink))

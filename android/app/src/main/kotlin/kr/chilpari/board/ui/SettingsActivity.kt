@@ -135,6 +135,7 @@ class SettingsActivity : Activity(), SettingsView {
             },
         )
         permissionPresenter.refresh()
+        if (debuggable) window.decorView.viewTreeObserver.addOnGlobalLayoutListener { LayoutAudit.run("settings", window.decorView) }
         AndroidSettingsOpener.cancelNotification(this) // '연결 설정 열기' 알림이 남아 있으면 지운다
     }
 
@@ -243,7 +244,7 @@ class SettingsActivity : Activity(), SettingsView {
         // 제목: 포인트 색 점 하나와 큰 글씨
         val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         titleRow.addView(View(this).apply { setBackgroundResource(R.drawable.dot_accent) }, LinearLayout.LayoutParams(dp(14), dp(14)).apply { setMargins(dp(8), 0, dp(8), 0) })
-        titleRow.addView(label(R.string.settings_title, TEXT_TITLE, bold = true))
+        titleRow.addView(label(R.string.settings_title, TEXT_TITLE, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         column.addView(titleRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, 0, dp(16)) })
 
         // 연결 카드
@@ -258,11 +259,11 @@ class SettingsActivity : Activity(), SettingsView {
         val pasteButton = button(R.string.settings_paste, primary = false) { presenter.onPaste(clipboardText()) }
         // 폭이 좁은 화면(폰)에서도 글자가 잘리지 않도록 입력칸과 단추를 위아래로 쌓는다.
         connect.addView(codeInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        connect.addView(pasteButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(12), 0, 0) })
+        connect.addView(pasteButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(12), 0, 0) })
 
         // 파일에서 가져오기(#81): 화면 키보드로 긴 코드를 치기 어려운 보드용. 시스템 파일 선택창으로 글 파일 하나만 읽는다(저장소 권한 없음).
         importButton = button(R.string.settings_import_file, primary = false) { openFilePicker() }
-        connect.addView(importButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(12), 0, 0) })
+        connect.addView(importButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(12), 0, 0) })
         importPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -273,8 +274,8 @@ class SettingsActivity : Activity(), SettingsView {
         importServer = label(0, TEXT_BODY)
         importPanel.addView(importServer)
         // 좁은 화면에서도 글자가 잘리지 않도록 단추를 위아래로 쌓는다.
-        importPanel.addView(button(R.string.settings_import_yes, primary = true) { presenter.onImportConfirm() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(8), 0, 0) })
-        importPanel.addView(button(R.string.settings_import_no, primary = false) { presenter.onImportCancel() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(8), 0, 0) })
+        importPanel.addView(button(R.string.settings_import_yes, primary = true) { presenter.onImportConfirm() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(8), 0, 0) })
+        importPanel.addView(button(R.string.settings_import_no, primary = false) { presenter.onImportCancel() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(8), 0, 0) })
         connect.addView(importPanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(12), 0, 0) })
 
         val classRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -291,12 +292,11 @@ class SettingsActivity : Activity(), SettingsView {
         testButton = button(R.string.settings_test, primary = false) { presenter.onTestClicked() }
         saveButton = button(R.string.settings_save, primary = true) { presenter.onSaveClicked() }
         val cancelButton = button(R.string.settings_cancel, primary = false) { presenter.onCancelClicked() }
-        val buttonRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (b in listOf(testButton, saveButton)) {
-            buttonRow.addView(b, LinearLayout.LayoutParams(0, dp(BUTTON_HEIGHT_DP), 1f).apply { setMargins(0, 0, dp(12), 0) })
-        }
+        // 두 단추를 옆으로 놓되 자리가 모자라면(폰·큰 글자) 다음 줄로 넘긴다. 단추 안 글자는 줄을 바꿀 수 있다.
+        val buttonRow = WrapRow(this, dp(12), dp(12))
+        for (b in listOf(testButton, saveButton)) buttonRow.addView(b, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         connect.addView(buttonRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(20), 0, 0) })
-        connect.addView(cancelButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(12), 0, 0) })
+        connect.addView(cancelButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(12), 0, 0) })
 
         noticeText = label(0, TEXT_BODY, bold = true).apply { setPadding(0, dp(16), 0, 0) }
         connect.addView(noticeText)
@@ -311,7 +311,7 @@ class SettingsActivity : Activity(), SettingsView {
             val open = button(R.string.permission_open, primary = false) { permissionPresenter.onOpenClicked(kind) }
             perms.addView(status)
             perms.addView(guide)
-            perms.addView(open, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_HEIGHT_DP)))
+            perms.addView(open, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             permissionRows[kind] = PermissionRowViews(status, guide, open)
         }
         column.addView(perms, cardParams())
@@ -322,17 +322,17 @@ class SettingsActivity : Activity(), SettingsView {
                 startActivity(kr.chilpari.board.pairing.PairingActivity.intent(this))
                 finish()
             },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(4), 0, dp(12)) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(4), 0, dp(12)) },
         )
         // U4 측정 화면(#72). 일부러 눌러야 열리는 작은 버튼이다.
         column.addView(
             button(R.string.settings_open_experiment, primary = false) { startActivity(kr.chilpari.board.experiment.ExperimentActivity.intent(this)) },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(4), 0, 0) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(4), 0, 0) },
         )
         // 앱에 들어간 외부 코드의 라이선스 고지(qrcodegen, MIT). 글은 res/values/open_source_notice.xml
         column.addView(
             button(R.string.settings_open_source, primary = false) { showOpenSourceNotice() },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(BUTTON_HEIGHT_DP)).apply { setMargins(0, dp(12), 0, 0) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(12), 0, 0) },
         )
         scroll = ScrollView(this).apply { isFillViewport = true }
         scroll.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
@@ -376,8 +376,11 @@ class SettingsActivity : Activity(), SettingsView {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, TEXT_BODY)
         setTypeface(typeface, Typeface.BOLD)
         minHeight = dp(BUTTON_HEIGHT_DP)
-        setPadding(dp(12), 0, dp(12), 0)
-        setSingleLine(true)
+        minimumHeight = minHeight
+        minWidth = dp(BUTTON_MIN_WIDTH_DP)
+        minimumWidth = minWidth
+        setPadding(dp(20), dp(10), dp(20), dp(10))
+        maxLines = 3 // 높이를 고정하지 않는다: 글자가 길거나 글자 크기 설정이 크면 단추 안에서 줄을 바꾼다
         if (primary) {
             setBackgroundResource(R.drawable.bg_btn_primary)
             setTextColor(color(R.color.cp_acc_ink))
@@ -460,6 +463,7 @@ class SettingsActivity : Activity(), SettingsView {
         private const val TEXT_SMALL = 20f
         private const val TEXT_INPUT = 28f
         private const val BUTTON_HEIGHT_DP = 72
+        private const val BUTTON_MIN_WIDTH_DP = 160
         private const val REQUEST_PICK_CODE_FILE = 81
         private const val CONTENT_MAX_WIDTH_DP = 880
 
