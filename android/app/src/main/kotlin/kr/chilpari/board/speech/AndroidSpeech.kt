@@ -19,10 +19,15 @@ import kr.chilpari.board.net.BoardLog
  * 문장은 `TextToSpeech.speak`에만 넘기고 로그·저장에 쓰지 않는다.
  */
 
-/** 알림 용도 오디오 속성. 알림음, 문장, 오디오 포커스가 같은 값을 쓴다. */
-private fun notificationAttributes(contentType: Int): AudioAttributes =
+/**
+ * 미디어 용도 오디오 속성. 알림음, 문장, 오디오 포커스가 같은 값을 쓴다.
+ * 처음에는 알림 용도(`USAGE_NOTIFICATION`)였지만 실제 칠판(2026-12-24 현장 확인)에서 미디어 음량이 최대인데도
+ * 호출·소리 테스트가 들리지 않았다. 칠판의 음량 단추·빠른 설정 막대는 미디어 음량만 움직이고 알림 음량은 0이거나
+ * 따로 숨어 있는 일이 많아서, 칠판의 보통 음량 조절로 들리게 미디어 용도로 낸다(`docs/spec-poc2.md` 3-5).
+ */
+internal fun mediaAttributes(contentType: Int): AudioAttributes =
     AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+        .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(contentType)
         .build()
 
@@ -42,7 +47,7 @@ class AndroidTtsEngine(
             { status ->
                 val engine = tts
                 if (status == TextToSpeech.SUCCESS && engine != null) {
-                    engine.setAudioAttributes(notificationAttributes(AudioAttributes.CONTENT_TYPE_SPEECH))
+                    engine.setAudioAttributes(mediaAttributes(AudioAttributes.CONTENT_TYPE_SPEECH))
                     engine.setOnUtteranceProgressListener(progress(listener))
                     listener.onReady(true)
                 } else {
@@ -97,7 +102,7 @@ class AndroidTtsEngine(
     }
 }
 
-/** 알림음. 합성한 PCM을 알림 용도 `AudioTrack`으로 한 번 재생한다(외부 음원·네트워크 없음). */
+/** 알림음. 합성한 PCM을 미디어 용도 `AudioTrack`으로 한 번 재생한다(외부 음원·네트워크 없음). */
 class AudioTrackTone : ToneOutput {
     private val pcm = ToneSynth.pcm()
     private var track: AudioTrack? = null
@@ -106,7 +111,7 @@ class AudioTrackTone : ToneOutput {
     override fun play() {
         release()
         val t = AudioTrack.Builder()
-            .setAudioAttributes(notificationAttributes(AudioAttributes.CONTENT_TYPE_SONIFICATION))
+            .setAudioAttributes(mediaAttributes(AudioAttributes.CONTENT_TYPE_SONIFICATION))
             .setAudioFormat(
                 AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -139,7 +144,10 @@ class AudioTrackTone : ToneOutput {
     }
 }
 
-/** 알림 용도로 잠깐 오디오 포커스를 쥐고(다른 소리는 낮춘다), 끝나면 놓는다. */
+/**
+ * 미디어 용도로 잠깐 오디오 포커스를 쥐고(`GAIN_TRANSIENT_MAY_DUCK`: 틀어 둔 영상 소리는 잠깐 낮춘다), 끝나면 놓는다.
+ * 다른 앱의 소리를 멈추게 하지 않고, 포커스를 못 받아도 호출 소리는 그대로 낸다.
+ */
 class AudioManagerFocus(context: Context) : SpeechFocus {
     private val audio = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var request: AudioFocusRequest? = null
@@ -148,7 +156,7 @@ class AudioManagerFocus(context: Context) : SpeechFocus {
     override fun request() {
         if (request != null) return
         val r = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-            .setAudioAttributes(notificationAttributes(AudioAttributes.CONTENT_TYPE_SPEECH))
+            .setAudioAttributes(mediaAttributes(AudioAttributes.CONTENT_TYPE_SPEECH))
             .setOnAudioFocusChangeListener { /* 잃어도 읽던 것은 계속한다(교실 호출은 끊기지 않아야 한다) */ }
             .build()
         audio.requestAudioFocus(r)

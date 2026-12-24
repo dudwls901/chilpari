@@ -1216,6 +1216,29 @@ test('앱 모드 B4: 권한이 모두 있으면 안내와 설정 버튼이 없�
   assert.equal(p.els['diag-guide'].hidden, true);
 });
 
+test('앱 모드 B4: 음량을 "음량: 미디어 n/max · 알림 n/max" 한 줄로 보이고, 미디어가 0이면 올리라는 안내가 맨 위에 뜬다', () => {
+  const p = openApp({ appInfo: FIX.appInfo.volume });
+  p.els['diag-btn'].fire('click');
+  assert.equal(p.els['diag-app'].textContent, ['앱 버전: 0.1.0', '음성: ok', '음량: 미디어 7/15 · 알림 0/7'].join('\n'));
+  assert.equal(p.els['diag-guide'].hidden, true, '알림 음량 0은 호출 소리와 상관없다(소리는 미디어로 난다)');
+  const tick = () => p.timers.find((t) => t.ms === 1000).fn();
+  p.bridge.appInfo = FIX.appInfo.volumeMuted; tick();
+  assert.equal(p.els['diag-app'].textContent, ['앱 버전: 0.1.0', '음성: ok', '음량: 미디어 0/15 · 알림 5/7'].join('\n'));
+  assert.equal(p.els['diag-guide'].hidden, false);
+  assert.match(p.els['diag-guide'].textContent, /미디어 음량이 0/);
+  assert.equal(p.els['diag-settings-btn'].hidden, true, '음량은 권한이 아니라 설정 화면 버튼을 띄우지 않는다');
+  // 권한 안내와 함께면 음량 안내가 먼저
+  p.bridge.appInfo = JSON.stringify({ ...JSON.parse(FIX.appInfo.native), mediaVolume: '0/15' }); tick();
+  const guide = p.els['diag-guide'].textContent.split('\n');
+  assert.equal(guide.length, 3);
+  assert.match(guide[0], /미디어 음량이 0/);
+  assert.equal(p.els['diag-settings-btn'].hidden, false);
+  // 모양이 다른 값은 보이지 않고 안내도 없다
+  p.bridge.appInfo = JSON.stringify({ mediaVolume: '0', notificationVolume: '가명/7' }); tick();
+  assert.equal(p.els['diag-app'].hidden, true);
+  assert.equal(p.els['diag-guide'].hidden, true);
+});
+
 test('앱 모드 B4: 권한 값이 불리언이 아니거나 없으면 안내를 만들지 않는다', () => {
   const p = openApp({ appInfo: JSON.stringify({ overlayPermission: 'false', batteryOptimizationExempt: 0, notificationPermission: null }) });
   p.els['diag-btn'].fire('click');

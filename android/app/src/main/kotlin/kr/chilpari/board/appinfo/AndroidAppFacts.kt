@@ -1,10 +1,11 @@
 package kr.chilpari.board.appinfo
 
 import android.content.Context
+import android.media.AudioManager
 import android.os.Build
 import kr.chilpari.board.platform.AndroidPermissions
 
-/** [AppFacts]의 Android 구현(얇은 글루). 읽는 것은 앱 버전·OS 버전·권한 상태·음성 상태·표시 방식뿐이다. */
+/** [AppFacts]의 Android 구현(얇은 글루). 읽는 것은 앱 버전·OS 버전·권한 상태·음성 상태·표시 방식·음량뿐이다. */
 class AndroidAppFacts(
     private val context: Context,
     private val voice: () -> String?,
@@ -27,4 +28,13 @@ class AndroidAppFacts(
     override fun voiceState(): String? = voice()
 
     override fun hostMode(): String? = host()
+
+    override fun mediaVolume(): VolumeLevel? = volume(AudioManager.STREAM_MUSIC)
+
+    override fun notificationVolume(): VolumeLevel? = volume(AudioManager.STREAM_NOTIFICATION)
+
+    private fun volume(stream: Int): VolumeLevel? {
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
+        return VolumeLevel(audio.getStreamVolume(stream), audio.getStreamMaxVolume(stream))
+    }
 }

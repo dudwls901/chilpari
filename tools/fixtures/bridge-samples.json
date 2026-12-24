@@ -25,6 +25,8 @@
     "full": "{\"appVersion\":\"0.1.0\",\"androidVersion\":\"13\",\"overlayPermission\":true,\"notificationPermission\":false,\"soundState\":\"ok\",\"voiceState\":\"ok\"}",
     "native": "{\"appVersion\":\"0.1.0\",\"androidVersion\":\"13\",\"apiLevel\":\"33\",\"overlayPermission\":false,\"batteryOptimizationExempt\":false,\"notificationPermission\":true,\"voiceState\":\"novoice\",\"hostMode\":\"activity\"}",
     "nativeAllGranted": "{\"appVersion\":\"0.1.0\",\"androidVersion\":\"13\",\"apiLevel\":\"33\",\"overlayPermission\":true,\"batteryOptimizationExempt\":true,\"notificationPermission\":true,\"voiceState\":\"ok\",\"hostMode\":\"overlay\"}",
+    "volume": "{\"appVersion\":\"0.1.0\",\"voiceState\":\"ok\",\"mediaVolume\":\"7/15\",\"notificationVolume\":\"0/7\"}",
+    "volumeMuted": "{\"appVersion\":\"0.1.0\",\"voiceState\":\"ok\",\"mediaVolume\":\"0/15\",\"notificationVolume\":\"5/7\"}",
     "partial": "{\"appVersion\":\"0.1.0\"}",
     "empty": "{}"
   },

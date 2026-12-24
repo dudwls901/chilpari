@@ -29,11 +29,24 @@ interface AppFacts {
 
     /** 호출 화면을 띄우는 방식. */
     fun hostMode(): String?
+
+    /** 미디어 음량(호출 알림음·음성이 나는 곳). 못 읽으면 null. */
+    fun mediaVolume(): VolumeLevel?
+
+    /** 알림 음량(앱이 화면을 못 띄울 때의 알림 소리). 못 읽으면 null. */
+    fun notificationVolume(): VolumeLevel?
+}
+
+/** 음량 한 단계 값. [current]는 0..[max]. */
+data class VolumeLevel(val current: Int, val max: Int) {
+    /** 다리로 나가는 모양 `n/max`. 값이 말이 안 되면 null(화면에서 숨는다). */
+    fun wire(): String? = if (max in 1..999 && current in 0..max) "$current/$max" else null
 }
 
 /**
  * [AppFacts]를 다리의 [AppInfo]로 옮긴다. 값은 정해 둔 항목에 그대로 담기만 하고 다른 것은 더하지 않는다.
- * 값을 읽다 예외가 나면 그 항목만 빠진다(진단 화면이 비지 않게). 소리 상태(`soundState`)는 기기 음량을 알 수 없어 채우지 않는다.
+ * 값을 읽다 예외가 나면 그 항목만 빠진다(진단 화면이 비지 않게). 소리 상태(`soundState`)는 채우지 않고,
+ * 음량은 `mediaVolume`·`notificationVolume`(`n/max`)으로 따로 싣는다(음량 0인 칠판을 B4에서 바로 알아보게).
  */
 class AppInfoAssembler(private val facts: AppFacts) : AppInfoPort {
     override fun info(): AppInfo = AppInfo(
@@ -45,6 +58,8 @@ class AppInfoAssembler(private val facts: AppFacts) : AppInfoPort {
         apiLevel = safe { facts.apiLevel()?.toString() },
         batteryOptimizationExempt = safe { facts.batteryExempt() },
         hostMode = safe { facts.hostMode() },
+        mediaVolume = safe { facts.mediaVolume()?.wire() },
+        notificationVolume = safe { facts.notificationVolume()?.wire() },
     )
 
     private fun <T> safe(read: () -> T?): T? = try {
