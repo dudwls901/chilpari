@@ -11,7 +11,6 @@ const TK = TEST_TEACHER_KEY;
 const R = 'Ab3dEf7hIj9kLm1n';
 const KEY_STORE = 'chilpari.teacherKey';
 const TEACHER_STORE = 'chilpari.teacher';
-const PENDING = 'chilpari.pairPending';
 const T0 = Date.parse('2026-12-21T00:12:30.000Z');
 const INFO = { ok: true, schoolName: '샘플중학교', grade: 1, class: 3, check: '0427', expiresInSec: 541 };
 
@@ -107,13 +106,14 @@ test('요청번호가 없거나 모양이 틀리면 끝난 요청 안내만, 서
   }
 });
 
-test('열쇠 없음: 서버를 부르지 않고 요청번호를 10분 기억, 교사용 링크 안내와 QR 다시 찍기 안내', () => {
+test('열쇠 없음(카메라가 다른 브라우저로 열었을 때, 2026-12-24): 서버를 부르지 않고 "교사용 웹에서 승인하세요" 안내만, 아무것도 저장하지 않는다', () => {
   const p = open({ storage: { [KEY_STORE]: 'not-a-key' } });
   assert.equal(p.calls.length, 0);
   assert.deepEqual(p.visible(), ['notice-box']);
-  assert.match(p.els['notice-text'].textContent, /교사용 링크를 아직 열지 않았습니다/);
-  assert.match(p.els['notice-sub'].textContent, /QR을 한 번 더 찍어 주세요/);
-  assert.deepEqual(JSON.parse(p.store[PENDING]), { r: R, at: T0 });
+  assert.equal(p.els['notice-title'].textContent, '교사용 웹에서 승인하세요');
+  assert.match(p.els['notice-text'].textContent, /교사용 링크.*맨 위에 이 칠판의 연결 요청/);
+  assert.match(p.els['notice-sub'].textContent, /칠판 QR 찍기/);
+  assert.deepEqual(Object.keys(p.store), [KEY_STORE]);
   assert.equal(p.els['retry-btn'].hidden, true);
 });
 
@@ -148,8 +148,8 @@ test('남은 시간이 다 되면 끝난 요청 안내로 바뀐다', () => {
   assert.match(p.els['notice-text'].textContent, /끝났습니다/);
 });
 
-test('승인: pairDecide(열쇠, R, approve, 기억된 교사 이름), 두 번 눌러도 한 번, 끝나면 기억한 요청번호를 지운다', () => {
-  const p = open({ storage: withKey({ [TEACHER_STORE]: JSON.stringify({ v: 1, name: '가명교사' }), [PENDING]: JSON.stringify({ r: R, at: T0 - 1000 }) }) });
+test('승인(열쇠가 있는 브라우저의 지름길): pairDecide(열쇠, R, approve, 기억된 교사 이름), 두 번 눌러도 한 번', () => {
+  const p = open({ storage: withKey({ [TEACHER_STORE]: JSON.stringify({ v: 1, name: '가명교사' }) }) });
   p.calls[0].ok(INFO);
   p.els['approve-btn'].fire('click');
   p.els['approve-btn'].fire('click');
@@ -162,7 +162,6 @@ test('승인: pairDecide(열쇠, R, approve, 기억된 교사 이름), 두 번 �
   assert.deepEqual(p.visible(), ['result-box']);
   assert.equal(p.els['result-text'].textContent, "1학년 3반 칠판 연결을 승인했습니다. 칠판에 '연결됨'이 뜨는지 확인하세요.");
   assert.equal(p.els['result-box'].className, 'ok');
-  assert.equal(p.store[PENDING], undefined);
 });
 
 test('거절: 이름이 없으면 빈 글자, 거절 안내', () => {
@@ -174,15 +173,6 @@ test('거절: 이름이 없으면 빈 글자, 거절 안내', () => {
   d.ok({ ok: true, decision: 'reject', grade: 1, class: 3 });
   assert.equal(p.els['result-text'].textContent, "거절했습니다. 칠판에는 '연결이 거절됐습니다'가 뜹니다.");
   assert.equal(p.els['result-box'].className, 'no');
-});
-
-test('다른 요청번호를 기억하고 있으면 지우지 않는다', () => {
-  const other = JSON.stringify({ r: 'Zz9yXx8wVv7uTt6s', at: T0 });
-  const p = open({ storage: withKey({ [PENDING]: other }) });
-  p.calls[0].ok(INFO);
-  p.els['approve-btn'].fire('click');
-  p.calls.at(-1).ok({ ok: true, decision: 'approve', grade: 1, class: 3 });
-  assert.equal(p.store[PENDING], other);
 });
 
 test('열쇠 틀림(pairInfo·pairDecide 모두): 기억한 열쇠를 지우고 새 링크 안내, 교사 이름은 그대로', () => {
