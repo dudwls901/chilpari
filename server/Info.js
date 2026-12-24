@@ -126,17 +126,18 @@ function neisAdoptRegisteredSchool_() {
 // weekOffset(선택): 기본 주(평일 이번 주, 토·일 다음 주) 기준 정수. 음수는 지난 주, 범위는 -26~26이고 정수가 아니거나 범위 밖이거나 없으면 0. 4번째 인자가 없는 이전 호출도 그대로 동작한다.
 // 응답: { ok: true, configured: false } 또는 { ok: true, configured: true, info } 또는 { ok: false, error }. 성공 응답에는 apiVersion(server/Version.js)이 붙는다
 // bells(종 시간, server/Bell.js): 시트 메뉴 `교시 시간 설정`으로 저장했을 때만 { periods: [{ start, end }], lunch?: { start, end } }(시각 'HH:MM')가 온다. 없으면 칸이 없다. NEIS 설정·캐시와 상관없이 매번 Script Properties에서 읽는다.
+// classLink(수업 링크, server/ClassLink.js): 그 학급에 끝나지 않은 링크가 있을 때만 { id, url, display, typeable, title, untilText, remainSec }. 매번 Script Properties 키 하나를 읽는다.
 // info에는 키·학교 코드·오류 문구가 없다 (core/neis.js buildInfo). 못 가져온 부분은 status 'error'로 와서 보드가 숨긴다.
 function boardInfo(token, grade, klass, weekOffset) {
   try {
     const auth = checkBoardToken_(token);
     if (!auth.ok) return { ok: false, error: auth.error };
     const cfg = neisConfig_() || neisAdoptRegisteredSchool_();
-    if (cfg === null) return { ok: true, configured: false, ...noticesField_(grade, klass), ...bellsField_(), ...apiVersionField_() }; // 공지(이슈 #139)·종 시간은 NEIS 설정과 상관없다
+    if (cfg === null) return { ok: true, configured: false, ...noticesField_(grade, klass), ...classLinkField_(grade, klass), ...bellsField_(), ...apiVersionField_() }; // 공지(이슈 #139)·종 시간은 NEIS 설정과 상관없다
     const today = neis_.ymdKst(Date.parse(nowIso_()));
     const info = neisInfoFor_(cfg, today);
     info.timetable = neisTimetableFor_(cfg, today, grade, klass, neis_.normalizeWeekOffset(weekOffset));
-    return { ok: true, configured: true, info, ...noticesField_(grade, klass), ...bellsField_(), ...apiVersionField_() };
+    return { ok: true, configured: true, info, ...noticesField_(grade, klass), ...classLinkField_(grade, klass), ...bellsField_(), ...apiVersionField_() };
   } catch (e) {
     console.error('boardInfo 실패'); // 예외 문구는 남기지 않는다
     return { ok: false, error: 'server_error' };
