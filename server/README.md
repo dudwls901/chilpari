@@ -35,7 +35,7 @@
 1. 아래 `학교 등록`을 하면 빠진 교사용 열쇠와 칠판 토큰(해시와 평문)을 알아서 만든다(2026-12-22). 이 버전 전에 연결 코드를 만들었던 서버(해시만 있음)는 한 번 묻고 새로 만든다. 그러면 연결 코드로 붙은 칠판은 QR로 다시 연결해야 한다.
 2. 학교 등록을 하지 않고 시험할 때는 `교사용 링크 복사`(열쇠·웹앱 주소)와 `연결 코드 보기 (예비)`(토큰이 없으면 만들지 묻는다)로도 준비된다.
 3. `칠판 연결 기록 보기`의 맨 위가 `QR 연결 준비: 됨`이면 된다. 아니면 빠진 것을 알려 준다.
-4. 칠판의 QR을 선생님 폰 카메라로 찍으면 승인 화면(`?page=approve`)이 열린다. 그 폰에서 교사용 링크를 한 번 열어 두었어야 바로 승인된다(아니면 화면이 안내하고, 교사용 링크를 열면 맨 위에 `이어서 승인` 카드가 뜬다).
+4. 승인은 교사용 웹 안에서 한다(2026-12-24). 칠판이 연결을 기다리면 열려 있는 교사용 웹 맨 위에 `1학년 4반 칠판이 연결을 기다립니다` 카드(확인 숫자, 승인·거절)가 몇 초 안에 뜬다. 교사용 웹의 `칠판 QR 찍기`로 칠판 QR을 찍어도 같은 카드가 뜬다(브라우저가 카메라·QR 읽기를 지원할 때). 폰 기본 카메라로 QR을 찍으면 승인 화면(`?page=approve`)이 열리고, 그 브라우저에 교사용 링크가 열린 적이 있으면 바로 승인되고 아니면 `교사용 웹에서 승인하세요` 안내만 보인다.
 5. 승인·거절은 `칠판 연결 기록 보기`에 남는다(학생 정보 없음). 낯선 승인이 있으면 `칠판 토큰 새로 만들기`(두 번 확인)로 토큰을 바꾸고 모든 칠판을 QR로 다시 연결한다.
 6. `연결 코드 보기 (예비)`는 QR 연결이 안 될 때만 쓴다. 저장된 토큰으로 연결 코드를 보여 줄 뿐 새로 만들지 않으므로 열어도 칠판이 끊기지 않는다.
 
@@ -45,8 +45,8 @@
 |---|---|
 | `appsscript.json` | Apps Script 설정 (시간대 Asia/Seoul, V8) |
 | `Code.js` | 웹앱 진입점. `doGet`(화면·상태 글자, `?page=approve` 승인 화면), `doPost`(화면 없는 보드용 JSON 진입점: `boardPoll`·`boardReport`와 칠판 연결 `pairClasses`·`pairStart`·`pairClaim`만 열고 같은 함수를 부른다, 명세 5-3b) |
-| `Pairing.js` | 칠판 QR 연결: `pairStart`(요청, 캐시 10분, 10분 30건), `pairClaim`(S 확인, 승인되면 토큰), `pairInfo`·`pairDecide`(승인 화면, 교사 열쇠 필수), `doPost` 전용 `pairClassesPost_`(학년·반 번호 쌍), 연결 기록 `PAIR_LOG`와 메뉴 `칠판 연결 기록 보기`. 시트를 건드리지 않는다 |
-| `ApprovePage.html` | 칠판 연결 승인 화면(교사 폰). 열쇠는 이 기기 저장소에서만 꺼내고, 없으면 요청번호를 10분 기억해 교사 화면의 `이어서 승인`으로 잇는다. 부르는 서버 함수는 `pairInfo`, `pairDecide` 둘뿐 |
+| `Pairing.js` | 칠판 QR 연결: `pairStart`(요청, 캐시 10분, 10분 30건), `pairClaim`(S 확인, 승인되면 토큰), `pairInfo`·`pairDecide`(교사용 웹·승인 화면, 교사 열쇠 필수. `pairInfo(열쇠)`는 요청번호 없이 부르면 기다리는 요청 목록, 캐시 `PAIR_INDEX`), `doPost` 전용 `pairClassesPost_`(학년·반 번호 쌍), 연결 기록 `PAIR_LOG`와 메뉴 `칠판 연결 기록 보기`. 시트를 건드리지 않는다 |
+| `ApprovePage.html` | 칠판 연결 승인 화면(폰 기본 카메라로 QR을 찍었을 때의 지름길). 열쇠는 이 기기 저장소에서만 꺼내고, 없으면 `교사용 웹에서 승인하세요` 안내만(서버를 부르지 않고 아무것도 기억하지 않는다). 부르는 서버 함수는 `pairInfo`, `pairDecide` 둘뿐 |
 | `Setup.js` | 메뉴 만들기(`onOpen`)와 관리 메뉴 `칠팔이 > 초기화`(예비): 학생·호출 시트와 머리글을 만든다. 편집자만 실행 |
 | `SetupWizard.js` | `처음 설정`(이슈 #187): 메뉴 `menuSetup`과 창이 부르는 `setupRun({ action })` 하나(편집자만, 공개 함수 13개 그대로). 자동 초기화 `ensureSetup_`(시트·정리 작업 트리거를 멱등하게 준비, 시트가 필요한 메뉴가 먼저 부른다), 체크리스트 상태(규칙은 `core/admin-setup.js`), 창 안의 학교 찾기·등록·교사용 링크, `onOpen` 알림 `setupNoticeOnOpen_`(시트 머리글과 Script Properties만 읽는다). 상태 응답에는 주소·열쇠·토큰이 없다 |
 | `SetupPage.html` | 처음 설정 창(720x640). `google.script.run.setupRun`만 부르고 글자는 textContent로만 넣는다. 확인이 필요한 단계(이전 서버의 칠판 토큰, 교사용 열쇠 처음 만들기)는 창 안에서 묻는다 |
@@ -59,7 +59,7 @@
 | `Token.js` | 관리 메뉴 `연결 코드 보기 (예비)`(`menuConnectionCode`: 저장된 토큰으로 코드를 보여 줄 뿐 새로 만들지 않음, 없으면 만들지 묻는다)·`칠판 토큰 새로 만들기`(`menuBoardTokenRenew`, 두 번 확인)와 보드 요청의 토큰 검사 `checkBoardToken_`. 토큰은 `makeBoardToken_`이 해시(검사용)와 평문(QR 연결용 `BOARD_TOKEN`)으로 Script Properties에 함께 저장. 코드는 `ConnectionCodePage.html` 창에만 끼워 보여 준다 |
 | `ConnectionCodePage.html` | 연결 코드 창. `파일로 받기`는 창 안(브라우저)에서 Blob으로 `chilpari-code.txt`(코드 한 줄)를 만들어 내려받게 한다. 서버 함수를 부르지 않는다(공개 함수 9개 그대로). 키보드로 치기 어려운 칠판용(앱의 `파일에서 가져오기`, 이슈 #81). 실제 구글 창에서 내려받아지는지는 사람이 확인한다 |
 | `BoardPage.html` | 웹 보드 화면(B1 연결 설정, B2 대기, B3 호출). `Code.js`의 `doGet`이 `?page=board`로 내려 준다. 처음 열면 칠판 QR 연결(학년·반 숫자 단추 → QR·확인 숫자 → 교사 폰 승인, `pairStart`·`pairClaim`)을 보이고 연결 코드 입력은 예비 단추로 둔다(`docs/spec-board-pairing.md` 11장). 승인되면 연결 코드와 같은 `localStorage`(`chilpari.board`)에 같은 모양으로 저장한다. 수업 링크: 그 학급에 링크가 있으면 대기 화면 아래 `공유 링크 보기` 단추, 누르면 큰 QR 카드를 켜고 끈다(`docs/design-class-link.md`) |
-| `TeacherPage.html` | 교사용 웹 화면(T1 호출 화면: 이름 기억, 학급·학생 선택, 호출 보내기, 최근 호출 / T2: 상태 상세, 다시 호출, 오류 배너). `doGet`이 `?page=teacher`로 내려 준다. 부르는 서버 함수는 `listClasses`, `listStudents`, `sendCall`, `getCallStatuses`, `listNotices`, `saveNotices` 여섯 개뿐이고 모두 첫 인자로 교사용 링크 열쇠를 보낸다. 열쇠는 주소의 `&k=`에서 오고 기기에 기억하며, 없거나 거부되면 안내만 보인다. 승인 화면이 기억한 칠판 연결 요청이 있으면 맨 위에 `이어서 승인` 카드(승인 화면 링크, 서버 함수를 부르지 않음). 수업 링크 카드: 고른 학급에 링크를 저장·지운다(`saveNotices`의 `link`·`unlink`, `docs/design-class-link.md`) |
+| `TeacherPage.html` | 교사용 웹 화면(T1 호출 화면: 이름 기억, 학급·학생 선택, 호출 보내기, 최근 호출 / T2: 상태 상세, 다시 호출, 오류 배너). `doGet`이 `?page=teacher`로 내려 준다. 부르는 서버 함수는 `listClasses`, `listStudents`, `sendCall`, `getCallStatuses`, `listNotices`, `saveNotices`와 칠판 연결 승인용 `pairInfo`, `pairDecide` 여덟 개뿐이고 모두 첫 인자로 교사용 링크 열쇠를 보낸다. 열쇠는 주소의 `&k=`에서 오고 기기에 기억하며, 없거나 거부되면 안내만 보인다. 칠판 연결 요청 카드: 화면이 보일 때 5초마다 `pairInfo(열쇠)`로 기다리는 요청을 묻고 맨 위에 카드(확인 숫자, 승인·거절)를 보인다. `칠판 QR 찍기`는 화면 안 카메라와 브라우저 내장 BarcodeDetector로 QR에서 요청번호만 읽는다(2026-12-24). 수업 링크 카드: 고른 학급에 링크를 저장·지운다(`saveNotices`의 `link`·`unlink`, `docs/design-class-link.md`) |
 | `Bell.js` | 관리 메뉴 `칠팔이 > 교시 시간 설정`과 창이 부르는 `bellSave`·`bellClear`(편집자만, 서버가 표를 다시 검사, Script Properties `BELL_SCHEDULE`). `boardInfo`가 `bellsField_`로 `bells`를 싣는다 (공개 함수 9개 그대로) |
 | `BellPage.html` | 종 시간 설정 창(700x600): 입력 칸 → 계산된 표(직접 수정 가능) → 오류 표시 → 저장·초기화 |
 | `ClassLink.js` | 수업 링크(2026-12-24 결정, `docs/design-class-link.md`). 새 공개 함수 없이 `saveNotices`의 `link`·`unlink`(`saveClassLink_`), `listNotices`·`saveNotices` 응답의 `links`(`classLinksField_`), `boardInfo`의 `classLink`(`classLinkField_`, 그 학급 것만, 남은 초)를 맡는다. 끝 시각은 저장할 때 종 시간으로 정하고(그 교시 뒤 쉬는 시간 끝, 없으면 50분), 저장·지울 때 공지 번호를 올린다. Script Properties `CLASS_LINK_<학년>_<반>`, 정리 작업이 끝난 키를 지운다(`purgeClassLinks_`). 링크를 바깥으로 보내거나 열어 보지 않는다 |

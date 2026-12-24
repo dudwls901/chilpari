@@ -2932,7 +2932,7 @@ test('QR 연결: 학년 → 반 → QR·확인 숫자 → 승인되면 연결 �
   assert.equal(p.els['pair-qr-box'].hidden, false);
   assert.equal(p.els['pair-check'].textContent, '0 4 2 7');
   assert.equal(p.els['pair-remaining'].textContent, '남은 시간 10:00');
-  assert.equal(p.els['pair-sub'].textContent, '2학년 5반 · 선생님 폰으로 찍어 주세요');
+  assert.equal(p.els['pair-sub'].textContent, '2학년 5반 · 선생님 폰의 교사용 웹에서 승인하세요');
   assert.deepEqual(p.qrOps[0].slice(0, 3), ['#ffffff', 0, 0], 'QR을 흰 바탕에 그렸다');
   assert.ok(p.qrOps.length > 100);
   assert.equal(p.els['pair-qr'].width, p.els['pair-qr'].height);

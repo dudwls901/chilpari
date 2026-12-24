@@ -1,5 +1,6 @@
 // U1 칠판 QR 연결 (docs/spec-board-pairing.md 4~6장, 13장 2단계).
-// 칠판(앱)은 doPost로 pairClasses·pairStart·pairClaim을, 교사 폰의 승인 화면(?page=approve)은 google.script.run으로 pairInfo·pairDecide를 부른다.
+// 칠판(앱)은 doPost로 pairClasses·pairStart·pairClaim을, 교사용 웹(?page=teacher, 기다리는 요청 카드)과 승인 화면(?page=approve)은 google.script.run으로 pairInfo·pairDecide를 부른다.
+// 교사용 웹은 pairInfo(열쇠)를 요청번호 없이 불러 기다리는 요청 목록을 받는다(2026-12-24 결정, 공개 함수 13개 그대로).
 //
 // 규칙
 // - 연결 요청은 스크립트 캐시(PAIR:<R>)에만 둔다. 시트를 건드리지 않는다(시트 탭 2개 그대로). S 평문은 어디에도 없다.
@@ -16,6 +17,7 @@ const PAIR_CLASSES_KEY = 'PAIR_CLASSES';
 const PAIR_CLASSES_TTL_SEC = 600;
 const BOARD_TOKEN_PROP = 'BOARD_TOKEN';
 const PAIR_LOG_PROP = 'PAIR_LOG';
+const PAIR_INDEX_KEY = 'PAIR_INDEX'; // 기다리는 요청번호 목록 [{ r, exp }] (잠금 안에서만 쓴다)
 
 // Apps Script의 부호 있는 바이트(-128~127) ↔ 0~255
 function unsignedBytes_(bytes) {
@@ -76,6 +78,30 @@ function readPairEntry_(cache, r, now) {
 
 function writePairEntry_(cache, r, entry, now) {
   cache.put(PAIR_ENTRY_PREFIX + r, JSON.stringify(entry), pairing_.ttlSec(entry, now));
+}
+
+// 기다리는 요청 목록 고치기(잠금 안에서 부른다). change(list) → 새 목록. 실패해도 요청 자체는 그대로다(목록은 안내용)
+function updatePairIndex_(cache, now, change) {
+  try {
+    const next = change(pairing_.parseIndex(cache.get(PAIR_INDEX_KEY), now));
+    if (next.length === 0) cache.remove(PAIR_INDEX_KEY);
+    else cache.put(PAIR_INDEX_KEY, JSON.stringify(next), pairing_.indexTtlSec(next, now));
+  } catch (e) {
+    console.error('연결 요청 목록을 고치지 못했습니다');
+  }
+}
+
+// 교사용 웹의 목록: 색인의 요청번호로 요청을 한 번에 읽어 대기 중인 것만
+function pendingPairs_(now) {
+  const cache = CacheService.getScriptCache();
+  const index = pairing_.parseIndex(cache.get(PAIR_INDEX_KEY), now);
+  if (index.length === 0) return [];
+  const raw = cache.getAll(index.map((it) => PAIR_ENTRY_PREFIX + it.r));
+  const rows = index.map((it) => {
+    const text = raw[PAIR_ENTRY_PREFIX + it.r];
+    return { r: it.r, entry: typeof text === 'string' ? pairing_.parseEntry(text, now) : null };
+  });
+  return pairing_.pendingList(rows, now);
 }
 
 // ---- doPost 전용: 학생 탭의 학년·반 번호 쌍 (이름·인원 없음). 화면용 공개 함수가 아니다 ----
@@ -141,6 +167,7 @@ function pairStart(h, grade, klass) {
       if (r === null || check === null) return { ok: false, error: 'server_error' };
       const entry = pairing_.newEntry({ h: args.h, check: check, grade: args.grade, class: args.class, now: now });
       writePairEntry_(cache, r, entry, now);
+      updatePairIndex_(cache, now, (list) => pairing_.indexAdd(list, r, entry.expiresAt, now));
       cache.put(PAIR_STARTS_KEY, JSON.stringify(admitted.stamps), pairing_.START_WINDOW_SEC);
       return { ok: true, r: r, check: check, approveUrl: pairing_.approveUrl(url, r), expiresInSec: pairing_.WAIT_SEC };
     } finally {
@@ -173,7 +200,10 @@ function pairClaim(r, s) {
       try {
         const fresh = readPairEntry_(cache, r, now);
         const result = pairing_.claim(fresh, false);
-        if (result.next === 'delete') cache.remove(PAIR_ENTRY_PREFIX + r);
+        if (result.next === 'delete') {
+          cache.remove(PAIR_ENTRY_PREFIX + r);
+          updatePairIndex_(cache, now, (list) => pairing_.indexRemove(list, r));
+        }
         else if (result.next !== 'keep') writePairEntry_(cache, r, result.next, now);
         return result.response;
       } finally {
@@ -191,12 +221,15 @@ function pairClaim(r, s) {
   }
 }
 
-// 승인 화면: 교사 열쇠가 맞을 때만 대기 중인 요청 정보를 준다.
-// 응답 { ok, schoolName, grade, class, check, expiresInSec } / bad_key | not_found | server_error
+// 교사용 웹·승인 화면: 교사 열쇠가 맞을 때만 대기 중인 요청 정보를 준다.
+// r을 주면 그 요청 하나: { ok, schoolName, grade, class, check, expiresInSec } / bad_key | not_found | server_error
+// r이 없으면(undefined·null·'') 기다리는 요청 목록: { ok, requests: [{ r, grade, class, check, expiresInSec, ageSec }] } (최근 것이 앞, 2026-12-24)
+// 목록은 잠그지 않고 캐시만 읽는다(교사용 웹이 몇 초마다 부른다). 열쇠가 없는 사람(학생)은 목록도 요청번호도 볼 수 없다.
 function pairInfo(key, r) {
   try {
     const auth = checkPairKey_(key);
     if (!auth.ok) return auth;
+    if (r === undefined || r === null || r === '') return { ok: true, requests: pendingPairs_(Date.parse(nowIso_())) };
     if (!pairing_.isRequestId(r)) return { ok: false, error: 'not_found' };
     const now = Date.parse(nowIso_());
     return pairing_.info(readPairEntry_(CacheService.getScriptCache(), r, now), now, config_.CONFIG.SCHOOL_NAME);
@@ -206,8 +239,8 @@ function pairInfo(key, r) {
   }
 }
 
-// 승인 화면: 교사 열쇠가 맞을 때만 승인(approve) 또는 거절(reject). 대기 중인 요청에 한 번만.
-// name: 이 폰의 교사 화면에 기억된 교사 이름(선택, 20자, 기록용)
+// 교사용 웹·승인 화면: 교사 열쇠가 맞을 때만 승인(approve) 또는 거절(reject). 대기 중인 요청에 한 번만.
+// name: 이 폰의 교사 화면에 기억된 교사 이름(선택, 20자, 기록용). 결정하면 목록에서도 빠진다(모든 교사 화면에서 카드가 사라진다)
 // 응답 { ok, decision, grade, class } / bad_key | bad_decision | not_found | busy | server_error
 function pairDecide(key, r, decision, name) {
   try {
@@ -227,6 +260,7 @@ function pairDecide(key, r, decision, name) {
       const result = pairing_.decide(readPairEntry_(cache, r, now), decision, now);
       if (!result.ok) return { ok: false, error: result.error };
       writePairEntry_(cache, r, result.entry, now);
+      updatePairIndex_(cache, now, (list) => pairing_.indexRemove(list, r));
       appendPairLog_(pairing_.logLine(result.entry, decision, now, name));
       return result.response;
     } finally {
