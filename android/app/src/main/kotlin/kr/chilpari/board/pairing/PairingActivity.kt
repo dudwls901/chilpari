@@ -31,6 +31,7 @@ import android.widget.TextView
 import java.util.concurrent.Executors
 import kr.chilpari.board.MainActivity
 import kr.chilpari.board.R
+import kr.chilpari.board.boot.ActivityRevive
 import kr.chilpari.board.service.PollerHostHolder
 import kr.chilpari.board.service.StopReason
 import kr.chilpari.board.settings.PollerSettingsResult
@@ -77,6 +78,8 @@ class PairingActivity : Activity() {
         setTitle(R.string.pairing_title)
         root = FrameLayout(this)
         setContentView(root)
+        // 이 화면만 새 프로세스로 다시 띄워졌을 때도 서비스를 되살린다(#123). 연결 설정이 없으면 아무것도 하지 않는다.
+        ActivityRevive.run(this)
         val app = applicationContext
         val store = SettingsStores.create(app)
         val debuggable = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
