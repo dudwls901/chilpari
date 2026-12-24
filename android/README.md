@@ -21,7 +21,7 @@ JDK 17과 Android SDK가 필요하다(SDK 위치는 `ANDROID_HOME` 환경 변수
 
 ```bash
 cd android
-./gradlew assembleDebug testDebugUnitTest
+./gradlew assembleDebug testDebugUnitTest lintDebug
 ```
 
 디버그 APK는 `app/build/outputs/apk/debug/app-debug.apk`에 생긴다. Gradle 래퍼 JAR은 커밋돼 있어서 Gradle을 따로 설치하지 않아도 된다.

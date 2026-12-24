@@ -33,9 +33,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - name: 디버그 APK 빌드와 JVM 시험 (비밀 없음)
+      - name: 디버그 APK 빌드와 JVM 시험, lint (비밀 없음)
         working-directory: android
-        run: ./gradlew assembleDebug testDebugUnitTest
+        run: ./gradlew assembleDebug testDebugUnitTest lintDebug
       - uses: actions/setup-node@v4
         with:
           node-version: 22
