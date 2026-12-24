@@ -9,6 +9,7 @@
   - 이 창은 서버 함수를 부르지 않고 외부 주소로 아무것도 보내지 않는다(google.script.run·fetch·XMLHttpRequest 없음).
   - 링크는 창이 열릴 때 한 번 끼워지고(자동 이스케이프), 화면 글자는 textContent로만 다룬다.
   - [복사]는 이 창(브라우저) 안에서 클립보드에 넣을 뿐이다. 클립보드를 쓸 수 없으면 링크 칸을 골라 두고 직접 복사하라고 안내한다.
+  - QR: 관리자가 폰 카메라로 찍어 바로 열 수 있게 링크를 QR로 그린다. 창 안에서 화면용 core의 qr_(core/qr.js)로 캔버스에 그릴 뿐 링크를 어디에도 보내지 않는다.
   - 디자인은 교사용 웹과 같은 언어(포인트 색 주황 하나, 나머지는 무채색 유리, 라이트는 #FAF3EE 바탕).
 -->
 <style>
@@ -46,6 +47,10 @@
   #message { margin-top: 10px; font-weight: 600; color: var(--okc); }
   #message.bad { color: var(--badc); }
   .hint { font-size: 14px; color: var(--ink3); margin: 12px 0 0; }
+  .linkrow { display: flex; gap: 14px; align-items: center; }
+  .linkrow textarea { flex: 1; height: 132px; }
+  .qr { flex: none; text-align: center; font-size: 12px; color: var(--ink3); }
+  #qr { display: block; width: 132px; height: 132px; image-rendering: pixelated; background: #fff; border-radius: 10px; }
 </style>
 </head>
 <body>
@@ -53,7 +58,10 @@
 <p id="note"><?= note ?></p>
 <p>선생님들께 이 링크를 보내 주세요(교사 단톡방 등). 링크를 아는 사람은 호출·공지를 보낼 수 있습니다. 학생에게는 보내지 마세요.</p>
 <div class="card">
-  <textarea id="link" readonly><?= link ?></textarea>
+  <div class="linkrow">
+    <textarea id="link" readonly><?= link ?></textarea>
+    <div class="qr" id="qr-box" hidden><canvas id="qr" width="0" height="0" role="img" aria-label="교사용 링크 QR 코드"></canvas>폰으로 찍어 열기</div>
+  </div>
   <div class="row">
     <button type="button" id="copy">복사</button>
     <button type="button" id="close" class="secondary">닫기</button>
@@ -61,9 +69,23 @@
   <p id="message" role="status" aria-live="polite"></p>
 </div>
 <p class="hint">선생님들은 이 링크를 즐겨찾기(또는 홈 화면에 추가)해 두고 씁니다. 링크가 새어 나갔으면 메뉴 ‘교사용 열쇠 새로 만들기’로 바꾸세요. 이 창은 메뉴에서 언제든 다시 열 수 있습니다.</p>
+<?!= include_('core_client') ?>
 <script>
 (function () {
   var box = document.getElementById('link');
+  // 링크를 QR로 그린다(창 안에서만). 못 그리면 QR 칸을 숨긴 채 둔다
+  try {
+    var canvas = document.getElementById('qr');
+    var qr = qr_.encodeText(box.value.trim(), 'M');
+    var ctx = qr && canvas.getContext ? canvas.getContext('2d') : null;
+    if (ctx) {
+      var fit = qr_.fitScale(qr.size, 264);
+      canvas.width = fit.px;
+      canvas.height = fit.px;
+      qr_.paintQr(ctx, qr, fit.scale);
+      document.getElementById('qr-box').hidden = false;
+    }
+  } catch (e) { /* QR 없이 링크·복사만 */ }
   var message = document.getElementById('message');
   function done(ok) {
     message.className = ok ? '' : 'bad';

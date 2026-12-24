@@ -273,6 +273,8 @@ test('onOpen: 설정이 덜 됐으면 처음 설정 안내 알림을 띄우고, 
 // ---------- 창 화면 (SetupPage.html) ----------
 const PAGE = readFileSync(new URL('../server/SetupPage.html', import.meta.url), 'utf8');
 const SCRIPT = [...PAGE.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n');
+// 창이 끼우는 화면용 core(qr_ 등). 실제 창에서는 <?!= include_('core_client') ?>가 이 글을 넣는다
+const CORE_CLIENT = readFileSync(new URL('../server/core_client.html', import.meta.url), 'utf8').replace(/^<script>\n/, '').replace(/<\/script>\n$/, '');
 
 function fakeEl(tag, init = {}) {
   let text = '';
@@ -300,16 +302,19 @@ function openPage(opts = {}) {
     els[m[3]] = fakeEl(m[1], { hidden: /(^|\s)hidden(\s|$)/.test(attrs), disabled: /(^|\s)disabled(\s|$)/.test(attrs) });
   }
   const calls = [];
+  const qrOps = [];
+  els['link-qr'].getContext = () => ({ fillStyle: '', fillRect(x, y, w, h) { qrOps.push([this.fillStyle, x, y, w, h]); } });
   const sandbox = {
     document: { getElementById: (id) => els[id], createElement: (tag) => fakeEl(tag), execCommand: () => true },
     navigator: {},
     google: { script: { host: { close: () => {} }, run: { withSuccessHandler: (ok) => ({ withFailureHandler: (fail) => new Proxy({}, { get: (_, name) => (...args) => calls.push({ name, args: plain(args), ok, fail }) }) }) } } },
   };
   vm.createContext(sandbox);
+  if (opts.core !== false) vm.runInContext(CORE_CLIENT, sandbox);
   vm.runInContext(SCRIPT, sandbox);
   // 쌓인 요청을 진짜 서버 함수로 하나씩 처리한다 (처리 중에 새 요청이 쌓일 수 있다)
   const flush = () => { let n = 0; while (calls.length > 0 && n++ < 20) { const c = calls.shift(); assert.equal(c.name, 'setupRun'); c.ok(plain(t.sandbox[c.name](...c.args))); } };
-  return { t, els, calls, flush };
+  return { t, els, calls, flush, qrOps, sandbox };
 }
 
 test('창: 서버 호출은 setupRun 하나뿐이고 innerHTML·외부 요청이 없다, 스크립트 문법이 맞다', () => {
@@ -358,6 +363,10 @@ test('창: 학교 찾기 → 고르기 → 등록 → 교사용 링크 → 복�
   assert.equal(p.els.link.hidden, false);
   assert.ok(p.els.link.value.startsWith(SERVER_URL + '?page=teacher&k='));
   assert.equal(p.els['copy-btn'].hidden, false);
+  assert.equal(p.els['link-qr-box'].hidden, false, '링크 QR도 보인다');
+  const qr = vm.runInContext(`qr_.encodeText(${JSON.stringify(p.els.link.value)}, 'M')`, p.sandbox);
+  assert.equal(p.qrOps.length, 1 + qr.modules.flat().filter(Boolean).length, '링크 그대로를 QR로 그렸다');
+  assert.equal(p.els['link-qr'].width, p.els['link-qr'].height);
   assert.equal(p.els['panel-title'].textContent, '모두 끝났습니다');
   p.els['copy-btn'].fire('click');
   assert.match(p.els.message.textContent, /복사했습니다/);
@@ -399,4 +408,19 @@ test('창: 웹앱 단계는 배포 절차를 번호로 보이고, 붙여 넣은 
   p.flush();
   assert.match(p.els.message.textContent, /\/exec 로 끝나는 주소/);
   assert.equal(p.els.message.className, 'bad');
+});
+
+test('창: 교사용 링크 QR은 창 안에서만 그리고, 그릴 수 없으면(core 없음) 숨긴 채 링크·복사는 그대로', () => {
+  assert.ok(PAGE.includes("<?!= include_('core_client') ?>"), '화면용 core를 끼운다(외부 자원 없음)');
+  assert.ok(!/<script[^>]+src=/i.test(PAGE));
+  const p = openPage({ sheets: 'ready', core: false, props: { NEIS_OFFICE_CODE: 'Z99', NEIS_SCHOOL_CODE: '1234567' } });
+  p.flush();
+  p.els['register-btn'].fire('click');
+  p.flush();
+  p.els['link-btn'].fire('click');
+  p.flush();
+  assert.equal(p.els.link.hidden, false);
+  assert.equal(p.els['link-qr-box'].hidden, true);
+  assert.equal(p.qrOps.length, 0);
+  assert.equal(p.els['copy-btn'].hidden, false);
 });

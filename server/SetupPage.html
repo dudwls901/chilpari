@@ -11,6 +11,7 @@
   - 화면 글자는 textContent로만 넣는다(학교 이름·안내문도). innerHTML을 쓰지 않는다.
   - 다음 할 일 하나에만 큰 단추를 둔다. 안내창(alert·prompt)을 띄우지 않고 이 창 안에서 묻는다.
   - 디자인은 교사용 링크 창과 같은 언어(포인트 색 주황 하나).
+  - 교사용 링크 단계는 링크를 QR로도 그린다(관리자 폰으로 찍어 바로 열기). 창 안에서 화면용 core의 qr_로 캔버스에 그릴 뿐 링크를 어디에도 보내지 않는다.
 -->
 <style>
   :root {
@@ -49,6 +50,10 @@
   .card ol { margin: 4px 0 8px; padding-left: 22px; color: var(--ink2); font-size: 14px; }
   input[type=text], textarea { font: inherit; width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); color: var(--ink); }
   textarea { height: 70px; resize: none; font: 13.5px ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
+  .linkrow { display: flex; gap: 12px; align-items: center; }
+  .linkrow textarea { flex: 1; height: 120px; }
+  .qr { flex: none; text-align: center; font-size: 12px; color: var(--ink3); }
+  #link-qr { display: block; width: 120px; height: 120px; image-rendering: pixelated; background: #fff; border-radius: 10px; }
   .row { display: flex; gap: 8px; margin-top: 10px; align-items: center; flex-wrap: wrap; }
   .row input[type=text] { flex: 1; min-width: 200px; }
   button { font: inherit; font-weight: 600; min-height: 40px; padding: 7px 18px; border-radius: 999px; border: 1px solid transparent; background: var(--acc-btn); color: var(--acc-ink); cursor: pointer;
@@ -103,7 +108,10 @@
   </div>
 
   <div id="p-link" hidden>
-    <textarea id="link" readonly hidden></textarea>
+    <div class="linkrow">
+      <textarea id="link" readonly hidden></textarea>
+      <div class="qr" id="link-qr-box" hidden><canvas id="link-qr" width="0" height="0" role="img" aria-label="교사용 링크 QR 코드"></canvas>폰으로 찍어 열기</div>
+    </div>
     <div class="row">
       <button type="button" id="link-btn">교사용 링크 만들기</button>
       <button type="button" id="copy-btn" class="secondary" hidden>복사</button>
@@ -127,6 +135,7 @@
 
 <div class="foot"><button type="button" id="close-btn" class="secondary">닫기</button></div>
 
+<?!= include_('core_client') ?>
 <script>
 (function () {
   var $ = function (id) { return document.getElementById(id); };
@@ -297,12 +306,31 @@
       $('p-link').hidden = false;
       $('link').hidden = false;
       $('link').value = res.link;
+      drawLinkQr(res.link);
       $('copy-btn').hidden = false;
       $('link-btn').textContent = '교사용 링크 다시 보기';
       say((res.note ? res.note + ' ' : '') + '[복사]로 링크를 복사해 선생님들께 보내고, 관리자 폰에서도 한 번 여세요.', '');
     });
   }
   $('link-btn').addEventListener('click', function () { showLink({ action: 'link' }); });
+
+  // 교사용 링크 QR(창 안에서만 그린다). 못 그리면 QR 칸을 숨긴다
+  function drawLinkQr(link) {
+    var shown = false;
+    try {
+      var canvas = $('link-qr');
+      var qr = typeof qr_ !== 'undefined' ? qr_.encodeText(String(link || ''), 'M') : null;
+      var ctx = qr && canvas.getContext ? canvas.getContext('2d') : null;
+      if (ctx) {
+        var fit = qr_.fitScale(qr.size, 240);
+        canvas.width = fit.px;
+        canvas.height = fit.px;
+        qr_.paintQr(ctx, qr, fit.scale);
+        shown = true;
+      }
+    } catch (e) { shown = false; }
+    $('link-qr-box').hidden = !shown;
+  }
 
   $('confirm-yes').addEventListener('click', function () {
     var req = pending;
