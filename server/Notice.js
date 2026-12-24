@@ -1,4 +1,5 @@
 // U1 서버: 대기 화면 공지 (이슈 #139). 교사용 웹이 부르는 공개 함수 listNotices, saveNotices.
+// 같은 두 함수가 수업 링크(2026-12-24 결정, server/ClassLink.js)도 맡는다: "교실 화면 게시물: 공지와 수업 링크". 공개 함수 수는 그대로다.
 // 공지는 학교 서버의 Script Properties 한 키(NOTICES, JSON)에만 둔다. 시트 탭은 늘리지 않는다. 운영자 쪽으로 나가지 않는다.
 // 검증·정리·만료·선택은 core/notice.js(notice_)가 하고, 여기서는 읽고 쓰고 잠그기만 한다.
 //
@@ -28,7 +29,8 @@ function listNotices(key) {
   try {
     const auth = checkTeacherKey_(key);
     if (!auth.ok) return auth;
-    return { ok: true, notices: notice_.listForTeacher(readNotices_(), Date.parse(nowIso_())), ...apiVersionField_() };
+    const now = Date.parse(nowIso_());
+    return { ok: true, notices: notice_.listForTeacher(readNotices_(), now), ...classLinksField_(now), ...apiVersionField_() };
   } catch (e) {
     console.error('listNotices 실패');
     return { ok: false, error: 'server_error' };
@@ -36,19 +38,25 @@ function listNotices(key) {
 }
 
 // req: { action: 'add', text, grade?, class?, until? } 또는 { action: 'remove', id }
-// 응답: { ok: true, notices, apiVersion } (바뀐 뒤의 목록) 또는 { ok: false, error: bad_key | bad_action | bad_text | too_long | bad_target | bad_until | full | too_big | bad_id | not_found | busy | server_error }
+//      수업 링크(2026-12-24 결정, server/ClassLink.js): { action: 'link', grade, class, url, title? } 또는 { action: 'unlink', grade, class }
+// 응답: { ok: true, notices, links, apiVersion } (바뀐 뒤의 목록) 또는 { ok: false, error: bad_key | bad_action | bad_text | too_long | bad_target | bad_until | full | too_big | bad_id | not_found | bad_link | bad_scheme | busy | server_error }
 function saveNotices(key, req) {
   try {
     const auth = checkTeacherKey_(key);
     if (!auth.ok) return auth;
     const r = req && typeof req === 'object' ? req : {};
-    if (r.action !== 'add' && r.action !== 'remove') return { ok: false, error: 'bad_action' };
+    if (r.action !== 'add' && r.action !== 'remove' && r.action !== 'link' && r.action !== 'unlink') return { ok: false, error: 'bad_action' };
     const now = Date.parse(nowIso_());
+    const isLink = r.action === 'link' || r.action === 'unlink';
     let value = null;
     if (r.action === 'add') {
       const checked = notice_.validateNewNotice(r, now);
       if (!checked.ok) return { ok: false, error: checked.error };
       value = checked.value;
+    } else if (isLink) {
+      const checked = r.action === 'link' ? classLink_.validateLinkRequest(r) : classLink_.linkTarget(r);
+      if (!checked.ok) return { ok: false, error: checked.error };
+      value = r.action === 'link' ? checked.value : checked;
     }
     const lock = LockService.getScriptLock();
     try {
@@ -57,6 +65,11 @@ function saveNotices(key, req) {
       return { ok: false, error: 'busy' };
     }
     try {
+      if (isLink) {
+        const done = saveClassLink_(r, value, now);
+        if (!done.ok) return done;
+        return { ok: true, notices: notice_.listForTeacher(readNotices_(), now), ...classLinksField_(now), ...apiVersionField_() };
+      }
       const list = readNotices_();
       const changed = r.action === 'add' ? notice_.addNotice(list, value, notice_.makeNoticeId(Utilities.getUuid()), now) : notice_.removeNotice(list, r.id, now);
       if (!changed.ok) return { ok: false, error: changed.error };
@@ -64,7 +77,7 @@ function saveNotices(key, req) {
       if (text === null) return { ok: false, error: 'too_big' };
       PropertiesService.getScriptProperties().setProperty(NOTICES_KEY, text);
       bumpNoticeRev_(now);
-      return { ok: true, notices: notice_.listForTeacher(changed.list, now), ...apiVersionField_() };
+      return { ok: true, notices: notice_.listForTeacher(changed.list, now), ...classLinksField_(now), ...apiVersionField_() };
     } finally {
       lock.releaseLock();
     }

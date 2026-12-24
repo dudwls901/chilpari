@@ -26,7 +26,7 @@ export const DIRECTORY_OUT_FILE = join(ROOT, 'directory', 'core_generated.js');
 // 공개 페이지 화면의 core를 실행할 때 껍데기가 이미 만든 전역 이름과 겹치면 안 되기 때문이다(docs/design-auto-update.md 2단계).
 export const LOADER_MODULE = 'screen-update';
 export const LOADER_OUT_FILE = join(ROOT, 'server', 'screen_loader.html');
-export const CLIENT_MODULES = ['board-ui', 'board-queue', 'tts-text', 'neis', 'diag', 'config', 'teacher-ui', 'teacher-view', 'teacher-detail', 'roster-file', 'notice', 'board-theme', 'board-view', 'bell', 'teacher-key', 'pairing', 'version', 'qr', 'board-pairing'];
+export const CLIENT_MODULES = ['board-ui', 'board-queue', 'tts-text', 'neis', 'diag', 'config', 'teacher-ui', 'teacher-view', 'teacher-detail', 'roster-file', 'notice', 'board-theme', 'board-view', 'bell', 'teacher-key', 'pairing', 'version', 'qr', 'board-pairing', 'class-link'];
 
 const HEADER = `// 자동 생성 파일입니다. 직접 고치지 마세요.
 // 원본은 core/ 이고, \`npm run sync:core\`로 다시 만듭니다. (tools/sync-core.mjs)

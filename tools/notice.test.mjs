@@ -24,7 +24,7 @@ function open(opts = {}) {
 const add = (t, text, extra = {}) => t.save({ action: 'add', text, ...extra });
 
 test('처음에는 공지가 없다', () => {
-  assert.deepEqual(open().list(), { ok: true, notices: [], apiVersion: 1 });
+  assert.deepEqual(open().list(), { ok: true, notices: [], links: [], apiVersion: 1 });
 });
 
 test('공지를 더하면 Script Properties(NOTICES와 공지 번호 NOTICE_REV)에만 저장되고 시트·외부 요청은 쓰지 않는다', () => {
@@ -140,7 +140,7 @@ test('잠금을 못 얻으면 busy이고 저장하지 않는다', () => {
 
 test('저장값이 깨져 있어도 던지지 않는다 (빈 목록으로 본다)', () => {
   const t = open({ props: { NOTICES: '{깨짐' } });
-  assert.deepEqual(t.list(), { ok: true, notices: [], apiVersion: 1 });
+  assert.deepEqual(t.list(), { ok: true, notices: [], links: [], apiVersion: 1 });
   assert.equal(add(t, '가명').ok, true);
 });
 
