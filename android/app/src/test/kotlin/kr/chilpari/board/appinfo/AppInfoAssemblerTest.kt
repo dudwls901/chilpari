@@ -28,6 +28,8 @@ class FakeFacts(
     var notifications: Boolean? = true,
     var voice: String? = "ok",
     var host: String? = "overlay",
+    var media: VolumeLevel? = VolumeLevel(7, 15),
+    var notif: VolumeLevel? = VolumeLevel(0, 7),
     var throwOn: Set<String> = emptySet(),
 ) : AppFacts {
     private fun <T> r(name: String, v: T): T {
@@ -50,6 +52,10 @@ class FakeFacts(
     override fun voiceState() = r("voice", voice)
 
     override fun hostMode() = r("host", host)
+
+    override fun mediaVolume() = r("media", media)
+
+    override fun notificationVolume() = r("notif", notif)
 }
 
 class AppInfoAssemblerTest {
@@ -95,17 +101,17 @@ class AppInfoAssemblerTest {
     fun responseKeysAreExactlyTheAllowedSet() {
         val j = JSONObject(bridgeFor(FakeFacts()).getAppInfo())
         assertEquals(
-            setOf("appVersion", "androidVersion", "apiLevel", "overlayPermission", "batteryOptimizationExempt", "notificationPermission", "voiceState", "hostMode"),
+            setOf("appVersion", "androidVersion", "apiLevel", "overlayPermission", "batteryOptimizationExempt", "notificationPermission", "voiceState", "hostMode", "mediaVolume", "notificationVolume"),
             j.keys().asSequence().toSet(),
         )
-        // 소리 상태는 기기 음량을 알 수 없어 채우지 않는다.
+        // 소리 상태는 채우지 않는다(음량은 mediaVolume·notificationVolume).
         assertFalse(j.has("soundState"))
     }
 
     @Test
     fun unknownFactsAreOmitted() {
         val j = JSONObject(
-            bridgeFor(FakeFacts(version = null, release = null, api = null, overlay = null, battery = null, notifications = null, voice = null, host = null)).getAppInfo(),
+            bridgeFor(FakeFacts(version = null, release = null, api = null, overlay = null, battery = null, notifications = null, voice = null, host = null, media = null, notif = null)).getAppInfo(),
         )
         assertEquals(0, j.length())
     }
@@ -116,6 +122,44 @@ class AppInfoAssemblerTest {
         assertFalse(j.has("batteryOptimizationExempt"))
         assertFalse(j.has("voiceState"))
         assertEquals("0.1.0", j.getString("appVersion"))
+    }
+
+    @Test
+    fun volumesAreSentAsCurrentOverMax() {
+        val j = JSONObject(bridgeFor(FakeFacts()).getAppInfo())
+        assertEquals("7/15", j.getString("mediaVolume"))
+        assertEquals("0/7", j.getString("notificationVolume"))
+    }
+
+    @Test
+    fun volumeWireTable() {
+        data class Case(val level: VolumeLevel, val expected: String?)
+        for (c in listOf(
+            Case(VolumeLevel(0, 15), "0/15"),
+            Case(VolumeLevel(15, 15), "15/15"),
+            Case(VolumeLevel(16, 15), null), // 최대보다 크다
+            Case(VolumeLevel(-1, 15), null),
+            Case(VolumeLevel(0, 0), null), // 최대가 0이면 뜻이 없다
+            Case(VolumeLevel(1, 1000), null),
+        )) {
+            assertEquals(c.level.toString(), c.expected, c.level.wire())
+        }
+    }
+
+    @Test
+    fun bridgeRefusesVolumeOfOtherShapes() {
+        for (bad in listOf("7", "7/15/1", "a/b", "1234/15", "7 / 15", "가명/15")) {
+            val core = BridgeCore(
+                poller = FakePollerPort(),
+                gate = ControlledGate(),
+                speech = FakeSpeech(),
+                host = FakeHost(),
+                appInfo = { AppInfo(mediaVolume = bad, notificationVolume = bad) },
+                settings = { null },
+                log = BoardLog { },
+            )
+            assertEquals(bad, "{}", core.getAppInfo())
+        }
     }
 
     @Test
@@ -179,9 +223,9 @@ class AppInfoAssemblerTest {
     fun factSourceListIsTheWholeSetOfValuesThatCanReachB4() {
         // AppFacts의 함수가 곧 B4에 나갈 수 있는 값의 전부다. 항목을 더하려면 이 목록과 화면 허용 목록을 함께 고친다.
         val names = AppFacts::class.java.declaredMethods.map { it.name }.toSet()
-        assertEquals(setOf("versionName", "androidRelease", "apiLevel", "overlayGranted", "batteryExempt", "notificationsEnabled", "voiceState", "hostMode"), names)
+        assertEquals(setOf("versionName", "androidRelease", "apiLevel", "overlayGranted", "batteryExempt", "notificationsEnabled", "voiceState", "hostMode", "mediaVolume", "notificationVolume"), names)
         assertEquals(
-            setOf("appVersion", "androidVersion", "overlayPermission", "notificationPermission", "soundState", "voiceState", "apiLevel", "batteryOptimizationExempt", "hostMode"),
+            setOf("appVersion", "androidVersion", "overlayPermission", "notificationPermission", "soundState", "voiceState", "apiLevel", "batteryOptimizationExempt", "hostMode", "mediaVolume", "notificationVolume"),
             AppInfo::class.java.declaredFields.map { it.name }.toSet(),
         )
     }

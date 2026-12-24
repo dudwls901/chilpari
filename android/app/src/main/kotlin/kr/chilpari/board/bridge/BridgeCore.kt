@@ -106,7 +106,7 @@ class BridgeCore(
         guarded("setCallVisible") { host.setCallVisible(visible) }
     }
 
-    /** B4에 보일 값(JSON 문자열). 정해 둔 9개 항목만, 모양이 맞는 값만 싣는다. 없으면 `{}`. */
+    /** B4에 보일 값(JSON 문자열). 정해 둔 11개 항목만, 모양이 맞는 값만 싣는다. 없으면 `{}`. */
     fun getAppInfo(): String {
         val info = guarded("getAppInfo") { appInfo.info() } ?: return "{}"
         val o = JSONObject()
@@ -119,6 +119,8 @@ class BridgeCore(
         info.soundState?.takeIf(::validInfoText)?.let { o.put("soundState", it) }
         info.voiceState?.takeIf(::validInfoText)?.let { o.put("voiceState", it) }
         info.hostMode?.takeIf(::validInfoText)?.let { o.put("hostMode", it) }
+        info.mediaVolume?.takeIf { VOLUME_RE.matches(it) }?.let { o.put("mediaVolume", it) }
+        info.notificationVolume?.takeIf { VOLUME_RE.matches(it) }?.let { o.put("notificationVolume", it) }
         return o.toString()
     }
 
@@ -197,6 +199,7 @@ class BridgeCore(
         private val TOKEN_RE = Regex("^[0-9a-f]{64}$")
         private val ID_RE = Regex("^[0-9a-f]{32}$")
         private val INFO_RE = Regex("^[A-Za-z0-9 ._+\\-]{1,40}$") // 화면이 읽는 모양과 같다
+        private val VOLUME_RE = Regex("^[0-9]{1,3}/[0-9]{1,3}$") // 음량 n/max
 
         fun validId(id: String): Boolean = ID_RE.matches(id)
 

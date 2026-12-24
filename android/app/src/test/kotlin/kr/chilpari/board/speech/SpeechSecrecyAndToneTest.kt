@@ -192,6 +192,17 @@ class SpeechSecrecyAndToneTest {
         assertTrue(t.engine.stops >= 1)
     }
 
+    @Test
+    fun toneSpeechAndFocusUseTheMediaStream() {
+        // 칠판의 음량 단추·빠른 설정 막대는 미디어 음량을 움직인다. 알림 용도로 내면 알림 음량이 0인 칠판에서 들리지 않는다(2026-12-24 현장).
+        val text = File("src/main/kotlin/kr/chilpari/board/speech/AndroidSpeech.kt").readText()
+        assertTrue(text.contains("AudioAttributes.USAGE_MEDIA"))
+        assertFalse(text.contains("AudioAttributes.USAGE_NOTIFICATION"))
+        assertFalse(text.contains("AudioAttributes.USAGE_ALARM"))
+        assertEquals("알림음·문장·포커스 세 곳이 같은 속성 함수를 쓴다", 3, Regex("""mediaAttributes\(AudioAttributes\.CONTENT_TYPE_""").findAll(text).count())
+        assertTrue(text.contains("AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK"))
+    }
+
     private companion object {
         const val CALL_HEX = "0000000000000000000000000000abcd"
     }
