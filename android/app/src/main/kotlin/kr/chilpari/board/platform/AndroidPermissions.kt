@@ -1,11 +1,14 @@
 package kr.chilpari.board.platform
 
+import android.Manifest
 import android.app.Activity
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 
@@ -25,8 +28,12 @@ class AndroidPermissions(private val context: Context) {
         return pm.isIgnoringBatteryOptimizations(context.packageName)
     }
 
-    fun notificationsEnabled(): Boolean =
-        context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() ?: false
+    /** 알림이 보일 수 있는가. Android 13 이상은 런타임 권한(`POST_NOTIFICATIONS`)과 앱 알림 설정이 둘 다 맞아야 참이다. */
+    fun notificationsEnabled(): Boolean {
+        val runtime = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (!PlatformPolicy(Build.VERSION.SDK_INT).notificationCanBeShown(runtime)) return false
+        return context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() ?: false
+    }
 
     /** 설정 화면을 연다. 그 기종에 화면이 없어 어느 것도 열리지 않으면 [OpenOutcome.NO_SCREEN]. */
     fun open(activity: Activity, kind: PermissionKind, snapshot: PermissionSnapshot): OpenOutcome =

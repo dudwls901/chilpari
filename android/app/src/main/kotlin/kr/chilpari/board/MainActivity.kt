@@ -6,10 +6,10 @@ import android.view.View
 import android.widget.FrameLayout
 import kr.chilpari.board.boot.ActivityRevive
 import kr.chilpari.board.host.ActivitySlot
-import kr.chilpari.board.platform.NotificationPermissionPrompt
 import kr.chilpari.board.settings.PollerSettingsResult
 import kr.chilpari.board.settings.SettingsStores
 import kr.chilpari.board.pairing.PairingActivity
+import kr.chilpari.board.ui.PermissionSetupActivity
 
 /**
  * 앱 화면. 오버레이 권한이 없을 때, 이 화면이 앞에 있는 동안만 서비스가 쥔 보드 화면(WebView)을 이 틀에 붙여
@@ -29,12 +29,16 @@ class MainActivity : Activity() {
 
             override fun onViewDetachedFromWindow(v: View) {}
         })
-        // Android 13 이상: 알림 권한 요청(거부해도 서비스는 돈다). 화면이 다시 만들어질 때(회전 등)는 다시 묻지 않는다.
-        if (savedInstanceState == null) NotificationPermissionPrompt.requestIfNeeded(this)
         // 앱 프로세스가 죽은 뒤 시스템이 서비스 재시작을 취소하고 화면만 띄운 경우, 서비스를 다시 시작한다(#123).
         ActivityRevive.run(this)
-        if (savedInstanceState == null && SettingsStores.create(applicationContext).readForPoller() !is PollerSettingsResult.Ok) {
-            startActivity(PairingActivity.intent(this))
+        // 연결이 없으면 칠판 QR 연결부터(연결이 끝나면 그 화면이 권한 화면을 거쳐 온다). 연결돼 있는데 빠진 권한이 있으면
+        // 권한 화면을 한 번 보인다(알림·다른 앱 위에 표시·배터리, [나중에] 가능). 화면이 다시 만들어질 때(회전 등)는 다시 띄우지 않는다.
+        if (savedInstanceState == null) {
+            if (SettingsStores.create(applicationContext).readForPoller() !is PollerSettingsResult.Ok) {
+                startActivity(PairingActivity.intent(this))
+            } else if (PermissionSetupActivity.needed(this)) {
+                startActivity(PermissionSetupActivity.intent(this))
+            }
         }
     }
 

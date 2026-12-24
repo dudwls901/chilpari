@@ -314,6 +314,10 @@ class SettingsActivity : Activity(), SettingsView {
             perms.addView(open, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             permissionRows[kind] = PermissionRowViews(status, guide, open)
         }
+        perms.addView(
+            button(R.string.settings_open_permission_setup, primary = true) { startActivity(PermissionSetupActivity.intent(this)) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(16), 0, 0) },
+        )
         column.addView(perms, cardParams())
 
         // 칠판 QR 연결(학교 고르기부터). 다른 학교로 옮기거나 토큰이 바뀌었을 때.
