@@ -6,8 +6,11 @@
 <!--
   U3 웹 보드: B1 연결 설정, B2 대기 화면, B3 호출 화면 (이슈 #21, #22).
   규칙
-  - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run(boardPoll, boardReport, boardInfo)뿐이다. boardInfo(급식·학사일정·시간표, 이슈 #92·#93)는 꾸밈일 뿐이라 실패해도 아무것도 보이지 않는다.
+  - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run(boardPoll, boardReport, boardInfo와 칠판 QR 연결의 pairStart, pairClaim)뿐이다. boardInfo(급식·학사일정·시간표, 이슈 #92·#93)는 꾸밈일 뿐이라 실패해도 아무것도 보이지 않는다.
   - 연결 코드는 주소 표시줄·콘솔·화면에 남기지 않는다. 입력은 가려서 받고, 저장한 뒤에는 입력칸을 비운다.
+  - 칠판 QR 연결(docs/spec-board-pairing.md 11장, 13장 5단계): 처음 열면 학년·반 숫자 단추 → QR + 확인 숫자를 보이고 교사 폰의 승인을 기다린다.
+    S는 crypto.getRandomValues, h는 crypto.subtle의 SHA-256으로 화면 안에서 만들고(S는 메모리에만), QR은 core의 qr_로 캔버스에 그린다(외부 자원 없음).
+    승인되면 받은 토큰·학년·반을 연결 코드로 저장할 때와 같은 저장소(chilpari.board)에 같은 모양으로 저장한다. 연결 코드 입력은 예비로 남긴다.
   - 논리는 core/(아래 core_client)에 있고, 여기는 화면을 그리고 이어 주기만 한다.
   - 앱 모드(이슈 #85): window.ChilpariBoardBridge가 있으면 앱(WebView) 안이다. 이때 화면은 자기 폴링·보고·소리·토큰 처리를 모두 끄고
     서비스가 쌓아 둔 사건을 다리로 당겨 받는다(docs/spec-poc2.md 3-3). 다리가 없으면 아래 웹 동작과 같다.
@@ -60,6 +63,21 @@
   .row { display: flex; gap: 12px; }
   .row > div { flex: 1; }
   #message { min-height: 2.4em; margin-top: 12px; font-size: 20px; }
+  /* 칠판 QR 연결: 큰 숫자 단추(멀리서 누르기 쉽게), QR은 화면 높이의 60% 안팎, 늘 흰 바탕(다크에서도 폰 카메라가 읽게) */
+  #pair-panel.wide { width: min(1400px, 100%); }
+  #pair-sub { font-size: 26px; font-weight: 700; margin: 0 0 16px; }
+  .pair-grid { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+  .pair-grid button { margin: 0; min-width: 132px; min-height: 88px; font-size: 34px; }
+  #pair-qr-box { display: flex; gap: 40px; align-items: center; justify-content: center; }
+  #pair-qr { width: min(60vh, 620px); height: min(60vh, 620px); image-rendering: pixelated; background: #fff; border-radius: 18px; flex: none; }
+  #pair-side { text-align: left; max-width: 520px; }
+  #pair-side .lab { font-size: 24px; color: var(--ink2); font-weight: 700; }
+  #pair-check { font-size: 120px; font-weight: 800; letter-spacing: 6px; line-height: 1.1; color: var(--acc-text); font-variant-numeric: tabular-nums; }
+  #pair-guide { font-size: 22px; color: var(--ink2); }
+  #pair-remaining { font-size: 24px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+  #pair-msg { min-height: 1.6em; margin-top: 14px; font-size: 24px; }
+  #pair-msg.good { color: var(--okc); font-size: 40px; font-weight: 800; }
+  #pair-msg.bad { color: var(--badc); }
   .good { color: var(--okc); } .bad { color: var(--badc); }
 
   /* ===== 유리 카드 ===== */
@@ -328,7 +346,28 @@
 <body>
 
 <main id="settings" hidden>
-  <div class="form">
+  <div id="pair-panel" class="form" hidden>
+    <h1>칠판 연결</h1>
+    <p id="pair-sub"></p>
+    <div id="pair-grid" class="pair-grid"></div>
+    <div id="pair-qr-box" hidden>
+      <canvas id="pair-qr" width="0" height="0" role="img" aria-label="연결 QR 코드"></canvas>
+      <div id="pair-side">
+        <div class="lab">확인 숫자</div>
+        <div id="pair-check"></div>
+        <p id="pair-guide">폰 카메라로 찍고, 폰에 뜬 숫자가 이 숫자와 같을 때만 승인하세요.</p>
+        <div id="pair-remaining"></div>
+      </div>
+    </div>
+    <div id="pair-msg" role="status"></div>
+    <div>
+      <button id="pair-retry-btn" type="button" hidden>다시 요청</button>
+      <button id="pair-back-btn" type="button" class="secondary" hidden>학년 다시 고르기</button>
+      <button id="pair-code-btn" type="button" class="secondary">연결 코드로 연결</button>
+      <button id="pair-cancel-btn" type="button" class="secondary" hidden>취소</button>
+    </div>
+  </div>
+  <div id="code-panel" class="form">
     <h1>보드 연결 설정</h1>
     <label for="code">연결 코드</label>
     <input id="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="관리자가 만든 연결 코드를 붙여넣으세요">
@@ -347,6 +386,7 @@
       <button id="test-btn" type="button">연결 테스트</button>
       <button id="save-btn" type="button" disabled>저장</button>
       <button id="cancel-btn" type="button" class="secondary" hidden>취소</button>
+      <button id="code-qr-btn" type="button" class="secondary">QR로 연결</button>
     </div>
     <div id="message" role="status"></div>
   </div>
@@ -618,6 +658,9 @@
 
   function openSettings() {
     if (appMode) { bridgeCall('openSettings'); return; } // 연결 설정은 앱(네이티브)이 맡는다
+    stopPairing();
+    $('pair-panel').hidden = true;
+    $('code-panel').hidden = false;
     pollRun++;
     clearTimeout(pollTimer);
     queue = boardQueue_.createQueue(0);
@@ -672,12 +715,168 @@
   function saveForm() {
     var checked = readForm();
     if (!testedOk || !checked.ok) { setMessage('먼저 연결 테스트를 통과해야 합니다.', 'bad'); return; }
-    settings = checked.settings;
     $('code').value = ''; // 입력칸에서 연결 코드를 지운다
-    var stored = storeSettings(settings);
+    var stored = applySettings(checked.settings);
     startStandby();
     if (!stored) setNote('이 브라우저는 설정을 저장하지 못합니다(시크릿 모드 등). 다시 열면 연결 코드를 다시 입력해야 합니다.');
   }
+
+  // 연결 코드로든 QR로든 연결이 끝나면 여기서 같은 저장소에 같은 모양({ token, grade, class })으로 저장한다
+  function applySettings(s) {
+    settings = s;
+    return storeSettings(s);
+  }
+
+  // ---- B1 칠판 QR 연결 (docs/spec-board-pairing.md 11장): 학년·반 숫자 단추 → QR + 확인 숫자 → 교사 폰 승인 ----
+  var pairing = null;
+  var pairDrawn = '';         // 지금 캔버스에 그린 승인 주소 (같은 주소면 다시 그리지 않는다)
+  var pairBackAction = null;  // [학년 다시 고르기]·[학년·반 바꾸기]
+
+  // S(무작위 32바이트, 16진수)와 h = SHA-256(S 원본 바이트). 이 브라우저가 못 하면 done(null, null)
+  function makePairSecret(done) {
+    var c = typeof crypto !== 'undefined' ? crypto : null;
+    if (!c || typeof c.getRandomValues !== 'function' || !c.subtle || typeof c.subtle.digest !== 'function') { done(null, null); return; }
+    var bytes = new Uint8Array(32);
+    c.getRandomValues(bytes);
+    var s = boardPairing_.bytesToHex(bytes);
+    c.subtle.digest('SHA-256', bytes).then(function (buf) { done(s, boardPairing_.bytesToHex(new Uint8Array(buf))); }, function () { done(null, null); });
+  }
+
+  function pairCall(name, args, ok, fail) {
+    if (name === 'pairStart') google.script.run.withSuccessHandler(ok).withFailureHandler(fail).pairStart(args[0], args[1], args[2]);
+    else if (name === 'pairClaim') google.script.run.withSuccessHandler(ok).withFailureHandler(fail).pairClaim(args[0], args[1]);
+  }
+
+  function pairFlow() {
+    if (pairing) return pairing;
+    pairing = boardPairing_.createPairingFlow({
+      call: pairCall,
+      schedule: function (ms, fn) { var id = setTimeout(fn, ms); return function () { clearTimeout(id); }; },
+      now: function () { return Date.now(); },
+      makeSecret: makePairSecret,
+      save: function (s) {
+        var checked = boardUi_.validateSettings({ code: '', grade: s.grade, klass: s['class'], savedToken: s.token });
+        return checked.ok ? applySettings(checked.settings) : false;
+      },
+      done: function (stored) {
+        if (!settings) { openPairing(); return; } // 저장할 값이 틀렸다(그럴 일은 없다)
+        stopPairing();
+        startStandby();
+        if (!stored) setNote('이 브라우저는 설정을 저장하지 못합니다(시크릿 모드 등). 다시 열면 다시 연결해야 합니다.');
+      },
+      render: renderPairing
+    });
+    return pairing;
+  }
+
+  function stopPairing() {
+    if (pairing) pairing.stop();
+    pairDrawn = '';
+  }
+
+  // 처음 열 때(저장된 설정 없음)와 [QR로 연결]
+  function openPairing() {
+    if (appMode) { bridgeCall('openSettings'); return; }
+    openSettings();
+    $('code-panel').hidden = true;
+    $('pair-panel').hidden = false;
+    $('pair-cancel-btn').hidden = settings === null;
+    pairFlow().start();
+  }
+
+  function addPairButton(text, onClick) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    b.addEventListener('click', onClick);
+    $('pair-grid').appendChild(b);
+  }
+
+  function drawPairQr(link) {
+    if (link === pairDrawn) return;
+    var canvas = $('pair-qr');
+    var qr = qr_.encodeText(link, 'M');
+    if (!qr || !canvas || typeof canvas.getContext !== 'function') return;
+    var ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    var fit = qr_.fitScale(qr.size, 640);
+    canvas.width = fit.px;
+    canvas.height = fit.px;
+    qr_.paintQr(ctx, qr, fit.scale);
+    pairDrawn = link;
+  }
+
+  var PAIR_FAIL_TEXT = {
+    unreachable: boardPairing_.TEXT.failUnreachable,
+    unsupported: boardPairing_.TEXT.failUnsupported,
+    not_ready: boardPairing_.TEXT.failNotReady,
+    no_crypto: boardPairing_.TEXT.failNoCrypto
+  };
+
+  function renderPairing(ui) {
+    var T = boardPairing_.TEXT;
+    var STEP = boardPairing_.STEP;
+    var Q = boardPairing_.QR_STATE;
+    var sub = '';
+    var msg = '';
+    var kind = '';
+    var retry = '';
+    var back = '';
+    pairBackAction = null;
+    $('pair-grid').textContent = '';
+    if (ui.step === STEP.GRADE) {
+      sub = T.pickGrade;
+      boardPairing_.gradeChoices().forEach(function (g) { addPairButton(g + '학년', function () { pairFlow().pickGrade(g); }); });
+    } else if (ui.step === STEP.CLASS) {
+      sub = T.pickClass(ui.grade);
+      boardPairing_.classChoices().forEach(function (c) { addPairButton(c + '반', function () { pairFlow().pickClass(c); }); });
+      back = T.backToGrades;
+      pairBackAction = function () { pairFlow().backToGrades(); };
+    } else if (ui.step === STEP.QR) {
+      sub = T.qrTitle(ui.grade, ui.klass);
+      back = T.changeClass;
+      pairBackAction = function () { pairFlow().changeClass(); };
+      if (ui.qr === Q.STARTING) msg = T.starting;
+      else if (ui.qr === Q.BUSY) msg = T.busy;
+      else if (ui.qr === Q.SAVING) msg = T.saving;
+      else if (ui.qr === Q.REJECTED) { msg = T.rejected; kind = 'bad'; retry = T.retry; }
+      else if (ui.qr === Q.TIMED_OUT) { msg = T.timedOut; kind = 'bad'; retry = T.restart; }
+    } else if (ui.step === STEP.CONNECTED) {
+      msg = T.connected + ' · ' + T.connectedClass(ui.grade, ui.klass);
+      kind = 'good';
+    } else if (ui.step === STEP.FAILED) {
+      msg = PAIR_FAIL_TEXT[ui.failure] || T.failUnreachable;
+      kind = 'bad';
+      if (ui.failure !== 'no_crypto') retry = T.tryAgain;
+      back = T.changeClass;
+      pairBackAction = function () { pairFlow().changeClass(); };
+    }
+    var waiting = ui.step === STEP.QR && ui.qr === Q.WAITING && ui.request;
+    $('pair-panel').className = 'form' + (ui.step === STEP.QR ? ' wide' : '');
+    $('pair-sub').textContent = sub;
+    $('pair-qr-box').hidden = !waiting;
+    if (waiting) {
+      drawPairQr(ui.request.link);
+      $('pair-check').textContent = pairing_.spacedCheck(ui.request.check);
+      $('pair-remaining').textContent = T.remaining(boardPairing_.formatRemaining(ui.remainingSec));
+    } else {
+      pairDrawn = '';
+      $('pair-check').textContent = '';
+    }
+    $('pair-msg').textContent = msg;
+    $('pair-msg').className = kind;
+    $('pair-retry-btn').hidden = retry === '';
+    $('pair-retry-btn').textContent = retry;
+    $('pair-back-btn').hidden = back === '';
+    $('pair-back-btn').textContent = back;
+    $('pair-code-btn').hidden = ui.step === STEP.CONNECTED;
+  }
+
+  $('pair-retry-btn').addEventListener('click', function () { pairFlow().retry(); });
+  $('pair-back-btn').addEventListener('click', function () { if (pairBackAction) pairBackAction(); });
+  $('pair-code-btn').addEventListener('click', openSettings);
+  $('pair-cancel-btn').addEventListener('click', function () { stopPairing(); if (settings) startStandby(); });
+  $('code-qr-btn').addEventListener('click', openPairing);
 
   // 입력을 바꾸면 이전 테스트 결과는 무효
   ['code', 'grade', 'klass'].forEach(function (id) {
@@ -1534,7 +1733,7 @@
     setInterval(pullEvents, PULL_INTERVAL_MS);
   } else {
     settings = loadSettings();
-    if (settings) startStandby(); else openSettings();
+    if (settings) startStandby(); else openPairing();
   }
 </script>
 <?!= include_('screen_loader') ?>
