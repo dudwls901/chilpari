@@ -2888,6 +2888,26 @@ test('진단 화면: 학교 서버 버전 줄이 폴링·boardInfo 성공 응답
   }
 });
 
+test('앱 모드: boardInfo로 안 학교 서버 버전을 apiVersion 없는 폴링 사건이 0으로 덮지 않는다 (2026-12-24 칠판의 거짓 "API 0")', () => {
+  const p = openApp({ infoToken: APP_TOKEN });
+  p.infos[0].ok({ ok: true, configured: false, apiVersion: 1 });
+  deliver(p, ev('pollNoCalls'), ev('pollNoticeRev'));
+  assert.equal(serverApiDiagLine(p), '학교 서버 버전: API 1');
+  // 새 앱은 사건에 서버의 apiVersion을 싣는다: 그것도 따른다
+  const q = openApp({ infoToken: APP_TOKEN });
+  deliver(q, ev('pollApiVersion'));
+  assert.equal(serverApiDiagLine(q), '학교 서버 버전: API 1');
+  deliver(q, ev('pollApiVersion', { apiVersion: 0 }));
+  assert.equal(serverApiDiagLine(q), `학교 서버 버전: API 0 (이 화면은 1 이상 필요). ${UPDATE_TEXT}`, '서버가 정말 0이라고 하면 안내');
+  // 칸 없는 사건만 받았으면 아직 모른다
+  const r = openApp({ infoToken: APP_TOKEN });
+  deliver(r, ev('pollNoCalls'));
+  assert.equal(serverApiDiagLine(r), '학교 서버 버전: 확인 전');
+  // 거부 사건은 판단하지 않는다
+  deliver(r, ev('pollRejected'));
+  assert.equal(serverApiDiagLine(r), '학교 서버 버전: 확인 전');
+});
+
 test('학교 서버 업데이트 안내는 학생 앞 화면에 띄우지 않는다 (진단 리포트에만 있다)', () => {
   const p = openPage({ stored: saved() });
   p.pending[0].ok({ ok: true, calls: [], cursor: 0 });

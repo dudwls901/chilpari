@@ -53,6 +53,44 @@ class BoardPollerUnitTest {
     }
 
     @Test
+    fun apiVersionIsPassedToTheScreenOnlyWhenAnIntegerTable() {
+        // 화면 B4가 "학교 서버 버전"을 앱 모드에서도 바르게 보이게 서버의 apiVersion을 사건에 옮긴다(2026-12-24 거짓 "API 0").
+        data class Case(val value: Any?, val expected: Int?)
+        for (c in listOf(
+            Case(null, null),
+            Case(1, 1),
+            Case(0, 0),
+            Case(2.0, 2),
+            Case(1.5, null),
+            Case(-1, null),
+            Case(10_000, null),
+            Case("1", null),
+            Case(true, null),
+            Case(JSONArray(), null),
+        )) {
+            val r = Rig()
+            r.server.apiVersion = c.value
+            r.run(1)
+            val e = JSONArray(r.poller.takeEventsJson()).getJSONObject(0)
+            if (c.expected == null) assertFalse("값 ${c.value}", e.has("apiVersion")) else assertEquals("값 ${c.value}", c.expected, e.getInt("apiVersion"))
+        }
+    }
+
+    @Test
+    fun pageReadyReplaysTheLastApiVersion() {
+        val rig = Rig()
+        rig.server.apiVersion = 1
+        rig.run(1)
+        rig.poller.takeEventsJson()
+        rig.server.apiVersion = null
+        rig.server.addCall()
+        rig.run(4_000)
+        rig.poller.takeEventsJson()
+        rig.poller.onPageReady(0)
+        assertEquals(1, JSONArray(rig.poller.takeEventsJson()).getJSONObject(0).getInt("apiVersion"))
+    }
+
+    @Test
     fun noticeRevChangeIsPassedAndPageReadyReplaysTheLastOne() {
         val rig = Rig()
         rig.server.noticeRev = "aa11"

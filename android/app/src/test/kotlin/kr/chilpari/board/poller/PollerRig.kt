@@ -76,6 +76,8 @@ class FakeServer(private val clock: FakeClock, var skewMs: Long = 0L) : Transpor
     var onPoll: (() -> Unit)? = null
     /** 응답에 싣는 공지 번호(null이면 필드 없음). 값의 형은 아무거나 줄 수 있다(이상한 값 시험용). */
     var noticeRev: Any? = null
+    /** 응답에 싣는 apiVersion(null이면 필드 없음). 값의 형은 아무거나. */
+    var apiVersion: Any? = null
 
     val reportAttempts = mutableListOf<Attempt>()
     val pollStarts = mutableListOf<Long>()
@@ -140,7 +142,8 @@ class FakeServer(private val clock: FakeClock, var skewMs: Long = 0L) : Transpor
             return ApiResult.fromJson(
                 JSONObject().put("ok", true).put("calls", arr).put("cursor", outCursor).put("lastSeq", lastSeq)
                     .put("serverTime", Instant.ofEpochMilli(now).toString())
-                    .also { o -> noticeRev?.let { o.put("noticeRev", it) } },
+                    .also { o -> noticeRev?.let { o.put("noticeRev", it) } }
+                    .also { o -> apiVersion?.let { o.put("apiVersion", it) } },
             )
         } finally {
             inFlight -= 1

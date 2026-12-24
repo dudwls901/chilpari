@@ -233,6 +233,7 @@ GitHub는 개발자가 쓰는 외부 서비스다. 위 요청에 학생 정보·
 - [x] 응답의 `apiVersion`: `boardPoll`·`boardInfo`·교사 함수 6개의 성공 응답(`server/Version.js` `apiVersionField_`). 실패 응답·`boardReport`·칠판 연결 함수·listcheck 답은 그대로
 - [x] "새 버전 있음": `onOpen`은 단순 트리거라 외부 요청을 못 한다. 그래서 이미 있는 정리 작업 트리거(`초기화`가 켬, 1시간마다)가 12시간에 한 번 `main`의 `release/latest.json`을 주소만 있는 GET으로 읽어 번호를 Script Properties에 두고, `onOpen`은 그 값만 보고 시트 오른쪽 아래 알림(toast)을 띄운다. 관리자 할 일·메뉴·권한은 늘지 않는다(외부 요청 권한은 NEIS·학교 등록이 이미 쓴다)
 - [x] 교사 화면 맨 위 "학교 서버 업데이트가 필요합니다. 학교 관리자에게 알려 주세요"(학급·학생 목록 성공 응답의 `apiVersion`이 낮을 때). 보드는 진단 화면(B4)의 `학교 서버 버전` 줄에만
+- [x] 앱 모드 보드(2026-12-24 고침): 앱의 폴링 사건은 서버 응답을 옮겨 담은 것이라 옛 앱은 `apiVersion` 칸을 싣지 않았다. 화면이 칸이 없으면 0으로 적어서, `boardInfo`로 안 `API 1`을 다음 폴링 사건이 0으로 덮고 B4에 거짓 "학교 서버 업데이트 필요"가 떴다. 이제 앱 폴러가 서버의 `apiVersion`(0~9999 정수)을 사건에 싣고, 화면은 앱의 폴링 사건에서는 칸이 있을 때만 값을 고친다(`core/version.js` `nextServerApi`). 웹 보드처럼 서버 응답을 그대로 받을 때는 칸이 없으면 지금처럼 0(옛 서버)이다
 - [ ] 사람이 확인(needs-device-test): 실제 시트에서 `onOpen` 알림이 뜨는지, 트리거에서 raw.githubusercontent.com을 읽는지
 - 0단계에서는 화면이 서버와 함께 배포되므로 안내가 뜰 일이 없다. 2단계(화면 코드를 개발자 공개 페이지에서 받음)부터 쓰인다
 - 요청이 GitHub에 남기는 것: 구글 서버의 IP와 Apps Script의 기본 User-Agent뿐이다(학교 이름·주소·토큰·학생 정보 없음). GitHub raw 접근 기록은 저장소 주인(개발자)이 볼 수 없다

@@ -56,6 +56,7 @@ class BoardPoller(
     private var shownSeq: Long
     private var lastSeq: Long? = null
     private var noticeRev: String? = null // 마지막으로 받은 공지 번호(검사 통과한 것만). 화면이 새로 뜰 때 한 번 더 건넨다
+    private var apiVersion: Int? = null // 마지막으로 받은 서버 apiVersion(0 이상 정수만). 화면 B4의 학교 서버 버전
     private var offsetMs = 0L
     private var failures = 0
     private var pollDueAt: Long
@@ -143,6 +144,8 @@ class BoardPoller(
         // 공지 번호는 호출 처리와 무관하다: 모양이 틀리면 없는 것으로 친다(검사는 NoticeRev). 글자 내용은 받지도 건네지도 않는다.
         val rev = NoticeRev.parse(body.opt("noticeRev"))
         if (rev != null) noticeRev = rev
+        val api = apiVersionOf(body.opt("apiVersion"))
+        if (api != null) apiVersion = api
         observe { observer.onPoll(true, finishedAt - startedAt, null, if (serverTime != null) offsetMs else null) }
 
         var reset = false
@@ -181,7 +184,7 @@ class BoardPoller(
             enqueueReport(id, STAGE_RECEIVED, "")
             observe { observer.onCallReceived(id) }
         }
-        pushEvent(PollEvent(true, startedAt, finishedAt, handOver, serverCursor, serverLastSeq, serverTime, null, rev))
+        pushEvent(PollEvent(true, startedAt, finishedAt, handOver, serverCursor, serverLastSeq, serverTime, null, rev, api))
         pollDueAt = nextPollAt(startedAt, finishedAt)
     }
 
@@ -272,7 +275,7 @@ class BoardPoller(
         retained.entries.removeAll { it.value.first <= shownSeq }
         if (again.isNotEmpty()) {
             val serverNow = Instant.ofEpochMilli(now + offsetMs).toString()
-            events.add(PollEvent(true, now, now, again, cursor, lastSeq, serverNow, null, noticeRev))
+            events.add(PollEvent(true, now, now, again, cursor, lastSeq, serverNow, null, noticeRev, apiVersion))
         }
     }
 
@@ -359,6 +362,9 @@ class BoardPoller(
             // 삼킨다
         }
     }
+
+    /** `apiVersion` 칸: 0..9999 정수만(글자·소수·음수는 없는 것으로). 원본 규칙: core/version.js serverApiOf. */
+    internal fun apiVersionOf(v: Any?): Int? = longOrNull(v)?.takeIf { it in 0L..9999L }?.toInt()
 
     private fun longOrNull(v: Any?): Long? = (v as? Number)?.takeIf { it.toDouble() == Math.floor(it.toDouble()) }?.toLong()
 
