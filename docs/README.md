@@ -4,9 +4,11 @@
 |---|---|
 | [decisions.md](decisions.md) | 결정 / 제안 / 미정 요약. 기획서와 다르면 이쪽이 최신 |
 | [admin-flow.md](admin-flow.md) | 학교 관리자 설치 흐름(사무실 한 번 + 교실마다). 모든 변경의 기준 |
+| [board-check.md](board-check.md) | 칠판 확인 목록: 실제 칠판(A13·A11)과 폰에서 할 확인을 하는 순서대로 모은 표(준비 → 설치·권한 → QR 연결 → 소리 → 호출 → 대기 화면 → 재부팅 → 5개 조건 → A11 → 자동 업데이트) |
 | [workflow.md](workflow.md) | 브랜치, 커밋, PR, 리뷰, 역할, 컨텍스트 이어받기 |
 | [dev-environment.md](dev-environment.md) | Mac 설정: Claude Code, Android Studio, gh, clasp |
 | [spec-poc1.md](spec-poc1.md) | PoC-1 기술 명세: 시트 스키마, 상태 전이표, 서버 함수, 테스트 목록 |
+| [poc2-results.md](poc2-results.md) | PoC-2 칠판 실측 결과 표(5개 조건)와 현장 확인 기록(2026-12-24 첫 현장 확인) |
 | [spec-poc2.md](spec-poc2.md) | PoC-2 기술 명세 [제안]: 안드로이드 보드 앱 구조, U4 측정 도구, 시험 전략, 이슈 분해 |
 | [spec-board-pairing.md](spec-board-pairing.md) | 칠판 QR 연결 설계 [결정 2026-12-21]: 학교 고르기 → 학년·반 → QR → 교사 폰 승인(교사용 링크 열쇠), 연결 기록, 공개 학교 목록, 기술 시험 결과 |
 | [design-auto-update.md](design-auto-update.md) | 업데이트를 학교에 전하는 방법 [제안, 설계 검토]: 바뀌는 것의 종류, 선택지(업데이트 메뉴·개발자 공개 페이지·라이브러리 등) 비교, 신뢰·보안, 추천 단계, 사용자 결정 |
