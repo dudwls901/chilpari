@@ -4,13 +4,8 @@ import android.app.Activity
 import android.os.Bundle
 import android.view.View
 import android.widget.FrameLayout
-import android.util.Log
-import kr.chilpari.board.boot.BoardServiceStarter
-import kr.chilpari.board.boot.LaunchRevive
+import kr.chilpari.board.boot.ActivityRevive
 import kr.chilpari.board.host.ActivitySlot
-import kr.chilpari.board.net.BoardLog
-import kr.chilpari.board.service.PollerHostHolder
-import kr.chilpari.board.service.PollerSettingsSource
 import kr.chilpari.board.platform.NotificationPermissionPrompt
 import kr.chilpari.board.settings.PollerSettingsResult
 import kr.chilpari.board.settings.SettingsStores
@@ -37,13 +32,7 @@ class MainActivity : Activity() {
         // Android 13 이상: 알림 권한 요청(거부해도 서비스는 돈다). 화면이 다시 만들어질 때(회전 등)는 다시 묻지 않는다.
         if (savedInstanceState == null) NotificationPermissionPrompt.requestIfNeeded(this)
         // 앱 프로세스가 죽은 뒤 시스템이 서비스 재시작을 취소하고 화면만 띄운 경우, 서비스를 다시 시작한다(#123).
-        val store = SettingsStores.create(applicationContext)
-        LaunchRevive(
-            state = { PollerHostHolder.host.state() },
-            settings = PollerSettingsSource { store.readForPoller() },
-            starter = BoardServiceStarter { BoardService.start(applicationContext) },
-            log = BoardLog { Log.i("ChilpariService", it) },
-        ).onActivityCreated()
+        ActivityRevive.run(this)
         if (savedInstanceState == null && SettingsStores.create(applicationContext).readForPoller() !is PollerSettingsResult.Ok) {
             startActivity(PairingActivity.intent(this))
         }

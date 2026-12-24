@@ -27,6 +27,7 @@ import android.widget.TextView
 import java.util.concurrent.Executors
 import kr.chilpari.board.BoardService
 import kr.chilpari.board.R
+import kr.chilpari.board.boot.ActivityRevive
 import kr.chilpari.board.logic.CodeFileResult
 import kr.chilpari.board.logic.ConnectionCodeFile
 import kr.chilpari.board.host.AndroidSettingsOpener
@@ -108,6 +109,8 @@ class SettingsActivity : Activity(), SettingsView {
         super.onCreate(savedInstanceState)
         setTitle(R.string.settings_title) // 제목 막대는 없지만 최근 앱 목록 이름으로 쓰인다
         setContentView(buildContent())
+        // 이 화면만 새 프로세스로 다시 띄워졌을 때도 서비스를 되살린다(#123).
+        ActivityRevive.run(this)
 
         val store = SettingsStores.create(applicationContext)
         val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
