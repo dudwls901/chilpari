@@ -148,7 +148,9 @@ function directoryChooseSchool_(ui) {
 }
 
 // ---- 등록 (메뉴 `학교 등록`과 `처음 설정` 창이 같이 쓴다) ----
-// 준비(plan)를 만들고 목록 서비스에 등록한다. 성공하면 등록 비밀·학교 코드를 저장하고, 고른 학교를 NEIS 학교로도 저장한다(비어 있을 때만).
+const DIRECTORY_NEIS_REPLACED_NOTE = '보드 대기 화면의 급식·학사일정도 이 학교 것으로 바꿨습니다.';
+const DIRECTORY_NEIS_CLEARED_NOTE = '보드 대기 화면의 급식·학사일정은 잠시 뒤 이 학교 것으로 나옵니다.';
+// 준비(plan)를 만들고 목록 서비스에 등록한다. 성공하면 등록 비밀·학교 코드를 저장하고, 고른 학교를 NEIS 학교로도 저장한다(다른 학교가 있으면 바꾼다).
 // 결과: { ok: 등록됨(목록이 ok로 답함), notice: { title, message }, teacherKeyMade, missing?: 준비가 덜 됨 }
 function directoryRegisterSchool_(school, url, plan) {
   const missing = directoryApplyReadyPlan_(plan);
@@ -171,24 +173,35 @@ function directoryRegisterSchool_(school, url, plan) {
     }
   }
   const ok = Boolean(res && res.ok === true);
+  let neisResult = null;
   if (ok) {
     if (directoryLink_.isSecret(res.secret)) props.setProperty(DIRECTORY_SECRET_PROP, res.secret);
     props.setProperty(DIRECTORY_CODE_PROP, school.code);
     const name = res.school && typeof res.school.name === 'string' && res.school.name !== '' ? res.school.name : school.name;
     if (name) props.setProperty(DIRECTORY_NAME_PROP, String(name).slice(0, 40)); // 처음 설정 창에 보일 학교 이름(공개 값)
-    // 학교는 한 번만 고른다(이슈 #187): 급식·학사일정에도 이 학교를 쓴다. 교육청 코드를 모르면 NEIS에서 학교 코드로 읽는다(키 없이 됨)
+    // 학교는 한 번만 고른다(이슈 #187): 급식·학사일정에도 이 학교를 쓴다. 다른 NEIS 학교가 저장돼 있어도 등록한 학교로 맞춘다(2026-12-24 결정).
+    // 교육청 코드를 모르면 NEIS에서 학교 코드로 읽는다(키 없이 됨)
     try {
-      neisAdoptSchool_({ office: school.office, school: school.code, kind: school.kind });
+      neisResult = neisAdoptSchool_({ office: school.office, school: school.code, kind: school.kind }, { replace: true });
       if (!neis_.isOfficeCode(school.office)) {
         const found = neisSchoolByCode_(school.code);
-        if (found) neisAdoptSchool_(found);
+        if (found) neisResult = neisAdoptSchool_(found, { replace: true });
       }
     } catch (e) {
-      // 등록은 끝났다. NEIS 학교는 boardInfo가 나중에 등록 기록으로 채운다(neisAdoptRegisteredSchool_)
+      // 등록은 끝났다. 아래에서 앞 학교만 지우면 boardInfo가 나중에 등록 기록으로 채운다(neisAdoptRegisteredSchool_)
+    }
+    // 교육청 코드를 못 읽어 바꾸지 못했는데 다른 학교가 남아 있으면 그 학교를 지운다(앞 학교 급식이 계속 나오지 않게)
+    if (neisResult === null) {
+      try {
+        if (neisDropOtherSchool_(school.code)) neisResult = 'cleared';
+      } catch (e) {
+        // 지우지 못해도 등록 결과는 그대로다
+      }
     }
   }
   const notice = directoryLink_.directoryNotice('register', res, directoryLink_.schoolLabel(res && res.school ? res.school : school));
-  return { ok, notice, teacherKeyMade: plan.teacherKey };
+  const neisNote = neisResult === 'replaced' ? DIRECTORY_NEIS_REPLACED_NOTE : neisResult === 'cleared' ? DIRECTORY_NEIS_CLEARED_NOTE : '';
+  return { ok, notice: neisNote ? { title: notice.title, message: notice.message + ' ' + neisNote } : notice, teacherKeyMade: plan.teacherKey };
 }
 
 // ---- 시트 메뉴 `학교 등록` ----
