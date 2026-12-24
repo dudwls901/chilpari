@@ -301,16 +301,43 @@ test('NEIS 학교가 저장돼 있으면(인증키가 없어도) 이름을 묻�
   }
 });
 
-test('이미 다른 NEIS 학교가 저장돼 있으면 등록해도 NEIS 학교는 바꾸지 않는다', () => {
+test('이미 다른 NEIS 학교가 저장돼 있으면 등록한 학교로 바꾸고, 앞 학교의 급식·시간표 마지막 성공값과 캐시를 지운다. 인증키는 그대로다 (2026-12-24 결정)', () => {
+  const KEY = 'k'.repeat(24);
   const { t } = make({
-    props: { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH, NEIS_OFFICE_CODE: 'Y88', NEIS_SCHOOL_CODE: '7000009' },
+    props: {
+      TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH, NEIS_API_KEY: KEY,
+      NEIS_OFFICE_CODE: 'Y88', NEIS_SCHOOL_CODE: '7000009', NEIS_SCHOOL_KIND: '고등학교',
+      NEIS_LAST_GOOD: '{"meal":{}}', NEIS_LG_TT_7000009_1_1_20261221: '{}', SCHOOL_INFO_OFF: '1',
+    },
     ...REGISTER_FLOW,
     directory: publicAnswer,
   });
+  t.cache.NEIS_INFO = '{"old":true}';
+  t.cache.NEIS_FAIL = '1';
   t.run('menuDirectoryRegister()');
-  assert.equal(t.props.NEIS_SCHOOL_CODE, '7000009');
-  assert.equal(t.props.NEIS_OFFICE_CODE, 'Y88');
   assert.equal(t.props.DIRECTORY_CODE, '1234567');
+  assert.equal(t.props.NEIS_SCHOOL_CODE, '1234567');
+  assert.equal(t.props.NEIS_OFFICE_CODE, 'Z99');
+  assert.equal(t.props.NEIS_SCHOOL_KIND, '중학교');
+  assert.equal(t.props.NEIS_API_KEY, KEY, '인증키는 건드리지 않는다');
+  assert.equal(t.props.NEIS_LAST_GOOD, undefined, '앞 학교의 급식·일정 마지막 성공값을 지운다');
+  assert.equal(t.props.NEIS_LG_TT_7000009_1_1_20261221, undefined, '앞 학교의 시간표 마지막 성공값을 지운다');
+  assert.equal(t.props.SCHOOL_INFO_OFF, undefined);
+  assert.equal(t.cache.NEIS_INFO, undefined, '급식·일정 캐시를 지운다');
+  assert.equal(t.cache.NEIS_FAIL, undefined);
+  assert.equal(ended(t), 'link:등록했습니다');
+  assert.match(t.dialogs.at(-1).output.content, /급식·학사일정도 이 학교 것으로 바꿨습니다/, '결과 안내에 짧게 알린다');
+});
+
+test('이미 같은 NEIS 학교면 그대로 두고 결과 안내에 바꿨다는 말을 붙이지 않는다', () => {
+  const { t } = make({
+    props: { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH, NEIS_OFFICE_CODE: 'Z99', NEIS_SCHOOL_CODE: '1234567', NEIS_LAST_GOOD: '{"meal":{}}' },
+    directory: publicAnswer,
+  });
+  t.run('menuDirectoryRegister()');
+  assert.equal(t.props.NEIS_SCHOOL_CODE, '1234567');
+  assert.equal(t.props.NEIS_LAST_GOOD, '{"meal":{}}', '같은 학교면 마지막 성공값을 그대로 쓴다');
+  assert.doesNotMatch(t.dialogs.at(-1).output.content, /이 학교 것으로/);
 });
 
 test('키 없이 찾은 후보가 5곳을 넘으면 목록 서비스의 후보(10곳)를 쓰고, 고른 학교의 교육청 코드는 NEIS에서 학교 코드로 읽어 저장한다', () => {
@@ -334,6 +361,23 @@ test('등록은 됐는데 NEIS에서 교육청 코드를 못 읽으면 NEIS 학�
   assert.equal(t.props.NEIS_SCHOOL_CODE, undefined);
   assert.equal(t.props.NEIS_OFFICE_CODE, undefined);
   assert.equal(ended(t), 'link:등록했습니다');
+});
+
+test('교육청 코드를 못 읽어 바꾸지 못했는데 다른 NEIS 학교가 남아 있으면 그 학교를 지운다 (boardInfo가 나중에 등록한 학교로 채운다)', () => {
+  const many = Array.from({ length: 7 }, (_, i) => NEIS_ROW({ SD_SCHUL_CODE: String(1234567 + i) }));
+  const { t } = make({
+    props: { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH, NEIS_OFFICE_CODE: 'Y88', NEIS_SCHOOL_CODE: '7000009', NEIS_LAST_GOOD: '{"meal":{}}', SCHOOL_INFO_OFF: '1' },
+    neis: (url) => (url.includes('SCHUL_NM=') ? neisFake(many)(url) : { RESULT: { CODE: 'ERROR-500' } }),
+    ...REGISTER_FLOW,
+    directory: publicAnswer,
+  });
+  t.run('menuDirectoryRegister()');
+  assert.equal(t.props.DIRECTORY_CODE, '1234567');
+  assert.equal(t.props.NEIS_SCHOOL_CODE, undefined);
+  assert.equal(t.props.NEIS_OFFICE_CODE, undefined);
+  assert.equal(t.props.NEIS_LAST_GOOD, undefined);
+  assert.equal(t.props.SCHOOL_INFO_OFF, undefined, '등록했으니 boardInfo가 채울 수 있게 한다');
+  assert.match(t.dialogs.at(-1).output.content, /잠시 뒤 이 학교 것으로 나옵니다/);
 });
 
 test('다시 등록: 같은 학교 코드면 저장된 비밀을 보내고, 다른 학교면 보내지 않는다', () => {

@@ -58,16 +58,46 @@ function neisSchoolByCode_(code) {
   return found.status === 'ok' ? found.schools.find((s) => s.school === code) || null : null;
 }
 
-// 고른 학교를 NEIS 학교로 저장한다. NEIS 학교가 이미 있으면 바꾸지 않는다(다른 학교를 일부러 골랐을 수 있다).
-// school: { office, school, kind } (neisSchoolByCode_·검색 후보 모양). 저장했으면 true.
-function neisAdoptSchool_(school) {
+// 고른 학교를 NEIS 학교로 저장한다. school: { office, school, kind } (neisSchoolByCode_·검색 후보 모양).
+// 기본은 NEIS 학교가 비어 있을 때만 저장한다. opts.replace(학교 등록, 2026-12-24 결정)면 다른 학교가 저장돼 있어도 등록한 학교로 맞추고,
+// 앞 학교의 급식·학사일정·시간표가 남지 않게 캐시와 마지막 성공값을 지운다. 인증키는 건드리지 않는다.
+// 결과: 'saved'(비어 있던 것을 채움) | 'replaced'(다른 학교에서 바꿈) | 'same'(이미 그 학교) | null(저장하지 않음)
+function neisAdoptSchool_(school, opts) {
+  const replace = Boolean(opts && opts.replace);
   const props = PropertiesService.getScriptProperties();
-  if (neis_.isSchoolCode(props.getProperty(NEIS_SCHOOL_PROP)) && neis_.isOfficeCode(props.getProperty(NEIS_OFFICE_PROP))) return false;
-  if (!school || !neis_.isOfficeCode(school.office) || !neis_.isSchoolCode(school.school)) return false;
+  if (!school || !neis_.isOfficeCode(school.office) || !neis_.isSchoolCode(school.school)) return null;
+  const office = props.getProperty(NEIS_OFFICE_PROP);
+  const code = props.getProperty(NEIS_SCHOOL_PROP);
+  const had = neis_.isSchoolCode(code) && neis_.isOfficeCode(office);
+  if (had && code === school.school && office === school.office) {
+    if (replace && school.kind) props.setProperty(NEIS_KIND_PROP, school.kind);
+    return 'same';
+  }
+  if (had && !replace) return null;
   props.setProperty(NEIS_OFFICE_PROP, school.office);
   props.setProperty(NEIS_SCHOOL_PROP, school.school);
   props.deleteProperty(SCHOOL_INFO_OFF_PROP);
   if (school.kind) props.setProperty(NEIS_KIND_PROP, school.kind); else props.deleteProperty(NEIS_KIND_PROP);
+  if (had) neisForgetSchoolData_(props);
+  neisClearCache_();
+  return had ? 'replaced' : 'saved';
+}
+
+// 앞 학교의 마지막 성공값(급식·학사일정, 학급 시간표)을 지운다. 학교 코드·인증키는 그대로 둔다
+function neisForgetSchoolData_(props) {
+  props.deleteProperty(NEIS_LAST_GOOD_PROP);
+  for (const k of props.getKeys()) if (k.indexOf(NEIS_TT_LAST_GOOD_PREFIX) === 0) props.deleteProperty(k);
+}
+
+// 학교 등록에서 교육청 코드를 못 읽어 NEIS 학교를 바꾸지 못했을 때: 저장된 NEIS 학교가 등록한 학교(code)와 다르면 지운다.
+// 그러면 boardInfo가 등록 기록으로 다시 채운다(neisAdoptRegisteredSchool_). `NEIS 설정 지우기` 표시도 지운다(학교를 직접 고른 것이다). 인증키는 그대로 둔다. 학교를 지웠으면 true
+function neisDropOtherSchool_(code) {
+  const props = PropertiesService.getScriptProperties();
+  props.deleteProperty(SCHOOL_INFO_OFF_PROP);
+  const saved = props.getProperty(NEIS_SCHOOL_PROP);
+  if (saved === null || saved === code) return false;
+  for (const k of [NEIS_OFFICE_PROP, NEIS_SCHOOL_PROP, NEIS_KIND_PROP]) props.deleteProperty(k);
+  neisForgetSchoolData_(props);
   neisClearCache_();
   return true;
 }
