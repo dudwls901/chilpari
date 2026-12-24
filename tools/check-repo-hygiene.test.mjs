@@ -81,3 +81,21 @@ test('화면 코드 공개 페이지 주소: ScreenUpdate.js의 SCREEN_PAGE_URL 
   ];
   for (const [files, want] of rows) assert.equal(findContentViolations(files).length, want, JSON.stringify(files).slice(0, 160));
 });
+
+// ---- 구글 시트 주소: server/README.md의 템플릿 사본 만들기 한 줄만 허용 (2026-12-24 결정) ----
+test('시트 주소: README의 템플릿 사본 만들기 한 줄(/copy)만 통과하고, 그 밖의 시트 주소는 막는다', async () => {
+  const { findContentViolations } = await import('./check-repo-hygiene.mjs');
+  const fakeSheet = 'https://docs.google.com/spreadsheets/d/' + 'T'.repeat(44); // 조각으로 만든 가짜 값
+  const line = `- 템플릿 사본 만들기: ${fakeSheet}/copy <!-- gitleaks:allow (공개 템플릿) -->`;
+  const rows = [
+    ['server/README.md', `# 설치\n${line}\n다음 줄\n`, 0],
+    ['server/README.md', `${line}\n${line}\n`, 1], // 두 번째 줄은 안 된다
+    ['server/README.md', `${line}\n편집 주소 ${fakeSheet}/edit\n`, 1], // 같은 파일의 다른 줄
+    ['server/README.md', line.replace('/copy', '/edit') + '\n', 1], // 사본 만들기 링크가 아니다
+    ['server/README.md', line.replace(' <!-- gitleaks:allow (공개 템플릿) -->', '') + '\n', 1], // gitleaks 허용 표시가 없다
+    ['docs/admin-flow.md', `${line}\n`, 1], // 다른 파일
+    ['docs/spec.md', `학교 시트 ${fakeSheet}/edit#gid=0\n`, 1],
+    ['docs/spec.md', '자리표시 https://docs.google.com/spreadsheets/d/<시트ID>/edit 는 괜찮다\n', 0],
+  ];
+  for (const [path, text, want] of rows) assert.equal(findContentViolations([{ path, text }]).length, want, `${path}: ${text.slice(0, 60)}`);
+});
