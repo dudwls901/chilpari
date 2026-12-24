@@ -42,6 +42,7 @@ import kr.chilpari.board.ui.FitButton
 import kr.chilpari.board.ui.FitMath
 import kr.chilpari.board.ui.FitTextView
 import kr.chilpari.board.ui.LayoutAudit
+import kr.chilpari.board.ui.PermissionSetupActivity
 import kr.chilpari.board.ui.WrapRow
 import kr.chilpari.board.ui.ServiceStarter
 import kr.chilpari.board.ui.SettingsActivity
@@ -153,9 +154,14 @@ class PairingActivity : Activity() {
         if (requestCode == REQUEST_CODE_SETTINGS && resultCode == RESULT_OK) goToBoard()
     }
 
+    /** 연결이 끝났다(QR 승인이나 연결 코드 저장). 빠진 권한이 있으면 권한 화면을 거쳐, 없으면 바로 보드 화면으로. */
     private fun goToBoard() {
         if (isFinishing) return
-        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        if (PermissionSetupActivity.needed(this)) {
+            startActivity(PermissionSetupActivity.thenBoardIntent(this))
+        } else {
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        }
         finish()
     }
 
@@ -624,12 +630,14 @@ class PairingActivity : Activity() {
 
         /**
          * 연결 설정이 필요한 때 열 화면: 서비스가 bad_token으로 멈췄으면 QR 다시 연결, 저장된 연결이 없으면 QR 처음 연결,
-         * 연결돼 있으면 지금의 연결 설정 화면(반 바꾸기 등).
+         * 연결돼 있고 빠진 권한이 있으면 권한 화면([연결 설정 열기] 단추 포함, 진단의 [권한 허용하기]가 이 길로 온다),
+         * 다 있으면 지금의 연결 설정 화면(반 바꾸기 등).
          */
         fun setupIntent(context: Context): Intent {
             if (PollerHostHolder.host.lastStopReason() == StopReason.BAD_TOKEN) return repairIntent(context)
             val configured = SettingsStores.create(context.applicationContext).readForPoller() is PollerSettingsResult.Ok
-            return if (configured) SettingsActivity.intent(context) else intent(context)
+            if (!configured) return intent(context)
+            return if (PermissionSetupActivity.needed(context)) PermissionSetupActivity.fromSettingsIntent(context) else SettingsActivity.intent(context)
         }
     }
 }
