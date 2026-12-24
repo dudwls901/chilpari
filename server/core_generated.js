@@ -327,9 +327,9 @@ return { ERROR_BAD_TOKEN, makeToken, hashToken, constantTimeEqual, verifyToken, 
 
 const pairing_ = (() => {
 // 칠판 QR 연결 (docs/spec-board-pairing.md 4~6장, 2026-12-21 결정).
-// 칠판이 pairStart(h, 학년, 반)로 요청을 만들고, 교사 폰의 승인 화면이 pairInfo·pairDecide로 승인·거절하고,
+// 칠판이 pairStart(h, 학년, 반)로 요청을 만들고, 교사용 웹(2026-12-24부터 기본: 기다리는 요청 카드·QR 찍기)이나 승인 화면이 pairInfo·pairDecide로 승인·거절하고,
 // 칠판이 pairClaim(r, s)로 결과(승인이면 토큰)를 받는다. 이 파일은 그 사이의 모양 검사·상태 전이·상한·만료·연결 기록 줄만 다룬다.
-// 캐시·Properties·시계·난수는 인자로 받는다(서버는 server/Pairing.js). 화면용 묶음에도 들어간다(기다리는 요청 기억, 화면 문구).
+// 캐시·Properties·시계·난수는 인자로 받는다(서버는 server/Pairing.js). 화면용 묶음에도 들어간다(기다리는 요청 목록 읽기, QR 글자 읽기, 화면 문구).
 const { constantTimeEqual } = token_;
 
 const STATE = Object.freeze({ WAITING: 'waiting', APPROVED: 'approved', REJECTED: 'rejected' });
@@ -343,7 +343,6 @@ const LOG_MAX_BYTES = 8000; // Script Properties 값 하나 9KB 안
 const NAME_MAX = 20; // 기록에 남기는 교사 이름
 const GRADE_MAX = 6;
 const CLASS_MAX = 99;
-const PENDING_SEC = 600; // 승인 화면이 기억하는 '기다리는 요청번호'
 
 const R_RE = /^[A-Za-z0-9]{16}$/;
 const CHECK_RE = /^[0-9]{4}$/;
@@ -579,23 +578,100 @@ function classPairs(classes) {
   return classes.filter((c) => validClass(c.grade, c.class) !== null).map((c) => ({ grade: c.grade, class: c.class }));
 }
 
-// ---- 화면(승인 화면·교사 화면)이 쓰는 것 ----
+// ---- 기다리는 요청 목록 (교사용 웹 안에서 승인, 2026-12-24 결정) ----
+// 캐시는 키를 나열할 수 없어서, pairStart가 잠금 안에서 요청번호와 만료 시각을 목록(캐시 PAIR_INDEX)에 더해 둔다.
+// 목록은 안내용 색인일 뿐이고 상태의 기준은 요청 자체(PAIR:<R>)다. 교사용 웹은 pairInfo(열쇠)로 이 목록을 읽는다.
+const INDEX_MAX = START_LIMIT; // 10분에 30건이 상한이라 목록도 30개를 넘지 않는다
 
-// 승인 화면이 열쇠가 없을 때 기억하는 요청번호 (localStorage, 10분)
-function serializePending(r, now) {
-  return JSON.stringify({ r, at: now });
+function isIndexItem(v) {
+  return v !== null && typeof v === 'object' && isRequestId(v.r) && Number.isFinite(v.exp);
 }
 
-function parsePending(raw, now) {
-  if (typeof raw !== 'string') return null;
+// 캐시의 글자 → 아직 살아 있는 [{ r, exp }]. 깨졌으면 []
+function parseIndex(raw, now) {
+  if (typeof raw !== 'string' || raw === '') return [];
   try {
     const v = JSON.parse(raw);
-    if (v === null || typeof v !== 'object' || !isRequestId(v.r) || !Number.isFinite(v.at)) return null;
-    if (now < v.at - 60 * 1000 || now >= v.at + PENDING_SEC * 1000) return null; // 시계가 크게 뒤로 가도 버린다
-    return v.r;
+    return Array.isArray(v) ? v.filter((it) => isIndexItem(it) && it.exp > now).map((it) => ({ r: it.r, exp: it.exp })) : [];
   } catch (e) {
-    return null;
+    return [];
   }
+}
+
+// 새 요청을 더한다(같은 R은 바꾼다). 지난 것은 버리고 최근 INDEX_MAX개만
+function indexAdd(list, r, exp, now) {
+  const alive = list.filter((it) => it.exp > now && it.r !== r);
+  return [...alive, { r, exp }].slice(-INDEX_MAX);
+}
+
+function indexRemove(list, r) {
+  return list.filter((it) => it.r !== r);
+}
+
+// 캐시에 둘 남은 초: 가장 늦게 끝나는 요청까지(1 이상)
+function indexTtlSec(list, now) {
+  const last = list.reduce((m, it) => Math.max(m, it.exp), now);
+  return Math.max(1, Math.ceil((last - now) / 1000));
+}
+
+// pairInfo(열쇠)의 목록: rows는 [{ r, entry }](entry는 parseEntry를 거친 값 또는 null).
+// 대기 중인 것만, 최근 것이 앞. S의 해시(h)·틀린 횟수는 내보내지 않는다
+function pendingList(rows, now) {
+  return rows
+    .filter((row) => isRequestId(row.r) && row.entry !== null && row.entry.state === STATE.WAITING)
+    .sort((a, b) => (b.entry.createdAt || 0) - (a.entry.createdAt || 0))
+    .map((row) => ({
+      r: row.r,
+      grade: row.entry.grade,
+      class: row.entry.class,
+      check: row.entry.check,
+      expiresInSec: Math.max(0, Math.floor((row.entry.expiresAt - now) / 1000)),
+      ageSec: Number.isFinite(row.entry.createdAt) ? Math.max(0, Math.floor((now - row.entry.createdAt) / 1000)) : 0,
+    }));
+}
+
+// ---- 화면(승인 화면·교사 화면)이 쓰는 것 ----
+
+// 교사용 웹: pairInfo(열쇠) 응답 → { kind: 'list', requests } | { kind: 'unsupported' }(목록을 모르는 이전 서버) | { kind: 'bad_key' } | { kind: 'error' }
+// 요청 하나하나도 모양을 다시 본다(화면에 그리는 글자는 숫자·학년·반뿐)
+function readPendingList(res) {
+  if (!res || typeof res !== 'object') return { kind: 'error' };
+  if (res.ok === true) {
+    if (!Array.isArray(res.requests)) return { kind: 'unsupported' };
+    const requests = res.requests
+      .filter((q) => q !== null && typeof q === 'object' && isRequestId(q.r) && isCheck(q.check) && validClass(q.grade, q.class) !== null)
+      .slice(0, INDEX_MAX)
+      .map((q) => ({ r: q.r, grade: Number(q.grade), class: Number(q.class), check: q.check, expiresInSec: Number.isFinite(q.expiresInSec) ? q.expiresInSec : WAIT_SEC }));
+    return { kind: 'list', requests };
+  }
+  if (res.error === 'bad_key') return { kind: 'bad_key' };
+  if (res.error === 'not_found') return { kind: 'unsupported' }; // 이전 서버는 빈 요청번호에 not_found로 답한다
+  return { kind: 'error' };
+}
+
+// 교사용 웹이 목록을 다시 묻는 간격(ms). 화면이 가려져 있으면 묻지 않는다(null).
+// 보통 5초, 화면을 만진 지 10분이 넘으면 20초, 실패하면 두 배씩(10·20·40초, 최대 60초)
+const LIST_POLL_MS = 5000;
+const LIST_IDLE_POLL_MS = 20000;
+const LIST_IDLE_AFTER_MS = 600000;
+const LIST_MAX_BACKOFF_MS = 60000;
+function listPollDelay({ visible, idleMs, failures }) {
+  if (!visible) return null;
+  const base = Number.isFinite(idleMs) && idleMs >= LIST_IDLE_AFTER_MS ? LIST_IDLE_POLL_MS : LIST_POLL_MS;
+  const f = Number.isInteger(failures) && failures > 0 ? Math.min(failures, 4) : 0;
+  return Math.min(LIST_MAX_BACKOFF_MS, base * 2 ** f);
+}
+
+// 교사용 웹의 카메라로 읽은 QR 글자 → 요청번호 R 또는 null.
+// 칠판 QR은 `<서버주소>?page=approve&r=<R>`이다. 주소 안의 r 값만 꺼내고(주소로 이동하지 않는다), R 16자만 받는다
+function requestIdFromScan(text) {
+  if (typeof text !== 'string') return null;
+  const t = text.trim();
+  if (t.length > 2000) return null;
+  if (isRequestId(t)) return t;
+  const m = /[?&]r=([A-Za-z0-9]{16})(?:$|[&#])/.exec(t);
+  if (m === null || !/[?&]page=approve(?:$|[&#])/.test(t)) return null;
+  return m[1];
 }
 
 function classLabel(grade, klass) {
@@ -621,20 +697,29 @@ function remainingText(sec) {
 }
 
 const TEXT = Object.freeze({
+  // 교사용 웹 안 승인 카드 (2026-12-24)
+  WAITING_TITLE: (label) => `${label} 칠판이 연결을 기다립니다`,
+  CARD_HINT: '칠판 앞에서, 칠판에 뜬 숫자와 같을 때만 승인하세요.',
+  TAKEN: '이 요청은 끝났습니다(다른 선생님이 처리했거나 10분이 지남).',
+  SCAN_BUTTON: '칠판 QR 찍기',
+  SCAN_GUIDE: '칠판에 뜬 QR을 네모 안에 비추세요.',
+  SCAN_UNSUPPORTED: '이 브라우저는 카메라 찍기를 못 해요. 칠판에서 학년·반을 고르면 몇 초 안에 이 화면 위에 요청 카드가 뜹니다. 그 카드로 승인하세요.',
+  SCAN_DENIED: '카메라를 쓸 수 없습니다(권한 거부 또는 막힘). 위 요청 카드로 승인하세요.',
+  SCAN_NOT_OURS: '칠팔이 칠판 연결 QR이 아닙니다.',
+  SCAN_TIMEOUT: 'QR을 찾지 못했습니다. 다시 찍거나 위 요청 카드로 승인하세요.',
+  SCAN_CLOSE: '닫기',
   CHECK_HINT: '칠판 화면의 숫자와 같은지 확인하세요',
   WARN: '지금 그 칠판 앞에 있을 때만 승인하세요. 메시지로 받은 링크는 승인하지 마세요.',
-  NO_KEY: '이 폰에서 교사용 링크를 아직 열지 않았습니다. 교사용 링크(단톡방·즐겨찾기)를 한 번 열면 이 요청으로 이어집니다.',
-  NO_KEY_AGAIN: '이미 교사용 링크를 열었다면 칠판의 QR을 한 번 더 찍어 주세요.',
+  NO_KEY: '교사용 웹에서 승인하세요. 평소 여는 교사용 링크(단톡방·즐겨찾기)를 열면 맨 위에 이 칠판의 연결 요청이 몇 초 안에 뜹니다.',
+  NO_KEY_AGAIN: '이 브라우저에는 교사용 링크가 열린 적이 없어 여기서는 승인할 수 없습니다. 교사용 웹의 `칠판 QR 찍기`로 찍어도 됩니다.',
   BAD_KEY: '교사용 링크가 바뀌었습니다. 학교 관리자에게 새 링크를 받아 연 뒤 QR을 다시 찍어 주세요.',
   GONE: '이 연결 요청은 끝났습니다(10분이 지났거나 이미 처리됨). 칠판에 뜬 새 QR을 찍어 주세요.',
   FAIL: '학교 서버에 닿지 못했습니다. 잠시 뒤 다시 시도하세요.',
   APPROVED: (label) => `${label} 칠판 연결을 승인했습니다. 칠판에 '연결됨'이 뜨는지 확인하세요.`,
   REJECTED: "거절했습니다. 칠판에는 '연결이 거절됐습니다'가 뜹니다.",
-  CONTINUE_TITLE: '칠판 연결 요청이 기다리고 있습니다',
-  CONTINUE_BUTTON: '이어서 승인',
 });
 
-return { STATE, WAIT_SEC, DONE_SEC, START_LIMIT, START_WINDOW_SEC, MAX_BAD_SECRET, LOG_MAX, LOG_MAX_BYTES, NAME_MAX, GRADE_MAX, CLASS_MAX, PENDING_SEC, isRequestId, isCheck, normalizeHex64, hexToBytes, makeRequestId, makeCheck, validClass, validateStartArgs, admitStart, parseStamps, newEntry, parseEntry, ttlSec, secretMatches, claim, info, decide, cleanName, kstMinute, logLine, parseLog, utf8Length, appendLog, formatLog, readiness, approveUrl, classPairs, serializePending, parsePending, classLabel, requestTitle, spacedCheck, remainingText, TEXT };
+return { STATE, WAIT_SEC, DONE_SEC, START_LIMIT, START_WINDOW_SEC, MAX_BAD_SECRET, LOG_MAX, LOG_MAX_BYTES, NAME_MAX, GRADE_MAX, CLASS_MAX, isRequestId, isCheck, normalizeHex64, hexToBytes, makeRequestId, makeCheck, validClass, validateStartArgs, admitStart, parseStamps, newEntry, parseEntry, ttlSec, secretMatches, claim, info, decide, cleanName, kstMinute, logLine, parseLog, utf8Length, appendLog, formatLog, readiness, approveUrl, classPairs, INDEX_MAX, parseIndex, indexAdd, indexRemove, indexTtlSec, pendingList, readPendingList, LIST_POLL_MS, LIST_IDLE_POLL_MS, LIST_IDLE_AFTER_MS, LIST_MAX_BACKOFF_MS, listPollDelay, requestIdFromScan, classLabel, requestTitle, spacedCheck, remainingText, TEXT };
 })();
 
 const boardPairing_ = (() => {
@@ -667,9 +752,9 @@ const TEXT = Object.freeze({
   title: '칠판 연결',
   pickGrade: '이 칠판은 몇 학년인가요?',
   pickClass: (g) => `${g}학년 · 몇 반인가요?`,
-  qrTitle: (g, c) => `${g}학년 ${c}반 · 선생님 폰으로 찍어 주세요`,
+  qrTitle: (g, c) => `${g}학년 ${c}반 · 선생님 폰의 교사용 웹에서 승인하세요`,
   checkLabel: '확인 숫자',
-  qrGuide: '폰 카메라로 찍고, 폰에 뜬 숫자가 이 숫자와 같을 때만 승인하세요.',
+  qrGuide: '교사용 웹 맨 위에 뜬 요청의 숫자가 이 숫자와 같을 때만 승인하세요. 교사용 웹의 ‘칠판 QR 찍기’로 이 QR을 찍어도 됩니다.',
   remaining: (t) => `남은 시간 ${t}`,
   starting: '연결 요청을 만드는 중…',
   busy: '잠시 뒤 다시 시도하세요.',
