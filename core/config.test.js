@@ -13,7 +13,7 @@ test('기본값이 명세와 같다', () => {
   assert.equal(CONFIG.NO_RESPONSE_SEC, 20);
   assert.equal(CONFIG.MESSAGE_MAX_LEN, 40);
   assert.equal(CONFIG.PLACE_MAX_LEN, 20);
-  assert.equal(CONFIG.RATE_LIMIT_PER_MIN, null);
+  assert.equal(CONFIG.RATE_LIMIT_PER_MIN, 30);
   assert.equal(CONFIG.TTS_INCLUDE_MESSAGE, false);
 });
 

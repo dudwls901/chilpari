@@ -3292,7 +3292,7 @@ const CONFIG = Object.freeze({
   NO_RESPONSE_SEC: 20, // 접수 후 보드 수신이 없으면 "응답 없음"으로 보는 시간
   ALERT_REPEAT: 2, // 알림음 뒤 음성 반복 횟수
   TTS_INCLUDE_MESSAGE: false, // 음성에 메시지 본문을 넣을지
-  RATE_LIMIT_PER_MIN: null, // 학교 전체 분당 호출 한도. 값은 부하 측정 뒤에 정한다(null이면 검사하지 않음)
+  RATE_LIMIT_PER_MIN: 30, // 학교 전체 분당 호출 한도(2026-12-24 사용자 결정, 부하 실측 #79 뒤 장난 호출 방지용). null이면 검사하지 않음
   SENDER_MAX_LEN: 20,
   MESSAGE_MAX_LEN: 40,
   PLACE_MAX_LEN: 20,
