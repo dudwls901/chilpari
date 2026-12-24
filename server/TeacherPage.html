@@ -28,8 +28,12 @@
     그 학급 칠판의 대기 화면에 `공유 링크 보기` 단추가 생긴다(화면에 바로 띄우지 않는다). 끝 시각은 서버가 정한다(그 교시 뒤 쉬는 시간까지). 학급당 하나, 다시 넣으면 바뀐다.
     주소 검사는 입력하는 동안 core(classLink_.normalizeLink)로 미리 보이고, 저장은 서버(saveNotices의 link·unlink)가 다시 검사한다. 링크는 이 브라우저에 저장하지 않는다.
     서버가 links를 주지 않으면(옛 서버) 서버 업데이트가 필요하다는 안내만 보인다.
-  - 칠판 연결 `이어서 승인` 카드(docs/spec-board-pairing.md 2-3): 승인 화면이 열쇠 없이 열려 이 기기에 요청번호를 기억해 두었으면(chilpari.pairPending, 10분)
-    열쇠가 정해진 뒤 맨 위에 카드를 보인다. 단추는 같은 서버의 승인 화면(<서버주소>?page=approve&r=R, 주소는 서버가 끼워 줌)을 여는 링크일 뿐 서버 함수를 부르지 않는다.
+  - 칠판 연결 승인(2026-12-24 결정, docs/spec-board-pairing.md 2-3): 칠판이 연결을 기다리면 이 화면 맨 위에 요청 카드(`1학년 4반 칠판이 연결을 기다립니다`, 확인 숫자, [승인]/[거절])가 뜬다.
+    목록은 pairInfo(열쇠)(요청번호 없이)로 묻는다. 화면이 보일 때만 5초마다(만진 지 10분이 넘으면 20초, 실패하면 늘림, core pairing_.listPollDelay), 화면이 가려지면 묻지 않는다.
+    서버에 열쇠가 없으면(이행 중, 승인 없음) 묻지 않는다. 이전 서버(목록 없음)라고 답하면 목록은 그만 묻고 QR 찍기만 남는다.
+    결정은 pairDecide(열쇠, R, 결정, 기억된 이름)로 하고, 한 선생님이 결정하면 목록에서 빠져 다른 선생님 화면에서도 다음 물음에 사라진다.
+    `칠판 QR 찍기`: 이 화면 안에서 카메라(getUserMedia)와 브라우저 내장 QR 읽기(BarcodeDetector)로 칠판의 QR을 읽어 요청번호만 꺼낸다(주소로 이동하지 않는다).
+    둘 중 하나라도 없으면 위 요청 카드로 승인하라는 안내만 보인다(외부 QR 해독 코드는 넣지 않는다). 카메라는 찾으면, 닫으면, 60초가 지나면 끈다.
   - 최근 호출 카드(호출ID, 교사가 고른 대상, 시각, 마지막 상태)는 탭을 닫으면 사라지는 sessionStorage에만 둔다. 메시지·장소·보낸사람은 두지 않는다.
   - 화면 코드 업데이트(docs/design-auto-update.md 7장 2단계, server/ScreenUpdate.js): 이 파일은 껍데기와 내장본을 함께 가진다.
     스타일(바로 뒤에 가림 스타일 chilpari-wait)·화면 틀(body 처음부터 chilpari-screen-end 표시까지)·실행되지 않는 글(text/x-chilpari-builtin)의 화면 JS가 내장본이고,
@@ -139,12 +143,20 @@
   #key-box h2::before { content: "!"; flex: none; width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
     font-size: 16px; font-weight: 800; background: var(--acc-btn); color: var(--acc-ink); }
   #key-text { font-size: 18px; font-weight: 600; color: var(--ink); }
-  #pair-card { max-width: 1180px; margin: 0 auto 18px; border-color: rgba(var(--acc-rgb), .55); background: rgba(var(--acc-rgb), .09); }
-  #pair-card h2 { margin-bottom: 6px; }
-  #pair-card h2::before { content: ""; flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--acc); box-shadow: 0 0 0 5px rgba(var(--acc-rgb), .2); }
-  a.button { display: inline-flex; align-items: center; justify-content: center; font-weight: 700; min-height: var(--tap); padding: 10px 22px; border-radius: 999px; background: var(--acc-btn); color: var(--acc-ink);
-    text-decoration: none; box-shadow: 0 6px 18px rgba(var(--acc-rgb), .28); flex: 1 1 200px; }
-  a.button:focus-visible { outline: 3px solid rgba(var(--acc-rgb), .45); outline-offset: 2px; }
+  /* 칠판 연결 요청 카드 (교사용 웹 안에서 승인) */
+  #pair-list:empty { display: none; }
+  #pair-list, #pair-scan-box { max-width: 1180px; margin: 0 auto; }
+  .pair-req, #pair-scan-box { border-color: rgba(var(--acc-rgb), .55); background: rgba(var(--acc-rgb), .09); }
+  .pair-req h2 { margin-bottom: 6px; overflow-wrap: anywhere; }
+  .pair-req h2::before { content: ""; flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--acc); box-shadow: 0 0 0 5px rgba(var(--acc-rgb), .2); }
+  .pair-check-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin: 4px 0 8px; }
+  .pair-check-label { font-weight: 600; color: var(--ink3); font-size: 15px; }
+  .pair-check { font-size: clamp(36px, 11vw, 52px); font-weight: 800; letter-spacing: .06em; line-height: 1.1; color: var(--acc-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pair-remain { font-size: 15px; color: var(--ink3); }
+  .pair-req .row button { flex: 1 1 140px; min-height: 52px; font-size: 18px; font-weight: 700; }
+  .pair-req.pair-done .row { display: none; }
+  #pair-scan-btn { white-space: nowrap; }
+  #pair-video { display: block; width: 100%; max-width: 420px; aspect-ratio: 1 / 1; object-fit: cover; margin: 8px auto; border-radius: 20px; background: #000; }
   #key-note { max-width: 1180px; margin: 0 auto 14px; padding: 12px 16px; border-radius: 18px; border: 1px solid rgba(var(--acc-rgb), .55); background: rgba(var(--acc-rgb), .09); color: var(--ink); font-weight: 600; }
 
   /* 최근 호출 카드와 상태 칩 */
@@ -215,6 +227,7 @@
     <span>내 이름: <strong id="my-name"></strong></span>
     <button id="rename-btn" type="button" class="secondary">이름 바꾸기</button>
   </div>
+  <button id="pair-scan-btn" type="button" class="secondary" hidden>칠판 QR 찍기</button>
   <span id="conn" role="status"></span>
 </header>
 
@@ -229,13 +242,13 @@
 
   <div id="server-update" class="msg bad" role="status" hidden></div>
 
-  <section id="pair-card" hidden>
-    <h2 id="pair-card-title"></h2>
-    <p>칠판 앞에서 칠판과 폰의 확인 숫자가 같은지 보고 승인하세요.</p>
-    <div class="row">
-      <a id="pair-continue-link" class="button"></a>
-      <button id="pair-dismiss-btn" type="button" class="secondary">지우기</button>
-    </div>
+  <div id="pair-list" aria-live="polite"></div>
+
+  <section id="pair-scan-box" hidden>
+    <h2>칠판 QR 찍기</h2>
+    <video id="pair-video" autoplay muted playsinline hidden></video>
+    <div id="pair-scan-msg" class="msg" role="status"></div>
+    <div class="row"><button id="pair-scan-close-btn" type="button" class="secondary">닫기</button></div>
   </section>
 
   <section id="name-box" hidden>
@@ -363,13 +376,12 @@
   // 서버가 끼워 주는 값 (내장본과 공개 페이지 화면이 함께 쓴다)
   var URL_KEY = '<?= teacherKey ?>';         // 주소의 &k= (서버가 모양을 확인한 값만, 없으면 '')
   var KEY_REQUIRED = '<?= keyRequired ?>' !== 'no'; // 서버에 열쇠가 있나 (없으면 이행 중이라 열쇠 없이 쓴다)
-  var APPROVE_BASE = '<?= approveBase ?>';  // 승인 화면을 열 웹앱 주소 (`이어서 승인` 카드용, 모르면 '')
+  var APPROVE_BASE = '<?= approveBase ?>';  // 승인 화면 주소(옛 화면 코드의 `이어서 승인` 카드용으로 남긴 약속, 2026-12-24부터 쓰지 않음)
 </script>
 <?!= includeBuiltin_('core_client') ?>
 <script type="text/x-chilpari-builtin" data-part="page">
   var STORAGE_KEY = 'chilpari.teacher';
   var KEY_STORAGE = 'chilpari.teacherKey'; // 교사용 링크 열쇠 (localStorage, 편의용 기억)
-  var PAIR_PENDING_KEY = 'chilpari.pairPending'; // 승인 화면이 열쇠 없이 열렸을 때 기억한 요청번호
   var SENDER_MAX = config_.CONFIG.SENDER_MAX_LEN;
   var CONFIG = config_.CONFIG;
   var LIMITS = { MESSAGE_MAX_LEN: CONFIG.MESSAGE_MAX_LEN, PLACE_MAX_LEN: CONFIG.PLACE_MAX_LEN };
@@ -442,7 +454,7 @@
     $('key-text').textContent = text;
     $('key-box').hidden = false;
     $('key-note').hidden = true;
-    $('pair-card').hidden = true;
+    stopPairing();
     $('name-box').hidden = true;
     $('work').hidden = true;
     $('who').hidden = true;
@@ -1283,20 +1295,290 @@
   $('link-url').addEventListener('input', renderLinkForm);
   $('link-save-btn').addEventListener('click', saveLinkFromForm);
 
-  // ---- 칠판 연결 `이어서 승인` 카드 ----
-  function showPairCard() {
-    var r = null;
-    try { r = pairing_.parsePending(localStorage.getItem(PAIR_PENDING_KEY), Date.now()); } catch (e) { r = null; }
-    if (r === null || !teacherKey_.isWebAppUrl(APPROVE_BASE)) { $('pair-card').hidden = true; return; }
-    $('pair-card-title').textContent = pairing_.TEXT.CONTINUE_TITLE;
-    $('pair-continue-link').textContent = pairing_.TEXT.CONTINUE_BUTTON;
-    $('pair-continue-link').href = pairing_.approveUrl(APPROVE_BASE, r);
-    $('pair-card').hidden = false;
+  // ---- 칠판 연결 요청 카드 (교사용 웹 안에서 승인, 2026-12-24 결정) ----
+  var pairReqs = [];          // 서버 목록의 대기 요청 [{ r, grade, class, check, until }] (until: 이 기기 시각으로 끝나는 때)
+  var pairScanned = [];       // QR 찍기로 받은 요청(목록에 아직 없을 수 있다), 모양은 같다
+  var pairState = {};         // r → { busy, msg, bad, done } 카드마다 화면 상태
+  var pairTimer = null;
+  var pairBusy = false;       // 목록 응답을 기다리는 중 (겹침 없음)
+  var pairFailures = 0;
+  var pairListOn = false;     // 목록을 묻는가 (열쇠가 있는 서버이고 이전 서버가 아님)
+  var pairTouchedAt = Date.now();
+  var PAIR_DONE_MS = 8000;    // 결정 뒤 결과 문구를 보여 주는 시간
+  var scan = { open: false, stream: null, detector: null, timer: null, startedAt: 0 };
+  var SCAN_EVERY_MS = 300, SCAN_MAX_MS = 60000;
+
+  function pageVisible() { return !(document && document.hidden === true); }
+
+  function teacherNameForLog() { return teacher ? teacher.name : ''; }
+
+  // now가 참이면 (화면이 보일 때) 바로 묻는다
+  function schedulePairPoll(now) {
+    if (!pairListOn || keyLocked || pairTimer !== null || pairBusy) return;
+    var delay = pairing_.listPollDelay({ visible: pageVisible(), idleMs: Date.now() - pairTouchedAt, failures: pairFailures });
+    if (delay === null) return; // 가려져 있으면 보일 때 다시 시작한다
+    if (now) delay = 0;
+    pairTimer = setTimeout(pollPairs, delay);
   }
-  $('pair-dismiss-btn').addEventListener('click', function () {
-    try { localStorage.removeItem(PAIR_PENDING_KEY); } catch (e) { /* 10분 뒤 저절로 무시된다 */ }
-    $('pair-card').hidden = true;
-  });
+
+  function pollPairs() {
+    pairTimer = null;
+    if (!pairListOn || keyLocked) return;
+    if (!pageVisible()) return;
+    pairBusy = true;
+    var done = function (ok, res) {
+      pairBusy = false;
+      if (keyLocked) return;
+      if (!ok) { pairFailures++; schedulePairPoll(); return; }
+      var read = pairing_.readPendingList(res);
+      if (read.kind === 'bad_key') { keyRejected({ ok: false, error: 'bad_key' }); return; }
+      if (read.kind === 'unsupported') { pairListOn = false; return; } // 이전 서버: 목록은 그만 묻는다(QR 찍기는 그대로)
+      if (read.kind === 'error') { pairFailures++; schedulePairPoll(); return; }
+      pairFailures = 0;
+      var now = Date.now();
+      pairReqs = read.requests.map(function (q) { return { r: q.r, grade: q.grade, 'class': q['class'], check: q.check, until: now + q.expiresInSec * 1000 }; });
+      renderPairs();
+      schedulePairPoll();
+    };
+    google.script.run
+      .withSuccessHandler(function (res) { done(true, res); })
+      .withFailureHandler(function () { done(false, null); })
+      .pairInfo(teacherKey, '');
+  }
+
+  function stopPairing() {
+    pairListOn = false;
+    if (pairTimer !== null) { clearTimeout(pairTimer); pairTimer = null; }
+    closeScanner();
+    pairReqs = []; pairScanned = []; pairState = {};
+    renderPairs();
+    $('pair-scan-btn').hidden = true;
+  }
+
+  // 지금 보일 카드: 목록 + 찍은 것(같은 R은 한 번) + 결정 결과를 보여 주는 중인 것
+  function visiblePairs() {
+    var now = Date.now();
+    var seen = {};
+    var out = [];
+    pairScanned.concat(pairReqs).forEach(function (q) {
+      if (seen[q.r]) return;
+      var st = pairState[q.r];
+      var showingDone = st && st.done && st.doneUntil > now;
+      if (!showingDone && q.until <= now) return;
+      seen[q.r] = true;
+      out.push(q);
+    });
+    // 목록에서 빠졌어도 결정 결과는 잠깐 보인다
+    Object.keys(pairState).forEach(function (r) {
+      var st = pairState[r];
+      if (!seen[r] && st.done && st.doneUntil > now && st.req) { seen[r] = true; out.push(st.req); }
+    });
+    return out;
+  }
+
+  function renderPairs() {
+    var box = $('pair-list');
+    box.textContent = '';
+    visiblePairs().forEach(function (q) { box.appendChild(pairCard(q)); });
+  }
+
+  function pairCard(q) {
+    var st = pairState[q.r] || {};
+    var label = pairing_.classLabel(q.grade, q['class']);
+    var card = document.createElement('section');
+    card.className = st.done ? 'pair-req pair-done' : 'pair-req';
+    var h = document.createElement('h2');
+    h.textContent = pairing_.TEXT.WAITING_TITLE(label);
+    card.appendChild(h);
+    var row = document.createElement('div');
+    row.className = 'pair-check-row';
+    var lab = document.createElement('span');
+    lab.className = 'pair-check-label';
+    lab.textContent = '확인 숫자';
+    var num = document.createElement('strong');
+    num.className = 'pair-check';
+    num.textContent = pairing_.spacedCheck(q.check);
+    var remain = document.createElement('span');
+    remain.className = 'pair-remain';
+    remain.textContent = pairing_.remainingText(Math.floor((q.until - Date.now()) / 1000));
+    row.appendChild(lab); row.appendChild(num); row.appendChild(remain);
+    card.appendChild(row);
+    var hint = document.createElement('p');
+    hint.textContent = pairing_.TEXT.CARD_HINT;
+    card.appendChild(hint);
+    var actions = document.createElement('div');
+    actions.className = 'row';
+    var yes = document.createElement('button');
+    yes.type = 'button';
+    yes.className = 'pair-approve';
+    yes.textContent = '승인';
+    yes.disabled = !!st.busy;
+    yes.addEventListener('click', function () { decidePair(q, 'approve'); });
+    var no = document.createElement('button');
+    no.type = 'button';
+    no.className = 'secondary pair-reject';
+    no.textContent = '거절';
+    no.disabled = !!st.busy;
+    no.addEventListener('click', function () { decidePair(q, 'reject'); });
+    actions.appendChild(yes); actions.appendChild(no);
+    card.appendChild(actions);
+    var msg = document.createElement('div');
+    msg.className = st.bad ? 'msg bad' : 'msg';
+    msg.textContent = st.msg || '';
+    card.appendChild(msg);
+    return card;
+  }
+
+  function finishPair(q, text, bad) {
+    // 카드는 제자리에서 결과 문구로 바뀌고, 잠시 뒤 사라진다
+    pairState[q.r] = { done: true, doneUntil: Date.now() + PAIR_DONE_MS, msg: text, bad: !!bad, req: q };
+    renderPairs();
+    setTimeout(function () {
+      if (!pairState[q.r] || !pairState[q.r].done) return;
+      delete pairState[q.r];
+      pairReqs = pairReqs.filter(function (x) { return x.r !== q.r; });
+      pairScanned = pairScanned.filter(function (x) { return x.r !== q.r; });
+      renderPairs();
+    }, PAIR_DONE_MS);
+  }
+
+  function decidePair(q, decision) {
+    var st = pairState[q.r];
+    if ((st && (st.busy || st.done)) || keyLocked) return; // 두 번 누름 막기
+    pairTouchedAt = Date.now();
+    pairState[q.r] = { busy: true, msg: decision === 'approve' ? '승인하는 중…' : '거절하는 중…' };
+    renderPairs();
+    var label = pairing_.classLabel(q.grade, q['class']);
+    google.script.run
+      .withSuccessHandler(function (res) {
+        if (keyRejected(res)) return;
+        if (res && res.ok) finishPair(q, res.decision === 'approve' ? pairing_.TEXT.APPROVED(label) : pairing_.TEXT.REJECTED, false);
+        else if (res && res.error === 'not_found') finishPair(q, pairing_.TEXT.TAKEN, true);
+        else { pairState[q.r] = { busy: false, msg: pairing_.TEXT.FAIL, bad: true }; renderPairs(); }
+      })
+      .withFailureHandler(function () { pairState[q.r] = { busy: false, msg: pairing_.TEXT.FAIL, bad: true }; renderPairs(); })
+      .pairDecide(teacherKey, q.r, decision, teacherNameForLog());
+  }
+
+  // ---- 칠판 QR 찍기 (카메라 + 브라우저 내장 QR 읽기) ----
+  function scanSupported() {
+    return typeof navigator !== 'undefined' && !!navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function' && typeof BarcodeDetector === 'function';
+  }
+
+  function setScanMsg(text, bad) {
+    $('pair-scan-msg').textContent = text;
+    $('pair-scan-msg').className = bad ? 'msg bad' : 'msg';
+  }
+
+  function stopCamera() {
+    if (scan.timer !== null) { clearTimeout(scan.timer); scan.timer = null; }
+    if (scan.stream) {
+      try { scan.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) { /* 이미 꺼졌다 */ }
+      scan.stream = null;
+    }
+    try { $('pair-video').srcObject = null; } catch (e) { /* 화면이 없어도 된다 */ }
+    $('pair-video').hidden = true;
+    scan.detector = null;
+  }
+
+  function closeScanner() {
+    scan.open = false;
+    stopCamera();
+    $('pair-scan-box').hidden = true;
+  }
+
+  function openScanner() {
+    if (keyLocked) return;
+    pairTouchedAt = Date.now();
+    stopCamera();
+    scan.open = true;
+    $('pair-scan-box').hidden = false;
+    if (!scanSupported()) { setScanMsg(pairing_.TEXT.SCAN_UNSUPPORTED, true); return; }
+    try {
+      scan.detector = new BarcodeDetector({ formats: ['qr_code'] });
+    } catch (e) {
+      setScanMsg(pairing_.TEXT.SCAN_UNSUPPORTED, true);
+      return;
+    }
+    setScanMsg(pairing_.TEXT.SCAN_GUIDE, false);
+    var asked;
+    try {
+      asked = navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    } catch (e) {
+      setScanMsg(pairing_.TEXT.SCAN_DENIED, true);
+      return;
+    }
+    asked.then(function (stream) {
+      if (!scan.open) { try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) { /* 끔 */ } return; }
+      scan.stream = stream;
+      var video = $('pair-video');
+      video.hidden = false;
+      video.srcObject = stream;
+      try { var played = video.play(); if (played && typeof played.catch === 'function') played.catch(function () { /* autoplay가 막혀도 다음 그림을 기다린다 */ }); } catch (e) { /* 위와 같다 */ }
+      scan.startedAt = Date.now();
+      scanStep();
+    }, function () {
+      if (scan.open) setScanMsg(pairing_.TEXT.SCAN_DENIED, true);
+    });
+  }
+
+  function scanStep() {
+    scan.timer = setTimeout(function () {
+      scan.timer = null;
+      if (!scan.open || scan.detector === null) return;
+      if (Date.now() - scan.startedAt > SCAN_MAX_MS) { stopCamera(); setScanMsg(pairing_.TEXT.SCAN_TIMEOUT, true); return; }
+      var detecting;
+      try { detecting = scan.detector.detect($('pair-video')); } catch (e) { scanStep(); return; }
+      detecting.then(function (codes) {
+        if (!scan.open) return;
+        var list = Array.isArray(codes) ? codes : [];
+        for (var i = 0; i < list.length; i++) {
+          var r = pairing_.requestIdFromScan(list[i] && list[i].rawValue);
+          if (r !== null) { scanFound(r); return; }
+        }
+        if (list.length > 0) setScanMsg(pairing_.TEXT.SCAN_NOT_OURS, true);
+        scanStep();
+      }, function () { if (scan.open) scanStep(); });
+    }, SCAN_EVERY_MS);
+  }
+
+  function scanFound(r) {
+    stopCamera();
+    setScanMsg('연결 요청을 확인하는 중…', false);
+    google.script.run
+      .withSuccessHandler(function (res) {
+        if (keyRejected(res)) return;
+        if (res && res.ok && pairing_.isCheck(res.check)) {
+          var q = { r: r, grade: res.grade, 'class': res['class'], check: res.check, until: Date.now() + (Number(res.expiresInSec) || 0) * 1000 };
+          pairScanned = [q].concat(pairScanned.filter(function (x) { return x.r !== r; }));
+          delete pairState[r];
+          closeScanner();
+          renderPairs();
+        } else if (res && res.error === 'not_found') setScanMsg(pairing_.TEXT.TAKEN, true);
+        else setScanMsg(pairing_.TEXT.FAIL, true);
+      })
+      .withFailureHandler(function () { setScanMsg(pairing_.TEXT.FAIL, true); })
+      .pairInfo(teacherKey, r);
+  }
+
+  $('pair-scan-btn').addEventListener('click', openScanner);
+  $('pair-scan-close-btn').addEventListener('click', closeScanner);
+
+  // 열쇠가 정해진 뒤 부른다. 서버에 열쇠가 없으면(이행 중) 승인이 없으므로 아무것도 하지 않는다
+  function startPairing() {
+    if (!KEY_REQUIRED || keyLocked) return;
+    $('pair-scan-btn').hidden = false;
+    pairListOn = true;
+    schedulePairPoll(true);
+    if (document && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', function () {
+        if (!pageVisible()) { closeScanner(); return; } // 가려지면 카메라도 끈다
+        pairTouchedAt = Date.now();
+        schedulePairPoll(true);
+      });
+      document.addEventListener('pointerdown', function () { pairTouchedAt = Date.now(); });
+    }
+  }
 
   // ---- 시작 ----
   (function start() {
@@ -1312,7 +1594,7 @@
       $('key-note').textContent = teacherKey_.KEY_BOOKMARK_TEXT; // 새 링크로 처음 열었을 때 한 번
       $('key-note').hidden = false;
     }
-    showPairCard();
+    startPairing();
     var stored = loadTeacher();
     if (stored) {
       teacher = { name: stored.name };

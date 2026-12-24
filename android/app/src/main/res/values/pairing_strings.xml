@@ -25,9 +25,9 @@
     <string name="pairing_back_grades">학년 다시 고르기</string>
     <string name="pairing_other_school">다른 학교 고르기</string>
     <!-- QR -->
-    <string name="pairing_qr_title">%1$s %2$d학년 %3$d반 · 선생님 폰으로 찍어 주세요</string>
+    <string name="pairing_qr_title">%1$s %2$d학년 %3$d반 · 선생님 폰의 교사용 웹에서 승인하세요</string>
     <string name="pairing_check_label">확인 숫자</string>
-    <string name="pairing_qr_guide">폰 카메라로 찍고, 폰에 뜬 숫자가 이 숫자와 같을 때만 승인하세요.</string>
+    <string name="pairing_qr_guide">교사용 웹 맨 위에 뜬 요청의 숫자가 이 숫자와 같을 때만 승인하세요. 교사용 웹의 ‘칠판 QR 찍기’로 이 QR을 찍어도 됩니다.</string>
     <string name="pairing_remaining">남은 시간 %1$s</string>
     <string name="pairing_change_class">학년·반 바꾸기</string>
     <string name="pairing_qr_starting">연결 요청을 만드는 중…</string>

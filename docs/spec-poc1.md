@@ -160,7 +160,7 @@
 | `listNotices()` | 교사 | 없음 | `notices: [{ id, text, grade, class, expiresAt, createdAt }]` (만료 제외, 새 것이 앞), `links: [{ grade, class, id, url, display, title, until, untilText, long }]` (수업 링크, 끝나지 않은 것, `design-class-link.md`) |
 | `pairStart(h, grade, class)` | 칠판(`doPost`) | S의 해시 h(16진수 64자), 학년 1~6, 반 1~99 | `r`, `check`, `approveUrl`, `expiresInSec` (누구나, 10분 30건 상한, 캐시에만 씀) |
 | `pairClaim(r, s)` | 칠판(`doPost`) | 요청번호, S(16진수 64자) | `state: waiting \| rejected` / `state: approved, token, grade, class` |
-| `pairInfo(key, r)` | 승인 화면 | 교사 열쇠, 요청번호 | `schoolName`, `grade`, `class`, `check`, `expiresInSec` |
+| `pairInfo(key, r)` | 승인 화면, 교사용 웹 | 교사 열쇠, 요청번호(없으면 목록, 2026-12-24) | `schoolName`, `grade`, `class`, `check`, `expiresInSec` / 요청번호 없이: `requests`([{ `r`, `grade`, `class`, `check`, `expiresInSec`, `ageSec` }]) |
 | `pairDecide(key, r, decision, name?)` | 승인 화면 | 교사 열쇠, 요청번호, `approve`/`reject`, 교사 이름(선택, 기록용 20자) | `decision`, `grade`, `class` |
 | `saveNotices(req)` | 교사 | `{ action: 'add', text, grade?, class?, until? }` 또는 `{ action: 'remove', id }`. 수업 링크: `{ action: 'link', grade, class, url, title? }` 또는 `{ action: 'unlink', grade, class }` (2026-12-24 결정) | 바뀐 뒤의 `notices`와 `links` (이슈 #139, docs/decisions.md 2026-12-16, `design-class-link.md`) |
 
@@ -254,7 +254,7 @@
 화면이 없는 보드(안드로이드 서비스)는 `google.script.run`을 쓸 수 없어서, 웹앱 `doPost`가 JSON 본문을 받아 5-2·5-3의 함수를 그대로 부른다. 배경은 `spec-poc2.md` 2장.
 
 - 본문: `{"action":"boardPoll","token":"…","grade":1,"class":3,"cursor":0}` 또는 `{"action":"boardReport","token":"…","callId":"…","stage":"RECEIVED","displayState":""}`.
-- `action`은 `boardPoll`·`boardReport`와 칠판 QR 연결의 `pairClasses`·`pairStart`·`pairClaim` 다섯 가지뿐이다(대소문자·공백까지 정확히 같아야 한다). 그 밖은 `sendCall`·`pairInfo`·`pairDecide`를 포함해 모두 `{ ok: false, error: 'bad_request' }`이며 시트·캐시·잠금을 건드리지 않는다. 호출 보내기와 승인을 스크립트로 쏠 길을 만들지 않는다(승인은 승인 화면 안 `google.script.run`으로만).
+- `action`은 `boardPoll`·`boardReport`와 칠판 QR 연결의 `pairClasses`·`pairStart`·`pairClaim` 다섯 가지뿐이다(대소문자·공백까지 정확히 같아야 한다). 그 밖은 `sendCall`·`pairInfo`·`pairDecide`를 포함해 모두 `{ ok: false, error: 'bad_request' }`이며 시트·캐시·잠금을 건드리지 않는다. 호출 보내기와 승인을 스크립트로 쏠 길을 만들지 않는다(승인은 교사용 웹·승인 화면 안 `google.script.run`으로만).
 - 칠판 연결 본문: `{"action":"pairClasses"}`, `{"action":"pairStart","h":"…","grade":1,"class":3}`, `{"action":"pairClaim","r":"…","s":"…"}`. 값 형식과 응답은 `spec-board-pairing.md` 5-2·5-2a. `pairClasses`는 `doPost` 전용(화면용 공개 함수가 아니다)이고 학생 탭의 학년·반 번호 쌍만 준다(10분 캐시, 명단 쓰기·초기화 때 지움).
 - 토큰은 본문으로만 받는다. 주소(`e.parameter`)와 헤더는 읽지 않는다. 검사와 응답은 `boardPoll`·`boardReport`가 하므로 웹 보드와 같다(함수를 복제하지 않는다).
 - 본문이 없거나, JSON이 아니거나, JSON 객체가 아니거나(배열·숫자 등), 2048바이트를 넘으면(글자 수와 `postData.length` 중 하나라도) 아무것도 건드리지 않고 `bad_request`. 처리 중 예외는 `server_error`이고 문구는 응답에도 로그에도 내보내지 않는다.

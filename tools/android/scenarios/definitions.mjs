@@ -349,7 +349,7 @@ export const SCENARIO_14 = {
       t.check('학교 서버에 대기 요청이 하나 만들어졌고 고른 학년·반이 실렸다', pairs.length === 1 && pairs[0].grade === cls.grade && pairs[0].class === cls.class, JSON.stringify(pairs.map((p) => [p.grade, p.class])));
       const req = pairs[0];
       t.check('화면의 확인 숫자가 서버의 확인 숫자와 같다', !!qr && !!req && !!findText(qr, spaced(req.check)), req ? spaced(req.check) : '');
-      t.check(`제목이 '샘플중학교 ${cls.grade}학년 ${cls.class}반 · 선생님 폰으로 찍어 주세요'다`, !!qr && !!findText(qr, `샘플중학교 ${cls.grade}학년 ${cls.class}반 · 선생님 폰으로 찍어 주세요`));
+      t.check(`제목이 '샘플중학교 ${cls.grade}학년 ${cls.class}반 · 선생님 폰의 교사용 웹에서 승인하세요'다`, !!qr && !!findText(qr, `샘플중학교 ${cls.grade}학년 ${cls.class}반 · 선생님 폰의 교사용 웹에서 승인하세요`));
       t.check('QR 그림의 접근성 설명에 승인 주소·요청번호가 없다', !!qr && !qr.some((x) => (req && (x.text.includes(req.r) || x.desc.includes(req.r)))));
       await shot(ctx, '4-qr');
       const claimed = await until(async () => (await ctx.admin('GET', '/admin/pairs')).counts.claim >= 2, 10000, 500);

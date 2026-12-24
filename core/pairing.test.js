@@ -6,7 +6,8 @@ import {
   isRequestId, isCheck, normalizeHex64, hexToBytes, makeRequestId, makeCheck, validClass, validateStartArgs,
   admitStart, parseStamps, newEntry, parseEntry, ttlSec, secretMatches, claim, info, decide, cleanName, kstMinute,
   logLine, parseLog, appendLog, utf8Length, formatLog, readiness, approveUrl, classPairs,
-  serializePending, parsePending, requestTitle, spacedCheck, remainingText,
+  requestTitle, spacedCheck, remainingText, INDEX_MAX, parseIndex, indexAdd, indexRemove, indexTtlSec, pendingList,
+  readPendingList, listPollDelay, requestIdFromScan, TEXT,
 } from './pairing.js';
 
 const sha256Bytes = (bytes) => createHash('sha256').update(Buffer.from(bytes)).digest('hex');
@@ -264,13 +265,96 @@ test('승인 주소와 학급 번호 쌍', () => {
   assert.deepEqual(classPairs([{ grade: 1, class: 1, count: 3 }, { grade: 7, class: 1, count: 1 }, { grade: 2, class: 100, count: 1 }, { grade: 3, class: 2, count: 0 }]), [{ grade: 1, class: 1 }, { grade: 3, class: 2 }]);
 });
 
-test('기다리는 요청 기억: 10분, 깨지면 없음', () => {
-  const raw = serializePending('Ab3dEf7hIj9kLm1n', T0);
-  assert.equal(parsePending(raw, T0), 'Ab3dEf7hIj9kLm1n');
-  assert.equal(parsePending(raw, T0 + 599_999), 'Ab3dEf7hIj9kLm1n');
-  assert.equal(parsePending(raw, T0 + 600_000), null);
-  assert.equal(parsePending(raw, T0 - 3_600_000), null);
-  for (const bad of [null, '', 'x', '{}', JSON.stringify({ r: 'short', at: T0 })]) assert.equal(parsePending(bad, T0), null);
+// ---- 기다리는 요청 목록 (교사용 웹 안에서 승인, 2026-12-24) ----
+const RA = 'Ab3dEf7hIj9kLm1n';
+const RB = 'Zy9xWv8uTs7rQp6o';
+const RC = 'Qq1wEe2rTt3yUu4i';
+
+test('목록 색인: 더하기·빼기·지난 것 버리기·같은 R 바꾸기·상한', () => {
+  const cases = [
+    ['빈 목록에 더함', [], RA, T0 + 600_000, [{ r: RA, exp: T0 + 600_000 }]],
+    ['지난 것은 버림', [{ r: RB, exp: T0 }], RA, T0 + 600_000, [{ r: RA, exp: T0 + 600_000 }]],
+    ['같은 R은 하나', [{ r: RA, exp: T0 + 1000 }, { r: RB, exp: T0 + 2000 }], RA, T0 + 600_000, [{ r: RB, exp: T0 + 2000 }, { r: RA, exp: T0 + 600_000 }]],
+  ];
+  for (const [name, list, r, exp, want] of cases) assert.deepEqual(indexAdd(list, r, exp, T0), want, name);
+  let big = [];
+  for (let i = 0; i < INDEX_MAX + 5; i++) big = indexAdd(big, makeRequestId(Array.from({ length: 16 }, (_, k) => (i * 16 + k) % 248)), T0 + 600_000 + i, T0);
+  assert.equal(big.length, INDEX_MAX);
+  assert.deepEqual(indexRemove([{ r: RA, exp: 1 }, { r: RB, exp: 2 }], RA), [{ r: RB, exp: 2 }]);
+  assert.equal(indexTtlSec([{ r: RA, exp: T0 + 1500 }, { r: RB, exp: T0 + 600_000 }], T0), 600);
+  assert.equal(indexTtlSec([], T0), 1);
+});
+
+test('목록 색인 읽기: 깨진 글자·모양 틀린 줄·지난 것은 버린다', () => {
+  for (const [raw, want] of [
+    [null, []], ['', []], ['{', []], ['{}', []],
+    [JSON.stringify([{ r: RA, exp: T0 + 1 }, { r: 'short', exp: T0 + 1 }, { r: RB, exp: T0 }, { r: RC }, null, { r: RC, exp: T0 + 5, extra: 'x' }]), [{ r: RA, exp: T0 + 1 }, { r: RC, exp: T0 + 5 }]],
+  ]) assert.deepEqual(parseIndex(raw, T0), want, String(raw));
+});
+
+test('기다리는 요청 목록: 대기만, 최근 것이 앞, h·틀린 횟수는 빼고 남은 초·지난 초', () => {
+  const a = newEntry({ h: H, check: '0427', grade: 1, class: 3, now: T0 - 120_000 });
+  const b = newEntry({ h: H, check: '9001', grade: 2, class: 1, now: T0 - 10_000 });
+  const done = { ...newEntry({ h: H, check: '1111', grade: 3, class: 1, now: T0 }), state: STATE.APPROVED };
+  const rows = [{ r: RA, entry: a }, { r: RB, entry: b }, { r: RC, entry: done }, { r: 'Ww1wEe2rTt3yUu4i', entry: null }, { r: 'bad', entry: a }];
+  assert.deepEqual(pendingList(rows, T0), [
+    { r: RB, grade: 2, class: 1, check: '9001', expiresInSec: 590, ageSec: 10 },
+    { r: RA, grade: 1, class: 3, check: '0427', expiresInSec: 480, ageSec: 120 },
+  ]);
+  assert.ok(!JSON.stringify(pendingList(rows, T0)).includes(H));
+  assert.deepEqual(pendingList([], T0), []);
+});
+
+test('교사용 웹의 목록 응답 읽기', () => {
+  const q = { r: RA, grade: 1, class: 4, check: '0372', expiresInSec: 500 };
+  const cases = [
+    ['목록', { ok: true, requests: [q] }, { kind: 'list', requests: [q] }],
+    ['빈 목록', { ok: true, requests: [] }, { kind: 'list', requests: [] }],
+    ['모양 틀린 요청은 버림', { ok: true, requests: [q, { ...q, check: '<b>' }, { ...q, r: 'x' }, { ...q, grade: 9 }, null] }, { kind: 'list', requests: [q] }],
+    ['남은 초가 없으면 10분', { ok: true, requests: [{ ...q, expiresInSec: 'x' }] }, { kind: 'list', requests: [{ ...q, expiresInSec: WAIT_SEC }] }],
+    ['이전 서버(요청 하나만 아는 서버)는 not_found', { ok: false, error: 'not_found' }, { kind: 'unsupported' }],
+    ['목록 필드가 없는 ok', { ok: true, grade: 1 }, { kind: 'unsupported' }],
+    ['열쇠 틀림', { ok: false, error: 'bad_key' }, { kind: 'bad_key' }],
+    ['서버 오류', { ok: false, error: 'server_error' }, { kind: 'error' }],
+    ['응답 없음', null, { kind: 'error' }],
+  ];
+  for (const [name, res, want] of cases) assert.deepEqual(readPendingList(res), want, name);
+});
+
+test('목록 묻는 간격: 가려지면 묻지 않음, 보통 5초, 10분 만지지 않으면 20초, 실패하면 두 배(최대 60초)', () => {
+  const cases = [
+    [{ visible: false, idleMs: 0, failures: 0 }, null],
+    [{ visible: true, idleMs: 0, failures: 0 }, 5000],
+    [{ visible: true, idleMs: 599_999, failures: 0 }, 5000],
+    [{ visible: true, idleMs: 600_000, failures: 0 }, 20000],
+    [{ visible: true, idleMs: 0, failures: 1 }, 10000],
+    [{ visible: true, idleMs: 0, failures: 3 }, 40000],
+    [{ visible: true, idleMs: 0, failures: 4 }, 60000],
+    [{ visible: true, idleMs: 0, failures: 99 }, 60000],
+    [{ visible: true, idleMs: 600_000, failures: 2 }, 60000],
+    [{ visible: true, idleMs: NaN, failures: -1 }, 5000],
+  ];
+  for (const [args, want] of cases) assert.equal(listPollDelay(args), want, JSON.stringify(args));
+});
+
+test('QR 글자 → 요청번호: 칠판의 승인 주소나 R 하나만, 다른 것은 null', () => {
+  const cases = [
+    [`https://script.google.com/macros/s/EXAMPLE/exec?page=approve&r=${RA}`, RA],
+    [`https://script.google.com/macros/s/EXAMPLE/exec?r=${RA}&page=approve`, RA],
+    [`  ${RA}  `, RA],
+    [`https://script.google.com/macros/s/EXAMPLE/exec?page=teacher&r=${RA}`, null],
+    [`https://script.google.com/macros/s/EXAMPLE/exec?page=approve&r=${RA}x`, null],
+    [`https://script.google.com/macros/s/EXAMPLE/exec?page=approve&r=short`, null],
+    ['https://example.com/', null],
+    ['', null], [null, null], [42, null],
+    ['x'.repeat(2001), null],
+  ];
+  for (const [text, want] of cases) assert.equal(requestIdFromScan(text), want, String(text));
+});
+
+test('교사용 웹 카드 글', () => {
+  assert.equal(TEXT.WAITING_TITLE('1학년 4반'), '1학년 4반 칠판이 연결을 기다립니다');
+  assert.match(TEXT.SCAN_UNSUPPORTED, /요청 카드/);
 });
 
 test('화면 글: 제목, 띄운 숫자, 남은 시간', () => {

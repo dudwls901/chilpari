@@ -13,7 +13,8 @@ const RECENT_KEY = 'chilpari.recent';
 const KEY_STORE = 'chilpari.teacherKey';
 const TK = TEST_TEACHER_KEY;
 // 교사용 화면이 부를 수 있는 서버 함수(#18: 목록, #19: 호출 보내기·상태 조회). 다른 함수를 더하려면 결정 문서부터 고친다.
-const ALLOWED_SERVER_CALLS = ['getCallStatuses', 'listClasses', 'listNotices', 'listStudents', 'saveNotices', 'sendCall'];
+// 칠판 연결 승인(2026-12-24 결정): pairInfo(목록·요청 하나), pairDecide.
+const ALLOWED_SERVER_CALLS = ['getCallStatuses', 'listClasses', 'listNotices', 'listStudents', 'pairDecide', 'pairInfo', 'saveNotices', 'sendCall'];
 
 // ---------- doGet ----------
 test('doGet: ?page=teacher는 교사용 화면을 내려 주고 core 묶음이 들어간다', () => {
@@ -61,10 +62,10 @@ test('콘솔·주소·기록을 쓰지 않는다', () => {
   assert.ok(!/location\.|history\./.test(PAGE));
 });
 
-test('서버와의 통신은 허용한 함수 여섯 개뿐이다 (관리 함수·보드 함수는 부르지 않는다)', () => {
-  const names = new Set([...PAGE_SCRIPT.matchAll(/google\.script\.run[\s\S]*?\.(boardPoll|boardReport|boardInfo|sendCall|listClasses|listStudents|getCallStatuses|listNotices|saveNotices|rosterPreview|rosterRegister|cleanupCalls)\(/g)].map((m) => m[1]));
+test('서버와의 통신은 허용한 함수 여덟 개뿐이다 (관리 함수·보드 함수·칠판용 pairStart·pairClaim은 부르지 않는다)', () => {
+  const names = new Set([...PAGE_SCRIPT.matchAll(/google\.script\.run[\s\S]*?\.(boardPoll|boardReport|boardInfo|sendCall|listClasses|listStudents|getCallStatuses|listNotices|saveNotices|pairInfo|pairDecide|pairStart|pairClaim|rosterPreview|rosterRegister|cleanupCalls)\(/g)].map((m) => m[1]));
   assert.deepEqual([...names].sort(), [...ALLOWED_SERVER_CALLS].sort());
-  for (const forbidden of ['boardPoll', 'boardReport', 'boardInfo', 'rosterPreview', 'rosterRegister', 'cleanupCalls', 'google.script.host']) {
+  for (const forbidden of ['boardPoll', 'boardReport', 'boardInfo', 'pairStart', 'pairClaim', 'rosterPreview', 'rosterRegister', 'cleanupCalls', 'google.script.host']) {
     assert.ok(!PAGE_SCRIPT.includes(forbidden), forbidden);
   }
 });
@@ -107,7 +108,9 @@ const T0 = Date.parse('2026-03-02T01:00:00.000Z');
 
 // 기본은 열쇠가 있는 서버를 교사용 링크(&k=TK)로 연 경우다(urlKey: null은 주소에 k가 없는 경우, required: false는 열쇠가 없는 이행 중 서버). 모든 서버 호출은 첫 인자로 열쇠(expectKey)를 보내야 하고,
 // 아니면 가짜 google.script.run이 던진다(시험이 실패한다). 기록(pending)의 args에는 열쇠를 뺀 나머지만 남긴다.
-function openPage({ stored = null, storageFails = false, setItemFails = false, session = null, sessionFails = false, urlKey = TK, required = true, storedKey = null, expectKey, extraStorage = {} } = {}) {
+function openPage({ stored = null, storageFails = false, setItemFails = false, session = null, sessionFails = false, urlKey = TK, required = true, storedKey = null, expectKey, extraStorage = {}, visible = false, camera = null } = {}) {
+  // visible: 화면이 보이는가(document.hidden의 반대). 기본은 가려 둬서 칠판 연결 목록 묻기(5초)가 다른 시험의 타이머에 끼지 않게 한다.
+  // camera: null이면 카메라·BarcodeDetector가 없는 브라우저, 객체면 { getUserMedia, BarcodeDetector }
   const els = makeDom();
   const storage = { ...extraStorage };
   if (stored !== null) storage[KEY] = stored;
@@ -117,6 +120,7 @@ function openPage({ stored = null, storageFails = false, setItemFails = false, s
   const sessionStore = {};
   if (session !== null) sessionStore[RECENT_KEY] = session;
   const pending = []; // { name, args, ok(result), fail() } 서버 호출 기록
+  const docListeners = {};
   // 가짜 시계와 타이머: 시간은 테스트가 직접 흘린다
   const clock = { now: T0 };
   const timers = []; // { id, fn, due, ms }
@@ -133,7 +137,12 @@ function openPage({ stored = null, storageFails = false, setItemFails = false, s
       getItem: (k) => { if (sessionFails) throw new Error('blocked'); return k in sessionStore ? sessionStore[k] : null; },
       setItem: (k, v) => { if (sessionFails) throw new Error('quota'); sessionStore[k] = v; },
     },
-    document: { getElementById: (id) => els[id], createElement: (tag) => new FakeEl(tag) },
+    document: {
+      hidden: !visible,
+      getElementById: (id) => els[id],
+      createElement: (tag) => new FakeEl(tag),
+      addEventListener: (type, fn) => { (docListeners[type] ??= []).push(fn); },
+    },
     localStorage: {
       getItem: (k) => { if (storageFails) throw new Error('blocked'); return k in storage ? storage[k] : null; },
       setItem: (k, v) => { if (storageFails || setItemFails) throw new Error('quota'); storage[k] = v; },
@@ -149,7 +158,7 @@ function openPage({ stored = null, storageFails = false, setItemFails = false, s
                   if (args[0] !== wantKey) throw new Error(`${name}: 첫 인자가 교사용 열쇠가 아니다 (${JSON.stringify(args[0])})`);
                   pending.push({ name, key: args[0], args: args.slice(1), ok: okFn, fail: failFn });
                 };
-                return { listClasses: rec('listClasses'), listStudents: rec('listStudents'), sendCall: rec('sendCall'), getCallStatuses: rec('getCallStatuses'), listNotices: rec('listNotices'), saveNotices: rec('saveNotices') };
+                return { listClasses: rec('listClasses'), listStudents: rec('listStudents'), sendCall: rec('sendCall'), getCallStatuses: rec('getCallStatuses'), listNotices: rec('listNotices'), saveNotices: rec('saveNotices'), pairInfo: rec('pairInfo'), pairDecide: rec('pairDecide') };
               },
             };
           },
@@ -157,9 +166,14 @@ function openPage({ stored = null, storageFails = false, setItemFails = false, s
       },
     },
   };
+  if (camera !== null) {
+    sandbox.navigator = { mediaDevices: { getUserMedia: camera.getUserMedia } };
+    sandbox.BarcodeDetector = camera.BarcodeDetector;
+  }
   vm.createContext(sandbox);
   vm.runInContext(coreScript, sandbox);
   vm.runInContext(pageScript, sandbox);
+  const setVisible = (v) => { sandbox.document.hidden = !v; (docListeners.visibilitychange ?? []).forEach((fn) => fn()); };
   const sel = () => JSON.parse(JSON.stringify(vm.runInContext('getSelection()', sandbox)));
   const last = (name) => pending.filter((p) => p.name === name).at(-1);
   const all = (name) => pending.filter((p) => p.name === name);
@@ -179,7 +193,7 @@ function openPage({ stored = null, storageFails = false, setItemFails = false, s
     timers.shift().fn();
     return true;
   };
-  return { els, storage, sessionStore, pending, sandbox, sel, last, all, clock, timers, fire, runTimer };
+  return { els, storage, sessionStore, pending, sandbox, sel, last, all, clock, timers, fire, runTimer, setVisible };
 }
 
 const saved = (o = {}) => JSON.stringify({ v: 1, name: '가명교사', ...o });
@@ -1855,52 +1869,221 @@ test('열쇠는 화면 글자·세션 저장소·서버 요청 본문에 들어�
   assert.ok(!texts.includes(TK));
 });
 
-// ---------- 칠판 연결 `이어서 승인` 카드 (docs/spec-board-pairing.md 2-3) ----------
-const PAIR_PENDING = 'chilpari.pairPending';
+// ---------- 칠판 연결 요청 카드 (교사용 웹 안에서 승인, 2026-12-24 결정, docs/spec-board-pairing.md 2-3) ----------
 const PAIR_R = 'Ab3dEf7hIj9kLm1n';
-const pendingAt = (at) => ({ [PAIR_PENDING]: JSON.stringify({ r: PAIR_R, at }) });
+const PAIR_R2 = 'Zy9xWv8uTs7rQp6o';
+const REQ = (o = {}) => ({ r: PAIR_R, grade: 1, class: 4, check: '0372', expiresInSec: 540, ageSec: 60, ...o });
+const pairCards = (p) => p.els['pair-list'].children;
+const cardTitle = (c) => c.children[0].textContent;
+const cardCheck = (c) => c.children[1].children[1].textContent;
+const cardButtons = (c) => c.children[3].children; // [승인, 거절]
+const cardMsg = (c) => c.children[4];
 
-test('이어서 승인: 승인 화면이 기억한 요청번호가 있으면 맨 위 카드에 같은 서버의 승인 화면 링크를 보인다(서버는 부르지 않는다)', () => {
-  const p = openPage({ stored: saved(), extraStorage: pendingAt(T0 - 60_000) });
-  assert.equal(p.els['pair-card'].hidden, false);
-  assert.equal(p.els['pair-card-title'].textContent, '칠판 연결 요청이 기다리고 있습니다');
-  assert.equal(p.els['pair-continue-link'].textContent, '이어서 승인');
-  assert.equal(p.els['pair-continue-link'].href, `https://script.google.com/macros/s/EXAMPLE/exec?page=approve&r=${PAIR_R}`);
-  assert.ok(!p.pending.some((c) => /^pair/.test(c.name)));
+test('칠판 연결: 화면이 보이면 바로 pairInfo(열쇠, \'\')로 목록을 묻고 카드(학년·반, 확인 숫자, 승인·거절)를 그린다', () => {
+  const p = openPage({ stored: saved(), visible: true });
+  assert.equal(p.els['pair-scan-btn'].hidden, false);
+  p.fire();
+  const call = p.last('pairInfo');
+  assert.deepEqual(call.args, ['']);
+  call.ok({ ok: true, requests: [REQ()] });
+  assert.equal(pairCards(p).length, 1);
+  assert.equal(cardTitle(pairCards(p)[0]), '1학년 4반 칠판이 연결을 기다립니다');
+  assert.equal(cardCheck(pairCards(p)[0]), '0 3 7 2');
+  assert.deepEqual(cardButtons(pairCards(p)[0]).map((b) => b.textContent), ['승인', '거절']);
+  // 5초 뒤 다시 묻는다
+  const t = p.timers.find((x) => x.ms === 5000);
+  assert.ok(t, '5초 타이머');
 });
 
-test('이어서 승인: 이름을 아직 안 정한 첫 화면에서도 보이고, [지우기]는 기억을 지운다', () => {
-  const p = openPage({ extraStorage: pendingAt(T0) });
+test('칠판 연결: 이름을 아직 안 정한 첫 화면에서도 카드가 뜬다', () => {
+  const p = openPage({ visible: true });
   assert.equal(p.els['name-box'].hidden, false);
-  assert.equal(p.els['pair-card'].hidden, false);
-  p.els['pair-dismiss-btn'].fire('click');
-  assert.equal(p.els['pair-card'].hidden, true);
-  assert.equal(p.storage[PAIR_PENDING], undefined);
+  p.fire();
+  p.last('pairInfo').ok({ ok: true, requests: [REQ()] });
+  assert.equal(pairCards(p).length, 1);
 });
 
-test('이어서 승인: 10분이 지났거나 깨졌거나 없으면 카드를 보이지 않는다', () => {
-  for (const extra of [{}, pendingAt(T0 - 600_000), { [PAIR_PENDING]: 'broken' }, { [PAIR_PENDING]: JSON.stringify({ r: 'short', at: T0 }) }]) {
-    const p = openPage({ stored: saved(), extraStorage: extra });
-    assert.equal(p.els['pair-card'].hidden, true, JSON.stringify(extra));
+test('칠판 연결: 승인은 pairDecide(열쇠, R, approve, 기억된 이름), 두 번 눌러도 한 번, 결과 문구 뒤 카드가 사라진다', () => {
+  const p = openPage({ stored: saved(), visible: true });
+  p.fire();
+  p.last('pairInfo').ok({ ok: true, requests: [REQ()] });
+  cardButtons(pairCards(p)[0])[0].fire('click');
+  cardButtons(pairCards(p)[0])[0].fire('click');
+  assert.equal(p.all('pairDecide').length, 1);
+  assert.deepEqual(p.last('pairDecide').args, [PAIR_R, 'approve', '가명교사']);
+  assert.equal(cardButtons(pairCards(p)[0])[0].disabled, true);
+  p.last('pairDecide').ok({ ok: true, decision: 'approve', grade: 1, class: 4 });
+  assert.match(cardMsg(pairCards(p)[0]).textContent, /1학년 4반 칠판 연결을 승인했습니다/);
+  assert.equal(pairCards(p)[0].className, 'pair-req pair-done');
+  p.clock.now += 8001;
+  const done = p.timers.find((x) => x.ms === 8000);
+  p.timers.splice(p.timers.indexOf(done), 1);
+  done.fn();
+  assert.equal(pairCards(p).length, 0);
+});
+
+test('칠판 연결: 거절은 이름이 없으면 빈 글자, 다른 선생님이 먼저 처리했으면(not_found) 끝난 요청 안내', () => {
+  const p = openPage({ visible: true });
+  p.fire();
+  p.last('pairInfo').ok({ ok: true, requests: [REQ(), REQ({ r: PAIR_R2, grade: 2, class: 1, check: '9001' })] });
+  assert.equal(pairCards(p).length, 2);
+  cardButtons(pairCards(p)[0])[1].fire('click');
+  assert.deepEqual(p.last('pairDecide').args, [PAIR_R, 'reject', '']);
+  p.last('pairDecide').ok({ ok: true, decision: 'reject', grade: 1, class: 4 });
+  assert.match(cardMsg(pairCards(p)[0]).textContent, /거절했습니다/);
+  cardButtons(pairCards(p)[1])[0].fire('click');
+  p.last('pairDecide').ok({ ok: false, error: 'not_found' });
+  assert.match(cardMsg(pairCards(p)[1]).textContent, /다른 선생님이 처리했거나/);
+});
+
+test('칠판 연결: 결정 중 서버에 닿지 못하면 단추를 다시 살리고 오류 한 줄', () => {
+  const p = openPage({ stored: saved(), visible: true });
+  p.fire();
+  p.last('pairInfo').ok({ ok: true, requests: [REQ()] });
+  cardButtons(pairCards(p)[0])[0].fire('click');
+  p.last('pairDecide').fail(new Error('network'));
+  assert.equal(cardButtons(pairCards(p)[0])[0].disabled, false);
+  assert.equal(cardMsg(pairCards(p)[0]).className, 'msg bad');
+});
+
+test('칠판 연결: 다음 목록에서 빠진 요청(다른 선생님이 결정·만료)은 카드가 사라진다', () => {
+  const p = openPage({ stored: saved(), visible: true });
+  p.fire();
+  p.last('pairInfo').ok({ ok: true, requests: [REQ()] });
+  assert.equal(pairCards(p).length, 1);
+  p.fire();
+  p.last('pairInfo').ok({ ok: true, requests: [] });
+  assert.equal(pairCards(p).length, 0);
+});
+
+test('칠판 연결: 서버가 bad_key로 답하면 열쇠를 지우고 안내만, 더 묻지 않는다', () => {
+  const p = openPage({ stored: saved(), visible: true });
+  p.fire();
+  p.last('pairInfo').ok({ ok: false, error: 'bad_key' });
+  assert.equal(p.els['key-box'].hidden, false);
+  assert.equal(p.storage[KEY_STORE], undefined);
+  assert.equal(p.els['pair-scan-btn'].hidden, true);
+  const n = p.all('pairInfo').length;
+  while (p.fire()) { /* 남은 타이머 */ }
+  assert.equal(p.all('pairInfo').length, n);
+});
+
+test('칠판 연결: 이전 서버(빈 요청번호에 not_found)면 목록은 그만 묻고 QR 찍기 단추는 남는다', () => {
+  const p = openPage({ stored: saved(), visible: true });
+  p.fire();
+  p.last('pairInfo').ok({ ok: false, error: 'not_found' });
+  const n = p.all('pairInfo').length;
+  while (p.fire()) { /* 남은 타이머 */ }
+  assert.equal(p.all('pairInfo').length, n);
+  assert.equal(p.els['pair-scan-btn'].hidden, false);
+});
+
+test('칠판 연결: 실패하면 10·20·40·60초로 늘리고(최대 60초), 화면이 가려지면 묻지 않다가 보이면 바로 묻는다', () => {
+  const p = openPage({ stored: saved(), visible: true });
+  const waits = [];
+  for (let i = 0; i < 6; i++) {
+    p.fire();
+    p.last('pairInfo').fail(new Error('network'));
+    waits.push(p.timers.find((t) => [5000, 10000, 20000, 40000, 60000].includes(t.ms)).ms);
   }
+  assert.deepEqual(waits, [10000, 20000, 40000, 60000, 60000, 60000]);
+  // 가려진 사이에는 묻지 않는다
+  const q = openPage({ stored: saved(), visible: true });
+  q.sandbox.document.hidden = true;
+  q.fire();
+  assert.equal(q.all('pairInfo').length, 0);
+  q.setVisible(true);
+  q.fire();
+  assert.equal(q.all('pairInfo').length, 1);
 });
 
-test('이어서 승인: 열쇠가 없어 안내만 보일 때와 열쇠가 없는 서버(승인 없음)에서는 보이지 않는다', () => {
-  const locked = openPage({ urlKey: null, extraStorage: pendingAt(T0) });
+test('칠판 연결: 열쇠가 없는 서버(이행 중)와 열쇠가 없어 안내만 보일 때는 묻지도 단추를 보이지도 않는다', () => {
+  const open = openPage({ urlKey: null, required: false, stored: saved(), visible: true });
+  while (open.fire()) { /* */ }
+  assert.equal(open.all('pairInfo').length, 0);
+  assert.equal(open.els['pair-scan-btn'].hidden, true);
+  const locked = openPage({ urlKey: null, visible: true });
   assert.equal(locked.els['key-box'].hidden, false);
-  assert.equal(locked.els['pair-card'].hidden, true);
-  const open = openPage({ urlKey: null, required: false, stored: saved(), extraStorage: pendingAt(T0) });
-  assert.equal(open.els['pair-card'].hidden, true);
+  while (locked.fire()) { /* */ }
+  assert.equal(locked.all('pairInfo').length, 0);
 });
 
-test('이어서 승인: 서버가 bad_key로 답하면 카드도 숨긴다', () => {
-  const p = openPage({ stored: saved(), extraStorage: pendingAt(T0) });
-  assert.equal(p.els['pair-card'].hidden, false);
-  p.last('listClasses').ok({ ok: false, error: 'bad_key' });
-  assert.equal(p.els['pair-card'].hidden, true);
+test('칠판 연결: 카드에는 숫자·학년·반만 보이고, 모양이 틀린 요청은 버린다', () => {
+  const p = openPage({ stored: saved(), visible: true });
+  p.fire();
+  p.last('pairInfo').ok({ ok: true, requests: [REQ({ check: '<b>' }), REQ({ r: 'short' }), REQ({ grade: 9 }), REQ({ r: PAIR_R2 })] });
+  assert.equal(pairCards(p).length, 1);
 });
 
-test('doGet ?page=teacher: 승인 화면 주소는 열쇠가 있는 서버에만 끼운다', () => {
+// ---- 칠판 QR 찍기 ----
+function fakeCamera({ codes = [], deny = false, detectorThrows = false } = {}) {
+  const state = { stopped: 0, asked: 0, detects: 0 };
+  const stream = { getTracks: () => [{ stop: () => { state.stopped++; } }] };
+  return {
+    state,
+    getUserMedia: () => { state.asked++; return deny ? { then: (_ok, no) => no(new Error('NotAllowedError')) } : { then: (ok) => ok(stream) }; },
+    BarcodeDetector: class { constructor() { if (detectorThrows) throw new Error('nope'); } detect() { state.detects++; const c = codes.shift() ?? []; return { then: (ok) => ok(c) }; } },
+  };
+}
+
+test('QR 찍기: 카메라·QR 읽기가 없는 브라우저는 위 요청 카드로 승인하라는 안내만', () => {
+  const p = openPage({ stored: saved() });
+  p.els['pair-scan-btn'].fire('click');
+  assert.equal(p.els['pair-scan-box'].hidden, false);
+  assert.match(p.els['pair-scan-msg'].textContent, /카메라 찍기를 못 해요.*그 카드로 승인하세요/);
+  const q = openPage({ stored: saved(), camera: fakeCamera({ detectorThrows: true }) });
+  q.els['pair-scan-btn'].fire('click');
+  assert.match(q.els['pair-scan-msg'].textContent, /카메라 찍기를 못 해요/);
+});
+
+test('QR 찍기: 권한이 거부되면 안내', () => {
+  const p = openPage({ stored: saved(), camera: fakeCamera({ deny: true }) });
+  p.els['pair-scan-btn'].fire('click');
+  assert.match(p.els['pair-scan-msg'].textContent, /카메라를 쓸 수 없습니다/);
+});
+
+test('QR 찍기: 칠판 QR(승인 주소)에서 요청번호만 꺼내 pairInfo(열쇠, R) → 같은 승인 카드, 카메라는 끈다. 다른 QR은 무시', () => {
+  const cam = fakeCamera({ codes: [[], [{ rawValue: 'https://example.com/other' }], [{ rawValue: `https://script.google.com/macros/s/EXAMPLE/exec?page=approve&r=${PAIR_R}` }]] });
+  const p = openPage({ stored: saved(), camera: cam });
+  p.els['pair-scan-btn'].fire('click');
+  assert.equal(cam.state.asked, 1);
+  assert.equal(p.els['pair-video'].hidden, false);
+  p.fire(); // 아무것도 없음
+  p.fire(); // 다른 QR
+  assert.match(p.els['pair-scan-msg'].textContent, /칠팔이 칠판 연결 QR이 아닙니다/);
+  p.fire(); // 칠판 QR
+  assert.equal(cam.state.stopped, 1);
+  assert.deepEqual(p.last('pairInfo').args, [PAIR_R]);
+  p.last('pairInfo').ok({ ok: true, schoolName: '샘플학교', grade: 1, class: 4, check: '0372', expiresInSec: 500 });
+  assert.equal(p.els['pair-scan-box'].hidden, true);
+  assert.equal(pairCards(p).length, 1);
+  assert.equal(cardTitle(pairCards(p)[0]), '1학년 4반 칠판이 연결을 기다립니다');
+  cardButtons(pairCards(p)[0])[0].fire('click');
+  assert.deepEqual(p.last('pairDecide').args, [PAIR_R, 'approve', '가명교사']);
+});
+
+test('QR 찍기: 끝난 요청이면 안내, 60초 동안 못 찾으면 카메라를 끄고 안내, [닫기]는 카메라를 끈다', () => {
+  const cam = fakeCamera({ codes: [[{ rawValue: PAIR_R }]] });
+  const p = openPage({ stored: saved(), camera: cam });
+  p.els['pair-scan-btn'].fire('click');
+  p.fire();
+  p.last('pairInfo').ok({ ok: false, error: 'not_found' });
+  assert.match(p.els['pair-scan-msg'].textContent, /이 요청은 끝났습니다/);
+  const cam2 = fakeCamera();
+  const q = openPage({ stored: saved(), camera: cam2 });
+  q.els['pair-scan-btn'].fire('click');
+  while (q.timers.length > 0 && q.clock.now - T0 < 70_000) q.fire();
+  assert.match(q.els['pair-scan-msg'].textContent, /QR을 찾지 못했습니다/);
+  assert.equal(cam2.state.stopped, 1);
+  const cam3 = fakeCamera();
+  const r = openPage({ stored: saved(), camera: cam3 });
+  r.els['pair-scan-btn'].fire('click');
+  r.els['pair-scan-close-btn'].fire('click');
+  assert.equal(cam3.state.stopped, 1);
+  assert.equal(r.els['pair-scan-box'].hidden, true);
+});
+
+test('doGet ?page=teacher: 승인 화면 주소(옛 화면 코드와의 약속)는 열쇠가 있는 서버에만 끼운다', () => {
   const withKey = setup().run("doGet({ parameter: { page: 'teacher' } })").content;
   assert.ok(withKey.includes("var APPROVE_BASE = 'https://script.google.com/macros/s/EXAMPLE/exec';"));
   const noKey = setup({ teacherKey: null }).run("doGet({ parameter: { page: 'teacher' } })").content;
