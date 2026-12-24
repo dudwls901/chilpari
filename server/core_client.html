@@ -1192,6 +1192,7 @@ return { MAX_SCHOOL_CANDIDATES, MAX_SCHOOL_QUERY, UPCOMING_DAYS, MAX_PERIODS, TI
 const boardView_ = (() => {
 // 보드 대기 화면에 그릴 내용을 정하는 순수 로직 (시계·화면에 의존하지 않는다).
 // - 현재 교시 계산(종 시간이 있을 때만): currentPeriod. 종 시간이 없으면 null이고 화면은 "오늘 N교시" 모양으로 동작한다.
+// - 오늘 교시 수와 과목: todayPlan. 시간표가 없어도(NEIS 인증키 없음 등) 종 시간이 있으면 평일에는 종 시간의 교시 수로 만든다.
 // - "지금 카드", 오늘 하루 카드, 급식·학사일정 보이기.
 const { buildTimetable, formatDday, addDaysYmd } = neis_;
 
@@ -1273,6 +1274,27 @@ function todaySubjects(timetable, todayYmd) {
   return { count, subjects };
 }
 
+// 오늘 하루의 교시 수와 과목을 정한다 (지금 카드·하루 카드가 쓴다).
+// - 이번 주 시간표가 있으면(status 'ok') 그날 과목을 쓴다(그날 수업이 없으면 0교시).
+// - 시간표가 'empty'(NEIS에 그 주 내용이 없음: 방학·휴일일 수 있다)면 만들지 않는다.
+// - 그 밖(인증키 없음 no_key, 학급 모름, 미지원, 오류, 아직 못 받음)이고 종 시간이 있으면, 평일(월~금)에 한해
+//   종 시간의 교시 수만큼 과목 없는 교시를 만든다. 그래야 인증키가 없는 학교도 "지금 N교시"·진행 막대가 나온다.
+// input: { timetable (buildTimetable 모양 또는 null), todayYmd ('YYYYMMDD' 또는 ''), bells, dow (기기 시계 요일 0~6, todayYmd가 없을 때만 쓴다) }
+// 돌려주는 값: { count, subjects, source: 'timetable' | 'bells' | 'none' }
+function todayPlan({ timetable, todayYmd, bells, dow }) {
+  const none = { count: 0, subjects: [], source: 'none' };
+  const st = timetable && typeof timetable === 'object' ? timetable.status : null;
+  if (st === 'ok') return { ...todaySubjects(timetable, todayYmd), source: 'timetable' };
+  if (st === 'empty') return none;
+  const b = parseBells(bells);
+  if (!b) return none;
+  let d = null;
+  if (typeof todayYmd === 'string' && /^\d{8}$/.test(todayYmd)) d = new Date(Date.UTC(+todayYmd.slice(0, 4), +todayYmd.slice(4, 6) - 1, +todayYmd.slice(6, 8))).getUTCDay();
+  else if (Number.isInteger(dow) && dow >= 0 && dow <= 6) d = dow;
+  if (d === null || d === 0 || d === 6) return none;
+  return { count: b.periods.length, subjects: b.periods.map(() => ''), source: 'bells' };
+}
+
 // 날짜 글자를 둘로: '12월 20일' / '일요일' (보드의 formatDate 결과 모양)
 function dateParts(date) {
   return { md: `${date.getMonth() + 1}월 ${date.getDate()}일`, dow: `${DOW[date.getDay()]}요일` };
@@ -1281,7 +1303,8 @@ function dateParts(date) {
 // ---------- 지금 카드 ----------
 // input: { state (currentPeriod의 결과 또는 null), count, subjects, todayEvent (오늘 일정 이름 또는 ''), date: {md, dow}, offline }
 // 돌려주는 값: { tone: 'accent' | 'neutral' | 'bad', lab, sub, rem, frac, bar }  bar: 진행 막대를 보일지
-function nowCard({ state, count, subjects, todayEvent, date, offline }) {
+// fromBells: 교시 수를 종 시간에서 만들었을 때(todayPlan의 source 'bells') true. 그날 실제 수업 수를 모르니 끝 문구에 교시 수를 쓰지 않는다.
+function nowCard({ state, count, subjects, todayEvent, date, offline, fromBells }) {
   const subj = (i) => (subjects && subjects[i]) || '';
   const withSubj = (i) => (subj(i) ? `${i + 1}교시 ${subj(i)}` : `${i + 1}교시`);
   if (offline) return { tone: 'bad', lab: '연결 확인 중', sub: '연결이 끊겼습니다', rem: '와이파이를 확인해 주세요', frac: 0, bar: false };
@@ -1291,7 +1314,7 @@ function nowCard({ state, count, subjects, todayEvent, date, offline }) {
       case 'break': return { tone: 'neutral', lab: '쉬는 시간', sub: subj(state.next) || `${state.next + 1}교시`, rem: `${state.remain}분 뒤 ${state.next + 1}교시 시작`, frac: state.frac, bar: true };
       case 'lunch': return { tone: 'neutral', lab: '점심시간', sub: '급식', rem: state.next === null ? `${state.remain}분 뒤 점심 끝` : `${state.remain}분 뒤 ${withSubj(state.next)}`, frac: state.frac, bar: true };
       case 'before': return { tone: 'neutral', lab: '등교 전', sub: withSubj(0), rem: `시작까지 ${state.remain}분`, frac: 0, bar: true };
-      default: return { tone: 'neutral', lab: '오늘 수업 끝', sub: '수고했어요', rem: `${count}교시 수업을 마쳤어요`, frac: 1, bar: true };
+      default: return { tone: 'neutral', lab: '오늘 수업 끝', sub: '수고했어요', rem: fromBells ? `${date.md} ${date.dow}` : `${count}교시 수업을 마쳤어요`, frac: 1, bar: true };
     }
   }
   // 종 시간이 없으면 시계로 "지금"을 가르지 않는다: 오늘 수업 수와 첫 과목을 알려 준다
@@ -1383,7 +1406,7 @@ function eventItems(info, todayYmd) {
   return out;
 }
 
-return { parseBells, lunchAfter, currentPeriod, todaySubjects, dateParts, nowCard, periodCards, sizeClass, nowSizeClass, callSize, mealView, eventItems };
+return { parseBells, lunchAfter, currentPeriod, todaySubjects, todayPlan, dateParts, nowCard, periodCards, sizeClass, nowSizeClass, callSize, mealView, eventItems };
 })();
 
 const state_ = (() => {

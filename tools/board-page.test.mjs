@@ -2647,7 +2647,7 @@ test('종 시간 공급: boardInfo 응답의 bells가 오면 "지금 · N교시"
 test('종 시간 공급: NEIS 설정이 없는 응답(configured: false)의 bells도 받는다 (시간표가 늦게 와도 지금이 나온다)', () => {
   const p = infoAt('10:37');
   p.infos[0].ok({ ok: true, configured: false, bells: BELL_ROWS_SERVER });
-  assert.equal(nowOf(p).lab, '오늘', '시간표가 없으면 지금 카드는 날짜 모양');
+  assert.deepEqual([nowOf(p).lab, nowOf(p).sub], ['지금 · 2교시', '2교시'], '시간표가 없어도 평일에는 종 시간으로 지금이 나온다(과목 없음)');
   const n = p.infos.length;
   p.clock.now += 31 * 60000; tickNow(p);
   p.infos.at(-1).ok({ ...withTimetable(TT7), bells: BELL_ROWS_SERVER });
@@ -2694,6 +2694,55 @@ test('종 시간 공급: 주말에는 종 시간이 와도 지금 없이 오늘 
   p.infos[0].ok({ ...withTimetable({ ...TT_NEXT, weekOffset: 0 }, '20261212'), bells: BELL_ROWS_SERVER });
   assert.equal(nowOf(p).lab, '오늘 일정');
   assert.deepEqual(ttMarks(p), ['plain', 'plain', 'plain', 'plain', 'plain']);
+});
+
+// ---------- 시간표 없이 종 시간만 (NEIS 인증키가 없는 학교, 이슈 #187 뒤) ----------
+const NO_KEY = (ymd = '20261210') => withTimetable({ status: 'no_key', days: [] }, ymd);
+
+test('시간표 없이 종 시간만: 평일 수업 중이면 "지금 · N교시"·진행 막대·지금/다음/지난 카드와 점심 줄 (과목은 —)', () => {
+  const p = infoAt('10:37');
+  p.infos[0].ok({ ...NO_KEY(), bells: BELL_ROWS_SERVER });
+  assert.deepEqual(nowOf(p), { tone: 'g accent', lab: '지금 · 2교시', sub: '2교시', rem: '종료까지 3분 남음', bar: true });
+  assert.equal(p.els['now-bar-fill'].style.width, '93%');
+  assert.equal(p.els.strip.className, 'bell');
+  assert.deepEqual(stripOf(p).map((c) => c.cls), ['p past', 'p now', 'p next', 'p', 'p lunch', 'p', 'p', 'p']);
+  assert.deepEqual(stripOf(p)[1].kids, ['2교시', '—', '09:55'], '과목 칸은 중립 표시');
+  assert.deepEqual(tlOf(p).map((c) => c.cls), ['tr past', 'tr now', 'tr next', 'tr', 'tr lunch', 'tr', 'tr', 'tr']);
+  assert.deepEqual(tlOf(p)[1].kids, ['2교시', '—', '09:55–10:40']);
+});
+
+// [시각, lab, sub, rem]
+const BELL_ONLY_ROWS = [['08:30', '등교 전', '1교시', '시작까지 30분'], ['10:44', '쉬는 시간', '3교시', '6분 뒤 3교시 시작'], ['12:40', '점심시간', '급식', '50분 뒤 5교시'], ['17:20', '오늘 수업 끝', '수고했어요', '12월 10일 목요일']];
+for (const [hm, lab, sub, rem] of BELL_ONLY_ROWS) {
+  test(`시간표 없이 종 시간만: ${hm}`, () => {
+    const p = infoAt(hm);
+    p.infos[0].ok({ ...NO_KEY(), bells: BELL_ROWS_SERVER });
+    assert.deepEqual([nowOf(p).lab, nowOf(p).sub, nowOf(p).rem, nowOf(p).tone, nowOf(p).bar], [lab, sub, rem, 'g neutral', true]);
+  });
+}
+
+test('시간표 없이 종 시간만: 주말(서버 날짜)에는 지금을 만들지 않는다', () => {
+  const p = infoAt('10:37', 12);
+  p.infos[0].ok({ ...NO_KEY('20261212'), bells: BELL_ROWS_SERVER });
+  assert.equal(nowOf(p).bar, false);
+  assert.ok(!/교시/.test(nowOf(p).lab));
+  assert.equal(p.els.strip.children[0].textContent, '오늘은 수업 정보가 없습니다');
+});
+
+test('시간표 없이 종 시간만: NEIS에 그 주 시간표가 비어 있으면(empty, 방학일 수 있음) 종 시간으로 채우지 않는다', () => {
+  const p = infoAt('10:37');
+  p.infos[0].ok({ ...withTimetable({ status: 'empty', days: [] }), bells: BELL_ROWS_SERVER });
+  assert.equal(nowOf(p).bar, false);
+  assert.equal(p.els.strip.children[0].textContent, '오늘은 수업 정보가 없습니다');
+});
+
+test('시간표 없이 종 시간만: 시간표가 오면 시간표의 과목·교시 수로 바뀐다', () => {
+  const p = infoAt('10:37');
+  p.infos[0].ok({ ...NO_KEY(), bells: BELL_ROWS_SERVER });
+  assert.equal(nowOf(p).sub, '2교시');
+  p.clock.now += 31 * 60000; tickNow(p);
+  p.infos.at(-1).ok({ ...withTimetable(TT7), bells: BELL_ROWS_SERVER });
+  assert.deepEqual([nowOf(p).lab, nowOf(p).sub], ['지금 · 3교시', '수학']);
 });
 
 // ---------- 호출 화면(B3)의 모양 ----------

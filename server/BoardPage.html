@@ -858,13 +858,14 @@
   }
 
   // 지금 카드와 오늘 하루 카드(가로 A·C, 세로 타임라인 B). 종 시간(bells)이 없으면 시계로 "지금"을 가르지 않는다.
+  // 시간표가 없어도(NEIS 인증키 없음 등) 종 시간이 있으면 평일에는 종 시간의 교시 수로 "지금 N교시"·진행 막대를 보인다(과목은 비운다).
   var NO_CLASS_TEXT = '오늘은 수업 정보가 없습니다';
   function renderToday() {
     try {
       var base = ttWeeks[0] && ttWeeks[0].tt;
-      var ts = base && todayYmd !== '' ? boardView_.todaySubjects(base, todayYmd) : { count: 0, subjects: [] };
+      var ts = boardView_.todayPlan({ timetable: base || null, todayYmd: todayYmd, bells: bells, dow: new Date().getDay() });
       var state = bells && ts.count > 0 ? boardView_.currentPeriod(bells, nowMinutes(), ts.count) : null;
-      var card = boardView_.nowCard({ state: state, count: ts.count, subjects: ts.subjects, todayEvent: todayEventName, date: boardView_.dateParts(new Date()), offline: isOffline() });
+      var card = boardView_.nowCard({ state: state, count: ts.count, subjects: ts.subjects, todayEvent: todayEventName, date: boardView_.dateParts(new Date()), offline: isOffline(), fromBells: ts.source === 'bells' });
       $('now').className = 'g ' + card.tone;
       $('now-lab').textContent = card.lab;
       $('now-sub').textContent = card.sub;
