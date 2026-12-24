@@ -2881,9 +2881,10 @@ const PAIR_R = 'AbCdEfGh12345678';
 const PAIR_LINK = `https://script.google.com/macros/s/EXAMPLE/exec?page=approve&r=${PAIR_R}`;
 const hexToBuf = (hex) => Buffer.from(hex, 'hex');
 const sha256Hex = (buf) => createHash('sha256').update(buf).digest('hex');
-// crypto.subtle은 비동기라 pairStart가 불릴 때까지 기다린다
+// crypto.subtle은 비동기(작업 스레드)라 pairStart가 불릴 때까지 기다린다. 시험을 한꺼번에 돌려 바쁠 때를 생각해 시간으로 기다린다(최대 5초)
 async function waitPairs(p, n) {
-  for (let i = 0; i < 200 && p.pairs.length < n; i++) await new Promise((r) => setImmediate(r));
+  const until = Date.now() + 5000;
+  while (p.pairs.length < n && Date.now() < until) await new Promise((r) => setTimeout(r, 2));
   assert.equal(p.pairs.length, n, `서버 호출 ${n}번`);
 }
 // 아직 안 돌린 타임아웃 중 ms가 같은 것을 돌린다 (clearTimeout은 가짜라 흐름이 세대 번호로 늦은 것을 버린다)
