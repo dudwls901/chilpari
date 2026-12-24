@@ -157,12 +157,12 @@
 | `getCallStatuses(ids)` | 교사 | 호출ID 배열 (최대 50) | `calls: [{ id, status, receivedAt, displayedAt, displayState }]`, `boards: { '{학년}-{반}': lastSeenAt }` |
 | `boardPoll(token, grade, class, cursor)` | 보드 | 아래 참고 | `calls: [...]`, `cursor`, `lastSeq`, `serverTime`, `noticeRev`(공지가 한 번이라도 있었을 때만) |
 | `boardReport(token, callId, stage, displayState)` | 보드 | 아래 참고 | `status` |
-| `listNotices()` | 교사 | 없음 | `notices: [{ id, text, grade, class, expiresAt, createdAt }]` (만료 제외, 새 것이 앞) |
+| `listNotices()` | 교사 | 없음 | `notices: [{ id, text, grade, class, expiresAt, createdAt }]` (만료 제외, 새 것이 앞), `links: [{ grade, class, id, url, display, title, until, untilText, long }]` (수업 링크, 끝나지 않은 것, `design-class-link.md`) |
 | `pairStart(h, grade, class)` | 칠판(`doPost`) | S의 해시 h(16진수 64자), 학년 1~6, 반 1~99 | `r`, `check`, `approveUrl`, `expiresInSec` (누구나, 10분 30건 상한, 캐시에만 씀) |
 | `pairClaim(r, s)` | 칠판(`doPost`) | 요청번호, S(16진수 64자) | `state: waiting \| rejected` / `state: approved, token, grade, class` |
 | `pairInfo(key, r)` | 승인 화면 | 교사 열쇠, 요청번호 | `schoolName`, `grade`, `class`, `check`, `expiresInSec` |
 | `pairDecide(key, r, decision, name?)` | 승인 화면 | 교사 열쇠, 요청번호, `approve`/`reject`, 교사 이름(선택, 기록용 20자) | `decision`, `grade`, `class` |
-| `saveNotices(req)` | 교사 | `{ action: 'add', text, grade?, class?, until? }` 또는 `{ action: 'remove', id }` | 바뀐 뒤의 `notices` (이슈 #139, docs/decisions.md 2026-12-16) |
+| `saveNotices(req)` | 교사 | `{ action: 'add', text, grade?, class?, until? }` 또는 `{ action: 'remove', id }`. 수업 링크: `{ action: 'link', grade, class, url, title? }` 또는 `{ action: 'unlink', grade, class }` (2026-12-24 결정) | 바뀐 뒤의 `notices`와 `links` (이슈 #139, docs/decisions.md 2026-12-16, `design-class-link.md`) |
 
 **`apiVersion` (버전 확인 0단계, `design-auto-update.md` 6장)**: `boardPoll`·`boardInfo`와 교사 함수 6개(`listClasses`·`listStudents`·`sendCall`·`getCallStatuses`·`listNotices`·`saveNotices`)의 **성공 응답**에 선택 필드 `apiVersion`(정수, 지금 1)이 붙는다. 값은 `core/version.js`의 `API_VERSION`이고, 공개 함수의 인자·응답 모양이 호환되지 않게 바뀔 때만 올린다(함수·필드를 더하는 것은 올리지 않는다). 실패 응답, `boardReport`, 칠판 연결 함수, `doGet ?page=listcheck` 답(목록 서비스가 글자 그대로 비교한다)과 기본 글 `chilpari server: ok`는 그대로다. 필드가 없는 응답은 0단계 이전 서버로 보고 0으로 읽는다. 화면은 필요한 버전(`PAGE_NEEDS_API_VERSION`)보다 낮으면 교사 화면 맨 위에 "학교 서버 업데이트가 필요합니다. 학교 관리자에게 알려 주세요"를, 보드는 진단 화면(B4)에만 같은 문구를 보인다(학생 앞 화면에는 띄우지 않는다). 안드로이드 앱은 `JSONObject.opt`로 필요한 칸만 읽어 모르는 칸을 무시한다.
 
@@ -224,7 +224,7 @@
 | `server_error` | 그 밖의 예외(문구는 내보내지 않는다) |
 
 - 응답의 `cursor`는 이번에 읽은 기록 중 가장 큰 순번이다(다른 반·만료 호출도 읽은 것으로 쳐서 다음에 다시 읽지 않는다). 줄어들지 않는다. `serverTime`은 서버 시각(ISO 8601)이다.
-- 공지 번호 `noticeRev` [결정 2026-12-16, 이슈 #139]: 응답에 선택 필드로 `noticeRev`(영숫자 1~32자, 서버는 시각의 36진수)가 실린다. 공지를 저장·삭제·만료 정리할 때마다 서버가 번호를 새로 만들어 Script Properties(`NOTICE_REV`, 영속)와 캐시(`NOTICE_REV`, 5분)에 둔다. `boardPoll`은 **캐시에서 한 번 읽어** 싣는다(캐시에 없을 때만 Properties를 한 번 읽어 60초짜리로 채운다. 번호가 한 번도 없었으면 `-` 표시만 캐시에 두고 필드는 싣지 않는다). 읽기·검사에 실패하면 필드만 빠지고 나머지 응답은 같다(호출 필드·커서·`lastSeq`·권한 검사에 영향이 없다). 번호는 내용이 아니다: 공지 글자는 번호에도 폴링 응답에도 없다. 보드는 번호가 처음 받은 값이거나 달라지면 `boardInfo`를 곧바로 한 번 부르고, 같으면 아무것도 하지 않는다. 시간이 지나 저절로 만료되는 공지는 번호가 바뀌지 않으므로(정리 작업이 지울 때 바뀐다) 기존 30분 새로고침이 그 몫을 한다
+- 공지 번호 `noticeRev` [결정 2026-12-16, 이슈 #139]: 응답에 선택 필드로 `noticeRev`(영숫자 1~32자, 서버는 시각의 36진수)가 실린다. 공지를 저장·삭제·만료 정리할 때마다(2026-12-24부터 수업 링크를 저장·지울 때도, `design-class-link.md` 6-2) 서버가 번호를 새로 만들어 Script Properties(`NOTICE_REV`, 영속)와 캐시(`NOTICE_REV`, 5분)에 둔다. `boardPoll`은 **캐시에서 한 번 읽어** 싣는다(캐시에 없을 때만 Properties를 한 번 읽어 60초짜리로 채운다. 번호가 한 번도 없었으면 `-` 표시만 캐시에 두고 필드는 싣지 않는다). 읽기·검사에 실패하면 필드만 빠지고 나머지 응답은 같다(호출 필드·커서·`lastSeq`·권한 검사에 영향이 없다). 번호는 내용이 아니다: 공지 글자는 번호에도 폴링 응답에도 없다. 보드는 번호가 처음 받은 값이거나 달라지면 `boardInfo`를 곧바로 한 번 부르고, 같으면 아무것도 하지 않는다. 시간이 지나 저절로 만료되는 공지는 번호가 바뀌지 않으므로(정리 작업이 지울 때 바뀐다) 기존 30분 새로고침이 그 몫을 한다
 - 호출 시트는 순번 열을 먼저 읽어 커서 뒤의 줄만 읽는다. 캐시(`BOARD_SEEN`, `LAST_SEQ`)가 실패해도 폴링은 계속한다.
 - 이미 표시 시도가 기록된 호출도 만료 전이고 커서보다 크면 돌려준다. 보드가 커서를 기억해 중복 표시를 막아야 한다(보드를 다시 켤 때의 처리는 보드 이슈에서 정한다).
 
