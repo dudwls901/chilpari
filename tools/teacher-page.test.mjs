@@ -1949,3 +1949,96 @@ test('서버 업데이트 안내는 고정 문구이고 서버가 준 글자를 
   p.last('listClasses').ok({ ...CLASSES, apiVersion: -1, message: '<b>서버 문구</b>' });
   assert.equal(p.els['server-update'].textContent, UPDATE_TEXT);
 });
+
+// ---------- 수업 링크 (2026-12-24 결정, docs/design-class-link.md) ----------
+const LINK_ROW = { grade: 1, class: 1, id: 'l0000000001', url: 'https://example.org/abc', display: 'example.org/abc', title: '모둠 활동지', until: '2026-03-02T01:50:00.000Z', untilText: '2교시 뒤 쉬는 시간 끝(10:50)까지', long: false };
+function openLinks(opts = {}) {
+  const p = openPage({ stored: saved(), ...opts });
+  p.last('listClasses').ok(CLASSES);
+  return p;
+}
+
+test('수업 링크: 처음에는 부르지 않고, [수업 링크 넣기·보기]를 처음 누를 때 한 번만 목록을 부른다', () => {
+  const p = openLinks();
+  assert.equal(p.all('listNotices').length, 0);
+  assert.equal(p.els['link-body'].hidden, true);
+  p.els['link-open-btn'].fire('click');
+  assert.equal(p.all('listNotices').length, 1);
+  p.last('listNotices').ok({ ok: true, notices: [], links: [LINK_ROW] });
+  assert.equal(p.els['link-list'].children.length, 1);
+  assert.equal(p.els['link-list'].children[0].children[0].textContent, '모둠 활동지 · example.org/abc');
+  assert.equal(p.els['link-list'].children[0].children[1].textContent, '1학년 1반 · 2교시 뒤 쉬는 시간 끝(10:50)까지');
+  p.els['link-open-btn'].fire('click');
+  p.els['link-open-btn'].fire('click');
+  assert.equal(p.all('listNotices').length, 1, '다시 열어도 부르지 않는다');
+});
+
+test('수업 링크: 옛 서버(links 없음)면 입력 칸을 숨기고 서버 업데이트 안내만', () => {
+  const p = openLinks();
+  p.els['link-open-btn'].fire('click');
+  p.last('listNotices').ok({ ok: true, notices: [] });
+  assert.equal(p.els['link-form'].hidden, true);
+  assert.equal(p.els['link-old'].hidden, false);
+  assert.match(p.els['link-old'].textContent, /서버 업데이트/);
+});
+
+test('수업 링크: 학급을 고르기 전에는 저장할 수 없고, 입력하는 동안 주소 판정을 미리 보인다', () => {
+  const p = openLinks();
+  p.els['link-open-btn'].fire('click');
+  p.last('listNotices').ok({ ok: true, notices: [], links: [] });
+  assert.equal(p.els['link-save-btn'].disabled, true);
+  assert.match(p.els['link-target'].textContent, /학급을 먼저/);
+  chip(p, '1학년 2반').fire('click');
+  assert.equal(p.els['link-target'].textContent, '1학년 2반 칠판에');
+  assert.equal(p.els['link-save-btn'].disabled, false);
+  p.els['link-url'].value = 'javascript:alert(1)';
+  p.els['link-url'].fire('input');
+  assert.equal(p.els['link-check'].className, 'bad');
+  assert.match(p.els['link-check'].textContent, /http/);
+  p.els['link-url'].value = 'www.example.org/Abc/';
+  p.els['link-url'].fire('input');
+  assert.equal(p.els['link-check'].textContent, '칠판에 보일 주소: example.org/Abc');
+  p.els['link-url'].value = 'example.org/' + 'a'.repeat(160);
+  p.els['link-url'].fire('input');
+  assert.match(p.els['link-check'].textContent, /교실 뒤에서는 QR이 안 읽힐 수/);
+  assert.match(p.els['link-hint'].textContent, /편집 권한 링크나 개인정보/);
+});
+
+test('수업 링크: 저장은 고른 학급·주소·제목만 보내고(띄우기 단계 없음), 끝 시각을 알려 준다', () => {
+  const p = openLinks();
+  p.els['link-open-btn'].fire('click');
+  p.last('listNotices').ok({ ok: true, notices: [], links: [] });
+  chip(p, '1학년 1반').fire('click');
+  p.els['link-url'].value = 'example.org/abc';
+  p.els['link-title'].value = '모둠 활동지';
+  p.els['link-save-btn'].fire('click');
+  assert.deepEqual(plainArgs(p.last('saveNotices')), [{ action: 'link', grade: 1, class: 1, url: 'example.org/abc', title: '모둠 활동지' }]);
+  assert.equal(p.els['link-save-btn'].disabled, true, '기다리는 동안 잠긴다');
+  p.last('saveNotices').ok({ ok: true, notices: [], links: [LINK_ROW] });
+  assert.match(p.els['link-msg'].textContent, /1학년 1반 칠판에 ‘공유 링크 보기’ 단추가/);
+  assert.match(p.els['link-msg'].textContent, /2교시 뒤 쉬는 시간 끝\(10:50\)까지 보입니다/);
+  assert.equal(p.els['link-url'].value, '');
+  assert.equal(p.els['link-replace'].hidden, false, '같은 학급에 다시 넣으면 바뀐다는 안내');
+  assert.match(p.els['link-replace'].textContent, /바꿉니다/);
+});
+
+test('수업 링크: 지우기, 오류 문구, 틀린 주소는 서버를 부르지 않는다', () => {
+  const p = openLinks();
+  p.els['link-open-btn'].fire('click');
+  p.last('listNotices').ok({ ok: true, notices: [], links: [LINK_ROW] });
+  p.els['link-list'].children[0].children[2].fire('click');
+  assert.deepEqual(plainArgs(p.last('saveNotices')), [{ action: 'unlink', grade: 1, class: 1 }]);
+  p.last('saveNotices').ok({ ok: true, notices: [], links: [] });
+  assert.match(p.els['link-msg'].textContent, /지웠습니다/);
+  assert.equal(p.els['link-empty'].hidden, false);
+  chip(p, '1학년 1반').fire('click');
+  const n = p.all('saveNotices').length;
+  p.els['link-url'].value = 'mailto:a@example.org';
+  p.els['link-save-btn'].fire('click');
+  assert.equal(p.all('saveNotices').length, n);
+  assert.match(p.els['link-msg'].textContent, /http/);
+  p.els['link-url'].value = 'example.org';
+  p.els['link-save-btn'].fire('click');
+  p.last('saveNotices').ok({ ok: false, error: 'busy' });
+  assert.match(p.els['link-msg'].textContent, /다른 요청을 처리 중/);
+});

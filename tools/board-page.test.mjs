@@ -3032,3 +3032,109 @@ test('QR 연결: 연결된 보드의 [연결 설정]은 연결 코드 화면, [Q
 test('QR 연결: 앱 모드에서는 쓰지 않는다(연결은 앱의 네이티브 화면)', () => {
   assert.ok(/function openPairing\(\) \{\n    if \(appMode\) \{ bridgeCall\('openSettings'\); return; \}/.test(PAGE_SCRIPT));
 });
+
+// ---------- 수업 링크 (2026-12-24 결정, docs/design-class-link.md): 단추가 생기고, 눌러서 큰 QR 카드를 켜고 끈다 ----------
+const LINK = { id: 'l0123456789', url: 'https://example.org/AbC12', display: 'example.org/AbC12', typeable: true, title: '모둠 활동지', untilText: '2교시 뒤 쉬는 시간 끝(10:50)까지', remainSec: 120 };
+function linkPage() {
+  const p = openPage({ stored: saved(2, 5) });
+  p.linkOps = [];
+  p.els['link-qr'].getContext = () => ({ fillStyle: '', fillRect(x, y, w, h) { p.linkOps.push([this.fillStyle, x, y, w, h]); } });
+  p.tick = () => p.timers.find((t) => t.kind === 'interval' && t.ms === 1000).fn();
+  return p;
+}
+
+test('수업 링크: 평소에는 단추도 카드도 없다', () => {
+  const p = linkPage();
+  assert.equal(p.els['link-btn'].hidden, true);
+  assert.equal(p.els['link-layer'].hidden, true);
+  p.infos[0].ok({ ok: true, configured: false });
+  assert.equal(p.els['link-btn'].hidden, true);
+  assert.equal(p.els['link-layer'].hidden, true);
+});
+
+test('수업 링크: 링크가 오면 단추만 생기고(카드는 저절로 뜨지 않는다), 누르면 큰 QR과 주소가 켜지고 카드를 누르면 꺼진다', () => {
+  const p = linkPage();
+  p.infos[0].ok({ ok: true, configured: false, classLink: LINK });
+  assert.equal(p.els['link-btn'].hidden, false);
+  assert.equal(p.els['link-btn'].textContent, '공유 링크 보기');
+  assert.equal(p.els['link-layer'].hidden, true, '교사가 넣기만 해도 화면을 덮지 않는다');
+  assert.equal(p.linkOps.length, 0);
+  p.els['link-btn'].fire('click');
+  assert.equal(p.els['link-layer'].hidden, false);
+  assert.equal(p.els['link-title'].textContent, '모둠 활동지');
+  assert.equal(p.els['link-address'].textContent, 'example.org/AbC12');
+  assert.match(p.els['link-hint'].textContent, /QR/);
+  assert.equal(p.els['link-until'].textContent, '2교시 뒤 쉬는 시간 끝(10:50)까지');
+  assert.equal(p.linkOps[0][0], '#ffffff', 'QR은 흰 바탕부터 그린다');
+  assert.ok(p.els['link-qr'].width >= 600 && p.els['link-qr'].width <= 880, '크게 그린다');
+  p.els['link-layer'].fire('click');
+  assert.equal(p.els['link-layer'].hidden, true);
+  assert.equal(p.els['link-btn'].hidden, false, '단추는 남는다');
+  p.els['link-btn'].fire('click');
+  assert.equal(p.els['link-layer'].hidden, false, '다시 켤 수 있다');
+  assert.equal(p.reports.length, 0, '서버에 아무것도 보고하지 않는다');
+  assert.equal(p.speech.spoken.length, 0, '소리·음성 없음');
+});
+
+test('수업 링크: 남은 초가 지나면 이 기기에서 단추·카드가 사라진다', () => {
+  const p = linkPage();
+  p.infos[0].ok({ ok: true, configured: false, classLink: LINK });
+  p.els['link-btn'].fire('click');
+  p.clock.now += 119000; p.tick();
+  assert.equal(p.els['link-layer'].hidden, false);
+  p.clock.now += 1000; p.tick();
+  assert.equal(p.els['link-layer'].hidden, true);
+  assert.equal(p.els['link-btn'].hidden, true);
+});
+
+test('수업 링크: 교사가 지우면(다음 boardInfo에 없음) 사라지고, 바꾸면 켠 채로 새 주소', () => {
+  const p = linkPage();
+  p.infos[0].ok({ ok: true, configured: false, classLink: LINK });
+  p.els['link-btn'].fire('click');
+  vm.runInContext('loadInfo(infoRun)', p.sandbox);
+  p.infos.at(-1).ok({ ok: true, configured: false, classLink: { ...LINK, id: 'l9999999999', url: 'https://example.org/new', display: 'example.org/new' } });
+  assert.equal(p.els['link-layer'].hidden, false);
+  assert.equal(p.els['link-address'].textContent, 'example.org/new');
+  vm.runInContext('loadInfo(infoRun)', p.sandbox);
+  p.infos.at(-1).fail();
+  assert.equal(p.els['link-layer'].hidden, false, '받지 못하면 그대로 둔다');
+  vm.runInContext('loadInfo(infoRun)', p.sandbox);
+  p.infos.at(-1).ok({ ok: true, configured: false });
+  assert.equal(p.els['link-layer'].hidden, true);
+  assert.equal(p.els['link-btn'].hidden, true);
+});
+
+test('수업 링크: 호출이 오면 호출 화면이 덮고, 호출이 닫히면 켠 카드로 돌아온다', () => {
+  const p = linkPage();
+  p.infos[0].ok({ ok: true, configured: false, classLink: { ...LINK, remainSec: 3600 } });
+  p.els['link-btn'].fire('click');
+  answer(p, [callOf(1)]);
+  assert.equal(p.els.call.hidden, false);
+  assert.equal(p.els.standby.hidden, true, '카드는 대기 화면 안에 있어 함께 가려진다');
+  assert.deepEqual(p.reports.map((r) => r.args[2]), ['RECEIVED', 'DISPLAYED'], '호출 보고는 평소 그대로');
+  p.els.call.fire('click');
+  assert.equal(p.els.call.hidden, true);
+  assert.equal(p.els.standby.hidden, false);
+  assert.equal(p.els['link-layer'].hidden, false);
+});
+
+test('수업 링크: 이상한 값은 무시한다 (표)', () => {
+  const table = [
+    ['위험한 주소', { ...LINK, url: 'javascript:alert(1)' }],
+    ['id 모양', { ...LINK, id: 'x' }],
+    ['남은 초 없음', { ...LINK, remainSec: 0 }],
+    ['글자', 'x'],
+  ];
+  for (const [name, v] of table) {
+    const p = linkPage();
+    p.infos[0].ok({ ok: true, configured: false, classLink: v });
+    assert.equal(p.els['link-btn'].hidden, true, name);
+  }
+});
+
+test('수업 링크: 링크를 여는 요소·글자 HTML이 없다 (칠판은 링크로 넘어가지 않는다)', () => {
+  assert.ok(!/<a[\s>]/.test(PAGE));
+  assert.ok(!/window\.open|location\s*=|\.href\s*=/.test(PAGE_SCRIPT));
+  const section = PAGE.slice(PAGE.indexOf('<main id="standby"'), PAGE.indexOf('<main id="theme"'));
+  for (const id of ['link-btn', 'link-layer', 'link-qr', 'link-close-btn']) assert.ok(section.includes(`id="${id}"`), `${id}는 대기 화면 안`);
+});

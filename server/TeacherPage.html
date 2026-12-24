@@ -24,6 +24,10 @@
     다시 호출에 쓰는 메시지·장소는 이 탭의 메모리에만 두고(저장소에는 두지 않는다), 새로 고치면 사라진다.
   - 공지(이슈 #139): 대기 화면에 보이는 글을 교사 누구나 쓴다. [공지 보기·쓰기]를 처음 누를 때만 목록을 부른다. 글자·대상·기간(선택)을 서버로 보내고,
     글자 정리와 검증은 서버(core/notice.js)가 한다. 개인정보는 막지 않고 입력칸 아래에 한 줄 힌트만 둔다. 공지는 이 브라우저에 저장하지 않는다.
+  - 수업 링크(2026-12-24 결정, docs/design-class-link.md): [수업 링크 넣기·보기]를 처음 누를 때 목록(listNotices의 links)을 부른다. 고른 학급에 주소(와 선택 제목)를 저장하면
+    그 학급 칠판의 대기 화면에 `공유 링크 보기` 단추가 생긴다(화면에 바로 띄우지 않는다). 끝 시각은 서버가 정한다(그 교시 뒤 쉬는 시간까지). 학급당 하나, 다시 넣으면 바뀐다.
+    주소 검사는 입력하는 동안 core(classLink_.normalizeLink)로 미리 보이고, 저장은 서버(saveNotices의 link·unlink)가 다시 검사한다. 링크는 이 브라우저에 저장하지 않는다.
+    서버가 links를 주지 않으면(옛 서버) 서버 업데이트가 필요하다는 안내만 보인다.
   - 칠판 연결 `이어서 승인` 카드(docs/spec-board-pairing.md 2-3): 승인 화면이 열쇠 없이 열려 이 기기에 요청번호를 기억해 두었으면(chilpari.pairPending, 10분)
     열쇠가 정해진 뒤 맨 위에 카드를 보인다. 단추는 같은 서버의 승인 화면(<서버주소>?page=approve&r=R, 주소는 서버가 끼워 줌)을 여는 링크일 뿐 서버 함수를 부르지 않는다.
   - 최근 호출 카드(호출ID, 교사가 고른 대상, 시각, 마지막 상태)는 탭을 닫으면 사라지는 sessionStorage에만 둔다. 메시지·장소·보낸사람은 두지 않는다.
@@ -177,6 +181,15 @@
   #notice-add-btn { width: 100%; }
   #recent-list:empty, #notice-list:empty { display: none; }
   #notice-list, #recent-list { margin-top: 12px; }
+  #link-open-btn, #link-save-btn { width: 100%; }
+  #link-target { padding: 10px 14px; border-radius: 16px; background: var(--g2); border: 1px solid var(--line); font-weight: 600; margin-bottom: 4px; }
+  #link-check { font-size: 15px; color: var(--ink2); margin: 6px 0 0; overflow-wrap: anywhere; }
+  #link-check:empty { display: none; }
+  #link-check.bad { color: var(--badc); font-weight: 600; }
+  #link-list:empty { display: none; }
+  #link-list { margin-top: 12px; }
+  .link-item .title { font-weight: 600; overflow-wrap: anywhere; }
+  .link-item button { margin-top: 8px; min-height: 44px; }
   #banner-close-btn { margin: 4px 0 8px; }
   .banner-item { margin-bottom: 10px; padding: 12px 14px; border-radius: 18px; border: 1px solid rgba(var(--bad-rgb), .6); border-left-width: 6px; background: rgba(var(--bad-rgb), .1); color: var(--ink); }
   .banner-item .banner-title { display: block; font-weight: 700; color: var(--badc); }
@@ -280,6 +293,31 @@
         </div>
       </div>
       <div id="call-msg" class="msg" role="status"></div>
+    </section>
+
+    <section id="link-box">
+      <h2>수업 링크</h2>
+      <button id="link-open-btn" type="button" class="secondary">수업 링크 넣기·보기</button>
+      <div id="link-body" hidden>
+        <div id="link-old" class="msg bad" role="status" hidden></div>
+        <div id="link-form">
+          <div id="link-target" role="status"></div>
+          <label for="link-url">링크 (주소창에서 복사해 붙여 넣기)</label>
+          <input id="link-url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="예: forms.example.org/abc">
+          <p id="link-check" role="status"></p>
+          <label for="link-title">제목 (선택, 30자까지)</label>
+          <input id="link-title" type="text" autocomplete="off" placeholder="예: 모둠 활동지">
+          <p id="link-hint" class="hint"></p>
+          <p class="hint">저장하면 그 학급 칠판에 ‘공유 링크 보기’ 단추가 생기고, 칠판에서 누르면 QR이 크게 뜹니다. 그 교시 뒤 쉬는 시간이 끝나면 저절로 사라집니다.</p>
+          <div class="row">
+            <button id="link-save-btn" type="button">링크 저장</button>
+          </div>
+          <div id="link-replace" class="msg" hidden></div>
+        </div>
+        <div id="link-msg" class="msg" role="status"></div>
+        <div id="link-empty" class="msg" hidden>지금 넣어 둔 링크가 없습니다.</div>
+        <div id="link-list"></div>
+      </div>
     </section>
 
     <section id="recent-box">
@@ -537,6 +575,7 @@
     storeTeacher(); // 저장하지 못해도 이번 선택은 계속된다 (이름을 저장할 때 이미 안내했다)
     renderChips();
     loadStudents();
+    try { renderLinkForm(); } catch (e) { /* 수업 링크 칸만 낡아 보인다 */ }
   }
 
   // ---- 학생 ----
@@ -1051,6 +1090,7 @@
         }
         if (req.action === 'add') $('notice-text').value = '';
         takeNoticeList(result);
+        if (linkLoaded) takeLinkList(result);
         setNoticeMsg(doneText, false);
       })
       .withFailureHandler(function () {
@@ -1090,6 +1130,158 @@
   $('notice-until').addEventListener('change', function () { $('notice-date').hidden = $('notice-until').value !== 'date'; });
   $('notice-add-btn').addEventListener('click', addNoticeFromForm);
   $('notice-text').addEventListener('keydown', function (e) { if (e && e.key === 'Enter') addNoticeFromForm(); });
+
+  // ---- 수업 링크 (2026-12-24 결정) ----
+  var links = [];           // 서버가 준 링크 목록 { grade, class, id, url, display, title, until, untilText, long }
+  var linkLoaded = false;   // 목록을 한 번이라도 받았나 (처음 열 때만 부른다)
+  var linkBusy = false;     // 서버 응답을 기다리는 중: 버튼을 잠근다
+  var linkRun = 0;          // 값이 바뀌면 이전 응답은 버린다
+
+  function setLinkMsg(text, bad) {
+    $('link-msg').textContent = text;
+    $('link-msg').className = 'msg' + (bad ? ' bad' : '');
+  }
+  function linkFor(c) {
+    return c ? links.filter(function (l) { return l.grade === c.grade && l.class === c.class; })[0] || null : null;
+  }
+  // 고른 학급, 입력한 주소의 미리 보기, 바꾸기 안내 (서버를 부르지 않는다)
+  function renderLinkForm() {
+    $('link-target').textContent = selected ? selected.label + ' 칠판에' : '위에서 학급을 먼저 고르세요.';
+    $('link-hint').textContent = classLink_.LINK_TEXT.teacherHint;
+    var value = $('link-url').value;
+    var check = $('link-check');
+    if (value.trim() === '') { check.textContent = ''; check.className = ''; }
+    else {
+      var r = classLink_.normalizeLink(value);
+      if (r.ok) {
+        check.textContent = '칠판에 보일 주소: ' + classLink_.displayAddress(r.url).text + (r.long ? ' · ' + classLink_.LINK_TEXT.longWarn : '');
+        check.className = '';
+      } else {
+        check.textContent = classLink_.describeLinkError(r.error);
+        check.className = 'bad';
+      }
+    }
+    var old = linkFor(selected);
+    $('link-replace').hidden = !old;
+    $('link-replace').textContent = old ? selected.label + '에 넣어 둔 링크(' + (old.title || old.display) + ')를 바꿉니다.' : '';
+    $('link-save-btn').disabled = linkBusy || !selected;
+  }
+  function renderLinkList() {
+    var box = $('link-list');
+    box.textContent = '';
+    $('link-empty').hidden = links.length > 0 || !linkLoaded;
+    links.forEach(function (l) {
+      var card = document.createElement('div');
+      card.className = 'card link-item';
+      var title = document.createElement('div');
+      title.className = 'title';
+      title.textContent = (l.title ? l.title + ' · ' : '') + l.display;
+      var meta = document.createElement('div');
+      meta.className = 'note';
+      meta.textContent = boardUi_.className(l.grade, l['class']) + ' · ' + l.untilText;
+      var del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'secondary';
+      del.textContent = '지금 지우기';
+      del.disabled = linkBusy;
+      del.addEventListener('click', function () { saveLinkRequest({ action: 'unlink', grade: l.grade, class: l['class'] }, boardUi_.className(l.grade, l['class']) + ' 링크를 지웠습니다. 칠판에서는 몇 초 안에 사라집니다.'); });
+      card.appendChild(title);
+      card.appendChild(meta);
+      card.appendChild(del);
+      box.appendChild(card);
+    });
+  }
+  function setLinkBusy(busy) {
+    linkBusy = busy;
+    try { renderLinkForm(); renderLinkList(); } catch (e) { /* 그리지 못해도 버튼은 풀리게 한다 */ }
+  }
+  // 응답의 links를 받는다. 없으면(옛 서버) 기능이 없다는 안내만 보인다. 돌려줌: 받았나
+  function takeLinkList(result) {
+    if (!result || !Array.isArray(result.links)) {
+      $('link-old').textContent = '이 학교 서버는 아직 수업 링크를 지원하지 않습니다. 학교 관리자에게 서버 업데이트를 부탁하세요.';
+      $('link-old').hidden = false;
+      $('link-form').hidden = true;
+      return false;
+    }
+    $('link-old').hidden = true;
+    $('link-form').hidden = false;
+    links = result.links.filter(function (l) { return l && typeof l.url === 'string' && Number.isInteger(l.grade) && Number.isInteger(l['class']); });
+    linkLoaded = true;
+    try { renderLinkList(); renderLinkForm(); } catch (e) { setLinkMsg('링크 목록을 그리지 못했습니다. 페이지를 새로고침하세요.', true); }
+    return true;
+  }
+  function loadLinks() {
+    var run = ++linkRun;
+    setLinkMsg('링크를 불러오는 중입니다…', false);
+    google.script.run
+      .withSuccessHandler(function (result) {
+        if (run !== linkRun || keyLocked) return;
+        if (keyRejected(result)) return;
+        setConnected(true);
+        if (!result || !result.ok) { setLinkMsg(classLink_.describeLinkError(result && result.error), true); return; }
+        setLinkMsg('', false);
+        takeLinkList(result);
+      })
+      .withFailureHandler(function () {
+        if (run !== linkRun || keyLocked) return;
+        setConnected(false);
+        setLinkMsg(teacherUi_.NETWORK_ERROR_TEXT, true);
+      })
+      .listNotices(teacherKey);
+  }
+  // 저장과 지우기가 같은 길을 쓴다. 성공하면 서버가 준 새 목록으로 바꾼다.
+  function saveLinkRequest(req, doneText) {
+    if (linkBusy) return;
+    linkRun++;
+    setLinkBusy(true);
+    setLinkMsg('저장하는 중입니다…', false);
+    google.script.run
+      .withSuccessHandler(function (result) {
+        setLinkBusy(false);
+        if (keyLocked || keyRejected(result)) return;
+        setConnected(true);
+        if (!result || !result.ok) {
+          var error = result && result.error;
+          setLinkMsg(classLink_.describeLinkError(error), true);
+          if (error === 'not_found') loadLinks();
+          return;
+        }
+        if (!takeLinkList(result)) return;
+        if (req.action === 'link') {
+          $('link-url').value = '';
+          $('link-title').value = '';
+          var saved = linkFor({ grade: req.grade, 'class': req['class'] });
+          doneText = doneText + (saved ? ' ' + saved.untilText.replace(/까지$/, '') + '까지 보입니다.' : '');
+          renderLinkForm();
+        }
+        setLinkMsg(doneText, false);
+        if (noticeLoaded) takeNoticeList(result);
+      })
+      .withFailureHandler(function () {
+        setLinkBusy(false);
+        if (keyLocked) return;
+        setConnected(false);
+        setLinkMsg(teacherUi_.NETWORK_ERROR_TEXT, true);
+      })
+      .saveNotices(teacherKey, req);
+  }
+  function saveLinkFromForm() {
+    if (!selected) { setLinkMsg(classLink_.describeLinkError('bad_target'), true); return; }
+    var check = classLink_.normalizeLink($('link-url').value);
+    if (!check.ok) { setLinkMsg(classLink_.describeLinkError(check.error), true); return; }
+    var req = { action: 'link', grade: selected.grade, class: selected['class'], url: $('link-url').value, title: $('link-title').value };
+    saveLinkRequest(req, '저장했습니다. ' + selected.label + ' 칠판에 ‘공유 링크 보기’ 단추가 몇 초 안에 생깁니다.');
+  }
+  $('link-open-btn').addEventListener('click', function () {
+    var body = $('link-body');
+    body.hidden = !body.hidden;
+    $('link-open-btn').textContent = body.hidden ? '수업 링크 넣기·보기' : '수업 링크 닫기';
+    if (body.hidden) return;
+    renderLinkForm();
+    if (!linkLoaded) loadLinks();
+  });
+  $('link-url').addEventListener('input', renderLinkForm);
+  $('link-save-btn').addEventListener('click', saveLinkFromForm);
 
   // ---- 칠판 연결 `이어서 승인` 카드 ----
   function showPairCard() {
