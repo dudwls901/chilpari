@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import { fakeSheet, plain, setup, TEST_TEACHER_KEY } from './fake-apps-script.mjs';
 
 const TK = TEST_TEACHER_KEY;
@@ -245,4 +246,29 @@ test('열쇠는 로그(console)에 남기지 않는다', () => {
   assert.ok(!t.events.some((e) => e.includes(t.props.TEACHER_KEY)));
   const src = readFileSync(new URL('../server/TeacherKey.js', import.meta.url), 'utf8');
   assert.ok(!/console\.(log|error|info|warn)/.test(src));
+});
+
+test('링크 창: 링크를 QR로도 그린다(창 안의 화면용 core, 링크는 어디에도 보내지 않는다)', () => {
+  const t = env();
+  t.run('menuTeacherLink()');
+  const html = t.dialogs.at(-1).output.content;
+  assert.ok(html.includes('const qr_ ='), '화면용 core가 들어간다');
+  const link = `${URL_}?page=teacher&k=${TK}`;
+  // 창의 스크립트를 가짜 화면에서 돌린다
+  const els = {};
+  const el = (id, init = {}) => (els[id] = { id, hidden: false, value: '', textContent: '', className: '', listeners: {}, addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }, ...init });
+  el('link', { value: link });
+  el('message');
+  el('copy');
+  el('close');
+  el('qr-box', { hidden: true });
+  const ops = [];
+  el('qr', { width: 0, height: 0, getContext: () => ({ fillStyle: '', fillRect(x, y, w, h) { ops.push([this.fillStyle, x, y, w, h]); } }) });
+  const sandbox = { document: { getElementById: (id) => els[id] }, navigator: {}, google: { script: { host: { close() {} } } } };
+  vm.createContext(sandbox);
+  for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) vm.runInContext(m[1], sandbox);
+  assert.equal(els['qr-box'].hidden, false);
+  const qr = vm.runInContext(`qr_.encodeText(${JSON.stringify(link)}, 'M')`, sandbox);
+  assert.equal(ops.length, 1 + qr.modules.flat().filter(Boolean).length);
+  assert.ok(els.qr.width > 0 && els.qr.width === els.qr.height);
 });

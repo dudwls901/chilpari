@@ -135,7 +135,7 @@ function showTeacherLink_(ui, link, note) {
   const page = HtmlService.createTemplateFromFile('TeacherLinkPage');
   page.link = link;
   page.note = note;
-  ui.showModalDialog(page.evaluate().setWidth(640).setHeight(440), '교사용 링크');
+  ui.showModalDialog(page.evaluate().setWidth(640).setHeight(480), '교사용 링크');
 }
 
 // 시트 메뉴 `교사용 링크 복사`: 열쇠가 없으면 (확인 뒤) 만들고 링크 창을 연다.
