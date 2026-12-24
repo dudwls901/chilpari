@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseBells, lunchAfter, currentPeriod, todaySubjects, dateParts, nowCard, periodCards, sizeClass, mealView, eventItems, callSize, nowSizeClass } from './board-view.js';
+import { parseBells, lunchAfter, currentPeriod, todaySubjects, todayPlan, dateParts, nowCard, periodCards, sizeClass, mealView, eventItems, callSize, nowSizeClass } from './board-view.js';
 
 // 가명 시안과 같은 종: 45분 수업, 10분 쉬는 시간, 4교시 뒤 점심 60분
 const BELLS = { periods: [['09:00', '09:45'], ['09:55', '10:40'], ['10:50', '11:35'], ['11:45', '12:30'], ['13:30', '14:15'], ['14:25', '15:10'], ['15:20', '16:05']].map(([start, end]) => ({ start, end })), lunch: { start: '12:30', end: '13:30' } };
@@ -192,4 +192,54 @@ test('호출 화면 이름 크기 단계', () => {
 
 test('지금 카드 큰 글자 단계', () => {
   for (const [t, want] of [['', 'xl'], ['영어', 'xl'], ['과학실', 'xl'], ['자율활동', ''], ['오늘 7교시', 'm'], ['점심시간', ''], ['창의적체험활동', 's'], [undefined, 'xl']]) assert.equal(nowSizeClass(t), want, String(t));
+});
+
+// ---------- 오늘 교시 정하기(todayPlan): 시간표가 없어도 종 시간으로 ----------
+const TT_OK = { status: 'ok', weekStartYmd: '20261214', weekOffset: 0, days: [
+  { ymd: '20261217', periods: [{ period: 1, subject: '과학' }, { period: 3, subject: '체육' }] },
+] };
+const BLANK7 = ['', '', '', '', '', '', ''];
+// [이름, 입력, 기대 { count, subjects, source }]   20261217은 목요일, 20261219는 토요일
+const PLAN_TABLE = [
+  ['시간표가 있으면 시간표(종 시간이 있어도)', { timetable: TT_OK, todayYmd: '20261217', bells: BELLS }, { count: 3, subjects: ['과학', '', '체육'], source: 'timetable' }],
+  ['시간표가 있는데 오늘 수업이 없으면 0 (종 시간으로 채우지 않는다)', { timetable: TT_OK, todayYmd: '20261218', bells: BELLS }, { count: 0, subjects: [], source: 'timetable' }],
+  ['시간표 empty(방학·휴일일 수 있음)는 만들지 않는다', { timetable: { status: 'empty', days: [] }, todayYmd: '20261217', bells: BELLS }, { count: 0, subjects: [], source: 'none' }],
+  ['인증키 없음(no_key) + 종 시간 + 평일 → 종 시간의 교시 수', { timetable: { status: 'no_key', days: [] }, todayYmd: '20261217', bells: BELLS }, { count: 7, subjects: BLANK7, source: 'bells' }],
+  ['학급 모름(none)도 같다', { timetable: { status: 'none', days: [] }, todayYmd: '20261217', bells: BELLS }, { count: 7, subjects: BLANK7, source: 'bells' }],
+  ['미지원(unsupported)도 같다', { timetable: { status: 'unsupported', days: [] }, todayYmd: '20261217', bells: BELLS }, { count: 7, subjects: BLANK7, source: 'bells' }],
+  ['오류(error)도 같다', { timetable: { status: 'error', days: [] }, todayYmd: '20261217', bells: BELLS }, { count: 7, subjects: BLANK7, source: 'bells' }],
+  ['정보를 아직 못 받았으면 기기 요일로 (목)', { timetable: null, todayYmd: '', bells: BELLS, dow: 4 }, { count: 7, subjects: BLANK7, source: 'bells' }],
+  ['토요일(서버 날짜)은 만들지 않는다', { timetable: { status: 'no_key', days: [] }, todayYmd: '20261219', bells: BELLS, dow: 4 }, { count: 0, subjects: [], source: 'none' }],
+  ['일요일(기기 요일)은 만들지 않는다', { timetable: null, todayYmd: '', bells: BELLS, dow: 0 }, { count: 0, subjects: [], source: 'none' }],
+  ['요일을 모르면 만들지 않는다', { timetable: null, todayYmd: '', bells: BELLS }, { count: 0, subjects: [], source: 'none' }],
+  ['종 시간이 없으면 만들지 않는다', { timetable: { status: 'no_key', days: [] }, todayYmd: '20261217', bells: null }, { count: 0, subjects: [], source: 'none' }],
+  ['종 시간 모양이 틀리면 만들지 않는다', { timetable: { status: 'no_key', days: [] }, todayYmd: '20261217', bells: { periods: [] } }, { count: 0, subjects: [], source: 'none' }],
+];
+for (const [name, input, want] of PLAN_TABLE) {
+  test(`오늘 교시 정하기: ${name}`, () => assert.deepEqual(todayPlan(input), want));
+}
+
+// 시간표 없이 종 시간만 있을 때 지금 카드 (과목 없이 교시 번호만, 진행 막대는 보인다)
+const BELL_ONLY_TABLE = [
+  ['08:30', ['등교 전', '1교시', '시작까지 30분', 'neutral']],
+  ['10:37', ['지금 · 2교시', '2교시', '종료까지 3분 남음', 'accent']],
+  ['10:44', ['쉬는 시간', '3교시', '6분 뒤 3교시 시작', 'neutral']],
+  ['12:40', ['점심시간', '급식', '50분 뒤 5교시', 'neutral']],
+  ['17:20', ['오늘 수업 끝', '수고했어요', '12월 17일 목요일', 'neutral']],
+];
+for (const [t, [lab, sub, rem, tone]] of BELL_ONLY_TABLE) {
+  test(`지금 카드(시간표 없이 종 시간만): ${t}`, () => {
+    const plan = todayPlan({ timetable: { status: 'no_key', days: [] }, todayYmd: '20261217', bells: BELLS });
+    const state = currentPeriod(BELLS, m(t) + 0.2, plan.count);
+    const c = nowCard({ state, count: plan.count, subjects: plan.subjects, todayEvent: '', date: { md: '12월 17일', dow: '목요일' }, fromBells: true });
+    assert.deepEqual([c.lab, c.sub, c.rem, c.tone], [lab, sub, rem, tone]);
+    assert.equal(c.bar, true);
+  });
+}
+
+test('오늘 하루 카드(시간표 없이 종 시간만): 지금·다음·지난 교시와 점심 줄과 시간, 과목은 빈 글자', () => {
+  const plan = todayPlan({ timetable: { status: 'no_key', days: [] }, todayYmd: '20261217', bells: BELLS });
+  const items = periodCards({ count: plan.count, subjects: plan.subjects, bells: BELLS, state: currentPeriod(BELLS, m('10:37') + 0.2, plan.count) });
+  assert.deepEqual(items.map((x) => (x.lunch ? `L:${x.cls}` : x.cls)), ['past', 'now', 'next', '', 'L:lunch', '', '', '']);
+  assert.ok(items.filter((x) => !x.lunch).every((x) => x.subject === '' && x.start !== ''));
 });
