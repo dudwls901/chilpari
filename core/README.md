@@ -32,6 +32,7 @@
 | `pairing.js` | 칠판 QR 연결: 요청번호 R·확인 숫자 C 만들기, h·S 모양과 확인(원본 바이트 해시 + 16진수 글자 해시 안전망), 상태 전이(대기 → 승인됨/거절됨, S 틀림 5번 삭제, 결정 한 번), 만료(대기 10분·처리 뒤 2분), `pairStart` 상한(10분 30건), 연결 기록 줄(`PAIR_LOG`, 50건·8000바이트), 승인 화면·교사 화면 글과 기다리는 요청 기억. 화면용 묶음에도 들어간다 | spec-board-pairing.md 4~6 |
 | `qr.js` | QR 코드 만들기(글자 → 칸, 오류 정정 L/M/Q/H, 마스크 자동), 그릴 크기(`fitScale`)와 캔버스 그리기(`paintQr`, 문맥은 인자). Project Nayuki의 QR Code generator library(MIT)를 옮긴 것이고 Java판 1.8.0과 같은 칸인지 시험한다(`NOTICE.md`). 화면용 묶음에 들어간다 | spec-board-pairing.md 10-3·11 |
 | `board-pairing.js` | 웹 보드의 칠판 QR 연결 흐름: 학년·반 숫자 단추 → `pairStart`·`pairClaim`(서버 호출·타이머·시계·S/h 만들기는 인자) → 승인되면 `{ token, grade, class }` 저장, 거절·만료(새 QR 3번)·busy·실패 처리, 응답 읽기 표. 화면용 묶음에 들어간다 | spec-board-pairing.md 11, 13장 5단계 |
+| `class-link.js` | 수업 링크: 주소 검사·정리(`normalizeLink`, http(s)만·500자·사용자 정보 거부·한글 경로 인코딩), 칠판에 보일 주소(`displayAddress`), 끝 시각(`linkWindow`: 그 교시 뒤 쉬는 시간 끝, 마지막 교시 +10분, 종 시간 없으면 50분, 23:59까지), 저장 글자·키, 보드·교사 응답 모양, 칠판 상태(단추로 켜고 끄기·만료). 화면용 묶음에도 들어간다 | design-class-link.md |
 | `permission.js` | 관리 함수 실행자가 시트 편집자인지(`isSheetEditor`) | 5-4 |
 | `directory-link.js` | 학교 서버와 공개 학교 목록 서비스(`directory/`)가 함께 쓰는 약속: 웹앱 주소·확인값·등록 비밀 모양, `?page=listcheck` 답, 검색어 정리, 메뉴 안내 문구. 목록 서비스의 순수 로직은 `directory/core/directory.js` | spec-board-pairing 8장 |
 

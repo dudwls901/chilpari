@@ -2522,6 +2522,530 @@ function buildBoards(boardKeys, lastSeen) {
 return { MAX_STATUS_IDS, validateStatusIds, classKey, selectCallStatuses, buildBoards };
 })();
 
+const notice_ = (() => {
+// 대기 화면 공지 (이슈 #139). 환경에 의존하지 않는 순수 함수: 검증·글자 정리·만료·선택.
+// 공지는 학교 서버(Script Properties 한 키)에만 둔다. 운영자 쪽으로 나가지 않는다.
+//
+// 공지 하나: { id, text, grade, class, expiresAt, createdAt }
+//   grade·class: 둘 다 정수면 그 학급, 둘 다 null이면 학교 공통
+//   expiresAt: ISO 시각(이 시각이 되면 만료) 또는 null(직접 지울 때까지)
+
+const MAX_NOTICES = 10; // 저장할 수 있는 공지 수 (속성 값 크기 제한을 지키려고)
+const MAX_TEXT_LEN = 200;
+const MAX_BOARD_NOTICES = 3; // 보드가 받는 공지 수
+const MAX_STORED_BYTES = 9000; // Script Properties 값 하나의 크기 제한(9KB) 안
+const MAX_UNTIL_DAYS = 366; // 기간을 고를 때 오늘부터 최대 며칠 뒤까지
+const MAX_GRADE = 6;
+const MAX_CLASS = 99;
+const NOTICE_ID_RE = /^n[0-9a-f]{10}$/;
+const NOTICE_REV_RE = /^[0-9A-Za-z]{1,32}$/; // 공지 번호의 모양 (보드·앱·서버가 같은 규칙으로 검사한다)
+
+const KST_MS = 9 * 3600 * 1000;
+const DAY_MS = 86400000;
+const YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+// 제어문자와 `<` `>`를 없애고 공백을 정리한다. 문자열이 아니면 빈 글.
+function cleanNoticeText(v) {
+  if (typeof v !== 'string') return '';
+  return v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029<>]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+const length = (s) => [...s].length;
+
+// 한국 시간의 오늘 날짜 'YYYY-MM-DD'
+function kstYmd(ms) {
+  return new Date(ms + KST_MS).toISOString().slice(0, 10);
+}
+
+// 'YYYY-MM-DD'가 실제 있는 날짜면 그날 한국 시간 0시의 ms, 아니면 null
+function ymdToMs(ymd) {
+  const m = typeof ymd === 'string' ? YMD_RE.exec(ymd) : null;
+  if (!m) return null;
+  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) - KST_MS;
+  return kstYmd(ms) === ymd ? ms : null;
+}
+
+// 기간: null/''/'none' → 없음, 'today' → 오늘까지, 'YYYY-MM-DD' → 그 날짜까지(그날 끝까지 보임).
+// 성공: { ok: true, expiresAt: ISO | null }, 실패: { ok: false }
+function resolveUntil(until, nowMs) {
+  if (until === undefined || until === null || until === '' || until === 'none') return { ok: true, expiresAt: null };
+  const today = kstYmd(nowMs);
+  const ymd = until === 'today' ? today : until;
+  const start = ymdToMs(ymd);
+  if (start === null) return { ok: false };
+  const todayStart = ymdToMs(today);
+  if (start < todayStart || (start - todayStart) / DAY_MS > MAX_UNTIL_DAYS) return { ok: false };
+  return { ok: true, expiresAt: new Date(start + DAY_MS).toISOString() };
+}
+
+const toInt = (v) => (typeof v === 'number' && Number.isInteger(v) ? v : typeof v === 'string' && /^\d{1,3}$/.test(v.trim()) ? Number(v.trim()) : null);
+
+// 대상: 학년·반이 모두 없으면 학교 공통, 모두 있으면 그 학급, 하나만 있으면 오류
+function resolveTarget(grade, klass) {
+  const none = (v) => v === undefined || v === null || v === '';
+  if (none(grade) && none(klass)) return { ok: true, grade: null, class: null };
+  const g = toInt(grade);
+  const c = toInt(klass);
+  if (g === null || c === null || g < 1 || g > MAX_GRADE || c < 1 || c > MAX_CLASS) return { ok: false };
+  return { ok: true, grade: g, class: c };
+}
+
+// 새 공지 요청 검증. req: { text, grade?, class?, until? }
+// 성공: { ok: true, value: { text, grade, class, expiresAt } }
+// 실패: { ok: false, error: 'bad_text' | 'too_long' | 'bad_target' | 'bad_until' }
+function validateNewNotice(req, nowMs) {
+  const r = req && typeof req === 'object' ? req : {};
+  const text = cleanNoticeText(r.text);
+  if (text === '') return { ok: false, error: 'bad_text' };
+  if (length(text) > MAX_TEXT_LEN) return { ok: false, error: 'too_long' };
+  const target = resolveTarget(r.grade, r.class);
+  if (!target.ok) return { ok: false, error: 'bad_target' };
+  const until = resolveUntil(r.until, nowMs);
+  if (!until.ok) return { ok: false, error: 'bad_until' };
+  return { ok: true, value: { text, grade: target.grade, class: target.class, expiresAt: until.expiresAt } };
+}
+
+// Utilities.getUuid() 값에서 짧은 불투명 id를 만든다 ('n' + 16진수 10자)
+function makeNoticeId(uuid) {
+  const hex = typeof uuid === 'string' ? uuid.replace(/-/g, '').toLowerCase() : '';
+  if (!/^[0-9a-f]{32}$/.test(hex)) throw new Error('공지 ID를 만들 수 없습니다 (UUID 형식이 아님)');
+  return 'n' + hex.slice(-10); // 마지막 12자리는 무작위 UUID에서도 전부 무작위다
+}
+
+function isExpired(notice, nowMs) {
+  return notice.expiresAt !== null && Date.parse(notice.expiresAt) <= nowMs;
+}
+
+// 저장된 글자(JSON)를 공지 목록으로. 깨진 것·모양이 틀린 것은 버리고 최대 MAX_NOTICES개만 남긴다. 어떤 입력이든 던지지 않는다.
+function parseStored(raw) {
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch (e) {
+    return [];
+  }
+  if (!Array.isArray(data)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const n of data) {
+    if (!n || typeof n !== 'object' || typeof n.id !== 'string' || !NOTICE_ID_RE.test(n.id) || seen.has(n.id)) continue;
+    const text = cleanNoticeText(n.text);
+    if (text === '' || length(text) > MAX_TEXT_LEN) continue;
+    const target = resolveTarget(n.grade, n.class);
+    if (!target.ok) continue;
+    const createdMs = typeof n.createdAt === 'string' ? Date.parse(n.createdAt) : NaN;
+    if (Number.isNaN(createdMs)) continue;
+    let expiresAt = null;
+    if (n.expiresAt !== null && n.expiresAt !== undefined) {
+      if (typeof n.expiresAt !== 'string' || Number.isNaN(Date.parse(n.expiresAt))) continue;
+      expiresAt = new Date(Date.parse(n.expiresAt)).toISOString();
+    }
+    seen.add(n.id);
+    out.push({ id: n.id, text, grade: target.grade, class: target.class, expiresAt, createdAt: new Date(createdMs).toISOString() });
+    if (out.length >= MAX_NOTICES) break;
+  }
+  return out;
+}
+
+function utf8Bytes(s) {
+  let n = 0;
+  for (const ch of s) {
+    const c = ch.codePointAt(0);
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  }
+  return n;
+}
+
+// 저장할 글자. 크기 제한을 넘으면 null (호출한 쪽이 'too_big'으로 알린다)
+function serialize(list) {
+  const text = JSON.stringify(list);
+  return utf8Bytes(text) <= MAX_STORED_BYTES ? text : null;
+}
+
+// 만료되지 않은 공지만, 만든 시각이 늦은 것(최신)이 앞
+function activeNotices(list, nowMs) {
+  return list.filter((n) => !isExpired(n, nowMs)).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.id < b.id ? -1 : 1));
+}
+
+// 공지를 더한다. 만료된 것은 먼저 정리한다. 성공: { ok: true, list, added } / 실패: { ok: false, error: 'full' }
+function addNotice(list, value, id, nowMs) {
+  const active = activeNotices(list, nowMs);
+  if (active.length >= MAX_NOTICES) return { ok: false, error: 'full' };
+  const added = { id, text: value.text, grade: value.grade, class: value.class, expiresAt: value.expiresAt, createdAt: new Date(nowMs).toISOString() };
+  return { ok: true, list: [...active, added], added };
+}
+
+// 공지를 지운다. 없으면 'not_found'. 만료된 것은 함께 정리한다.
+function removeNotice(list, id, nowMs) {
+  if (typeof id !== 'string' || !NOTICE_ID_RE.test(id)) return { ok: false, error: 'bad_id' };
+  const active = activeNotices(list, nowMs);
+  if (!active.some((n) => n.id === id)) return { ok: false, error: 'not_found' };
+  return { ok: true, list: active.filter((n) => n.id !== id) };
+}
+
+// 올린 날짜 표시 'M/D'(한국 시간). 날짜를 못 읽으면 ''.
+function postedLabel(createdAt) {
+  const ms = typeof createdAt === 'string' ? Date.parse(createdAt) : NaN;
+  if (Number.isNaN(ms)) return '';
+  const [, m, d] = kstYmd(ms).split('-');
+  return `${Number(m)}/${Number(d)}`;
+}
+
+// 보드가 받는 것: 이 학급 공지(먼저) + 학교 공통, 만료 제외, 각각 최신 순, 최대 MAX_BOARD_NOTICES. 글자와 올린 날짜('M/D')만 준다.
+// grade·klass가 정수 범위 밖이면 학교 공통만.
+function selectForBoard(list, nowMs, grade, klass) {
+  const target = resolveTarget(grade, klass);
+  const active = activeNotices(list, nowMs);
+  const mine = target.ok && target.grade !== null ? active.filter((n) => n.grade === target.grade && n.class === target.class) : [];
+  const school = active.filter((n) => n.grade === null);
+  return [...mine, ...school].slice(0, MAX_BOARD_NOTICES).map((n) => ({ text: n.text, date: postedLabel(n.createdAt) }));
+}
+
+// 교사용 웹 목록: 화면이 쓰는 필드만, 새 것이 앞
+function listForTeacher(list, nowMs) {
+  return activeNotices(list, nowMs).map((n) => ({ id: n.id, text: n.text, grade: n.grade, class: n.class, expiresAt: n.expiresAt, createdAt: n.createdAt }));
+}
+
+// 구글 서버를 거치면 null 값이 빠져 undefined로 올 수 있어 null과 같게 본다
+const targetLabel = (n) => (n.grade === null || n.grade === undefined ? '학교 공통' : `${n.grade}학년 ${n.class}반`);
+
+function untilLabel(n) {
+  const end = typeof n.expiresAt === 'string' ? Date.parse(n.expiresAt) : NaN;
+  if (Number.isNaN(end)) return '직접 지울 때까지';
+  return `${kstYmd(end - 1)}까지`; // 만료 시각은 그날 끝이라 1ms 앞이 마지막 날
+}
+
+const NOTICE_ERROR_TEXT = Object.freeze({
+  bad_text: '공지 내용을 입력하세요.',
+  too_long: `공지는 ${MAX_TEXT_LEN}자까지 쓸 수 있습니다.`,
+  bad_target: '대상을 다시 고르세요.',
+  bad_until: '기간(날짜)을 다시 고르세요. 오늘부터 1년 안의 날짜만 됩니다.',
+  full: `공지는 ${MAX_NOTICES}개까지 둘 수 있습니다. 끝난 공지를 지운 뒤 다시 시도하세요.`,
+  too_big: '공지가 너무 길어 저장하지 못했습니다. 다른 공지를 지우거나 줄여 주세요.',
+  not_found: '이미 지워진 공지입니다. 목록을 새로 불러옵니다.',
+  bad_id: '공지를 찾을 수 없습니다.',
+  bad_action: '요청을 이해하지 못했습니다.',
+  busy: '다른 요청을 처리 중입니다. 잠시 뒤 다시 시도하세요.',
+  server_error: '서버에서 오류가 났습니다. 잠시 뒤 다시 시도하세요.',
+});
+
+function describeNoticeError(error) {
+  return Object.hasOwn(NOTICE_ERROR_TEXT, error) ? NOTICE_ERROR_TEXT[error] : NOTICE_ERROR_TEXT.server_error;
+}
+
+// ---- 공지 번호 (이슈 #139): 공지가 바뀔 때마다 달라지는 짧은 글자. 내용이 아니다 (공지 글자는 번호에 들어가지 않는다) ----
+
+function validNoticeRev(v) {
+  return typeof v === 'string' && NOTICE_REV_RE.test(v);
+}
+
+// 다음 번호: 지금 시각(ms)의 36진수. 앞 번호와 같거나 앞서면 앞 번호보다 1 큰 값이라 언제나 달라진다.
+// 앞 번호가 이 방식이 아니면(없음·깨짐) 시각만 쓴다. 어떤 입력이든 던지지 않는다.
+function nextNoticeRev(prev, nowMs) {
+  const prevNum = validNoticeRev(prev) && /^[0-9a-z]{1,10}$/.test(prev) ? parseInt(prev, 36) : 0;
+  const now = typeof nowMs === 'number' && Number.isFinite(nowMs) && nowMs > 0 ? Math.floor(nowMs) : 0;
+  return Math.max(now, prevNum + 1).toString(36);
+}
+
+// 폴링 응답의 공지 번호를 받았을 때 보드가 할 일. prev: 지금까지 받은 번호(없으면 null), value: 이번 응답의 값.
+// 이상한 값(없음·모양 틀림)은 무시한다. 처음 받은 값과 달라진 값은 공지를 한 번 새로 받는다.
+// 돌려줌: { rev: 기억할 번호, refresh: 공지를 새로 받아야 하나 }
+function noticeRevAction(prev, value) {
+  if (!validNoticeRev(value) || value === prev) return { rev: prev === undefined ? null : prev, refresh: false };
+  return { rev: value, refresh: true };
+}
+
+return { MAX_NOTICES, MAX_TEXT_LEN, MAX_BOARD_NOTICES, MAX_STORED_BYTES, MAX_UNTIL_DAYS, MAX_GRADE, MAX_CLASS, NOTICE_ID_RE, NOTICE_REV_RE, cleanNoticeText, kstYmd, resolveUntil, resolveTarget, validateNewNotice, makeNoticeId, isExpired, parseStored, utf8Bytes, serialize, activeNotices, addNotice, removeNotice, postedLabel, selectForBoard, listForTeacher, targetLabel, untilLabel, NOTICE_ERROR_TEXT, describeNoticeError, validNoticeRev, nextNoticeRev, noticeRevAction };
+})();
+
+const classLink_ = (() => {
+// 수업 링크 (2026-12-24 결정, docs/design-class-link.md). 환경에 의존하지 않는 순수 함수: 주소 검사, 보일 주소, 끝 시각, 저장 글자, 보드·교사 응답 모양.
+// 교사가 교사용 웹에 한 학급의 링크를 넣어 두면, 그 학급 칠판의 대기 화면에 `공유 링크 보기` 단추가 생기고 누르면 큰 QR과 주소가 켜지고 꺼진다.
+// 링크는 학교 서버(Script Properties 학급마다 키 하나)에만 둔다. 운영자 쪽이나 바깥 서비스(단축 주소·QR 그림 등)로 보내지 않고, 서버가 열어 보지도 않는다.
+//
+// 링크 하나(저장 모양): { id, url, title, createdAt, until, untilText }
+//   url: normalizeLink를 통과한 http(s) 주소, title: 선택 제목(빈 글 가능), until: 끝 시각(ISO), untilText: 끝 시각 문구(서버가 만든 글자)
+const { resolveTarget, cleanNoticeText } = notice_;
+const { parseBells, currentPeriod } = boardView_;
+
+const LINK_MAX_LEN = 500;   // 정리한 주소의 최대 길이
+const LINK_LONG_LEN = 150;  // 이보다 길면 교실 뒤에서 QR이 안 읽힐 수 있다는 안내(막지 않음)
+const TITLE_MAX_LEN = 30;
+const DISPLAY_MAX_LEN = 32; // 칠판에 그대로 보일 주소의 최대 길이 (넘으면 줄여 보이고 "QR로 들어오세요")
+const NO_BELL_MIN = 50;     // 종 시간이 없거나 수업이 다 끝난 뒤: 넣은 때부터 50분
+const LAST_EXTRA_MIN = 10;  // 그날 마지막 교시: 교시 끝 + 10분
+const KEY_PREFIX = 'CLASS_LINK_';
+const LINK_ID_RE = /^l[0-9a-f]{10}$/;
+
+const KST_MS = 9 * 3600 * 1000;
+const DAY_MS = 86400000;
+const MIN_MS = 60000;
+const DAY_LAST_MIN = 23 * 60 + 59;
+const length = (s) => [...s].length;
+const hm = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+
+// ---------- 주소 검사 ----------
+
+const HOST_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+
+// 주소를 검사하고 정리한다. 교사용 웹(입력하는 동안)과 서버(저장할 때)가 같은 함수를 쓴다. 서버 결과만 믿는다.
+// 성공: { ok: true, url, long }  long: 길어서 교실 뒤에서 QR이 안 읽힐 수 있다(막지 않음)
+// 실패: { ok: false, error: 'bad_link' | 'bad_scheme' | 'too_long' }
+function normalizeLink(text) {
+  if (typeof text !== 'string') return { ok: false, error: 'bad_link' };
+  let s = text.trim();
+  if (s === '' || /[\s\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(s)) return { ok: false, error: 'bad_link' }; // 여러 줄·공백이 섞인 붙여 넣기
+  if (s.startsWith('//')) s = 'https:' + s;
+  const scheme = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(s);
+  if (scheme && !scheme[1].includes('.')) {
+    // 점이 없는 스킴: http(s)만 받는다 (javascript:, data:, file:, intent:, mailto: 등은 거부)
+    if (!/^https?$/i.test(scheme[1])) return { ok: false, error: 'bad_scheme' };
+    if (!s.slice(scheme[0].length).startsWith('//')) return { ok: false, error: 'bad_link' };
+  } else {
+    s = 'https://' + s; // 스킴 없음 (example.org/abc, example.org:8080/abc)
+  }
+  const m = /^(https?):\/\/([^/?#]*)(.*)$/i.exec(s);
+  if (!m) return { ok: false, error: 'bad_link' };
+  const authority = m[2];
+  if (authority.includes('@')) return { ok: false, error: 'bad_link' }; // 사용자 정보(비밀번호가 드러남, 피싱 모양)
+  const hp = /^([^:]+)(?::(\d{1,5}))?$/.exec(authority);
+  if (!hp) return { ok: false, error: 'bad_link' };
+  const host = hp[1].toLowerCase();
+  const labels = host.split('.');
+  if (labels.length < 2 || !labels.every((l) => HOST_LABEL_RE.test(l))) return { ok: false, error: 'bad_link' }; // 점 없는 호스트, 한글 도메인, 허용되지 않는 글자
+  if (hp[2] !== undefined && (Number(hp[2]) < 1 || Number(hp[2]) > 65535)) return { ok: false, error: 'bad_link' };
+  let rest;
+  try {
+    // 경로·쿼리의 한글 등은 퍼센트 인코딩한다 (Apps Script에 URL 객체가 없을 수 있어 직접)
+    rest = m[3].replace(/[^\x21-\x7e]|["<>\\^`{|}]/gu, (c) => encodeURIComponent(c));
+  } catch (e) {
+    return { ok: false, error: 'bad_link' }; // 짝 없는 대리 문자
+  }
+  const url = m[1].toLowerCase() + '://' + host + (hp[2] !== undefined ? ':' + hp[2] : '') + rest;
+  if (url.length > LINK_MAX_LEN) return { ok: false, error: 'too_long' };
+  return { ok: true, url, long: url.length > LINK_LONG_LEN };
+}
+
+// 칠판에 크게 보일 주소. 스킴·맨 앞 www.·끝 /·쿼리·조각을 뺀다. 대소문자는 그대로 둔다(짧은 링크의 코드는 대소문자를 가린다).
+// 32자 이하면 그대로(typeable: 학생이 칠 수 있다), 넘으면 `호스트/…/끝 조각`으로 줄인다(typeable: false, 칠 수 없으니 "QR로 들어오세요").
+// 돌려주는 값: { text, typeable }
+function displayAddress(url) {
+  if (typeof url !== 'string') return { text: '', typeable: false };
+  let s = url.replace(/^https?:\/\//i, '').replace(/^www\./i, '');
+  s = s.split(/[?#]/)[0];
+  while (s.endsWith('/')) s = s.slice(0, -1);
+  let text = s;
+  try { text = decodeURI(s); } catch (e) { text = s; } // 퍼센트 인코딩한 한글은 읽기 쉽게 되돌린다 (QR에는 원래 주소)
+  if (length(text) <= DISPLAY_MAX_LEN) return { text, typeable: true };
+  const parts = text.split('/');
+  const host = parts[0];
+  const last = parts.length > 1 ? parts[parts.length - 1] : '';
+  const cut = (t, n) => (length(t) <= n ? t : [...t].slice(0, n - 1).join('') + '…');
+  if (last === '' || length(host) >= DISPLAY_MAX_LEN - 4) return { text: cut(host, DISPLAY_MAX_LEN) + (parts.length > 1 ? '/…' : ''), typeable: false };
+  return { text: host + '/…/' + cut(last, Math.max(6, DISPLAY_MAX_LEN - length(host) - 3)), typeable: false };
+}
+
+// 제목: 공지와 같은 정리(제어문자·꺾쇠를 공백으로, 공백 하나로)
+const cleanTitle = (v) => cleanNoticeText(v);
+
+// 새 링크 요청 검사. req: { grade, class, url, title? }
+// 성공: { ok: true, value: { grade, class, url, title, long } }
+// 실패: { ok: false, error: 'bad_target' | 'bad_link' | 'bad_scheme' | 'too_long' }
+function validateLinkRequest(req) {
+  const r = req && typeof req === 'object' ? req : {};
+  const target = resolveTarget(r.grade, r.class);
+  if (!target.ok || target.grade === null) return { ok: false, error: 'bad_target' }; // 학교 공통은 받지 않는다
+  const link = normalizeLink(r.url);
+  if (!link.ok) return { ok: false, error: link.error };
+  const title = cleanTitle(r.title);
+  if (length(title) > TITLE_MAX_LEN) return { ok: false, error: 'too_long' };
+  return { ok: true, value: { grade: target.grade, class: target.class, url: link.url, title, long: link.long } };
+}
+
+// 지우기 요청의 학급. 성공: { ok: true, grade, class } / 실패: { ok: false, error: 'bad_target' }
+function linkTarget(req) {
+  const r = req && typeof req === 'object' ? req : {};
+  const target = resolveTarget(r.grade, r.class);
+  return target.ok && target.grade !== null ? { ok: true, grade: target.grade, class: target.class } : { ok: false, error: 'bad_target' };
+}
+
+// ---------- 끝 시각 ----------
+
+// 링크를 넣은 순간(nowMs)부터 "그 교시"가 끝난 뒤 쉬는 시간까지. bells: boardInfo의 bells 모양({ periods, lunch? }, 'HH:MM') 또는 null.
+// - 그 교시: 수업 중이면 그 교시, 쉬는 시간·점심·1교시 전이면 다음 교시.
+// - 끝: 그 다음 교시가 시작하는 시각(점심 앞 교시면 점심이 끝날 때). 그날 마지막 교시면 교시 끝 + 10분.
+// - 종 시간이 없거나(깨짐 포함) 수업이 다 끝난 뒤: 넣은 때부터 50분.
+// - 어떤 경우에도 그날(한국 시간) 23:59를 넘지 않는다. 주말·공휴일에도 종 시간이 있으면 같은 규칙이다(서버는 그날 수업이 있는지 모른다).
+// 돌려주는 값: { untilMs, untilText }  untilText 예: '2교시 뒤 쉬는 시간 끝(10:50)까지', '점심시간 끝(13:00)까지', '6교시 끝나고 10분 뒤(15:40)까지', '11:20까지'
+function linkWindow(bells, nowMs) {
+  const kst = nowMs + KST_MS;
+  const dayStart = Math.floor(kst / DAY_MS) * DAY_MS - KST_MS; // 그날 한국 시간 0시(ms)
+  const nowMin = (kst - Math.floor(kst / DAY_MS) * DAY_MS) / MIN_MS;
+  const capMs = dayStart + DAY_LAST_MIN * MIN_MS;
+  const b = parseBells(bells);
+  const st = b ? currentPeriod(bells, nowMin) : null;
+  let target = null;
+  if (st && st.k === 'class') target = st.i;
+  else if (st && (st.k === 'break' || st.k === 'before' || (st.k === 'lunch' && st.next !== null))) target = st.next;
+  let endMin = null;
+  let text = '';
+  if (target !== null) {
+    const ps = b.periods;
+    if (target >= ps.length - 1) {
+      endMin = ps[target].end + LAST_EXTRA_MIN;
+      text = `${target + 1}교시 끝나고 ${LAST_EXTRA_MIN}분 뒤(${hm(endMin % 1440)})까지`;
+    } else {
+      endMin = ps[target + 1].start;
+      const lunchHere = b.lunch && b.lunch.start >= ps[target].end && b.lunch.end <= ps[target + 1].start;
+      text = lunchHere ? `점심시간 끝(${hm(endMin)})까지` : `${target + 1}교시 뒤 쉬는 시간 끝(${hm(endMin)})까지`;
+    }
+  }
+  let untilMs = endMin === null ? nowMs + NO_BELL_MIN * MIN_MS : dayStart + endMin * MIN_MS;
+  if (endMin === null || untilMs > capMs) {
+    untilMs = Math.min(untilMs, capMs);
+    text = '';
+  }
+  if (untilMs <= nowMs) untilMs = nowMs + MIN_MS; // 23:59 바로 앞에 넣었을 때도 잠깐은 보이게
+  if (text === '') {
+    text = `${hm(Math.floor((untilMs - dayStart) / MIN_MS) % 1440)}까지`;
+  }
+  return { untilMs, untilText: text };
+}
+
+// ---------- 저장 ----------
+
+function linkKey(grade, klass) {
+  return `${KEY_PREFIX}${grade}_${klass}`;
+}
+
+// 저장 키 이름 → { grade, class } 또는 null (이 기능의 키가 아니면 null)
+function parseLinkKey(key) {
+  const m = typeof key === 'string' ? /^CLASS_LINK_(\d{1,3})_(\d{1,3})$/.exec(key) : null;
+  if (!m) return null;
+  const t = resolveTarget(Number(m[1]), Number(m[2]));
+  return t.ok && t.grade !== null ? { grade: t.grade, class: t.class } : null;
+}
+
+// Utilities.getUuid() 값에서 짧은 불투명 id ('l' + 16진수 10자)
+function makeLinkId(uuid) {
+  const hex = typeof uuid === 'string' ? uuid.replace(/-/g, '').toLowerCase() : '';
+  if (!/^[0-9a-f]{32}$/.test(hex)) throw new Error('링크 ID를 만들 수 없습니다 (UUID 형식이 아님)');
+  return 'l' + hex.slice(-10);
+}
+
+// 저장할 링크 하나를 만든다. value: validateLinkRequest의 value, window: linkWindow의 결과
+function makeStoredLink(value, id, nowMs, window) {
+  return { id, url: value.url, title: value.title, createdAt: new Date(nowMs).toISOString(), until: new Date(window.untilMs).toISOString(), untilText: window.untilText };
+}
+
+function serializeLink(link) {
+  return JSON.stringify({ id: link.id, url: link.url, title: link.title, createdAt: link.createdAt, until: link.until, untilText: link.untilText });
+}
+
+// 저장 글자 → 링크 또는 null (없음·깨짐·모양이 틀림). 어떤 입력이든 던지지 않는다.
+function parseStoredLink(raw) {
+  if (typeof raw !== 'string' || raw === '' || raw.length > 4000) return null;
+  let o;
+  try { o = JSON.parse(raw); } catch (e) { return null; }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+  if (typeof o.id !== 'string' || !LINK_ID_RE.test(o.id)) return null;
+  const link = normalizeLink(o.url);
+  if (!link.ok || link.url !== o.url) return null;
+  const title = cleanTitle(o.title);
+  if (length(title) > TITLE_MAX_LEN) return null;
+  const created = typeof o.createdAt === 'string' ? Date.parse(o.createdAt) : NaN;
+  const until = typeof o.until === 'string' ? Date.parse(o.until) : NaN;
+  if (Number.isNaN(created) || Number.isNaN(until)) return null;
+  const untilText = typeof o.untilText === 'string' ? cleanNoticeText(o.untilText).slice(0, 60) : '';
+  return { id: o.id, url: link.url, title, createdAt: new Date(created).toISOString(), until: new Date(until).toISOString(), untilText };
+}
+
+function isActiveLink(link, nowMs) {
+  return !!link && Date.parse(link.until) > nowMs;
+}
+
+// 보드가 받는 모양 (boardInfo의 classLink). 끝났으면 null. 절대 시각 대신 남은 초를 준다(칠판 시계가 틀려도 끝이 어긋나지 않게).
+function boardLink(link, nowMs) {
+  if (!isActiveLink(link, nowMs)) return null;
+  const d = displayAddress(link.url);
+  return { id: link.id, url: link.url, display: d.text, typeable: d.typeable, title: link.title, untilText: link.untilText, remainSec: Math.ceil((Date.parse(link.until) - nowMs) / 1000) };
+}
+
+// 교사용 웹 목록의 한 항목
+function teacherLink(grade, klass, link) {
+  const d = displayAddress(link.url);
+  return { grade, class: klass, id: link.id, url: link.url, display: d.text, title: link.title, until: link.until, untilText: link.untilText, long: link.url.length > LINK_LONG_LEN };
+}
+
+// 교사용 웹 목록: [{ grade, class, link }] 중 끝나지 않은 것만, 학년·반 순
+function listForTeacher(entries, nowMs) {
+  return (Array.isArray(entries) ? entries : [])
+    .filter((e) => e && isActiveLink(e.link, nowMs))
+    .sort((a, b) => a.grade - b.grade || a.class - b.class)
+    .map((e) => teacherLink(e.grade, e.class, e.link));
+}
+
+// ---------- 칠판 화면 ----------
+
+// 보드가 받은 classLink(boardInfo 응답)를 검사해 화면이 쓸 모양으로. 이상하면 null. receivedAt: 받은 순간의 기기 시계(ms)
+function readBoardLink(v, receivedAt) {
+  if (!v || typeof v !== 'object' || typeof v.id !== 'string' || !LINK_ID_RE.test(v.id)) return null;
+  if (typeof v.url !== 'string' || !/^https?:\/\//.test(v.url) || v.url.length > LINK_MAX_LEN) return null;
+  if (typeof v.remainSec !== 'number' || !Number.isFinite(v.remainSec) || v.remainSec <= 0) return null;
+  const str = (x) => (typeof x === 'string' ? x : '');
+  return { id: v.id, url: v.url, display: str(v.display), typeable: v.typeable === true, title: str(v.title), untilText: str(v.untilText), endsAt: receivedAt + Math.min(v.remainSec, 86400) * 1000 };
+}
+
+// 칠판의 링크 상태. state: { link: readBoardLink 결과 | null, open: 카드를 켰나 }
+// 새로 받은 값(incoming, readBoardLink 결과 또는 null)을 반영한다. 링크가 없어지면 카드도 꺼진다. 링크가 바뀌어도 켜 둔 카드는 켠 채로 새 내용을 보인다.
+function applyBoardLink(state, incoming) {
+  const open = !!(state && state.open);
+  if (!incoming) return { link: null, open: false };
+  return { link: incoming, open };
+}
+
+// 시간이 흐른 것을 반영한다: 끝 시각이 지났으면 링크와 카드를 모두 없앤다
+function expireBoardLink(state, nowMs) {
+  if (!state || !state.link) return { link: null, open: false };
+  if (state.link.endsAt <= nowMs) return { link: null, open: false };
+  return state;
+}
+
+// 단추를 누를 때: 링크가 있을 때만 켜고 끈다
+function toggleBoardLink(state) {
+  if (!state || !state.link) return { link: null, open: false };
+  return { link: state.link, open: !state.open };
+}
+
+// ---------- 문구 ----------
+
+const LINK_TEXT = Object.freeze({
+  chip: '공유 링크 보기',
+  scanHint: '폰 카메라로 QR을 찍으세요',
+  qrOnly: 'QR로 들어오세요',
+  close: '닫기',
+  teacherHint: '교실 화면에 공개됩니다. 찍은 사람 누구나 열 수 있으니 편집 권한 링크나 개인정보가 든 링크는 넣지 마세요.',
+  longWarn: '주소가 길어 교실 뒤에서는 QR이 안 읽힐 수 있습니다. 짧은 주소가 있으면 그것을 쓰세요.',
+});
+
+const LINK_ERROR_TEXT = Object.freeze({
+  bad_link: '주소를 확인하세요. 브라우저 주소창에서 복사한 주소(영문, https://로 시작)를 붙여 넣으세요.',
+  bad_scheme: 'http:// 또는 https://로 시작하는 웹 주소만 넣을 수 있습니다.',
+  too_long: `주소는 ${LINK_MAX_LEN}자, 제목은 ${TITLE_MAX_LEN}자까지 쓸 수 있습니다.`,
+  bad_target: '학급을 먼저 고르세요.',
+  not_found: '이미 지워졌거나 끝난 링크입니다. 목록을 새로 불러옵니다.',
+  bad_action: '요청을 이해하지 못했습니다.',
+  busy: '다른 요청을 처리 중입니다. 잠시 뒤 다시 시도하세요.',
+  server_error: '서버에서 오류가 났습니다. 잠시 뒤 다시 시도하세요.',
+});
+
+function describeLinkError(error) {
+  return Object.hasOwn(LINK_ERROR_TEXT, error) ? LINK_ERROR_TEXT[error] : LINK_ERROR_TEXT.server_error;
+}
+
+return { LINK_MAX_LEN, LINK_LONG_LEN, TITLE_MAX_LEN, DISPLAY_MAX_LEN, NO_BELL_MIN, LAST_EXTRA_MIN, KEY_PREFIX, LINK_ID_RE, normalizeLink, displayAddress, cleanTitle, validateLinkRequest, linkTarget, linkWindow, linkKey, parseLinkKey, makeLinkId, makeStoredLink, serializeLink, parseStoredLink, isActiveLink, boardLink, teacherLink, listForTeacher, readBoardLink, applyBoardLink, expireBoardLink, toggleBoardLink, LINK_TEXT, LINK_ERROR_TEXT, describeLinkError };
+})();
+
 const rosterIndex_ = (() => {
 // 학생 시트에서 읽은 행으로 학급·학생을 찾는다. 시트는 읽지 않는다(행을 인자로 받는다).
 // 행: [학년, 반, 번호, 이름, 표시여부]. 시트가 숫자를 글자로 돌려주기도 하므로 둘 다 받는다.
@@ -3126,242 +3650,6 @@ function readCandidates(res) {
 }
 
 return { LISTCHECK_PREFIX, LISTCHECK_NONCE_SEC, SEARCH_MIN, SEARCH_MAX, SEARCH_LIMIT, isWebAppUrl, isNonce, isSecret, isSchoolCode, makeNonce, makeSecret, listcheckUrl, listcheckReply, isListcheckOk, normalizeSearchQuery, directoryNotice, schoolLabel, registerConfirmText, readCandidates };
-})();
-
-const notice_ = (() => {
-// 대기 화면 공지 (이슈 #139). 환경에 의존하지 않는 순수 함수: 검증·글자 정리·만료·선택.
-// 공지는 학교 서버(Script Properties 한 키)에만 둔다. 운영자 쪽으로 나가지 않는다.
-//
-// 공지 하나: { id, text, grade, class, expiresAt, createdAt }
-//   grade·class: 둘 다 정수면 그 학급, 둘 다 null이면 학교 공통
-//   expiresAt: ISO 시각(이 시각이 되면 만료) 또는 null(직접 지울 때까지)
-
-const MAX_NOTICES = 10; // 저장할 수 있는 공지 수 (속성 값 크기 제한을 지키려고)
-const MAX_TEXT_LEN = 200;
-const MAX_BOARD_NOTICES = 3; // 보드가 받는 공지 수
-const MAX_STORED_BYTES = 9000; // Script Properties 값 하나의 크기 제한(9KB) 안
-const MAX_UNTIL_DAYS = 366; // 기간을 고를 때 오늘부터 최대 며칠 뒤까지
-const MAX_GRADE = 6;
-const MAX_CLASS = 99;
-const NOTICE_ID_RE = /^n[0-9a-f]{10}$/;
-const NOTICE_REV_RE = /^[0-9A-Za-z]{1,32}$/; // 공지 번호의 모양 (보드·앱·서버가 같은 규칙으로 검사한다)
-
-const KST_MS = 9 * 3600 * 1000;
-const DAY_MS = 86400000;
-const YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-
-// 제어문자와 `<` `>`를 없애고 공백을 정리한다. 문자열이 아니면 빈 글.
-function cleanNoticeText(v) {
-  if (typeof v !== 'string') return '';
-  return v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029<>]/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
-const length = (s) => [...s].length;
-
-// 한국 시간의 오늘 날짜 'YYYY-MM-DD'
-function kstYmd(ms) {
-  return new Date(ms + KST_MS).toISOString().slice(0, 10);
-}
-
-// 'YYYY-MM-DD'가 실제 있는 날짜면 그날 한국 시간 0시의 ms, 아니면 null
-function ymdToMs(ymd) {
-  const m = typeof ymd === 'string' ? YMD_RE.exec(ymd) : null;
-  if (!m) return null;
-  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) - KST_MS;
-  return kstYmd(ms) === ymd ? ms : null;
-}
-
-// 기간: null/''/'none' → 없음, 'today' → 오늘까지, 'YYYY-MM-DD' → 그 날짜까지(그날 끝까지 보임).
-// 성공: { ok: true, expiresAt: ISO | null }, 실패: { ok: false }
-function resolveUntil(until, nowMs) {
-  if (until === undefined || until === null || until === '' || until === 'none') return { ok: true, expiresAt: null };
-  const today = kstYmd(nowMs);
-  const ymd = until === 'today' ? today : until;
-  const start = ymdToMs(ymd);
-  if (start === null) return { ok: false };
-  const todayStart = ymdToMs(today);
-  if (start < todayStart || (start - todayStart) / DAY_MS > MAX_UNTIL_DAYS) return { ok: false };
-  return { ok: true, expiresAt: new Date(start + DAY_MS).toISOString() };
-}
-
-const toInt = (v) => (typeof v === 'number' && Number.isInteger(v) ? v : typeof v === 'string' && /^\d{1,3}$/.test(v.trim()) ? Number(v.trim()) : null);
-
-// 대상: 학년·반이 모두 없으면 학교 공통, 모두 있으면 그 학급, 하나만 있으면 오류
-function resolveTarget(grade, klass) {
-  const none = (v) => v === undefined || v === null || v === '';
-  if (none(grade) && none(klass)) return { ok: true, grade: null, class: null };
-  const g = toInt(grade);
-  const c = toInt(klass);
-  if (g === null || c === null || g < 1 || g > MAX_GRADE || c < 1 || c > MAX_CLASS) return { ok: false };
-  return { ok: true, grade: g, class: c };
-}
-
-// 새 공지 요청 검증. req: { text, grade?, class?, until? }
-// 성공: { ok: true, value: { text, grade, class, expiresAt } }
-// 실패: { ok: false, error: 'bad_text' | 'too_long' | 'bad_target' | 'bad_until' }
-function validateNewNotice(req, nowMs) {
-  const r = req && typeof req === 'object' ? req : {};
-  const text = cleanNoticeText(r.text);
-  if (text === '') return { ok: false, error: 'bad_text' };
-  if (length(text) > MAX_TEXT_LEN) return { ok: false, error: 'too_long' };
-  const target = resolveTarget(r.grade, r.class);
-  if (!target.ok) return { ok: false, error: 'bad_target' };
-  const until = resolveUntil(r.until, nowMs);
-  if (!until.ok) return { ok: false, error: 'bad_until' };
-  return { ok: true, value: { text, grade: target.grade, class: target.class, expiresAt: until.expiresAt } };
-}
-
-// Utilities.getUuid() 값에서 짧은 불투명 id를 만든다 ('n' + 16진수 10자)
-function makeNoticeId(uuid) {
-  const hex = typeof uuid === 'string' ? uuid.replace(/-/g, '').toLowerCase() : '';
-  if (!/^[0-9a-f]{32}$/.test(hex)) throw new Error('공지 ID를 만들 수 없습니다 (UUID 형식이 아님)');
-  return 'n' + hex.slice(-10); // 마지막 12자리는 무작위 UUID에서도 전부 무작위다
-}
-
-function isExpired(notice, nowMs) {
-  return notice.expiresAt !== null && Date.parse(notice.expiresAt) <= nowMs;
-}
-
-// 저장된 글자(JSON)를 공지 목록으로. 깨진 것·모양이 틀린 것은 버리고 최대 MAX_NOTICES개만 남긴다. 어떤 입력이든 던지지 않는다.
-function parseStored(raw) {
-  let data;
-  try {
-    data = JSON.parse(raw);
-  } catch (e) {
-    return [];
-  }
-  if (!Array.isArray(data)) return [];
-  const out = [];
-  const seen = new Set();
-  for (const n of data) {
-    if (!n || typeof n !== 'object' || typeof n.id !== 'string' || !NOTICE_ID_RE.test(n.id) || seen.has(n.id)) continue;
-    const text = cleanNoticeText(n.text);
-    if (text === '' || length(text) > MAX_TEXT_LEN) continue;
-    const target = resolveTarget(n.grade, n.class);
-    if (!target.ok) continue;
-    const createdMs = typeof n.createdAt === 'string' ? Date.parse(n.createdAt) : NaN;
-    if (Number.isNaN(createdMs)) continue;
-    let expiresAt = null;
-    if (n.expiresAt !== null && n.expiresAt !== undefined) {
-      if (typeof n.expiresAt !== 'string' || Number.isNaN(Date.parse(n.expiresAt))) continue;
-      expiresAt = new Date(Date.parse(n.expiresAt)).toISOString();
-    }
-    seen.add(n.id);
-    out.push({ id: n.id, text, grade: target.grade, class: target.class, expiresAt, createdAt: new Date(createdMs).toISOString() });
-    if (out.length >= MAX_NOTICES) break;
-  }
-  return out;
-}
-
-function utf8Bytes(s) {
-  let n = 0;
-  for (const ch of s) {
-    const c = ch.codePointAt(0);
-    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
-  }
-  return n;
-}
-
-// 저장할 글자. 크기 제한을 넘으면 null (호출한 쪽이 'too_big'으로 알린다)
-function serialize(list) {
-  const text = JSON.stringify(list);
-  return utf8Bytes(text) <= MAX_STORED_BYTES ? text : null;
-}
-
-// 만료되지 않은 공지만, 만든 시각이 늦은 것(최신)이 앞
-function activeNotices(list, nowMs) {
-  return list.filter((n) => !isExpired(n, nowMs)).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.id < b.id ? -1 : 1));
-}
-
-// 공지를 더한다. 만료된 것은 먼저 정리한다. 성공: { ok: true, list, added } / 실패: { ok: false, error: 'full' }
-function addNotice(list, value, id, nowMs) {
-  const active = activeNotices(list, nowMs);
-  if (active.length >= MAX_NOTICES) return { ok: false, error: 'full' };
-  const added = { id, text: value.text, grade: value.grade, class: value.class, expiresAt: value.expiresAt, createdAt: new Date(nowMs).toISOString() };
-  return { ok: true, list: [...active, added], added };
-}
-
-// 공지를 지운다. 없으면 'not_found'. 만료된 것은 함께 정리한다.
-function removeNotice(list, id, nowMs) {
-  if (typeof id !== 'string' || !NOTICE_ID_RE.test(id)) return { ok: false, error: 'bad_id' };
-  const active = activeNotices(list, nowMs);
-  if (!active.some((n) => n.id === id)) return { ok: false, error: 'not_found' };
-  return { ok: true, list: active.filter((n) => n.id !== id) };
-}
-
-// 올린 날짜 표시 'M/D'(한국 시간). 날짜를 못 읽으면 ''.
-function postedLabel(createdAt) {
-  const ms = typeof createdAt === 'string' ? Date.parse(createdAt) : NaN;
-  if (Number.isNaN(ms)) return '';
-  const [, m, d] = kstYmd(ms).split('-');
-  return `${Number(m)}/${Number(d)}`;
-}
-
-// 보드가 받는 것: 이 학급 공지(먼저) + 학교 공통, 만료 제외, 각각 최신 순, 최대 MAX_BOARD_NOTICES. 글자와 올린 날짜('M/D')만 준다.
-// grade·klass가 정수 범위 밖이면 학교 공통만.
-function selectForBoard(list, nowMs, grade, klass) {
-  const target = resolveTarget(grade, klass);
-  const active = activeNotices(list, nowMs);
-  const mine = target.ok && target.grade !== null ? active.filter((n) => n.grade === target.grade && n.class === target.class) : [];
-  const school = active.filter((n) => n.grade === null);
-  return [...mine, ...school].slice(0, MAX_BOARD_NOTICES).map((n) => ({ text: n.text, date: postedLabel(n.createdAt) }));
-}
-
-// 교사용 웹 목록: 화면이 쓰는 필드만, 새 것이 앞
-function listForTeacher(list, nowMs) {
-  return activeNotices(list, nowMs).map((n) => ({ id: n.id, text: n.text, grade: n.grade, class: n.class, expiresAt: n.expiresAt, createdAt: n.createdAt }));
-}
-
-// 구글 서버를 거치면 null 값이 빠져 undefined로 올 수 있어 null과 같게 본다
-const targetLabel = (n) => (n.grade === null || n.grade === undefined ? '학교 공통' : `${n.grade}학년 ${n.class}반`);
-
-function untilLabel(n) {
-  const end = typeof n.expiresAt === 'string' ? Date.parse(n.expiresAt) : NaN;
-  if (Number.isNaN(end)) return '직접 지울 때까지';
-  return `${kstYmd(end - 1)}까지`; // 만료 시각은 그날 끝이라 1ms 앞이 마지막 날
-}
-
-const NOTICE_ERROR_TEXT = Object.freeze({
-  bad_text: '공지 내용을 입력하세요.',
-  too_long: `공지는 ${MAX_TEXT_LEN}자까지 쓸 수 있습니다.`,
-  bad_target: '대상을 다시 고르세요.',
-  bad_until: '기간(날짜)을 다시 고르세요. 오늘부터 1년 안의 날짜만 됩니다.',
-  full: `공지는 ${MAX_NOTICES}개까지 둘 수 있습니다. 끝난 공지를 지운 뒤 다시 시도하세요.`,
-  too_big: '공지가 너무 길어 저장하지 못했습니다. 다른 공지를 지우거나 줄여 주세요.',
-  not_found: '이미 지워진 공지입니다. 목록을 새로 불러옵니다.',
-  bad_id: '공지를 찾을 수 없습니다.',
-  bad_action: '요청을 이해하지 못했습니다.',
-  busy: '다른 요청을 처리 중입니다. 잠시 뒤 다시 시도하세요.',
-  server_error: '서버에서 오류가 났습니다. 잠시 뒤 다시 시도하세요.',
-});
-
-function describeNoticeError(error) {
-  return Object.hasOwn(NOTICE_ERROR_TEXT, error) ? NOTICE_ERROR_TEXT[error] : NOTICE_ERROR_TEXT.server_error;
-}
-
-// ---- 공지 번호 (이슈 #139): 공지가 바뀔 때마다 달라지는 짧은 글자. 내용이 아니다 (공지 글자는 번호에 들어가지 않는다) ----
-
-function validNoticeRev(v) {
-  return typeof v === 'string' && NOTICE_REV_RE.test(v);
-}
-
-// 다음 번호: 지금 시각(ms)의 36진수. 앞 번호와 같거나 앞서면 앞 번호보다 1 큰 값이라 언제나 달라진다.
-// 앞 번호가 이 방식이 아니면(없음·깨짐) 시각만 쓴다. 어떤 입력이든 던지지 않는다.
-function nextNoticeRev(prev, nowMs) {
-  const prevNum = validNoticeRev(prev) && /^[0-9a-z]{1,10}$/.test(prev) ? parseInt(prev, 36) : 0;
-  const now = typeof nowMs === 'number' && Number.isFinite(nowMs) && nowMs > 0 ? Math.floor(nowMs) : 0;
-  return Math.max(now, prevNum + 1).toString(36);
-}
-
-// 폴링 응답의 공지 번호를 받았을 때 보드가 할 일. prev: 지금까지 받은 번호(없으면 null), value: 이번 응답의 값.
-// 이상한 값(없음·모양 틀림)은 무시한다. 처음 받은 값과 달라진 값은 공지를 한 번 새로 받는다.
-// 돌려줌: { rev: 기억할 번호, refresh: 공지를 새로 받아야 하나 }
-function noticeRevAction(prev, value) {
-  if (!validNoticeRev(value) || value === prev) return { rev: prev === undefined ? null : prev, refresh: false };
-  return { rev: value, refresh: true };
-}
-
-return { MAX_NOTICES, MAX_TEXT_LEN, MAX_BOARD_NOTICES, MAX_STORED_BYTES, MAX_UNTIL_DAYS, MAX_GRADE, MAX_CLASS, NOTICE_ID_RE, NOTICE_REV_RE, cleanNoticeText, kstYmd, resolveUntil, resolveTarget, validateNewNotice, makeNoticeId, isExpired, parseStored, utf8Bytes, serialize, activeNotices, addNotice, removeNotice, postedLabel, selectForBoard, listForTeacher, targetLabel, untilLabel, NOTICE_ERROR_TEXT, describeNoticeError, validNoticeRev, nextNoticeRev, noticeRevAction };
 })();
 
 const permission_ = (() => {
