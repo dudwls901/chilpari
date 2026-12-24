@@ -68,4 +68,5 @@
 - 다음 할 일: 다음 주 사용자가 `docs/board-check.md` 순서대로 두 칠판(A13·A11)과 폰을 확인한다(#25·#76·#77·#78·#123과 병합된 PR의 `needs-device-test`를 모은 목록). 그 결과로 고친 뒤 develop→main 병합과 첫 서명 릴리스·키 백업(사용자), 그다음 화면 자동 업데이트 확인(목록 9장). 부하 실측(#79)은 사용자 승인을 기다린다.
 - 개발 환경: Node 22(nvm)와 clasp 3.x가 이 Mac에 설치돼 있고 테스트용 구글 계정으로 `clasp login` 했다. `.clasp.json`(테스트 시트에 연결된 스크립트)은 gitignore라 저장소에 없다. `clasp create`는 `server/appsscript.json`의 시간대를 덮어쓰므로 push 전에 `Asia/Seoul`로 되돌린다.
 - 보드(1·3학년): 아하 Hybrid_8600, Android 13, APK 직접 설치 가능. 플레이스토어는 쓰지 않는다(보드에 로그인 필요). 2학년 보드: 탐투스, Android 11, RAM 8GB. 최소 Android 11(API 30)로 한 APK를 만든다. 보드의 MAC 주소·Wi-Fi 이름·비밀번호는 저장소에 쓰지 않는다.
-- 사용자에게 아직 확인받지 못한 것: 자동 닫힘 기본값 20초가 수업에서 적절한지, PoC에 TTS 포함, 녹음 기능의 녹음·재생 위치, 보드 모델명·Android 버전·TTS 설정 유무.
+- 2026-12-24 사용자 결정: 자동 닫힘 20초 확정, 학교 전체 분당 호출 한도 30(`RATE_LIMIT_PER_MIN`, 부하 실측 #79 뒤).
+- 사용자에게 아직 확인받지 못한 것: PoC에 TTS 포함, 녹음 기능의 녹음·재생 위치, 보드 모델명·Android 버전·TTS 설정 유무.

@@ -133,7 +133,7 @@ test('유형 상수', () => {
 
 // 분당 한도
 test('한도가 null이면 최근 호출이 아무리 많아도 검사하지 않는다', () => {
-  assert.equal(run({}, ctx({ recentCallCount: 100000 })).ok, true);
+  assert.equal(run({}, ctx({ recentCallCount: 100000 }), { ...CONFIG, RATE_LIMIT_PER_MIN: null }).ok, true);
 });
 
 test('한도를 정하면 그 수에 닿았을 때부터 거부한다', () => {
@@ -145,4 +145,10 @@ test('한도를 정하면 그 수에 닿았을 때부터 거부한다', () => {
 test('한도 검사는 마지막이다 (앞의 오류가 먼저)', () => {
   const config = { ...CONFIG, RATE_LIMIT_PER_MIN: 1 };
   assert.equal(run({ message: '가'.repeat(99) }, ctx({ recentCallCount: 50 }), config).error, 'too_long');
+});
+
+test('기본 한도는 분당 30: 29건까지는 보내고 30건째부터 거부한다', () => {
+  assert.equal(CONFIG.RATE_LIMIT_PER_MIN, 30);
+  assert.equal(run({}, ctx({ recentCallCount: 29 })).ok, true);
+  assert.deepEqual(run({}, ctx({ recentCallCount: 30 })), { ok: false, error: 'rate_limited' });
 });
