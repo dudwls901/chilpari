@@ -1533,14 +1533,15 @@
     poll(pollRun);
   }
 
-  // 성공 응답의 apiVersion을 기억한다 (앱 모드의 폴링 사건에는 이 칸이 없어 boardInfo 응답으로 안다)
-  function noteServerApi(result) {
-    if (version_.needsServerUpdate(result) !== null) serverApi = version_.serverApiOf(result);
+  // 성공 응답의 apiVersion을 기억한다. partial: 앱 모드의 폴링 사건(옛 앱은 이 칸을 싣지 않는다). 그때는 칸이 있을 때만 고치고,
+  // 없으면 boardInfo 응답으로 안 값을 그대로 둔다(0으로 덮으면 거짓 "학교 서버 업데이트 필요"가 뜬다)
+  function noteServerApi(result, partial) {
+    serverApi = version_.nextServerApi(serverApi, result, !!partial);
   }
 
   // 폴링 응답 한 번의 처리 (웹의 poll()과 앱의 poll 사건이 함께 쓴다).
   // ok: 서버와 통신이 됐나, result: 서버 응답(통신이 안 됐으면 null), startedAt·finishedAt: 기기 시계(ms)
-  function applyPollOutcome(ok, result, startedAt, finishedAt) {
+  function applyPollOutcome(ok, result, startedAt, finishedAt, fromApp) {
     if (ok && result && result.ok) {
       failures = 0; lastOkAt = finishedAt;
       diag = diag_.recordPoll(diag, { ok: true, at: finishedAt, ms: finishedAt - startedAt });
@@ -1554,7 +1555,7 @@
         cursor = result.cursor;
       }
       offsetMs = boardQueue_.clockOffsetMs(result.serverTime, finishedAt);
-      noteServerApi(result);
+      noteServerApi(result, fromApp);
       applyNoticeRev(result.noticeRev);
       var got = boardQueue_.receive(queue, result.calls || [], nowMs());
       queue = got.state;
@@ -1593,7 +1594,7 @@
     var finishedAt = finiteOr(ev.finishedAt, Date.now());
     var startedAt = finiteOr(ev.startedAt, finishedAt);
     if (ev.ok === true) {
-      applyPollOutcome(true, { ok: true, calls: ev.calls, cursor: ev.cursor, lastSeq: ev.lastSeq, serverTime: ev.serverTime, noticeRev: ev.noticeRev }, startedAt, finishedAt);
+      applyPollOutcome(true, { ok: true, calls: ev.calls, cursor: ev.cursor, lastSeq: ev.lastSeq, serverTime: ev.serverTime, noticeRev: ev.noticeRev, apiVersion: ev.apiVersion }, startedAt, finishedAt, true);
     } else if (typeof ev.error === 'string' && ev.error !== 'network') {
       applyPollOutcome(true, { ok: false, error: ev.error }, startedAt, finishedAt); // 서버가 거부했다 (연결 코드 오류 등)
     } else {

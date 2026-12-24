@@ -20,6 +20,8 @@ class PollEvent(
     val error: String?,
     /** 서버가 알려 준 공지 번호(검사를 통과한 것만, 없으면 null). 공지 글자가 아니다. 달라지면 화면이 공지를 새로 받는다. */
     val noticeRev: String? = null,
+    /** 서버 응답의 `apiVersion`(0 이상의 정수일 때만, 없으면 null). 화면 B4가 학교 서버 버전을 보이는 데 쓴다. */
+    val apiVersion: Int? = null,
 ) {
     fun toJson(): JSONObject {
         val o = JSONObject().put("type", "poll").put("ok", ok).put("startedAt", startedAt).put("finishedAt", finishedAt)
@@ -29,6 +31,7 @@ class PollEvent(
             lastSeq?.let { o.put("lastSeq", it) }
             serverTime?.let { o.put("serverTime", it) }
             noticeRev?.let { o.put("noticeRev", it) }
+            apiVersion?.let { o.put("apiVersion", it) }
         } else {
             o.put("error", error ?: "server_error")
         }

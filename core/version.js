@@ -80,3 +80,14 @@ export function needsServerUpdate(result, need = PAGE_NEEDS_API_VERSION) {
   if (!result || typeof result !== 'object' || result.ok !== true) return null;
   return serverApiOf(result) < need;
 }
+
+// 진단에 보일 학교 서버 API 버전을 응답 하나로 고친다. prev: 지금 기억한 값(모르면 null).
+// - 실패 응답이면 그대로 둔다.
+// - partial(앱 모드의 폴링 사건처럼 서버 응답을 옮겨 담으면서 apiVersion 칸을 빠뜨릴 수 있는 것)이면 apiVersion이 실려 있을 때만 고친다.
+//   칸이 없다고 0(옛 서버)으로 적으면, boardInfo로 안 바른 값을 다음 폴링 사건이 0으로 덮어 거짓 "서버 업데이트 필요"가 뜬다.
+// - 서버가 준 응답 그대로면 칸이 없을 때 0(0단계 이전 서버)으로 본다.
+export function nextServerApi(prev, result, partial = false) {
+  if (needsServerUpdate(result) === null) return prev;
+  if (partial && (result.apiVersion === undefined || result.apiVersion === null)) return prev;
+  return serverApiOf(result);
+}

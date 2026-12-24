@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   SERVER_VERSION, API_VERSION, PAGE_NEEDS_API_VERSION, RELEASE_CHECK_INTERVAL_SEC, RELEASE_FILE_MAX_CHARS, SERVER_UPDATE_TEXT,
-  parseVersion, compareVersions, isNewerRelease, readLatestRelease, shouldCheckRelease, releaseNoticeText, serverApiOf, needsServerUpdate,
+  parseVersion, compareVersions, isNewerRelease, readLatestRelease, shouldCheckRelease, releaseNoticeText, serverApiOf, needsServerUpdate, nextServerApi,
 } from './version.js';
 
 test('상수: 릴리스 번호는 주.부.수, API 버전은 1 이상의 정수, 화면이 필요한 버전은 서버 API 버전 이하(0단계는 같다)', () => {
@@ -132,3 +132,21 @@ test('needsServerUpdate: 기준을 주지 않으면 이 화면이 필요한 버�
 test('안내 문구는 정해진 글이다', () => {
   assert.equal(SERVER_UPDATE_TEXT, '학교 서버 업데이트가 필요합니다. 학교 관리자에게 알려 주세요');
 });
+
+// 앱 모드 폴링 사건에는 apiVersion이 없을 수 있다: 그때 0으로 덮지 않는다 (2026-12-24 칠판 진단의 거짓 "API 0")
+for (const [name, prev, result, partial, want] of [
+  ['서버 응답 그대로, apiVersion 1', null, { ok: true, apiVersion: 1 }, false, 1],
+  ['서버 응답 그대로, 칸 없음 → 옛 서버 0', null, { ok: true }, false, 0],
+  ['서버 응답 그대로, 칸 없음은 기억한 값도 0으로', 1, { ok: true }, false, 0],
+  ['실패 응답은 그대로', 1, { ok: false, error: 'bad_token' }, false, 1],
+  ['응답 없음은 그대로', 1, null, false, 1],
+  ['앱 폴링 사건, 칸 없음 → 그대로(1)', 1, { ok: true, calls: [] }, true, 1],
+  ['앱 폴링 사건, 칸 없음 → 그대로(모름)', null, { ok: true, calls: [] }, true, null],
+  ['앱 폴링 사건, 칸이 undefined로 옮겨짐 → 그대로', 1, { ok: true, apiVersion: undefined }, true, 1],
+  ['앱 폴링 사건, 칸이 null → 그대로', 1, { ok: true, apiVersion: null }, true, 1],
+  ['앱 폴링 사건, apiVersion 2 → 2', 1, { ok: true, apiVersion: 2 }, true, 2],
+  ['앱 폴링 사건, apiVersion 0 → 0 (정말 옛 서버라고 알려 줬다)', 1, { ok: true, apiVersion: 0 }, true, 0],
+  ['앱 폴링 사건, 실패 → 그대로', 1, { ok: false }, true, 1],
+]) {
+  test(`nextServerApi: ${name}`, () => assert.equal(nextServerApi(prev, result, partial), want));
+}
