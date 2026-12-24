@@ -104,6 +104,27 @@ export function hasForbiddenScreenUrl(path, text, host) {
   return false;
 }
 
+// 구글 시트 주소: 학교 시트 주소는 학교 데이터로 가는 열쇠라 저장소에 쓰지 않는다(.gitleaks.toml과 같은 모양).
+// 예외는 개발자의 공개 템플릿 시트 사본 만들기 링크 한 곳뿐이다(2026-12-24 사용자 결정):
+// server/README.md의 `- 템플릿 사본 만들기: <주소>/copy <!-- gitleaks:allow ... -->` 한 줄. 그 밖의 파일·줄, 같은 파일의 다른 줄은 막는다.
+const SHEET_URL = new RegExp('docs\\.google\\.com/spreadsheets/d/[A-Za-z0-9_-]{20,}');
+export const TEMPLATE_URL_FILE = 'server/README.md';
+const TEMPLATE_URL_LINE = /^- 템플릿 사본 만들기: https:\/\/docs\.google\.com\/spreadsheets\/d\/[A-Za-z0-9_-]{20,}\/copy <!-- gitleaks:allow[^\n]*-->$/;
+
+// 시트 주소가 있는 줄이 허용된 한 줄 밖에 있으면 true
+export function hasForbiddenSheetUrl(path, text) {
+  let allowedUsed = false;
+  for (const line of text.split('\n')) {
+    if (!SHEET_URL.test(line)) continue;
+    if (path === TEMPLATE_URL_FILE && !allowedUsed && TEMPLATE_URL_LINE.test(line)) {
+      allowedUsed = true;
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
 export function findContentViolations(files) {
   const violations = [];
   const screenFile = files.find((f) => f.path.replace(/\\/g, '/') === SCREEN_URL_FILE);
@@ -115,6 +136,7 @@ export function findContentViolations(files) {
     else if (PASSWORD_LITERAL.test(text)) violations.push({ path: p, reason: '서명 비밀번호로 보이는 값이 글자로 박혀 있다' });
     else if (BASE64_BLOB.test(text)) violations.push({ path: p, reason: '긴 base64 덩어리(keystore일 수 있음)가 들어 있다' });
     else if (hasForbiddenWebAppUrl(p, text)) violations.push({ path: p, reason: `웹앱 배포 주소가 들어 있다 (허용: ${DIRECTORY_URL_FILE}의 DIRECTORY_URL 한 줄뿐)` });
+    else if (hasForbiddenSheetUrl(p, text)) violations.push({ path: p, reason: `구글 시트 주소가 들어 있다 (허용: ${TEMPLATE_URL_FILE}의 '템플릿 사본 만들기' 한 줄뿐)` });
     else if (hasForbiddenScreenUrl(p, text, screenHost)) violations.push({ path: p, reason: `화면 코드 공개 페이지 주소가 들어 있다 (허용: ${SCREEN_URL_FILE}의 SCREEN_PAGE_URL 한 줄뿐)` });
   }
   return violations;
