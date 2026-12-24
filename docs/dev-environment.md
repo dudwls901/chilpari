@@ -57,7 +57,7 @@ npm i -g @google/clasp
 
 ```bash
 cd android
-./gradlew assembleDebug testDebugUnitTest   # 디버그 APK + JVM 시험
+./gradlew assembleDebug testDebugUnitTest lintDebug   # 디버그 APK + JVM 시험 + lint (CI와 같다)
 ```
 
 - 버전은 `android/gradle/libs.versions.toml` 한 곳에서 정한다. 처음 빌드할 때 Gradle과 의존성을 내려받으므로 네트워크가 필요하다.

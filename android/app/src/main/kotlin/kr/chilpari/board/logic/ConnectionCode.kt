@@ -21,7 +21,7 @@ object ConnectionCode {
     private const val PREVIEW_CHARS = 36
 
     // JS의 \s와 trim()에 맞춘다: 유니코드 공백과 BOM
-    private fun isSpace(c: Char): Boolean = c.isWhitespace() || c == '﻿'
+    private fun isSpace(c: Char): Boolean = c.isWhitespace() || c == '\uFEFF'
 
     private fun isHex(c: Char): Boolean = c in '0'..'9' || c in 'a'..'f'
 
