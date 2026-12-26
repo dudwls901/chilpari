@@ -8,11 +8,11 @@
 |---|---|---|
 | keystore 만들기와 백업 (1절) | 사용자 Mac | 한 번 |
 | GitHub `release` 환경, Secrets, 변수 등록 (2절) | 사용자 GitHub 설정 | 한 번 |
-| 릴리스 실행·승인·APK 내려받기 (3절) | 사용자 | 릴리스마다 |
+| 릴리스 실행·승인 (3절), 공개 Release 확인 (3-1절) | 사용자 | 릴리스마다 |
 | 보드에 설치·업데이트 (4~5절) | 사용자 | 릴리스마다 |
 
 - 디버그 빌드(`assembleDebug`)는 비밀 없이 CI에서 돈다. 서명은 `release` 워크플로우(`.github/workflows/release.yml`)만 한다.
-- `release` 워크플로우는 수동 실행(`workflow_dispatch`)과 `v*` 태그 푸시에서만 돌고, `pull_request`에는 반응하지 않는다. `release` 환경에 승인자를 지정하면 사람이 승인하기 전에는 비밀이 주어지지 않는다.
+- `release` 워크플로우는 수동 실행(`workflow_dispatch`)과 `v*` 태그 푸시에서만 돌고, `pull_request`에는 반응하지 않는다. 태그로 돈 경우에만 공개 GitHub Release에도 올린다(3-1절). 수동 실행은 Actions 결과물만 남긴다. `release` 환경에 승인자를 지정하면 사람이 승인하기 전에는 비밀이 주어지지 않는다.
 - 비밀이 없는 환경(로컬, PR, 포크)에서 `assembleRelease`를 하면 서명하지 않은 APK(`app-release-unsigned.apk`)가 나온다. 이 APK는 설치할 수 없다.
 
 ## 1. keystore 만들기 (사용자 Mac, 한 번)
@@ -80,7 +80,34 @@ base64 -i ~/chilpari-keys/chilpari-release.p12 | tr -d '\n' | pbcopy
    - Actions 탭 → **Release** → Run workflow
    - 또는 `v<versionName>` 태그를 푸시한다(예: `v0.2.0`). 태그 이름이 `versionName`과 다르면 실패한다.
 3. 승인 요청이 오면 Review deployments에서 **실행한 사람, 대상 커밋이 맞는지 확인한 뒤** 승인한다. 의심스러우면 거절한다.
-4. 작업이 끝나면 실행 요약에 서명 지문과 APK 체크섬이 나온다. 결과물 `chilpari-board-release`(APK와 `.sha256` 파일, 30일 보관)를 내려받는다.
+4. 작업이 끝나면 실행 요약에 서명 지문과 APK 체크섬이 나온다. 결과물 `chilpari-board-release`(APK, `.sha256`, `chilpari-board.json`, 30일 보관, GitHub 로그인 필요)는 Actions 실행 화면에서 받는다.
+5. 태그로 실행했다면 공개 GitHub Release도 만들어진다(3-1절). 칠판에는 이쪽 주소를 쓴다.
+
+### 3-1. 공개 GitHub Release (태그 실행만)
+
+2026-12-26 결정: 칠판이 로그인 없이 받도록 APK를 공개 GitHub Release로 배포한다. `v*` 태그로 돈 경우에만 `publish` 작업이 태그 이름으로 Release를 만들고 아래 자산을 올린다. 수동 실행(Run workflow)은 Release를 만들지 않는다.
+
+| 자산 | 내용 |
+|---|---|
+| `chilpari-board-v<버전>.apk` | 서명된 APK(버전 이름이 붙은 것) |
+| `chilpari-board-v<버전>.apk.sha256` | 그 APK의 체크섬 파일 |
+| `chilpari-board.apk` | 같은 APK, 고정 이름 |
+| `chilpari-board.json` | 버전 정보(아래 형식) |
+
+- 고정 최신 주소: `https://github.com/dudwls901/chilpari/releases/latest/download/chilpari-board.apk`. Release는 `--latest`(최신)·정식(프리릴리스 아님)으로 표시하므로 이 주소는 항상 가장 최근 태그 릴리스의 APK다. 버전 정보는 `.../releases/latest/download/chilpari-board.json`.
+- 같은 태그로 다시 실행하면(예: 승인 거절 뒤 재실행) Release를 새로 만들지 않고 같은 이름 자산을 덮어쓴다(`--clobber`).
+- 쓰기 권한(`contents: write`)은 서명 비밀이 없는 `publish` 작업에만 있다. 서명 비밀이 있는 `build` 작업은 읽기 권한뿐이다. Release를 올리는 데는 `GITHUB_TOKEN`만 쓴다.
+- Release에는 APK·체크섬·버전 정보만 올라간다. 학교 주소·토큰·학생 정보는 APK에 없다(아래 점검 참고).
+- 잘못 올린 Release는 GitHub의 Releases 화면에서 지운다(태그도 함께 지우려면 7절). 지우면 고정 주소는 그 이전의 최신 Release를 가리킨다.
+
+`chilpari-board.json` 형식(한 줄, 키 순서 그대로). 앱의 [새 버전 설치]가 이 파일을 읽어 설치할지 정하므로 형식을 바꾸지 않는다. 바꿔야 하면 `format`을 올리고 앱을 먼저 맞춘다.
+
+```json
+{"format":1,"versionCode":2,"versionName":"0.2.0","sha256":"<APK sha256, 소문자 16진수 64자>","apk":"chilpari-board.apk"}
+```
+
+- `versionCode`(정수)·`versionName`은 서명된 APK의 매니페스트에서 읽는다(`aapt2`). `sha256`은 APK 파일에서 직접 계산한다. 만드는 곳은 `tools/release-meta.mjs`(시험: `tools/release-meta.test.mjs`)이고 `tools/android-release.sh`가 부른다.
+- `publish` 작업은 올리기 전에 이 파일의 `versionName`이 태그와, `sha256`이 고정 이름 APK와 같은지 다시 확인하고 다르면 실패한다.
 
 릴리스 작업은 빌드 뒤에 다음을 점검하고, 어긋나면 실패한다.
 
@@ -120,13 +147,13 @@ adb -s <기기 번호> install -r chilpari-board-v<버전>.apk
 - 새 APK는 **같은 keystore로 서명**되고 **`versionCode`가 더 커야** 기존 앱 위에 설치된다. `adb install -r` 또는 APK를 열어 설치하면 된다.
 - 앱 전용 저장소가 유지되므로 연결 코드와 설정은 그대로다. 앱은 업데이트 직후 서비스를 다시 시작한다.
 - 서명이 다르면 설치가 거절된다(`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). 이때만 앱을 지우고 다시 설치해야 하며 설정은 사라진다. keystore를 잃었을 때가 이 경우다(1절).
-- 자동 업데이트는 없다. 보드마다 직접 설치한다.
+- 자동 업데이트는 없다. 보드마다 설치한다. APK는 공개 Release의 고정 주소(3-1절)에서 로그인 없이 받을 수 있다.
 
 ## 7. 되돌리기
 
 - 이전 버전으로 되돌리려면 이전 소스에서 **더 큰 `versionCode`로** 다시 릴리스한다(낮은 `versionCode`는 덮어 설치되지 않는다).
 - 보드의 앱을 지우고 다시 설치하는 방법도 있지만 연결 코드와 설정이 사라진다.
-- 잘못된 릴리스는 Actions의 결과물을 지우고 해당 태그를 삭제한 뒤, 새 `versionCode`로 다시 만든다.
+- 잘못된 릴리스는 Actions의 결과물과 공개 Release를 지우고 해당 태그를 삭제한 뒤, 새 `versionCode`로 다시 만든다. 이미 고정 주소로 받아 설치한 칠판은 되돌아가지 않으므로 더 큰 `versionCode`로 고친 릴리스를 낸다.
 
 ## 8. 비밀을 다루는 규칙
 

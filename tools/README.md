@@ -25,3 +25,4 @@
 - `android/emu-smoke.sh`, `android/lib.sh`, `android/fake-adb-kit.mjs`, `android/emu-smoke.test.mjs`: 기기·에뮬레이터 스모크(#57). 에뮬레이터를 헤드리스로 켜고 디버그 APK를 설치해 앱이 뜨는지만 본다. 모든 adb 호출에 `-s` 일련번호가 붙고 에뮬레이터는 `emulator-숫자`만 허용한다. 우리가 켠 것만 PID로 끈다. 폰은 `--confirm-phone`이 있을 때만 쓴다. 사용법은 `android/README.md`
 - `android/scenarios/`(`run.sh`, `device-run.mjs`, `definitions.mjs`, `judge.mjs`, `plan.mjs`, `report.mjs`, `adb.mjs`), `android/webview-eval.mjs`: 기기·에뮬레이터 시나리오 스위트(#69)와 호출 화면 글자를 읽는 WebView 점검 도구. 사용법은 `android/README.md`
 - `android-release.sh`, `android-release-selftest.sh`, `check-release-apk.mjs`: 서명된 릴리스 APK 빌드·점검과 일회용 키 시험(#70, `docs/android-release.md`)
+- `release-meta.mjs`: 공개 릴리스의 버전 정보 파일 `chilpari-board.json`을 만든다(앱의 [새 버전 설치]가 읽는 형식, `docs/android-release.md` 3-1절)

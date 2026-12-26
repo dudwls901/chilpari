@@ -96,6 +96,11 @@ node "$root/tools/check-release-apk.mjs" "$apk" --aapt2 "${tools_dir}aapt2" \
 # 체크섬 파일(파일 이름만 적어 어느 폴더에서나 검증된다).
 (cd "$out" && shasum -a 256 "$(basename "$apk")" > "$(basename "$apk").sha256")
 
+# 공개 릴리스용 버전 정보 파일(chilpari-board.json). 앱의 [새 버전 설치]가 읽는다.
+# versionCode·versionName은 서명된 APK 매니페스트에서, sha256은 APK에서 직접 읽는다.
+node "$root/tools/release-meta.mjs" "$apk" --aapt2 "${tools_dir}aapt2" \
+  --expected-version-name "$version_name" --out "$out/chilpari-board.json"
+
 echo "APK: $apk"
 echo "서명 지문(SHA-256): $fingerprint"
 echo "APK 체크섬: $(cut -d' ' -f1 "$apk.sha256")"
