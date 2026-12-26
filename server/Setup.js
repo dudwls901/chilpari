@@ -8,11 +8,13 @@
 
 // 메뉴 순서는 관리자 흐름(docs/admin-flow.md) 순서다: 처음 설정(한 곳) → 각 단계 메뉴 → 날마다 쓰는 것 → 예비·되돌리기 어려운 메뉴(맨 뒤).
 // 칠판 토큰과 교사용 열쇠는 `학교 등록`이 알아서 만든다(2026-12-22 결정). 연결 코드는 QR 연결이 안 될 때만 쓰는 예비 수단이다.
+// `도움말 (설치 안내)`는 처음 설정 바로 아래: 처음 설치하는 관리자가 막히면 바로 찾는 자리다(그림 안내 링크만 보이는 창, server/SetupWizard.js).
 // `처음 설정`이 시트·정리 작업을 알아서 준비하고, 시트가 필요한 메뉴도 먼저 준비하므로 `초기화`는 예비 메뉴로 내렸다(이슈 #187).
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('칠팔이')
     .addItem('처음 설정', 'menuSetup')
+    .addItem('도움말 (설치 안내)', 'menuHelp')
     .addSeparator()
     .addItem('명단 등록', 'menuRosterDialog')
     .addItem('가명 명단 만들기', 'menuPseudonymRoster')

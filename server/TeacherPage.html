@@ -34,6 +34,8 @@
     결정은 pairDecide(열쇠, R, 결정, 기억된 이름)로 하고, 한 선생님이 결정하면 목록에서 빠져 다른 선생님 화면에서도 다음 물음에 사라진다.
     `칠판 QR 찍기`: 이 화면 안에서 카메라(getUserMedia)와 브라우저 내장 QR 읽기(BarcodeDetector)로 칠판의 QR을 읽어 요청번호만 꺼낸다(주소로 이동하지 않는다).
     둘 중 하나라도 없으면 위 요청 카드로 승인하라는 안내만 보인다(외부 QR 해독 코드는 넣지 않는다). 카메라는 찾으면, 닫으면, 60초가 지나면 끈다.
+  - 머리줄 `사용법`: 교사 안내(개발자 공개 페이지의 정적 안내)로 가는 링크. 주소는 서버가 SCREEN_PAGE_URL에서 만들어 끼우고(TEACHER_GUIDE_URL, 이 파일에 주소 없음),
+    새 탭(target="_blank")으로 열며 referrer를 보내지 않는다(rel="noopener noreferrer", referrerpolicy="no-referrer"). 이 화면 주소의 열쇠(&k=)가 개발자 쪽으로 가지 않게.
   - 최근 호출 카드(호출ID, 교사가 고른 대상, 시각, 마지막 상태)는 탭을 닫으면 사라지는 sessionStorage에만 둔다. 메시지·장소·보낸사람은 두지 않는다.
   - 화면 코드 업데이트(docs/design-auto-update.md 7장 2단계, server/ScreenUpdate.js): 이 파일은 껍데기와 내장본을 함께 가진다.
     스타일(바로 뒤에 가림 스타일 chilpari-wait)·화면 틀(body 처음부터 chilpari-screen-end 표시까지)·실행되지 않는 글(text/x-chilpari-builtin)의 화면 JS가 내장본이고,
@@ -156,6 +158,9 @@
   .pair-req .row button { flex: 1 1 140px; min-height: 52px; font-size: 18px; font-weight: 700; }
   .pair-req.pair-done .row { display: none; }
   #pair-scan-btn { white-space: nowrap; }
+  #guide-link { font-size: 15px; font-weight: 600; color: var(--acc-text); text-decoration: none; white-space: nowrap; padding: 4px 2px; }
+  #guide-link:hover { text-decoration: underline; }
+  #guide-link:focus-visible { outline: 3px solid rgba(var(--acc-rgb), .45); outline-offset: 2px; border-radius: 6px; }
   #pair-video { display: block; width: 100%; max-width: 420px; aspect-ratio: 1 / 1; object-fit: cover; margin: 8px auto; border-radius: 20px; background: #000; }
   #key-note { max-width: 1180px; margin: 0 auto 14px; padding: 12px 16px; border-radius: 18px; border: 1px solid rgba(var(--acc-rgb), .55); background: rgba(var(--acc-rgb), .09); color: var(--ink); font-weight: 600; }
 
@@ -228,6 +233,7 @@
     <button id="rename-btn" type="button" class="secondary">이름 바꾸기</button>
   </div>
   <button id="pair-scan-btn" type="button" class="secondary" hidden>칠판 QR 찍기</button>
+  <a id="guide-link" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>사용법</a>
   <span id="conn" role="status"></span>
 </header>
 
@@ -377,6 +383,7 @@
   var URL_KEY = '<?= teacherKey ?>';         // 주소의 &k= (서버가 모양을 확인한 값만, 없으면 '')
   var KEY_REQUIRED = '<?= keyRequired ?>' !== 'no'; // 서버에 열쇠가 있나 (없으면 이행 중이라 열쇠 없이 쓴다)
   var APPROVE_BASE = '<?= approveBase ?>';  // 승인 화면 주소(옛 화면 코드의 `이어서 승인` 카드용으로 남긴 약속, 2026-12-24부터 쓰지 않음)
+  var TEACHER_GUIDE_URL = '<?= teacherGuide ?>'; // 교사 안내(개발자 공개 페이지의 정적 안내) 주소. 2026-12-26에 더함: 옛 서버에는 없으니 화면은 없으면 링크를 숨긴다
 </script>
 <?!= includeBuiltin_('core_client') ?>
 <script type="text/x-chilpari-builtin" data-part="page">
@@ -1580,9 +1587,19 @@
     }
   }
 
+  // `사용법` 링크: 서버가 끼워 준 교사 안내 주소(https)가 있을 때만 보인다. 새 탭으로 열고 referrer를 보내지 않는다(이 화면 주소의 열쇠가 새지 않게).
+  // 열쇠가 없어 화면이 멈춰도(교사용 링크가 필요합니다) 안내는 볼 수 있게 열쇠 확인보다 먼저 정한다.
+  function showGuideLink() {
+    var url = typeof TEACHER_GUIDE_URL === 'string' ? TEACHER_GUIDE_URL : '';
+    if (url.indexOf('https:') !== 0) return;
+    $('guide-link').href = url;
+    $('guide-link').hidden = false;
+  }
+
   // ---- 시작 ----
   (function start() {
     $('school').textContent = config_.CONFIG.SCHOOL_NAME;
+    showGuideLink();
     var keyPick = teacherKey_.resolvePageKey(URL_KEY, loadStoredKey(), KEY_REQUIRED);
     if (keyPick.state !== 'ok') {
       showKeyBox(teacherKey_.KEY_MISSING_TEXT);

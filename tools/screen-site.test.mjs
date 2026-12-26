@@ -69,6 +69,12 @@ test('묶음: 서명해서 만들면 학교 껍데기의 확인(WebCrypto)을 �
   assert.match(JSON.parse(files[`${dir}board.json`]).html, /id="code" type="password"/);
   assert.match(JSON.parse(files[`${dir}teacher.json`]).js, /URL_KEY/, '교사 화면 JS는 서버가 끼워 준 값(전역)을 쓴다');
   assert.ok(!/var URL_KEY =/.test(JSON.parse(files[`${dir}teacher.json`]).js), '열쇠 값은 묶음에 없다');
+  // 공개 페이지 화면에도 내장본과 같은 `사용법` 링크(새 탭, referrer 없음). 주소는 서버가 끼운 값(TEACHER_GUIDE_URL)을 쓰고 묶음에 박지 않는다
+  const teacherBundle = JSON.parse(files[`${dir}teacher.json`]);
+  const guideTag = (teacherBundle.html.match(/<a [^>]*id="guide-link"[^>]*>/) || [''])[0];
+  for (const want of ['target="_blank"', 'rel="noopener noreferrer"', 'referrerpolicy="no-referrer"']) assert.ok(guideTag.includes(want), `묶음의 사용법 링크: ${want}`);
+  assert.match(teacherBundle.js, /TEACHER_GUIDE_URL/);
+  assert.ok(!/var TEACHER_GUIDE_URL =/.test(teacherBundle.js) && !teacherBundle.js.includes(CONST.url), '안내 주소는 묶음에 없다(서버가 끼운다)');
   assert.ok(!/<script|analytics|gtag|googletagmanager/i.test(files['index.html']), '공개 페이지에 스크립트·분석 도구가 없다');
 });
 
