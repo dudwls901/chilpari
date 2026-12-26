@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<!--
+  U1 도움말 창. 시트 메뉴 `칠팔이 > 도움말 (설치 안내)`가 연다 (server/SetupWizard.js menuHelp).
+  규칙
+  - 이 창은 서버 함수를 부르지 않는다(스크립트 없음). 링크 두 개만 있다.
+  - 링크 주소는 서버가 SCREEN_PAGE_URL에서 만들어 끼운다(guideUrls_, server/ScreenUpdate.js). 이 파일에 주소를 쓰지 않는다(절대 규칙 4).
+  - 링크는 새 탭으로 열고 referrer를 보내지 않는다(target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer").
+  - 디자인은 교사용 링크 창과 같은 언어(포인트 색 주황 하나).
+-->
+<style>
+  :root {
+    color-scheme: light dark;
+    --font: -apple-system, "SF Pro Display", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", system-ui, sans-serif;
+    --base: #FAF3EE; --g: rgba(255,255,255,.55); --gl: rgba(255,255,255,.8); --line: rgba(30,30,40,.14);
+    --ink: #1D1D1F; --ink2: rgba(29,29,31,.78); --ink3: rgba(29,29,31,.62);
+    --acc: #F2531F; --acc-rgb: 242,83,31; --acc-btn: #DE4616; --acc-ink: #fff; --acc-text: #B93508;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --base: #0C0D11; --g: rgba(255,255,255,.075); --gl: rgba(255,255,255,.16); --line: rgba(255,255,255,.14);
+      --ink: #F5F5F7; --ink2: rgba(245,245,247,.78); --ink3: rgba(245,245,247,.6);
+      --acc: #FF7A45; --acc-rgb: 255,122,69; --acc-btn: #FF7A45; --acc-ink: #1C0B02; --acc-text: #FF9C73;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font-family: var(--font); font-size: 15px; line-height: 1.5; color: var(--ink); padding: 18px; -webkit-font-smoothing: antialiased;
+    background: radial-gradient(520px 360px at 0% -10%, rgba(var(--acc-rgb), .14) 0, transparent 62%), var(--base); min-height: 100vh; }
+  p { margin: 0 0 12px; color: var(--ink2); }
+  .links { display: grid; gap: 10px; }
+  a.go { display: block; text-decoration: none; padding: 12px 16px; border-radius: 18px; background: var(--g); border: 1px solid var(--gl); color: var(--ink); box-shadow: 0 10px 34px rgba(60,40,30,.10); }
+  a.go strong { display: block; font-size: 16px; color: var(--acc-text); }
+  a.go span { font-size: 13.5px; color: var(--ink3); }
+  a.go:focus-visible { outline: 3px solid rgba(var(--acc-rgb), .45); outline-offset: 2px; }
+  .hint { font-size: 13.5px; color: var(--ink3); margin: 12px 0 0; }
+</style>
+</head>
+<body>
+<p>그림으로 된 안내가 새 탭에서 열립니다.</p>
+<div class="links">
+  <a class="go" id="install-guide" href="<?= installGuide ?>" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">
+    <strong>설치 안내 (관리자용)</strong>
+    <span>시트 사본 만들기부터 칠판 연결까지 차례대로</span>
+  </a>
+  <a class="go" id="teacher-guide" href="<?= teacherGuide ?>" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">
+    <strong>교사 안내 (선생님용)</strong>
+    <span>호출 보내기, 공지, 칠판 연결 승인. 선생님들께 이 안내를 함께 보내 주세요</span>
+  </a>
+</div>
+<p class="hint">남은 설치 단계는 메뉴 칠팔이 &gt; 처음 설정에서 차례로 안내합니다.</p>
+</body>
+</html>

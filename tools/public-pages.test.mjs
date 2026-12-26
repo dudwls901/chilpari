@@ -1,0 +1,158 @@
+// 공개 페이지의 사람용 페이지(소개·설치 안내·선생님 안내, tools/build-public-pages.mjs)를 시험한다.
+// 화면 코드 묶음(api<N>/)은 그대로여야 하고, 페이지는 정적 파일만(스크립트·외부 자원 없음)이어야 한다.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { buildFullSite, buildSite, mergeSite, readRepo } from './build-screen-site.mjs';
+import { GUIDES, buildPublicPages, makeImageRewriter, makeLinkRewriter, readPublicSources, readTemplateUrl, relUrl } from './build-public-pages.mjs';
+import { API_VERSION } from '../core/version.js';
+
+const REPO = readRepo();
+const PUB = readPublicSources();
+const TEMPLATE = readTemplateUrl(PUB.serverReadme);
+const PAGES = ['index.html', 'guide/index.html', 'guide/teacher/index.html'];
+
+test('전체 사이트: 화면 코드 묶음 파일은 buildSite 결과와 글자 하나까지 같고, 사람용 페이지가 더해진다', () => {
+  const site = buildSite({ ...REPO, privateKeyPem: null });
+  const full = buildFullSite({ ...REPO, privateKeyPem: null }, PUB);
+  for (const [rel, text] of Object.entries(site)) {
+    if (rel === 'index.html') continue;
+    assert.equal(full[rel], text, rel);
+  }
+  assert.ok(full[`api${API_VERSION}/manifest.json`] && full[`api${API_VERSION}/board.json`] && full[`api${API_VERSION}/teacher.json`]);
+  assert.equal(full['.nojekyll'], '');
+  for (const p of [...PAGES, 'site.css']) assert.equal(typeof full[p], 'string', p);
+  assert.equal(full['index.html'], PUB.landing, '/는 소개 페이지');
+  const images = Object.keys(full).filter((k) => k.startsWith('guide/images/'));
+  assert.ok(images.length >= 6, '설치 안내 그림이 복사된다');
+  for (const k of images) assert.ok(Buffer.isBuffer(full[k]) && full[k].length > 0, k);
+});
+
+test('전체 사이트: 사람용 페이지가 화면 코드 경로를 쓰면 만들지 않는다 (index.html만 덮을 수 있다)', () => {
+  const site = buildSite({ ...REPO, privateKeyPem: null });
+  assert.throws(() => mergeSite(site, { [`api${API_VERSION}/board.json`]: 'x' }), /덮으려/);
+  assert.throws(() => mergeSite(site, { 'api9/x.json': 'x' }), /화면 코드 경로/);
+  assert.throws(() => mergeSite(site, { '.nojekyll': 'x' }), /덮으려|화면 코드 경로/);
+  assert.equal(mergeSite(site, { 'index.html': 'L' })['index.html'], 'L');
+});
+
+test('페이지: 스크립트·외부 자원·분석 도구가 없고, CSP와 언어·제목·뷰포트가 있다', () => {
+  const files = buildPublicPages(PUB);
+  for (const p of PAGES) {
+    const html = files[p];
+    assert.ok(html.startsWith('<!DOCTYPE html>'), p);
+    assert.match(html, /<html lang="ko">/, p);
+    assert.match(html, /<meta name="viewport"/, p);
+    assert.match(html, /Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'/, p);
+    assert.match(html, /<title>[^<]+<\/title>/, p);
+    assert.ok(!/<script|<iframe|<object|<embed|\son[a-z]+=|style="/i.test(html), `${p}: 스크립트·이벤트 속성·인라인 스타일 없음`);
+    assert.ok(!/analytics|gtag|googletagmanager|fonts\.googleapis|cdn\./i.test(html), p);
+    // 스타일·그림은 자기 파일만
+    for (const m of html.matchAll(/<(?:link|img)\b[^>]*(?:href|src)="([^"]+)"/g)) assert.ok(!/^(https?:)?\/\//.test(m[1]), `${p}: 외부 자원 ${m[1]}`);
+    // 바깥 링크는 GitHub 저장소, is.gd 짧은 주소, 템플릿 사본 만들기뿐
+    for (const m of html.matchAll(/href="(https?:[^"]+)"/g)) {
+      const u = m[1];
+      assert.ok(u.startsWith('https://github.com/dudwls901/chilpari') || u === 'https://is.gd/chilpari' || u === TEMPLATE, `${p}: 바깥 링크 ${u}`);
+    }
+    // 그림에는 대체 글
+    for (const m of html.matchAll(/<img\b[^>]*>/g)) assert.match(m[0], /alt="[^"]+"/, p);
+    // 제목 순서: h1 하나, 단계를 건너뛰지 않는다
+    assert.equal((html.match(/<h1\b/g) || []).length, 1, `${p}: h1 하나`);
+    let prev = 0;
+    for (const m of html.matchAll(/<h([1-6])\b/g)) {
+      const level = Number(m[1]);
+      assert.ok(level <= prev + 1 || prev === 0, `${p}: 제목이 h${prev}에서 h${level}로 건너뜀`);
+      prev = level;
+    }
+  }
+  assert.ok(!/@import|url\(\s*['"]?https?:/i.test(files['site.css']), 'CSS도 외부 자원 없음');
+});
+
+test('페이지: 상대 링크가 사이트 안의 파일·폴더를 가리키고, 페이지 안 # 링크는 그 id가 있다', () => {
+  const files = buildPublicPages(PUB);
+  const exists = (path) => Object.prototype.hasOwnProperty.call(files, path) || Object.prototype.hasOwnProperty.call(files, `${path}index.html`) || (path === '' && files['index.html']);
+  for (const p of PAGES) {
+    const html = files[p];
+    const dir = p.slice(0, p.lastIndexOf('/') + 1);
+    for (const m of html.matchAll(/(?:href|src)="([^"]+)"/g)) {
+      const u = m[1];
+      if (/^(https?:|mailto:)/.test(u)) continue;
+      if (u.startsWith('#')) {
+        assert.ok(html.includes(`id="${u.slice(1)}"`), `${p}: ${u}의 id가 없다`);
+        continue;
+      }
+      const resolved = new URL(u, `https://x.invalid/${dir}`).pathname.slice(1);
+      assert.ok(exists(resolved), `${p}: ${u} → ${resolved}가 사이트에 없다`);
+    }
+  }
+});
+
+test('설치 안내: 템플릿 링크는 server/README.md의 그 한 줄에서 읽고, 저장소 원본에는 공개 페이지 주소가 없다', () => {
+  const files = buildPublicPages(PUB);
+  assert.match(TEMPLATE, /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[A-Za-z0-9_-]{20,}\/copy$/);
+  assert.ok(files['guide/index.html'].includes(`href="${TEMPLATE}"`), '템플릿 사본 만들기 링크');
+  assert.ok(!files['guide/index.html'].includes('server/README.md"'), '저장소 상대 링크가 남지 않는다');
+  assert.ok(files['guide/index.html'].includes('href="teacher/"'), '선생님 안내로 가는 링크');
+  assert.ok(files['guide/teacher/index.html'].includes('href="../"'), '설치 안내로 가는 링크');
+  assert.ok(!/site:skip|<!--/.test(files['guide/index.html'] + files['guide/teacher/index.html']), 'GitHub에서만 보일 줄은 빠진다');
+  for (const src of [PUB.landing, PUB.css, ...Object.values(PUB.guides)]) {
+    assert.ok(!/github\.io/i.test(src), '공개 페이지 주소는 server/ScreenUpdate.js 한 곳에만');
+    assert.ok(!/docs\.google\.com\/spreadsheets/.test(src), '시트 주소는 server/README.md 한 곳에만');
+  }
+  assert.throws(() => readTemplateUrl('# 없음'), /템플릿 사본 만들기/);
+});
+
+test('링크·그림 바꾸기: 표 기반', () => {
+  const link = makeLinkRewriter({ out: 'guide/index.html', templateUrl: 'T' });
+  const cases = [
+    ['../server/README.md', 'T'],
+    ['teacher-guide.md', 'teacher/'],
+    ['install-guide.md', './'],
+    ['install-guide.md#새-학년도', './#새-학년도'],
+    ['decisions.md', 'https://github.com/dudwls901/chilpari/blob/main/docs/decisions.md'],
+    ['../core/qr.js', 'https://github.com/dudwls901/chilpari/blob/main/core/qr.js'],
+    ['../../밖', null],
+    ['https://is.gd/chilpari', 'https://is.gd/chilpari'],
+    ['#제목', '#제목'],
+  ];
+  for (const [href, want] of cases) assert.equal(link(href), want, href);
+  const teacherLink = makeLinkRewriter({ out: 'guide/teacher/index.html', templateUrl: 'T' });
+  assert.equal(teacherLink('install-guide.md'), '../');
+  const used = new Set();
+  const img = makeImageRewriter({ out: 'guide/teacher/index.html', used });
+  assert.equal(img('images/install/01-copy.png'), '../images/01-copy.png');
+  assert.deepEqual([...used], ['01-copy.png']);
+  assert.throws(() => img('../secret.png'), /안내 그림/);
+  assert.throws(() => img('images/other/a.png'), /안내 그림/);
+  assert.throws(() => img('images/install/a/b.png'), /한 폴더/);
+});
+
+test('relUrl: 사이트 안 상대 주소', () => {
+  const cases = [
+    ['guide/index.html', 'site.css', '../site.css'],
+    ['guide/index.html', 'index.html', '../'],
+    ['guide/teacher/index.html', 'index.html', '../../'],
+    ['guide/teacher/index.html', 'guide/index.html', '../'],
+    ['guide/teacher/index.html', 'guide/teacher/index.html', './'],
+    ['guide/index.html', 'guide/teacher/index.html', 'teacher/'],
+    ['index.html', 'guide/index.html', 'guide/'],
+  ];
+  for (const [from, to, want] of cases) assert.equal(relUrl(from, to), want, `${from} → ${to}`);
+});
+
+test('소개 페이지: 가명만, 시범 단계 표시, 시작하기·교사 안내·앱 받기·이슈 링크', () => {
+  const html = PUB.landing;
+  assert.match(html, /시범/);
+  assert.match(html, /href="guide\/"/);
+  assert.match(html, /href="guide\/teacher\/"/);
+  assert.match(html, /href="https:\/\/is\.gd\/chilpari"/);
+  assert.match(html, /href="https:\/\/github\.com\/dudwls901\/chilpari\/issues"/);
+  assert.match(html, /가명/);
+  // 그림 속 이름은 core/pseudonym.js처럼 실제 성씨로 쓰이지 않는 글자로 시작한다
+  for (const name of ['별하율', '숲지윤', '솔도현', '샘예린']) assert.ok(html.includes(name), name);
+  assert.ok(!/무료|요금|원\/월|개 학교가|학교에서 사용 중/.test(html), '확인되지 않은 주장(가격·학교 수)이 없다');
+});
+
+test('docs: 설치 안내와 선생님 안내가 저장소에 있고 # 제목이 있다', () => {
+  for (const g of GUIDES) assert.match(readFileSync(new URL(`../docs/${g.md}`, import.meta.url), 'utf8'), /^# /m, g.md);
+});

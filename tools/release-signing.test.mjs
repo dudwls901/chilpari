@@ -195,3 +195,29 @@ test('화면 코드 배포 워크플로우: main에서만, PR 이벤트 없음, 
   assert.match(yml, /needs\.build\.outputs\.has_key == 'true'/, '키가 없으면 배포 작업이 돌지 않는다');
   assert.match(yml, /^\s+environment:\n\s+name: github-pages$/m);
 });
+
+test('공개 릴리스: 태그 실행에서만, 비밀 없는 별도 작업이 쓰기 권한으로 고정 이름 자산을 올린다', () => {
+  // 워크플로우 전체 권한은 읽기 그대로다.
+  assert.match(release, /^permissions:\n\s+contents: read$/m);
+  const [buildJob, publishJob] = release.split(/^ {2}publish:$/m);
+  assert.ok(publishJob, 'publish 작업이 있다');
+  // 비밀이 있는 build 작업에는 쓰기 권한이 없다.
+  assert.doesNotMatch(buildJob, /contents: write/);
+  assert.match(publishJob, /needs: build/);
+  assert.match(publishJob, /if: github\.ref_type == 'tag'/);
+  assert.match(publishJob, /permissions:\n\s+contents: write/);
+  assert.doesNotMatch(publishJob, /secrets\.|environment:/);
+  assert.match(publishJob, /GH_TOKEN: \$\{\{ github\.token \}\}/);
+  // 자산: 버전 이름 APK, 그 체크섬, 고정 이름 APK, 버전 정보 json.
+  for (const a of ['"chilpari-board-${tag}.apk"', '"chilpari-board-${tag}.apk.sha256"', 'chilpari-board.apk', 'chilpari-board.json']) {
+    assert.ok(publishJob.includes(a), `자산 ${a}`);
+  }
+  // 다시 실행해도 안전하다(있으면 덮어쓰기), 최신·정식으로 표시한다.
+  assert.match(publishJob, /gh release upload "\$tag" "\$\{assets\[@\]\}" --clobber/);
+  assert.match(publishJob, /gh release create "\$tag" "\$\{assets\[@\]\}" --verify-tag --latest/);
+  assert.match(publishJob, /gh release edit "\$tag" --latest --prerelease=false/);
+  assert.doesNotMatch(publishJob, /--prerelease(?!=false)|--draft/);
+  // 결과물에는 버전 정보 파일도 담는다(publish 가 내려받는다).
+  assert.match(buildJob, /release-out\/chilpari-board\.json/);
+  assert.match(script, /tools\/release-meta\.mjs" "\$apk" --aapt2/);
+});

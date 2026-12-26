@@ -196,7 +196,14 @@ Kotlin으로 쓰는 순수 로직은 **통신과 보고 쪽 작은 부분뿐**�
 - 스토어 없음(결정). APK를 직접 설치한다(USB 저장장치나 `adb install -r`).
 - **디버그 빌드는 비밀 없이** CI에서 만든다(PR마다). **릴리스 서명은 GitHub Secrets**(keystore 파일을 base64로, 비밀번호 2개, 키 별칭: Secrets 4개)를 쓰는 별도 작업에서만 한다. 그 작업은 `workflow_dispatch`와 태그에서만 돌고, `release` 환경에 사용자 승인을 요구한다. 포크·PR 이벤트에는 Secrets가 주어지지 않는다. keystore 만들기와 Secrets 등록은 사람이 한 번 하며 절차는 `docs/android-release.md`에 적는다(이슈 #70).
 - **keystore를 잃으면** 같은 서명으로 업데이트할 수 없고, 보드의 앱을 지우고 다시 설치해야 한다(저장된 연결 코드도 사라진다). 백업 위치는 사용자가 정한다.
-- 업데이트: 같은 서명 + `versionCode` 증가 → `adb install -r` 또는 새 APK를 열어 설치. 앱 전용 저장소는 유지된다. `MY_PACKAGE_REPLACED`를 받아 서비스를 다시 시작한다. 자동 업데이트는 PoC 밖이다(`decisions.md` '앱 배포').
+- 업데이트: 같은 서명 + `versionCode` 증가 → `adb install -r` 또는 새 APK를 열어 설치. 앱 전용 저장소는 유지된다. `MY_PACKAGE_REPLACED`를 받아 서비스를 다시 시작한다.
+- **앱 안 [새 버전 설치]** [결정](2026-12-26 사용자 결정): 칠판마다 APK를 손으로 받지 않도록 연결 설정 화면(B1, 보드의 ⚙️)에 `앱 업데이트` 카드를 둔다.
+  - 최신판 정보: 공개 GitHub Release `latest`의 `chilpari-board.json` `{"format":1,"versionCode":N,"versionName":"X.Y.Z","sha256":"<소문자 64자>","apk":"chilpari-board.apk"}`, APK는 같은 폴더. 폴더 주소는 `update/ReleaseInfo.kt`의 `ReleaseSource.BASE_URL` 한 곳(절대 규칙 4의 공개 값 예외). 요청은 GET뿐이고 쿼리·쿠키·추가 헤더가 없다(학교 정보·토큰이 가지 않는다). 리다이렉트는 https로만 따라간다.
+  - 흐름: [새 버전 확인] → 지금 `versionCode`보다 크면 `새 버전 X.Y.Z 있음` + [새 버전 설치]. 누르면 설치 권한(`REQUEST_INSTALL_PACKAGES`, `canRequestPackageInstalls()`)을 보고, 없으면 이 앱의 '출처를 알 수 없는 앱 설치' 화면(`ACTION_MANAGE_UNKNOWN_APP_SOURCES`, `package:` URI)을 연다. 돌아와서 허용됐으면 이어서 받는다. 앱 캐시에 받으며 sha256을 계산해 정보와 대조하고(틀리면 지우고 설치 안 함), APK 안의 패키지 이름·versionCode도 정보와 같은지 본 뒤 PackageInstaller 세션으로 넘겨 시스템 설치 확인 화면을 띄운다. 자동 설치는 없다(사람이 [새 버전 설치]와 설치 화면의 [설치]를 누른다).
+  - 설치 방식: PackageInstaller 세션. FileProvider + `ACTION_VIEW`보다 파일을 다른 앱에 내보일 필요가 없고(제공자·URI 권한 없음), 취소·서명 충돌·저장 공간 부족을 상태 값으로 돌려받아 쉬운 말로 보일 수 있으며, `ACTION_INSTALL_PACKAGE`는 API 29부터 쓰지 말라고 된 길이라서다. 결과는 비공개 수신기(`InstallResultReceiver`, exported=false)로 받는다.
+  - 조용한 확인: 앱을 켤 때(연결돼 있으면) 하루 한 번 백그라운드에서 확인해 기기 안 기록(`noBackupFilesDir/update_check.json`)만 남기고, 연결 설정 화면이 그 기록으로 `새 버전 있음`을 보인다. 창·알림을 띄우지 않아 호출 표시를 방해하지 않는다. 연결 설정 화면을 열 때도 하루가 지났으면 확인한다.
+  - 시험판(디버그 빌드)은 서명이 달라 덮어 설치가 안 되므로 확인만 하고 설치 단추 대신 `정식판으로 직접 바꿔 설치하세요`를 보인다.
+  - 규칙(정보 해석, 버전 비교, sha256 대조, 하루 한 번, 상태 전이)은 `update/`의 Android 없는 Kotlin(`ReleaseInfo.kt`, `UpdateMachine.kt`, `ReleaseHttp.kt`)이고 JVM 표 시험(`ReleaseInfoTest`, `UpdateMachineTest`, `ReleaseHttpTest`)이 있다. 칠판 확인은 `docs/board-check.md` 10장.
 - release 점검 단계가 매니페스트·설정을 검사한다: `allowBackup=false`, 평문 HTTP 없음, debug 입구 없음.
 
 ### 3-11. 개발 환경과 도구 [제안]

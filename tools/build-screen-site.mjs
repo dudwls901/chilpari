@@ -3,6 +3,7 @@
 //   SCREEN_SIGNING_KEY="<PEM 글>" node tools/build-screen-site.mjs --out site   서명해서 만든다 (CI의 Pages 배포)
 //   node tools/build-screen-site.mjs --out site --unsigned                      서명 없이 모양만 만든다 (학교 화면은 서명 없는 묶음을 쓰지 않는다)
 // 결과: <out>/index.html, <out>/.nojekyll, <out>/api<N>/manifest.json, manifest.sig, board.json, teacher.json
+//       + 사람용 페이지(소개 /, 설치 안내 /guide/, 선생님 안내 /guide/teacher/, tools/build-public-pages.mjs). index.html은 소개 페이지로 바뀐다
 //
 // 규칙
 // - 묶음은 학교 서버에 든 내장본과 같은 원본에서 만든다: server/BoardPage.html·TeacherPage.html의 스타일, 화면 틀(chilpari-screen-end 표시까지),
@@ -16,6 +17,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { API_VERSION, SERVER_VERSION } from '../core/version.js';
 import { MANIFEST_FORMAT, PAGES, MAX_FILE_BYTES, MAX_MANIFEST_BYTES, bytesToBase64, isPublicKeyText } from '../core/screen-update.js';
+import { buildPublicPages, readPublicSources } from './build-public-pages.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PAGE_FILES = { board: 'BoardPage.html', teacher: 'TeacherPage.html' };
@@ -126,6 +128,19 @@ export function buildSite({ pages, coreClient, screenUpdateJs, privateKeyPem, ap
   return files;
 }
 
+// 화면 코드 묶음 + 사람용 페이지. 묶음 파일(api<N>/, .nojekyll)은 buildSite 결과 그대로이고, 페이지가 같은 경로를 덮으면 index.html만 허용한다
+export function buildFullSite(siteInput, publicInput) {
+  return mergeSite(buildSite(siteInput), buildPublicPages(publicInput));
+}
+
+export function mergeSite(site, pages) {
+  for (const rel of Object.keys(pages)) {
+    if (rel !== 'index.html' && Object.prototype.hasOwnProperty.call(site, rel)) throw new Error(`사람용 페이지가 화면 코드 묶음 파일을 덮으려 합니다: ${rel}`);
+    if (/^api\d+\//.test(rel) || rel === '.nojekyll') throw new Error(`사람용 페이지가 화면 코드 경로를 씁니다: ${rel}`);
+  }
+  return { ...site, ...pages };
+}
+
 export function readRepo(root = ROOT) {
   const pages = {};
   for (const page of PAGES) pages[page] = readFileSync(join(root, 'server', PAGE_FILES[page]), 'utf8');
@@ -152,7 +167,7 @@ function main() {
   }
   let files;
   try {
-    files = buildSite({ ...readRepo(), privateKeyPem: unsigned ? null : pem });
+    files = buildFullSite({ ...readRepo(), privateKeyPem: unsigned ? null : pem }, readPublicSources());
   } catch (e) {
     console.error(`화면 코드 묶음을 만들지 못했습니다: ${e.message}`);
     process.exit(1);
@@ -162,7 +177,7 @@ function main() {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, text);
   }
-  console.log(`화면 코드 묶음: api${API_VERSION}, 릴리스 ${SERVER_VERSION}, 파일 ${Object.keys(files).length}개${unsigned ? ' (서명 없음)' : ''} → ${out}`);
+  console.log(`화면 코드 묶음과 사람용 페이지: api${API_VERSION}, 릴리스 ${SERVER_VERSION}, 파일 ${Object.keys(files).length}개${unsigned ? ' (서명 없음)' : ''} → ${out}`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main();

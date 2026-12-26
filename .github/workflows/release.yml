@@ -3,6 +3,7 @@ name: Release
 # 서명된 release APK를 만든다(#70). 이 작업만 GitHub Secrets를 쓴다.
 # 돌 수 있는 경우: 수동 실행(workflow_dispatch)과 v* 태그뿐이다. pull_request 이벤트는 받지 않는다.
 # `release` 환경에 승인자를 지정해 두면(docs/android-release.md) 사람이 승인해야 비밀이 주어진다.
+# v* 태그로 돈 경우에만 공개 GitHub Release에도 올린다(publish 작업). 수동 실행은 Actions 결과물만 남긴다.
 on:
   workflow_dispatch:
   push:
@@ -64,12 +65,70 @@ jobs:
           OUT_DIR: release-out
         run: tools/android-release.sh
 
-      - name: APK와 체크섬 올리기
+      - name: APK와 체크섬, 버전 정보 올리기
         uses: actions/upload-artifact@v4
         with:
           name: chilpari-board-release
           path: |
             release-out/*.apk
             release-out/*.sha256
+            release-out/chilpari-board.json
           if-no-files-found: error
           retention-days: 30
+
+  # 공개 GitHub Release(로그인 없이 받는 곳). 서명 비밀이 있는 build 작업과 나눠서,
+  # 쓰기 권한(contents: write)은 비밀이 없는 이 작업에만 준다. 태그 실행에서만 돈다.
+  publish:
+    name: 공개 릴리스에 올리기
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: chilpari-board-release
+          path: release-out
+
+      - name: 자산 준비 (고정 이름 APK, 버전 정보 확인)
+        working-directory: release-out
+        run: |
+          name="${GITHUB_REF_NAME#v}"
+          apk="chilpari-board-v${name}.apk"
+          test -f "$apk"
+          test -f "${apk}.sha256"
+          sha256sum -c "${apk}.sha256"
+          cp "$apk" chilpari-board.apk
+          # 버전 정보 파일이 이 태그와 이 APK를 가리키는지 확인한다(앱이 이 값으로 설치 여부를 정한다).
+          node -e '
+            const fs = require("fs");
+            const m = JSON.parse(fs.readFileSync("chilpari-board.json", "utf8"));
+            const sha = require("crypto").createHash("sha256").update(fs.readFileSync("chilpari-board.apk")).digest("hex");
+            const ok = m.format === 1 && Number.isInteger(m.versionCode) && m.versionName === process.argv[1]
+              && m.sha256 === sha && m.apk === "chilpari-board.apk";
+            if (!ok) { console.error("chilpari-board.json 이 태그·APK와 맞지 않는다"); process.exit(1); }
+          ' "$name"
+
+      - name: GitHub Release 만들기 또는 자산 덮어쓰기
+        working-directory: release-out
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          assets=(
+            "chilpari-board-${tag}.apk"
+            "chilpari-board-${tag}.apk.sha256"
+            chilpari-board.apk
+            chilpari-board.json
+          )
+          if gh release view "$tag" >/dev/null 2>&1; then
+            # 다시 실행: 같은 이름 자산을 덮어쓰고 최신 정식 릴리스로 표시한다.
+            gh release upload "$tag" "${assets[@]}" --clobber
+            gh release edit "$tag" --latest --prerelease=false
+          else
+            gh release create "$tag" "${assets[@]}" --verify-tag --latest \
+              --title "칠팔이 칠판 앱 ${tag}" \
+              --notes "칠판 앱 APK. 고정 최신 주소: releases/latest/download/chilpari-board.apk (버전 정보: chilpari-board.json)"
+          fi

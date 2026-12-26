@@ -3,6 +3,7 @@
 <head>
 <base target="_top">
 <meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
 <!--
   U1 `처음 설정` 창 (이슈 #187, docs/design-admin-setup.md 2-1). 시트 메뉴 `칠팔이 > 처음 설정`이 연다 (server/SetupWizard.js).
   규칙
@@ -11,6 +12,8 @@
   - 화면 글자는 textContent로만 넣는다(학교 이름·안내문도). innerHTML을 쓰지 않는다.
   - 다음 할 일 하나에만 큰 단추를 둔다. 안내창(alert·prompt)을 띄우지 않고 이 창 안에서 묻는다.
   - 디자인은 교사용 링크 창과 같은 언어(포인트 색 주황 하나).
+  - 맨 위 `그림으로 된 설치 안내 보기`는 개발자 공개 페이지의 정적 안내로 가는 링크다. 주소는 서버가 SCREEN_PAGE_URL에서 만들어 끼운다(guideUrls_, 이 파일에 주소 없음).
+    새 탭으로 열고 referrer를 보내지 않는다. 학교 정보는 아무것도 넘기지 않는다.
   - 교사용 링크 단계는 링크를 QR로도 그린다(관리자 폰으로 찍어 바로 열기). 창 안에서 화면용 core의 qr_로 캔버스에 그릴 뿐 링크를 어디에도 보내지 않는다.
 -->
 <style>
@@ -71,10 +74,14 @@
   .extras { margin-top: 12px; font-size: 13.5px; color: var(--ink3); }
   .extras li { margin: 2px 0; }
   .extras button { min-height: 30px; padding: 2px 12px; font-size: 13px; margin-left: 6px; }
+  .guide { display: inline-block; margin: 0 0 8px; font-weight: 600; color: var(--acc-text); text-decoration: none; }
+  .guide:hover { text-decoration: underline; }
+  .guide:focus-visible { outline: 3px solid rgba(var(--acc-rgb), .45); outline-offset: 2px; border-radius: 6px; }
   .foot { display: flex; justify-content: flex-end; margin-top: 12px; }
 </style>
 </head>
 <body>
+<a class="guide" id="install-guide" href="<?= installGuide ?>" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">그림으로 된 설치 안내 보기 ↗</a>
 <p id="lead">위에서부터 차례로 하면 됩니다. 끝난 항목에는 ✓가 붙고, 지금 할 일에만 단추가 있습니다.</p>
 <ol class="steps" id="steps"></ol>
 

@@ -112,10 +112,29 @@ function menuSetup() {
   try {
     assertEditor_();
     ensureSetupQuietly_();
-    const page = HtmlService.createTemplateFromFile('SetupPage').evaluate().setWidth(720).setHeight(640);
+    const tpl = HtmlService.createTemplateFromFile('SetupPage');
+    tpl.installGuide = guideUrls_().install; // 창 맨 위 `그림으로 된 설치 안내 보기` 링크(공개 값)
+    const page = tpl.evaluate().setWidth(720).setHeight(640);
     ui.showModalDialog(page, '칠팔이 처음 설정');
   } catch (e) {
     ui.alert('처음 설정 창을 열지 못했습니다', e && e.code === 'forbidden' ? String(e.message) : '알 수 없는 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.', ui.ButtonSet.OK);
+  }
+}
+
+// ---- 메뉴 `도움말 (설치 안내)` ----
+// 그림으로 된 설치 안내·교사 안내(개발자 공개 페이지의 정적 안내, guideUrls_ in ScreenUpdate.js)로 가는 링크만 보이는 작은 창.
+// 창은 서버 함수를 부르지 않고, 링크는 새 탭으로 열며 referrer를 보내지 않는다. 학교 정보는 아무것도 넘기지 않는다.
+function menuHelp() {
+  const ui = SpreadsheetApp.getUi();
+  try {
+    assertEditor_();
+    const tpl = HtmlService.createTemplateFromFile('HelpPage');
+    const urls = guideUrls_();
+    tpl.installGuide = urls.install;
+    tpl.teacherGuide = urls.teacher;
+    ui.showModalDialog(tpl.evaluate().setWidth(460).setHeight(300), '칠팔이 도움말');
+  } catch (e) {
+    ui.alert('도움말을 열지 못했습니다', e && e.code === 'forbidden' ? String(e.message) : '알 수 없는 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.', ui.ButtonSet.OK);
   }
 }
 

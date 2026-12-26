@@ -2,6 +2,7 @@
 // 진짜 Apps Script에서 도는지는 사람이 확인한다 (needs-device-test).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { fakeSheet, plain, setup } from './fake-apps-script.mjs';
 
 const HEADERS_S = ['학년', '반', '번호', '이름', '표시여부'];
@@ -10,7 +11,7 @@ test('onOpen: 메뉴 "칠팔이"는 맨 위가 처음 설정이고, 관리자 �
   const t = setup();
   t.run('onOpen()');
   assert.deepEqual(t.menus, [{ title: '칠팔이', items: [
-    ['처음 설정', 'menuSetup'],
+    ['처음 설정', 'menuSetup'], ['도움말 (설치 안내)', 'menuHelp'],
     ['---'],
     ['명단 등록', 'menuRosterDialog'], ['가명 명단 만들기', 'menuPseudonymRoster'], ['학교 등록', 'menuDirectoryRegister'], ['교사용 링크 복사', 'menuTeacherLink'], ['교시 시간 설정', 'menuBellSchedule'], ['NEIS 인증키 넣기 (선택, 시간표용)', 'menuNeisSetup'],
     ['---'],
@@ -23,6 +24,54 @@ test('onOpen: 메뉴 "칠팔이"는 맨 위가 처음 설정이고, 관리자 �
   for (const later of ['연결 코드 보기 (예비)', '칠판 토큰 새로 만들기', '교사용 열쇠 새로 만들기', '학교 등록 해제']) {
     assert.ok(labels.indexOf(later) > labels.indexOf('교사용 링크 복사'), `${later}는 처음 설치 메뉴 뒤에 있다`);
   }
+});
+
+// ---------- 도움말 (설치 안내) ----------
+// 안내 주소는 SCREEN_PAGE_URL(server/ScreenUpdate.js 한 줄)에서 만든다. 시험도 주소를 따로 쓰지 않고 그 상수에서 읽는다(절대 규칙 4).
+const SCREEN_BASE = setup().run('SCREEN_PAGE_URL');
+const GUIDE_LINKS = [
+  // [링크 id, 주소, 보이는 글자]
+  ['install-guide', SCREEN_BASE + 'guide/', '설치 안내'],
+  ['teacher-guide', SCREEN_BASE + 'guide/teacher/', '교사 안내'],
+];
+const anchorTag = (html, id) => (html.match(new RegExp(`<a [^>]*id="${id}"[^>]*>`)) || [''])[0];
+
+test('도움말: 처음 설정 바로 아래에 있고, 누르면 작은 창에 설치 안내·교사 안내 링크가 새 탭·referrer 없이 열린다', () => {
+  const t = setup();
+  t.run('onOpen()');
+  const items = t.menus[0].items;
+  assert.deepEqual(items[1], ['도움말 (설치 안내)', 'menuHelp'], '처음 설정 바로 아래');
+  t.run('menuHelp()');
+  assert.equal(t.dialogs.length, 1);
+  assert.equal(t.dialogs[0].title, '칠팔이 도움말');
+  const html = t.dialogs[0].output.content;
+  assert.ok(!html.includes('<?'), '풀리지 않은 템플릿 표시가 없다');
+  assert.ok(!/<script/i.test(html), '창은 스크립트 없이 링크만 있다(서버 함수를 부르지 않는다)');
+  assert.match(html, /<meta name="referrer" content="no-referrer">/);
+  for (const [id, url, label] of GUIDE_LINKS) {
+    const a = anchorTag(html, id);
+    assert.ok(a, `${id} 링크가 있다`);
+    assert.ok(a.includes(`href="${url}"`), `${id}: ${url}`);
+    assert.ok(a.includes('target="_blank"'), `${id}: 새 탭`);
+    assert.ok(a.includes('rel="noopener noreferrer"'), `${id}: noopener noreferrer`);
+    assert.ok(a.includes('referrerpolicy="no-referrer"'), `${id}: referrer 없음`);
+    assert.ok(html.includes(label), label);
+  }
+  assert.equal(t.alerts.length, 0);
+});
+
+test('도움말: 창 파일에 주소를 쓰지 않는다(서버가 SCREEN_PAGE_URL에서 만들어 끼운다)', () => {
+  const raw = readFileSync(new URL('../server/HelpPage.html', import.meta.url), 'utf8');
+  assert.ok(!/https?:\/\//.test(raw), '주소가 없다');
+  for (const [id] of GUIDE_LINKS) assert.ok(anchorTag(raw, id), id);
+});
+
+test('도움말: 시트 편집자가 아니면 창을 열지 않고 이유를 알린다', () => {
+  const t = setup({ email: 'stranger@example.com' });
+  t.run('menuHelp()');
+  assert.equal(t.dialogs.length, 0);
+  assert.equal(t.alerts[0].title, '도움말을 열지 못했습니다');
+  assert.match(t.alerts[0].msg, /편집자만/);
 });
 
 test('새 스프레드시트: 학생·호출 시트를 만들고 기본 빈 시트를 지운다', () => {
@@ -106,7 +155,7 @@ test('소유자는 편집자 목록에 없어도 실행할 수 있다', () => {
 test('화면에서 부를 수 있는 전역 함수는 진입점과 메뉴용 함수뿐이다 (나머지는 밑줄로 끝난다)', () => {
   const t = setup();
   const globals = Object.keys(t.sandbox).filter((k) => typeof t.sandbox[k] === 'function');
-  const menuFunctions = ['onOpen', 'menuSetup', 'menuInit', 'menuPseudonymRoster', 'menuRosterDialog', 'menuConnectionCode', 'menuBoardTokenRenew', 'menuTeacherLink', 'menuTeacherKeyRenew', 'menuPairLog', 'menuBellSchedule', 'menuNeisSetup', 'menuNeisStatus', 'menuNeisClear', 'menuDirectoryRegister', 'menuDirectoryUnregister', 'menuScreenUpdate'];
+  const menuFunctions = ['onOpen', 'menuSetup', 'menuHelp', 'menuInit', 'menuPseudonymRoster', 'menuRosterDialog', 'menuConnectionCode', 'menuBoardTokenRenew', 'menuTeacherLink', 'menuTeacherKeyRenew', 'menuPairLog', 'menuBellSchedule', 'menuNeisSetup', 'menuNeisStatus', 'menuNeisClear', 'menuDirectoryRegister', 'menuDirectoryUnregister', 'menuScreenUpdate'];
   const entryPoints = ['doGet', 'doPost', 'listClasses', 'listStudents', 'sendCall', 'getCallStatuses', 'boardPoll', 'boardReport', 'boardInfo', 'cleanupCalls', 'listNotices', 'saveNotices', 'pairStart', 'pairClaim', 'pairInfo', 'pairDecide', 'rosterPreview', 'rosterRegister', 'bellSave', 'bellClear', 'setupRun']; // cleanupCalls는 시간 트리거 진입점이라 이름이 밑줄로 끝날 수 없다. // 화면에서 부르는 공개 서버 함수는 9개(listClasses, listStudents, sendCall, getCallStatuses, boardPoll, boardReport, boardInfo, listNotices, saveNotices). 나머지는 웹앱·트리거·창 진입점. 공지 함수 2개는 2026-12-16 결정. 칠판 연결 4개(pairStart, pairClaim, pairInfo, pairDecide)는 2026-12-21 결정으로 13개
   for (const g of globals) {
     assert.ok(menuFunctions.includes(g) || entryPoints.includes(g) || g.endsWith('_'), `${g}는 화면에서 부를 수 있는 이름이다`);

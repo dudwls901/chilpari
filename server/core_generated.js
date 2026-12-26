@@ -82,7 +82,7 @@ function nextStep(steps) {
 // facts: { sheets: 'ok'|..., registered: bool, teacherKey: bool }
 const needsSetupNotice = (f) => !(f && f.sheets === 'ok' && f.registered === true && f.teacherKey === true);
 
-const SETUP_NOTICE = Object.freeze({ title: '칠팔이 처음 설정', message: '처음이면 칠팔이 > 처음 설정을 누르세요. 남은 할 일을 차례로 안내합니다.' });
+const SETUP_NOTICE = Object.freeze({ title: '칠팔이 처음 설정', message: '처음이면 칠팔이 > 처음 설정을 누르세요. 남은 할 일을 차례로 안내합니다. 그림 안내는 칠팔이 > 도움말에 있습니다.' });
 
 return { STEP_IDS, WEBAPP_DEPLOY_STEPS, setupSteps, setupExtras, nextStep, needsSetupNotice, SETUP_NOTICE };
 })();

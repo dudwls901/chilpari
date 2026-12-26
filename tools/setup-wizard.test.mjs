@@ -58,6 +58,24 @@ function make({ sheets = 'none', props = {}, email = 'admin@example.com', direct
 }
 const stepOf = (state, id) => state.steps.find((s) => s.id === id);
 
+test('메뉴 `처음 설정`: 창 맨 위에 그림 설치 안내 링크가 있다 (SCREEN_PAGE_URL에서 만든 주소, 새 탭, referrer 없음)', () => {
+  const t = make();
+  t.run('menuSetup()');
+  const html = t.dialogs[0].output.content;
+  const a = (html.match(/<a [^>]*id="install-guide"[^>]*>[^<]*<\/a>/) || [''])[0];
+  const checks = [
+    ['주소', `href="${t.run('SCREEN_PAGE_URL')}guide/"`],
+    ['새 탭', 'target="_blank"'],
+    ['opener·referrer 없음', 'rel="noopener noreferrer"'],
+    ['referrer 정책', 'referrerpolicy="no-referrer"'],
+    ['글자', '그림으로 된 설치 안내 보기'],
+  ];
+  for (const [what, want] of checks) assert.ok(a.includes(want), `${what}: ${want}`);
+  assert.ok(html.indexOf('id="install-guide"') < html.indexOf('id="steps"'), '체크리스트보다 위에 있다');
+  assert.ok(!html.includes('<?'), '풀리지 않은 템플릿 표시가 없다');
+  assert.ok(readFileSync(new URL('../server/SetupPage.html', import.meta.url), 'utf8').includes('href="<?= installGuide ?>"'), '창 파일에는 주소를 쓰지 않고 서버가 끼운다');
+});
+
 test('메뉴 `처음 설정`: 창을 열기 전에 시트와 정리 작업을 조용히 준비한다 (편집자만)', () => {
   const t = make();
   t.run('menuSetup()');
@@ -262,6 +280,8 @@ test('onOpen: 설정이 덜 됐으면 처음 설정 안내 알림을 띄우고, 
   const fresh = make();
   fresh.run('onOpen()');
   assert.deepEqual(fresh.toasts.map((x) => x.title), ['칠팔이 처음 설정']);
+  assert.match(fresh.toasts[0].msg, /칠팔이 > 처음 설정/);
+  assert.match(fresh.toasts[0].msg, /칠팔이 > 도움말/, '그림 안내를 찾는 메뉴도 알려 준다');
   assert.equal(fresh.fetched.length, 0);
   assert.equal(fresh.triggers.length, 0, '단순 트리거는 트리거를 만들 수 없다');
   assert.deepEqual(fresh.list.map((s) => s.getName()), ['시트1'], '단순 트리거에서 시트를 바꾸지 않는다');

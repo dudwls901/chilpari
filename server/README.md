@@ -3,8 +3,9 @@
 학교 관리자의 구글 계정에서 도는 Apps Script 웹앱과 구글 시트(학생, 호출 두 탭). 학생 정보는 여기에만 있다.
 
 - 화면에서 부를 수 있는 함수 13개: `listClasses`, `listStudents`, `sendCall`, `getCallStatuses`, `boardPoll`, `boardReport`, 보드용 `boardInfo`(이슈 #92·#93), 교사용 공지 `listNotices`·`saveNotices`(이슈 #139, 수업 링크도 같은 두 함수가 맡는다: `docs/design-class-link.md`), 칠판 QR 연결 `pairStart`·`pairClaim`·`pairInfo`·`pairDecide`(`docs/spec-board-pairing.md`) (docs/decisions.md). 교사용 6개(`listClasses`·`listStudents`·`sendCall`·`getCallStatuses`·`listNotices`·`saveNotices`)는 첫 인자로 **교사용 링크 열쇠**를 받는다(2026-12-21 결정, `docs/spec-board-pairing.md` 9장)
-- 메뉴(관리자 흐름 순서, 2026-12-23 이슈 #187): **처음 설정** / 명단 등록 창(붙여넣기, xlsx/csv 올리기), 가명 명단 만들기, 학교 등록, 교사용 링크 복사, 교시 시간 설정, NEIS 인증키 넣기 (선택, 시간표용) / 칠판 연결 기록 보기, NEIS 상태 확인, 화면 자동 업데이트 켜기·끄기 / 예비·되돌리기 어려운 메뉴: 초기화, 연결 코드 보기 (예비), NEIS 설정 지우기, 학교 등록 해제, 교사용 열쇠 새로 만들기, 칠판 토큰 새로 만들기
+- 메뉴(관리자 흐름 순서, 2026-12-23 이슈 #187): **처음 설정**, 도움말 (설치 안내) / 명단 등록 창(붙여넣기, xlsx/csv 올리기), 가명 명단 만들기, 학교 등록, 교사용 링크 복사, 교시 시간 설정, NEIS 인증키 넣기 (선택, 시간표용) / 칠판 연결 기록 보기, NEIS 상태 확인, 화면 자동 업데이트 켜기·끄기 / 예비·되돌리기 어려운 메뉴: 초기화, 연결 코드 보기 (예비), NEIS 설정 지우기, 학교 등록 해제, 교사용 열쇠 새로 만들기, 칠판 토큰 새로 만들기
 - 처음 설치는 메뉴 `칠팔이 > 처음 설정` 하나로 한다(`docs/design-admin-setup.md`). 창이 체크리스트와 다음 할 일 단추를 보이고, 시트·정리 작업은 알아서 준비한다. NEIS 인증키는 선택이다(없어도 급식·학사일정은 나오고 주간 시간표만 숨긴다)
+- 막히면 메뉴 `칠팔이 > 도움말 (설치 안내)`(`처음 설정` 바로 아래)에서 그림으로 된 설치 안내·교사 안내를 연다. 교사는 교사용 웹 머리줄의 `사용법`으로 연다
 - 배포: `clasp push` (사용자 Mac에서, 테스트 계정으로). `.clasp.json`은 커밋하지 않고 `.clasp.json.example`만 둔다
 - 실제 학교의 값(NEIS 키, 보드 토큰 해시 `BOARD_TOKEN_HASH`와 평문 `BOARD_TOKEN`, 교사용 열쇠 `TEACHER_KEY`, 웹앱 주소 `WEB_APP_URL`, 연결 기록 `PAIR_LOG`)은 Script Properties에만 둔다. 수업 링크는 학급마다 `CLASS_LINK_<학년>_<반>`(교사가 넣은 공개 주소, 끝나면 정리 작업이 지운다)
 
@@ -17,6 +18,8 @@
 1. 학교 관리자 구글 계정으로 위 링크를 열고 [사본 만들기]를 누른다. 사본(시트 + 연결된 Apps Script)이 관리자의 드라이브에 생긴다. 학생 정보는 이 사본에만 쌓이고 템플릿·개발자에게는 가지 않는다.
 2. 사본에서 `확장 프로그램 > Apps Script` → `배포 > 새 배포 > 웹 앱`(실행: 나, 액세스: 모든 사용자). 처음 한 번 구글 권한 승인 화면이 뜬다.
 3. 시트로 돌아와 새로고침 → 메뉴 `칠팔이 > 처음 설정`. 배포를 잊었으면 창이 절차를 번호로 보여 준다.
+
+그림이 든 단계별 안내(구글 경고 화면 넘기기, 칠판 설치·연결 포함)는 [`docs/install-guide.md`](../docs/install-guide.md).
 
 이 링크는 저장소에서 이 한 줄에만 둔다(학교 시트 주소는 저장소에 쓰지 않는다. `npm run hygiene`이 다른 곳의 시트 주소를 막는다). 템플릿의 서버 코드는 개발자가 서버 릴리스마다 새로 넣는다. 화면 코드는 자동 업데이트로 바뀌므로 템플릿을 고칠 필요가 없다. 이미 설치한 학교의 서버 코드 업데이트는 지금처럼 관리자가 받는다(이슈 #180).
 
@@ -48,8 +51,9 @@
 | `Pairing.js` | 칠판 QR 연결: `pairStart`(요청, 캐시 10분, 10분 30건), `pairClaim`(S 확인, 승인되면 토큰), `pairInfo`·`pairDecide`(교사용 웹·승인 화면, 교사 열쇠 필수. `pairInfo(열쇠)`는 요청번호 없이 부르면 기다리는 요청 목록, 캐시 `PAIR_INDEX`), `doPost` 전용 `pairClassesPost_`(학년·반 번호 쌍), 연결 기록 `PAIR_LOG`와 메뉴 `칠판 연결 기록 보기`. 시트를 건드리지 않는다 |
 | `ApprovePage.html` | 칠판 연결 승인 화면(폰 기본 카메라로 QR을 찍었을 때의 지름길). 열쇠는 이 기기 저장소에서만 꺼내고, 없으면 `교사용 웹에서 승인하세요` 안내만(서버를 부르지 않고 아무것도 기억하지 않는다). 부르는 서버 함수는 `pairInfo`, `pairDecide` 둘뿐 |
 | `Setup.js` | 메뉴 만들기(`onOpen`)와 관리 메뉴 `칠팔이 > 초기화`(예비): 학생·호출 시트와 머리글을 만든다. 편집자만 실행 |
-| `SetupWizard.js` | `처음 설정`(이슈 #187): 메뉴 `menuSetup`과 창이 부르는 `setupRun({ action })` 하나(편집자만, 공개 함수 13개 그대로). 자동 초기화 `ensureSetup_`(시트·정리 작업 트리거를 멱등하게 준비, 시트가 필요한 메뉴가 먼저 부른다), 체크리스트 상태(규칙은 `core/admin-setup.js`), 창 안의 학교 찾기·등록·교사용 링크, `onOpen` 알림 `setupNoticeOnOpen_`(시트 머리글과 Script Properties만 읽는다). 상태 응답에는 주소·열쇠·토큰이 없다 |
-| `SetupPage.html` | 처음 설정 창(720x640). `google.script.run.setupRun`만 부르고 글자는 textContent로만 넣는다. 확인이 필요한 단계(이전 서버의 칠판 토큰, 교사용 열쇠 처음 만들기)는 창 안에서 묻는다 |
+| `SetupWizard.js` | 메뉴 `도움말 (설치 안내)`(`menuHelp`, 편집자만, `HelpPage.html` 창)와 `처음 설정`(이슈 #187): 메뉴 `menuSetup`과 창이 부르는 `setupRun({ action })` 하나(편집자만, 공개 함수 13개 그대로). 자동 초기화 `ensureSetup_`(시트·정리 작업 트리거를 멱등하게 준비, 시트가 필요한 메뉴가 먼저 부른다), 체크리스트 상태(규칙은 `core/admin-setup.js`), 창 안의 학교 찾기·등록·교사용 링크, `onOpen` 알림 `setupNoticeOnOpen_`(시트 머리글과 Script Properties만 읽는다). 상태 응답에는 주소·열쇠·토큰이 없다 |
+| `SetupPage.html` | 처음 설정 창(720x640). 맨 위에 `그림으로 된 설치 안내 보기` 링크(주소는 서버가 끼움). `google.script.run.setupRun`만 부르고 글자는 textContent로만 넣는다. 확인이 필요한 단계(이전 서버의 칠판 토큰, 교사용 열쇠 처음 만들기)는 창 안에서 묻는다 |
+| `HelpPage.html` | 도움말 창. 그림으로 된 설치 안내·교사 안내 링크 두 개뿐(스크립트 없음, 서버 함수를 부르지 않음). 주소는 `guideUrls_`(ScreenUpdate.js)가 `SCREEN_PAGE_URL`에서 만들어 끼우고, 새 탭·referrer 없이 연다 |
 | `Calls.js` | 화면에서 부르는 서버 함수 `sendCall`(호출 보내기). 잠금 안에서 순번을 정하고 한 줄을 쓴다 |
 | `Classes.js` | 화면에서 부르는 서버 함수 `listClasses`(학급 목록), `listStudents`(한 학급의 학생 목록). 읽기만 한다 |
 | `Info.js` | 보드용 `boardInfo`(오늘 급식·학사일정, NEIS. 인증키는 선택: 없으면 키 없이 급식·학사일정을 가져오고 주간 시간표는 `no_key`, 등록 기록만 있는 서버는 학교 코드로 교육청 코드를 한 번 채운다)와 학교 찾기(`neisFindSchools_`, 학교 서버가 NEIS를 직접 부른다), 메뉴 `NEIS 인증키 넣기 (선택, 시간표용)`(함수 `menuNeisSetup`. 학교가 없을 때만 학교 이름 → 후보 번호)·`NEIS 상태 확인`(설정 저장 여부와 NEIS 응답 종류를 고정 문구로 보여 줌, 키·코드 값은 보이지 않음)·`NEIS 설정 지우기`. 키·학교 코드는 Script Properties에만 둔다 |
@@ -65,7 +69,7 @@
 | `ClassLink.js` | 수업 링크(2026-12-24 결정, `docs/design-class-link.md`). 새 공개 함수 없이 `saveNotices`의 `link`·`unlink`(`saveClassLink_`), `listNotices`·`saveNotices` 응답의 `links`(`classLinksField_`), `boardInfo`의 `classLink`(`classLinkField_`, 그 학급 것만, 남은 초)를 맡는다. 끝 시각은 저장할 때 종 시간으로 정하고(그 교시 뒤 쉬는 시간 끝, 없으면 50분), 저장·지울 때 공지 번호를 올린다. Script Properties `CLASS_LINK_<학년>_<반>`, 정리 작업이 끝난 키를 지운다(`purgeClassLinks_`). 링크를 바깥으로 보내거나 열어 보지 않는다 |
 | `core_client.html` | 자동 생성. 화면에서 쓰는 core 로직(`npm run sync:core`) |
 | `screen_loader.html` | 자동 생성. 보드·교사용 화면의 껍데기(원본 `core/screen-update.js`, `npm run sync:core`). 개발자 공개 페이지의 서명된 화면을 받아 확인하고, 아니면 내장본을 실행한다 |
-| `ScreenUpdate.js` | 화면 코드 업데이트 2단계(`docs/design-auto-update.md` 7장, `docs/screen-signing.md`). 공개 페이지 주소 `SCREEN_PAGE_URL`(저장소에서 이 한 줄뿐)·서명 공개키 `SCREEN_PUBLIC_KEY`(자리표시자 `''`면 내장본만), doGet이 껍데기에 끼우는 값(`screenShellFields_`), 시트 메뉴 `화면 자동 업데이트 켜기·끄기`(Script Properties `SCREEN_UPDATE`='off') |
+| `ScreenUpdate.js` | 화면 코드 업데이트 2단계(`docs/design-auto-update.md` 7장, `docs/screen-signing.md`). 공개 페이지 주소 `SCREEN_PAGE_URL`(저장소에서 이 한 줄뿐, 그림 안내 주소 `guideUrls_`도 여기서 만든다)·서명 공개키 `SCREEN_PUBLIC_KEY`(자리표시자 `''`면 내장본만), doGet이 껍데기에 끼우는 값(`screenShellFields_`), 시트 메뉴 `화면 자동 업데이트 켜기·끄기`(Script Properties `SCREEN_UPDATE`='off') |
 | `Board.js` | 보드용 서버 함수 `boardPoll`(토큰 검사 → 마지막 신호 갱신 → 새 호출 돌려주기), `boardReport`(수신·표시 시도 보고를 전이표대로 반영) |
 | `Status.js` | 교사용 서버 함수 `getCallStatuses`(호출 상태와 보드 마지막 신호를 읽기만 한다. 보드 토큰은 받지 않고 교사용 열쇠를 받는다) |
 | `Roster.js` | 관리 메뉴 `칠팔이 > 가명 명단 만들기`: 시험용 가명 학생 명단을 학생 시트에 채운다. 편집자만 실행 |
