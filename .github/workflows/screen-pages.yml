@@ -4,6 +4,7 @@ name: Screen Pages
 # - main에서만 돈다(push와 수동 실행). 다른 브랜치에서 수동 실행하면 아무것도 하지 않는다.
 # - 서명 키(Secret SCREEN_SIGNING_KEY)가 없으면 경고만 남기고 배포를 건너뛴다(실패로 끝내지 않는다).
 # - 공개 페이지는 정적 파일만 내려 준다. 분석 도구·외부 스크립트를 넣지 않는다.
+# - 같은 사이트에 사람용 페이지(소개 /, 설치 안내 /guide/, 선생님 안내 /guide/teacher/)도 함께 올린다(tools/build-public-pages.mjs, 2026-12-26 결정).
 on:
   push:
     branches: [main]

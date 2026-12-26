@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="칠팔이: 교실 전자칠판에 학생 호출을 띄우는 서비스. 가입·로그인 없이, 학생 이름은 학교 구글 시트에만 둡니다.">
+<title>칠팔이 · 전자칠판 학생 호출</title>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="./">칠팔이</a>
+    <nav aria-label="사이트">
+      <ul class="nav">
+        <li><a href="./" aria-current="page">소개</a></li>
+        <li><a href="guide/">설치 안내</a></li>
+        <li><a href="guide/teacher/">선생님 안내</a></li>
+        <li><a href="https://github.com/dudwls901/chilpari" rel="noopener">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <!-- 처음 화면 -->
+  <section class="hero" aria-labelledby="hero-title">
+    <div>
+      <span class="badge">시범 운영(PoC) 단계</span>
+      <h1 id="hero-title">교실 전자칠판에<br><em>학생 호출</em>을 띄웁니다</h1>
+      <p class="lead">선생님 폰에서 반과 학생을 누르면 그 교실 칠판에 호출이 뜨고 소리가 납니다. 가입도 로그인도 없습니다. 학생 이름은 학교 관리자 선생님의 구글 시트에만 있습니다.</p>
+      <ul class="facts" aria-label="요약">
+        <li>가입·로그인 없음</li>
+        <li>학생 정보는 학교 시트에만</li>
+        <li>코드 공개</li>
+      </ul>
+      <div class="btns">
+        <a class="btn" href="guide/">시작하기 <small>설치 안내</small></a>
+        <a class="btn secondary" href="guide/teacher/">선생님 안내</a>
+      </div>
+    </div>
+
+    <figure class="mock" aria-labelledby="mock-cap">
+      <div class="mock-row" aria-hidden="true">
+        <div class="phone">
+          <div class="phone-screen">
+            <div class="bar">칠팔이 교사용</div>
+            <div class="m-card">
+              <div class="m-h">학급</div>
+              <div class="m-chips"><span class="m-chip">1학년 1반</span><span class="m-chip on">✓ 1학년 2반</span><span class="m-chip">1학년 3반</span></div>
+            </div>
+            <div class="m-card">
+              <div class="m-h">학생</div>
+              <div class="m-grid"><span class="m-chip">3 별하율</span><span class="m-chip on">✓ 7 숲지윤</span><span class="m-chip">8 솔도현</span><span class="m-chip">9 샘예린</span></div>
+            </div>
+            <div class="m-card">
+              <div class="m-h">호출</div>
+              <div class="m-send">호출하기</div>
+            </div>
+            <div class="m-card">
+              <div class="m-h">최근 호출</div>
+              <div class="m-status"><span>1-2 · 7번 숲지윤</span><span class="chip-st">● 표시 시도</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="board">
+          <div class="board-frame">
+            <div class="board-screen">
+              <div class="b-top"><span class="b-clock">10:42</span><span class="b-date">12월 21일 월 · 1학년 2반</span></div>
+              <div class="b-grid">
+                <div class="b-card now"><b>지금</b><span class="big">3교시</span><div class="b-bar"><i></i></div></div>
+                <div class="b-card"><b>급식</b>가짜밥<br>가짜국</div>
+                <div class="b-card"><b>공지</b>내일은 체육복</div>
+              </div>
+              <div class="b-call">
+                <div class="b-call-card">
+                  <div class="who">7번 숲지윤</div>
+                  <div class="where">교무실</div>
+                  <div class="msg">김선생 · 교무실로 오세요</div>
+                  <div class="t"><i></i></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="board-stand"></div>
+        </div>
+      </div>
+      <figcaption id="mock-cap" class="mock-cap">그림: 교실 칠판의 호출 화면과 선생님 폰의 교사용 웹. 이름은 모두 가명이고, 실제 화면을 단순하게 그린 것입니다.</figcaption>
+    </figure>
+  </section>
+
+  <!-- 어떻게 동작하나 -->
+  <section class="section" aria-labelledby="how-title">
+    <span class="kicker">어떻게 동작하나요</span>
+    <h2 id="how-title">학교 안에서만 오가는 세 단계</h2>
+    <p class="sub">서버는 학교 관리자 선생님의 구글 계정 안에 있는 구글 시트 하나입니다. 개발자가 운영하는 서버를 거치지 않습니다.</p>
+    <ol class="flow">
+      <li>
+        <div class="card">
+          <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="18" y="6" width="28" height="52" rx="6"/><path d="M28 50h8"/><path d="M25 20h14M25 28h14M25 36h8"/></svg>
+          <h3>선생님 폰·PC</h3>
+          <p>관리자가 보내 준 <strong>교사용 링크</strong>를 열고 반 → 학생 → 호출하기. 앱 설치도 가입도 없습니다.</p>
+          <span class="where">교사용 웹 (브라우저)</span>
+        </div>
+      </li>
+      <li>
+        <div class="card">
+          <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="10" y="8" width="44" height="48" rx="6"/><path d="M10 22h44M10 36h44M26 8v48"/></svg>
+          <h3>학교 구글 시트</h3>
+          <p>호출을 받아 적어 두는 <strong>학교 서버</strong>입니다. 학생 명단도 여기에만 있습니다. 관리자 선생님 계정의 Apps Script 웹앱으로 돕니다.</p>
+          <span class="where">학교 관리자의 구글 계정</span>
+        </div>
+      </li>
+      <li>
+        <div class="card">
+          <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="56" height="36" rx="4"/><path d="M24 54h16M32 46v8"/><path d="M20 28h24"/></svg>
+          <h3>교실 전자칠판</h3>
+          <p>칠팔이 칠판 앱이 3초마다 학교 서버에 새 호출을 묻고, 오면 화면 맨 위에 띄우고 소리를 냅니다.</p>
+          <span class="where">안드로이드 칠판 앱</span>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  <!-- 주요 기능 -->
+  <section class="section" aria-labelledby="feat-title">
+    <span class="kicker">주요 기능</span>
+    <h2 id="feat-title">칠판에 필요한 것만</h2>
+    <div class="grid">
+      <article class="card">
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></span>
+        <h3>학생 호출</h3>
+        <p>한 학생 또는 반 전체를 부르고, 메시지와 장소를 붙일 수 있습니다. 칠판에는 알림 소리와 함께 뜨고 20초 뒤 저절로 닫힙니다.</p>
+        <ul class="states" aria-label="호출 상태">
+          <li>○ 접수</li><li>◐ 보드 수신</li><li class="hit">● 표시 시도</li>
+        </ul>
+        <p class="note">‘표시 시도’는 칠판이 화면에 띄웠다는 뜻입니다. 학생이 봤다는 뜻은 아닙니다.</p>
+      </article>
+      <article class="card">
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg></span>
+        <h3>대기 화면</h3>
+        <p>호출이 없을 때 칠판에 시간, 지금 몇 교시인지, 급식, 학사일정, 주간 시간표, 공지를 한 화면에 보여 줍니다.</p>
+        <p class="note">급식·학사일정은 NEIS 공개 정보입니다. 교시는 종 시간을, 시간표는 NEIS 인증키를 넣으면 나옵니다(선택).</p>
+      </article>
+      <article class="card">
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/></svg></span>
+        <h3>수업 링크 QR</h3>
+        <p>교사용 웹에 활동지·설문 주소를 넣어 두면 그 반 칠판에 ‘공유 링크 보기’ 단추가 생기고, 누르면 큰 QR이 뜹니다. 그 교시 뒤 쉬는 시간이 끝나면 사라집니다.</p>
+      </article>
+      <article class="card">
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span>
+        <h3>칠판 QR 연결</h3>
+        <p>칠판에서 학교 → 학년 → 반을 고르면 QR과 확인 숫자가 뜹니다. 선생님이 교사용 웹에서 숫자를 대조하고 승인하면 끝입니다. 누가 승인했는지 기록이 남습니다.</p>
+      </article>
+      <article class="card">
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></span>
+        <h3>화면 자동 업데이트</h3>
+        <p>칠판·교사용 웹 화면이 고쳐지면 학교가 따로 설치하지 않아도 바뀝니다. 개발자 서명을 확인한 코드만 쓰고, 받지 못하면 학교 서버에 든 화면으로 그립니다. 관리자가 끌 수 있습니다.</p>
+      </article>
+      <article class="card">
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/></svg></span>
+        <h3>앱 [새 버전 설치]</h3>
+        <p>칠판 앱에 새 버전이 나오면 앱 설정 화면에 ‘새 버전 있음’이 보입니다. [새 버전 설치]를 누르면 받아서 설치 화면까지 데려갑니다.</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- 안심 -->
+  <section class="section" aria-labelledby="safe-title">
+    <span class="kicker">학생 정보</span>
+    <h2 id="safe-title">개발자는 학생 이름을 모릅니다</h2>
+    <div class="split">
+      <div class="card">
+        <ul class="checks">
+          <li><strong>학생 이름·명단·호출 내용은 학교 시트에만 있습니다.</strong> 학교 관리자 선생님의 구글 계정 안에 있고, 개발자가 운영하는 서버로 가지 않습니다.</li>
+          <li><strong>가입·로그인이 없습니다.</strong> 선생님은 교사용 링크로, 칠판은 연결할 때 받은 토큰으로 학교 서버에 닿습니다.</li>
+          <li><strong>개발자가 아는 것은 공개 학교 목록뿐입니다.</strong> 칠판에서 학교를 고를 수 있도록 학교 이름·학교 코드·교육청·학교급·학교 서버 주소만 올라갑니다.</li>
+          <li><strong>코드가 공개돼 있습니다.</strong> 무엇을 하는지 <a href="https://github.com/dudwls901/chilpari" rel="noopener">GitHub 저장소</a>에서 직접 볼 수 있습니다.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <ul class="checks">
+          <li><strong>이 페이지는 파일만 내려 줍니다.</strong> 분석 도구·광고·추적 코드가 없고, 아무것도 받거나 기록하지 않습니다.</li>
+          <li><strong>호출 음성은 칠판 안에서만.</strong> 이름이 든 문장을 바깥 음성 서비스로 보내지 않습니다.</li>
+          <li><strong>교사용 링크가 새면 바꿀 수 있습니다.</strong> 관리자가 시트 메뉴에서 열쇠를 새로 만들면 옛 링크는 바로 막힙니다.</li>
+          <li><strong>호출 기록은 오래 두지 않습니다.</strong> 학교 시트의 정리 작업이 만들어진 지 24시간 지난 호출의 보낸 사람·이름·메시지·장소를 비웁니다.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 준비물 -->
+  <section class="section" aria-labelledby="need-title">
+    <span class="kicker">준비물</span>
+    <h2 id="need-title">이것만 있으면 됩니다</h2>
+    <div class="grid">
+      <article class="card">
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span>
+        <h3>안드로이드 전자칠판</h3>
+        <p>안드로이드 11 이상이고, 브라우저로 받은 앱(APK)을 설치할 수 있어야 합니다. 플레이스토어는 쓰지 않습니다.</p>
+      </article>
+      <article class="card">
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></span>
+        <h3>관리자의 구글 계정</h3>
+        <p>학교 서버가 될 구글 시트를 둘 계정입니다. 학교(교육청) 계정이 웹앱의 ‘모든 사용자’ 공개를 막아 두었으면 개인 구글 계정(Gmail)으로 합니다.</p>
+      </article>
+      <article class="card">
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg></span>
+        <h3>선생님 폰이나 PC</h3>
+        <p>브라우저만 있으면 됩니다. 교사용 링크를 즐겨찾기해 두고 씁니다.</p>
+      </article>
+    </div>
+    <p class="note">걸리는 시간: 처음 한 번 PC에서 15분쯤, 교실마다 칠판 앞에서 3분쯤.</p>
+  </section>
+
+  <!-- 지금 단계 -->
+  <section class="section" aria-labelledby="stage-title">
+    <div class="card stage">
+      <h2 id="stage-title">지금은 시범(PoC) 단계입니다</h2>
+      <p>칠팔이는 아직 실제 교실 칠판에서 확인하며 고치는 중입니다. 기능과 화면은 바뀔 수 있고, 학교 환경(칠판 기종, 학교망, 구글 계정 정책)에 따라 안 되는 부분이 있을 수 있습니다.</p>
+      <p>써 보시다가 막히거나 이상한 점이 있으면 <a href="https://github.com/dudwls901/chilpari/issues" rel="noopener">GitHub 이슈</a>로 알려 주세요. 이슈는 공개되므로 학생 이름·학교 주소·교사용 링크는 쓰지 마세요.</p>
+    </div>
+  </section>
+
+  <!-- 시작하기 -->
+  <section class="section cta" aria-labelledby="cta-title">
+    <h2 id="cta-title">시작하기</h2>
+    <p>학교 관리자 선생님은 설치 안내부터, 선생님들은 선생님 안내를 보세요.</p>
+    <div class="btns">
+      <a class="btn" href="guide/">설치 안내 (관리자용)</a>
+      <a class="btn secondary" href="guide/teacher/">선생님 안내</a>
+      <a class="btn secondary" href="https://is.gd/chilpari" rel="noopener">칠판 앱 받기 <small>is.gd/chilpari</small></a>
+    </div>
+    <p class="note">칠판 앱 주소는 칠판 브라우저 주소창에 <strong>is.gd/chilpari</strong>를 그대로 입력하면 됩니다. 공개 GitHub Release의 최신 칠판 앱(APK)으로 갑니다.</p>
+  </section>
+</main>
+
+<footer>
+  <p>칠팔이 · 코드는 <a href="https://github.com/dudwls901/chilpari" rel="noopener">GitHub</a>에 공개돼 있습니다 · 질문·문제는 <a href="https://github.com/dudwls901/chilpari/issues" rel="noopener">GitHub 이슈</a>로.</p>
+  <p>그림 속 이름(별하율, 숲지윤 등)과 급식·공지는 모두 가짜 예시입니다.</p>
+</footer>
+</body>
+</html>
