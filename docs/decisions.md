@@ -61,6 +61,7 @@
 | 학교망 | [확인필요] | 보드의 학교 Wi-Fi에서 Apps Script 주소(script.google.com)가 열리는지 실측. 이 서비스 방식의 전제 조건 |
 | 앱 배포 | [결정] | 플레이스토어를 쓰지 않는다(보드에 구글 로그인이 필요해 가입 없음 원칙과 학교 기기 관리에 맞지 않음). APK 직접 설치(보드에서 설치 가능 확인). 업데이트는 수동이라 PoC-2 이후 절차를 단순화한다 |
 | 추가 실험 조건 | [제안] | 화면 잠금·앱 잠금 상태에서 호출 표시, 보드 음소거 안내(B4) |
+| APK 공개 배포 | [결정](2026-12-26, 사용자) | 칠판이 로그인 없이 받도록 서명된 APK를 공개 GitHub Release로 배포한다. `v*` 태그 실행에서만 `release` 워크플로우의 `publish` 작업(서명 비밀 없음, `contents: write`)이 태그 이름으로 Release를 만들고(`--latest`, 정식), `chilpari-board-vX.Y.Z.apk`·그 `.sha256`·고정 이름 `chilpari-board.apk`·버전 정보 `chilpari-board.json`을 올린다(재실행은 덮어쓰기). 고정 최신 주소 `releases/latest/download/chilpari-board.apk`, 앱의 새 버전 확인은 `releases/latest/download/chilpari-board.json`(`{"format":1,"versionCode","versionName","sha256","apk"}`). 수동 실행은 지금처럼 Actions 결과물만. 자세한 내용은 `android-release.md` 3-1절 |
 
 ## 개발 방식
 

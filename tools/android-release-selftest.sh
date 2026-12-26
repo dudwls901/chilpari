@@ -38,6 +38,14 @@ OUT_DIR="$work/out" \
 # 체크섬 파일이 APK와 맞는지 확인한다.
 (cd "$work/out" && shasum -a 256 -c ./*.sha256)
 
+# 버전 정보 파일의 sha256이 APK와 맞는지 확인한다.
+meta_sha="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).sha256)' "$work/out/chilpari-board.json")"
+apk_sha="$(shasum -a 256 "$work"/out/chilpari-board-v*.apk | cut -d' ' -f1)"
+if [ "$meta_sha" != "$apk_sha" ]; then
+  echo "chilpari-board.json 의 sha256이 APK와 다르다" >&2
+  exit 1
+fi
+
 # 임시 keystore가 산출물 폴더나 저장소에 남지 않았는지 확인한다.
 if find "$work/out" "$root/android" -name '*.p12' -o -name '*.jks' -o -name '*.keystore' | grep -q .; then
   echo "keystore 파일이 남아 있다" >&2
