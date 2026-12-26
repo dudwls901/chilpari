@@ -64,6 +64,7 @@ test('시트를 열 때 알림: 시트·학교 등록·교사용 열쇠 중 하�
   ];
   for (const [facts, want] of rows) assert.equal(needsSetupNotice(facts), want, JSON.stringify(facts));
   assert.match(SETUP_NOTICE.message, /칠팔이 > 처음 설정/);
+  assert.match(SETUP_NOTICE.message, /칠팔이 > 도움말/, '그림 안내를 찾는 메뉴도 알려 준다');
 });
 
 test('웹앱 배포 절차: 실행 나, 액세스 모든 사용자, /exec 주소', () => {

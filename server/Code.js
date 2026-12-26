@@ -32,6 +32,7 @@ function doGet(e) {
     tpl.teacherKey = keyInfo.urlKey;
     tpl.keyRequired = keyInfo.required ? 'yes' : 'no';
     tpl.approveBase = keyInfo.required ? webAppUrl_() : ''; // 승인 화면 주소. 옛 화면 코드(`이어서 승인` 카드)와의 약속이라 남긴다 (열쇠가 없는 서버는 승인이 없다)
+    tpl.teacherGuide = guideUrls_().teacher; // 머리줄 `사용법` 링크(교사 안내, 공개 값. server/ScreenUpdate.js)
     screenShellFields_(tpl);
     return tpl
       .evaluate()

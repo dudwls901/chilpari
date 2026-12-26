@@ -108,7 +108,8 @@ const T0 = Date.parse('2026-03-02T01:00:00.000Z');
 
 // 기본은 열쇠가 있는 서버를 교사용 링크(&k=TK)로 연 경우다(urlKey: null은 주소에 k가 없는 경우, required: false는 열쇠가 없는 이행 중 서버). 모든 서버 호출은 첫 인자로 열쇠(expectKey)를 보내야 하고,
 // 아니면 가짜 google.script.run이 던진다(시험이 실패한다). 기록(pending)의 args에는 열쇠를 뺀 나머지만 남긴다.
-function openPage({ stored = null, storageFails = false, setItemFails = false, session = null, sessionFails = false, urlKey = TK, required = true, storedKey = null, expectKey, extraStorage = {}, visible = false, camera = null } = {}) {
+function openPage({ stored = null, storageFails = false, setItemFails = false, session = null, sessionFails = false, urlKey = TK, required = true, storedKey = null, expectKey, extraStorage = {}, visible = false, camera = null, guideLine } = {}) {
+  // guideLine: 서버가 끼워 준 교사 안내 주소 줄을 바꿀 때(옛 서버 흉내). undefined면 그대로
   // visible: 화면이 보이는가(document.hidden의 반대). 기본은 가려 둬서 칠판 연결 목록 묻기(5초)가 다른 시험의 타이머에 끼지 않게 한다.
   // camera: null이면 카메라·BarcodeDetector가 없는 브라우저, 객체면 { getUserMedia, BarcodeDetector }
   const els = makeDom();
@@ -116,7 +117,7 @@ function openPage({ stored = null, storageFails = false, setItemFails = false, s
   if (stored !== null) storage[KEY] = stored;
   if (storedKey !== null) storage[KEY_STORE] = storedKey;
   const wantKey = expectKey ?? (/^[A-Za-z0-9_-]{43}$/.test(urlKey ?? '') ? urlKey : /^[A-Za-z0-9_-]{43}$/.test(storedKey ?? '') ? storedKey : '');
-  const [coreScript, pageScript] = (() => { const sc = pageScripts({ urlKey, required }); return [sc[0], sc.at(-1)]; })();
+  const [coreScript, pageScript] = (() => { const sc = pageScripts({ urlKey, required }); return [sc[0], guideLine === undefined ? sc.at(-1) : sc.at(-1).replace(/^  var TEACHER_GUIDE_URL = .*$/m, guideLine)]; })();
   const sessionStore = {};
   if (session !== null) sessionStore[RECENT_KEY] = session;
   const pending = []; // { name, args, ok(result), fail() } 서버 호출 기록
@@ -201,6 +202,36 @@ const chipLabels = (p) => p.els.classes.children.map((c) => c.textContent);
 const studentLabels = (p) => p.els.students.children.map((c) => c.textContent);
 const chip = (p, label) => p.els.classes.children.find((c) => c.textContent === label);
 const student = (p, label) => p.els.students.children.find((c) => c.textContent === label);
+
+// ---------- 사용법 링크 (교사 안내) ----------
+const TEACHER_GUIDE = setup().run('SCREEN_PAGE_URL') + 'guide/teacher/'; // 주소는 SCREEN_PAGE_URL에서 만든다(절대 규칙 4)
+
+test('사용법 링크: 머리줄에 있고, 새 탭·opener 없음·referrer 없음으로 열린다. 주소는 화면 파일에 없고 서버가 끼운다', () => {
+  const tag = (PAGE.match(/<a [^>]*id="guide-link"[^>]*>사용법<\/a>/) || [''])[0];
+  assert.ok(tag, '머리줄에 `사용법` 링크가 있다');
+  assert.ok(PAGE.indexOf(tag) > PAGE.indexOf('<header>') && PAGE.indexOf(tag) < PAGE.indexOf('</header>'), '머리줄 안');
+  for (const want of ['target="_blank"', 'rel="noopener noreferrer"', 'referrerpolicy="no-referrer"', 'hidden']) assert.ok(tag.includes(want), want);
+  assert.ok(!/href=/.test(tag), '주소는 화면 JS가 서버 값으로 넣는다');
+  assert.ok(EXPANDED.includes(`var TEACHER_GUIDE_URL = '${TEACHER_GUIDE}';`), 'doGet이 교사 안내 주소를 끼운다');
+});
+
+test('사용법 링크: 경우마다 보이는지와 주소 (열쇠가 없어 멈춘 화면에서도 보인다, 옛 서버면 숨긴다)', () => {
+  const rows = [
+    // [경우, openPage 옵션, 보이나]
+    ['교사용 링크로 연 화면', {}, true],
+    ['열쇠 없는 주소(교사용 링크가 필요합니다)', { urlKey: null }, true],
+    ['열쇠가 없는 이행 중 서버', { urlKey: null, required: false }, true],
+    ['옛 서버(값 없음)', { guideLine: '' }, false],
+    ['옛 서버(빈 값)', { guideLine: "  var TEACHER_GUIDE_URL = '';" }, false],
+    ['https가 아닌 값', { guideLine: "  var TEACHER_GUIDE_URL = 'javascript:alert(1)';" }, false],
+  ];
+  for (const [label, opts, shown] of rows) {
+    const p = openPage(opts);
+    const a = p.els['guide-link'];
+    assert.equal(a.hidden, !shown, label);
+    assert.equal(a.href ?? '', shown ? TEACHER_GUIDE : '', label);
+  }
+});
 
 // ---------- 이름 ----------
 test('처음 열면 이름을 묻고, 서버는 아직 부르지 않는다', () => {
