@@ -41,6 +41,19 @@ import kr.chilpari.board.settings.SaveResult
 import kr.chilpari.board.settings.ScreenSettings
 import kr.chilpari.board.settings.SettingsStore
 import kr.chilpari.board.settings.SettingsStores
+import kr.chilpari.board.update.AndroidUpdater
+import kr.chilpari.board.update.DownloadResult
+import kr.chilpari.board.update.FetchResult
+import kr.chilpari.board.update.InstallEvents
+import kr.chilpari.board.update.InstallOutcome
+import kr.chilpari.board.update.Problem
+import kr.chilpari.board.update.ReleaseHttp
+import kr.chilpari.board.update.Step
+import kr.chilpari.board.update.UpdateEffect
+import kr.chilpari.board.update.UpdateMachine
+import kr.chilpari.board.update.UpdateMemo
+import kr.chilpari.board.update.UpdateRules
+import kr.chilpari.board.update.UpdateState
 
 /** 저장소를 [SettingsGateway]로 보이게 하는 어댑터. */
 class StoreSettingsGateway(private val store: SettingsStore) : SettingsGateway {
@@ -102,6 +115,27 @@ class SettingsActivity : Activity(), SettingsView {
     private var rendering = false
     private lateinit var permissionPresenter: PermissionGuidePresenter
     private val permissionRows = mutableMapOf<PermissionKind, PermissionRowViews>()
+    private lateinit var updates: UpdateMachine
+    private lateinit var updateStatus: TextView
+    private lateinit var updateNote: TextView
+    private lateinit var updateCheckButton: Button
+    private lateinit var updateInstallButton: Button
+    private val updateWorker = MainThreadBackground()
+    private val installListener = object : InstallEvents.Listener {
+        override fun onConfirm(confirm: Intent) {
+            runOnUiThread {
+                try {
+                    startActivity(confirm)
+                } catch (e: Exception) {
+                    updateStep(updates.onInstallResult(InstallOutcome.FAILED))
+                }
+            }
+        }
+
+        override fun onOutcome(outcome: InstallOutcome) {
+            runOnUiThread { updateStep(updates.onInstallResult(outcome)) }
+        }
+    }
 
     private class PermissionRowViews(val status: TextView, val guide: TextView, val button: Button)
 
@@ -135,6 +169,7 @@ class SettingsActivity : Activity(), SettingsView {
             },
         )
         permissionPresenter.refresh()
+        startUpdates()
         if (debuggable) window.decorView.viewTreeObserver.addOnGlobalLayoutListener { LayoutAudit.run("settings", window.decorView) }
         AndroidSettingsOpener.cancelNotification(this) // '연결 설정 열기' 알림이 남아 있으면 지운다
     }
@@ -143,6 +178,90 @@ class SettingsActivity : Activity(), SettingsView {
     override fun onResume() {
         super.onResume()
         if (::permissionPresenter.isInitialized) permissionPresenter.refresh()
+        // 설치 허용 설정에서 돌아왔으면 이어서 받는다(허용하지 않았으면 안내만)
+        if (::updates.isInitialized) updateStep(updates.onResumed(AndroidUpdater.canInstall(this)))
+    }
+
+    // ---- 앱 업데이트(2026-12-26 결정: 누를 때만 설치) ----
+
+    private fun startUpdates() {
+        updates = UpdateMachine(AndroidUpdater.currentCode, AndroidUpdater.debugBuild)
+        InstallEvents.listener = installListener
+        val memo = AndroidUpdater.readMemo(this)
+        updateStep(updates.restore(memo))
+        // 하루 넘게 확인하지 않았으면 이 화면을 열 때 조용히 확인한다(창을 띄우지 않고 이 카드에만 보인다)
+        if (UpdateRules.isDue(System.currentTimeMillis(), memo?.checkedAtMs)) updateStep(updates.onCheckClicked())
+    }
+
+    private fun updateStep(step: Step) {
+        renderUpdate(step.state)
+        val app = applicationContext
+        when (val e = step.effect) {
+            UpdateEffect.None -> Unit
+            UpdateEffect.FetchInfo -> updateWorker.run({
+                ReleaseHttp().fetchInfo().also { r ->
+                    if (r is FetchResult.Ok) AndroidUpdater.writeMemo(app, UpdateMemo(System.currentTimeMillis(), r.info))
+                }
+            }) { r -> if (!isDestroyed) updateStep(updates.onFetched(r)) }
+            UpdateEffect.OpenPermissionScreen -> if (!AndroidUpdater.openPermissionScreen(this)) updateStep(updates.onPermissionScreenMissing())
+            is UpdateEffect.Download -> updateWorker.run({
+                try {
+                    AndroidUpdater.downloadAndVerify(app, e.info)
+                } catch (x: Exception) {
+                    DownloadResult.STORAGE
+                }
+            }) { r -> if (!isDestroyed) updateStep(updates.onDownloaded(r)) }
+            is UpdateEffect.Install -> updateWorker.run({ AndroidUpdater.commitInstall(app, AndroidUpdater.apkFile(app)) }) { ok ->
+                if (!ok && !isDestroyed) updateStep(updates.onSessionFailed())
+            }
+        }
+    }
+
+    private fun renderUpdate(s: UpdateState) {
+        updateCheckButton.isEnabled = !updates.busy
+        updateInstallButton.visibility = if (s is UpdateState.Available && !s.debugBuild) View.VISIBLE else View.GONE
+        updateStatus.setTextColor(color(if (s is UpdateState.Available) R.color.cp_ok else R.color.cp_ink))
+        updateStatus.text = when (s) {
+            UpdateState.Idle -> getString(R.string.update_idle)
+            UpdateState.Checking -> getString(R.string.update_checking)
+            is UpdateState.UpToDate -> getString(R.string.update_up_to_date, s.latestName)
+            is UpdateState.CheckFailed -> getString(problemRes(s.problem))
+            is UpdateState.Available -> getString(R.string.update_available, s.info.versionName)
+            is UpdateState.WaitingPermission -> getString(R.string.update_available, s.info.versionName)
+            is UpdateState.Downloading -> getString(R.string.update_downloading, s.info.versionName)
+            is UpdateState.Installing -> getString(R.string.update_available, s.info.versionName)
+        }
+        val note: String? = when (s) {
+            is UpdateState.Available -> when {
+                s.debugBuild -> getString(R.string.update_debug_note)
+                s.problem != null -> getString(problemRes(s.problem))
+                else -> getString(R.string.update_available_note)
+            }
+            is UpdateState.WaitingPermission -> getString(R.string.update_waiting_permission)
+            is UpdateState.Installing -> getString(R.string.update_installing)
+            else -> null
+        }
+        updateNote.text = note ?: ""
+        updateNote.visibility = if (note == null) View.GONE else View.VISIBLE
+        val problem = (s as? UpdateState.Available)?.problem
+        updateNote.setTextColor(color(if (problem != null) R.color.cp_bad else R.color.cp_ink2))
+        if (s is UpdateState.CheckFailed) updateStatus.setTextColor(color(R.color.cp_bad))
+    }
+
+    private fun problemRes(p: Problem): Int = when (p) {
+        Problem.CHECK_NETWORK -> R.string.update_problem_check_network
+        Problem.CHECK_BAD_INFO -> R.string.update_problem_check_bad_info
+        Problem.NEED_PERMISSION -> R.string.update_problem_need_permission
+        Problem.NO_PERMISSION_SCREEN -> R.string.update_problem_no_permission_screen
+        Problem.DOWNLOAD_NETWORK -> R.string.update_problem_download_network
+        Problem.HASH_MISMATCH -> R.string.update_problem_hash
+        Problem.WRONG_APK -> R.string.update_problem_wrong_apk
+        Problem.STORAGE -> R.string.update_problem_storage
+        Problem.TOO_LARGE -> R.string.update_problem_too_large
+        Problem.INSTALL_CANCELLED -> R.string.update_problem_cancelled
+        Problem.INSTALL_CONFLICT -> R.string.update_problem_conflict
+        Problem.INSTALL_BLOCKED -> R.string.update_problem_blocked
+        Problem.INSTALL_FAILED -> R.string.update_problem_failed
     }
 
     private fun renderPermissions(rows: List<PermissionRowState>) {
@@ -171,6 +290,7 @@ class SettingsActivity : Activity(), SettingsView {
     }
 
     override fun onDestroy() {
+        if (InstallEvents.listener === installListener) InstallEvents.listener = null
         presenter.dispose()
         super.onDestroy()
     }
@@ -319,6 +439,22 @@ class SettingsActivity : Activity(), SettingsView {
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(16), 0, 0) },
         )
         column.addView(perms, cardParams())
+
+        // 앱 업데이트 카드: 공개 GitHub Release의 최신판과 견주고, 누를 때만 받아 설치 화면을 띄운다
+        val update = card()
+        update.addView(label(R.string.update_title, TEXT_TITLE_SMALL, bold = true))
+        update.addView(label(0, TEXT_SMALL, secondary = true).apply { text = getString(R.string.update_current, kr.chilpari.board.BuildConfig.VERSION_NAME) })
+        updateStatus = label(0, TEXT_BODY, bold = true)
+        update.addView(updateStatus)
+        updateNote = label(0, TEXT_SMALL, secondary = true)
+        update.addView(updateNote)
+        updateInstallButton = button(R.string.update_install, primary = true) { updateStep(updates.onInstallClicked(AndroidUpdater.canInstall(this))) }
+        updateCheckButton = button(R.string.update_check, primary = false) { updateStep(updates.onCheckClicked()) }
+        // 자리가 모자라면(폰·큰 글자) 다음 줄로 넘긴다. 단추 안 글자는 줄을 바꿀 수 있어 잘리지 않는다.
+        val updateRow = WrapRow(this, dp(12), dp(12))
+        for (b in listOf(updateInstallButton, updateCheckButton)) updateRow.addView(b, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        update.addView(updateRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(16), 0, 0) })
+        column.addView(update, cardParams())
 
         // 칠판 QR 연결(학교 고르기부터). 다른 학교로 옮기거나 토큰이 바뀌었을 때.
         column.addView(
