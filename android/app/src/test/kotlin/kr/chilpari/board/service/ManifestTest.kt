@@ -54,6 +54,7 @@ class ManifestTest {
                 "android.permission.RECEIVE_BOOT_COMPLETED",
                 "android.permission.ACCESS_NETWORK_STATE", // 신호 기록기(#71)
                 "android.permission.SYSTEM_ALERT_WINDOW", // 오버레이 호스트(#66)
+                "android.permission.REQUEST_INSTALL_PACKAGES", // 설정 화면의 [새 버전 설치](2026-12-26)
             ),
             perms,
         )
@@ -88,6 +89,15 @@ class ManifestTest {
         assertFalse(r.contains("LOCKED_BOOT_COMPLETED"))
         val actions = Regex("""<action android:name="([^"]+)"""").findAll(r).map { it.groupValues[1] }.toSet()
         assertEquals(setOf("android.intent.action.BOOT_COMPLETED", "android.intent.action.MY_PACKAGE_REPLACED"), actions)
-        assertEquals(1, Regex("<receiver").findAll(main).count())
+        assertEquals(2, Regex("<receiver").findAll(main).count()) // 부팅 수신기와 설치 결과 수신기
+    }
+
+    @Test
+    fun installResultReceiverIsPrivateWithoutFilters() {
+        val at = main.indexOf("""android:name=".update.InstallResultReceiver"""")
+        assertTrue("설치 결과 수신기 선언 없음", at >= 0)
+        val block = main.substring(main.lastIndexOf("<receiver", at), main.indexOf("/>", at))
+        assertTrue(block.contains("""android:exported="false""""))
+        assertFalse(block.contains("intent-filter"))
     }
 }

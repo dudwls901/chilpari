@@ -10,6 +10,7 @@ import kr.chilpari.board.settings.PollerSettingsResult
 import kr.chilpari.board.settings.SettingsStores
 import kr.chilpari.board.pairing.PairingActivity
 import kr.chilpari.board.ui.PermissionSetupActivity
+import kr.chilpari.board.update.AndroidUpdater
 
 /**
  * 앱 화면. 오버레이 권한이 없을 때, 이 화면이 앞에 있는 동안만 서비스가 쥔 보드 화면(WebView)을 이 틀에 붙여
@@ -36,8 +37,10 @@ class MainActivity : Activity() {
         if (savedInstanceState == null) {
             if (SettingsStores.create(applicationContext).readForPoller() !is PollerSettingsResult.Ok) {
                 startActivity(PairingActivity.intent(this))
-            } else if (PermissionSetupActivity.needed(this)) {
-                startActivity(PermissionSetupActivity.intent(this))
+            } else {
+                if (PermissionSetupActivity.needed(this)) startActivity(PermissionSetupActivity.intent(this))
+                // 하루 한 번 새 앱 버전이 있는지 조용히 확인해 기록만 남긴다(창·알림 없음, 설치 안 함). 연결 설정 화면이 보인다.
+                AndroidUpdater.checkQuietlyIfDue(this)
             }
         }
     }
