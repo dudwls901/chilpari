@@ -4,6 +4,7 @@
 // 어떤 문구도 서버가 알려 준 단계보다 앞서 "보드에 닿았다·학생이 봤다"고 말하지 않는다.
 import { CHIP, cardView, buildSendRequest, formatClock, STATUS_NETWORK_TEXT, STATUS_FAIL_TEXT, SEND_NETWORK_TEXT, describeSendError } from './teacher-view.js';
 import { STATUS } from './state.js';
+import { SCHEDULE_STATUS } from './schedule.js';
 
 // ---------- 안내 문구 ----------
 
@@ -23,6 +24,8 @@ const GUIDANCE = Object.freeze({
   [CHIP.DISPLAY_ATTEMPTED]: '보드에 띄웠습니다. 학생이 봤는지는 알 수 없습니다. 꼭 알아야 하면 교실에 전화하세요. 같은 호출을 다시 보낼 필요는 없습니다.',
   [CHIP.NO_RESPONSE]: '보드가 호출을 받았다는 신호가 아직 없습니다. 보드가 켜져 있고 연결됐는지 보세요. 급하면 [다시 호출]하거나 교실에 전화하세요. 먼저 보낸 호출이 늦게 도착하면 같은 호출이 두 번 보일 수 있습니다.',
   [CHIP.EXPIRED]: '보드에 띄우기 전에 시간이 지났습니다. 필요하면 [다시 호출]하거나 교실에 전화하세요.',
+  [CHIP.SCHEDULED]: '예약한 시각이 되면 학교 서버가 칠판으로 보냅니다. 이 창을 닫아도 됩니다. 취소하려면 아래 [예약 목록]에서 [취소]를 누르세요.',
+  [CHIP.CANCELED]: '예약을 취소해서 보내지 않았습니다.',
 });
 
 export function guidanceFor(kind) {
@@ -42,6 +45,10 @@ const clock = (iso) => formatClock(Date.parse(iso));
 // 단계별 시각 줄. 서버가 알려 준 단계만 시각을 보이고, 아직 없는 단계는 "아직 없음"이라고 쓴다.
 // 낮은 상태의 카드에 높은 단계의 시각이 남아 있어도 보이지 않는다(거짓 도달 방지).
 function stageLines(card) {
+  if (card.status === SCHEDULE_STATUS.SCHEDULED) {
+    return [{ key: 'scheduled', text: `예약 ${clock(card.createdAt).slice(0, 5)}에 보낼 예정 (아직 보내지 않음)` }];
+  }
+  if (card.status === SCHEDULE_STATUS.CANCELED) return [{ key: 'canceled', text: '예약 취소 (보내지 않음)' }];
   const lines = [{ key: 'sent', text: `보냄 ${clock(card.createdAt)}` }];
   const reached = card.status === STATUS.BOARD_RECEIVED || card.status === STATUS.DISPLAY_ATTEMPTED;
   if (hasTime(card.receivedAt) && card.status !== STATUS.ACCEPTED) lines.push({ key: 'received', text: `보드 수신 ${clock(card.receivedAt)}` });

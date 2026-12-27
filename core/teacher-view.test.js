@@ -4,7 +4,7 @@ import { CONFIG } from './config.js';
 import {
   CHIP, DISPLAY_ATTEMPTED_NOTE, deriveTeacherStatus, deviceToServerNow, buildSendRequest, describeLocalSendError, describeSendError,
   SEND_NETWORK_TEXT, parseSendResult, makeCard, addCard, pickPollIds, applyStatuses, cardView, formatClock, serializeCards, parseCards,
-  MAX_CARDS, MAX_MISSES,
+  MAX_CARDS, MAX_MISSES, nextScheduleDelayMs,
 } from './teacher-view.js';
 
 const NO_RESPONSE_SEC = 20;
@@ -48,7 +48,7 @@ for (const [name, status, ageSec, kind] of TABLE) {
 
 test('다시 호출은 응답 없음·만료에서만 쓸 수 있다', () => {
   for (const kind of Object.values(CHIP)) {
-    const status = { ACCEPTED: 'ACCEPTED', RECEIVED: 'BOARD_RECEIVED', DISPLAY_ATTEMPTED: 'DISPLAY_ATTEMPTED', EXPIRED: 'EXPIRED', NO_RESPONSE: 'ACCEPTED' }[kind];
+    const status = { ACCEPTED: 'ACCEPTED', RECEIVED: 'BOARD_RECEIVED', DISPLAY_ATTEMPTED: 'DISPLAY_ATTEMPTED', EXPIRED: 'EXPIRED', NO_RESPONSE: 'ACCEPTED', SCHEDULED: 'SCHEDULED', CANCELED: 'CANCELED' }[kind];
     const age = kind === CHIP.NO_RESPONSE ? 30 : 1;
     const r = deriveTeacherStatus({ status, createdAt: created, expiresAt: expires }, null, iso(T0 + age * 1000), cfg);
     assert.equal(r.kind, kind);
@@ -220,7 +220,9 @@ test('로컬 검사 오류 안내', () => {
 
 test('sendCall 응답 검사: 올바른 응답만 카드가 된다', () => {
   const good = { ok: true, call: { id: hexId(1), seq: 4, status: 'ACCEPTED', createdAt: created, expiresAt: expires } };
-  assert.deepEqual(parseSendResult(good), { ok: true, call: { id: hexId(1), createdAt: created, expiresAt: expires } });
+  assert.deepEqual(parseSendResult(good), { ok: true, call: { id: hexId(1), createdAt: created, expiresAt: expires, status: 'ACCEPTED' } });
+  assert.equal(parseSendResult({ ok: true, call: { ...good.call, status: 'SCHEDULED' } }).call.status, 'SCHEDULED');
+  assert.equal(parseSendResult({ ok: true, call: { ...good.call, status: 'DISPLAY_ATTEMPTED' } }).call.status, 'ACCEPTED', '모르는 상태는 접수로');
   for (const bad of [undefined, null, { ok: false, error: 'busy' }, { ok: true }, { ok: true, call: { id: 'short', createdAt: created, expiresAt: expires } },
     { ok: true, call: { id: hexId(1), createdAt: 'x', expiresAt: expires } }, { ok: true, call: { id: hexId(1), createdAt: created } }, { ok: true, call: { id: hexId(1).toUpperCase(), createdAt: created, expiresAt: expires } }]) {
     assert.equal(parseSendResult(bad).ok, false, JSON.stringify(bad));
@@ -421,4 +423,65 @@ test('예전 저장 모양(단계 필드 없음)도 읽고 빈 글자로 채운�
   assert.deepEqual([b.receivedAt, b.displayedAt, b.displayState], ['', '', ''], '저장값이 접수 카드에 표시 시각을 붙여도 버린다');
   const [c] = parseCards(JSON.stringify({ v: 1, cards: [{ ...old, status: 'BOARD_RECEIVED', receivedAt: later(2), displayedAt: later(3), displayState: 'UNKNOWN' }] }));
   assert.deepEqual([c.receivedAt, c.displayedAt, c.displayState], [later(2), '', '']);
+});
+
+// ---------- 예약 호출 (2026-12-27) ----------
+const AT = iso(T0 + 3_600_000); // 한 시간 뒤 예약
+const scheduledCard = () => makeCard({ type: 'STUDENT', grade: 1, class: 2, number: 3, name: '별하율' }, { id: hexId(9), createdAt: AT, expiresAt: iso(T0 + 4_200_000), status: 'SCHEDULED' }, T0);
+
+test('예약 카드: 칩은 예약, 보드에 닿았다는 말이 없고 다시 호출할 수 없다', () => {
+  const card = scheduledCard();
+  assert.equal(card.status, 'SCHEDULED');
+  assert.equal(card.offsetMs, 0, '앞으로의 시각으로 시계 차이를 어림하지 않는다');
+  for (const age of [0, 3600, 3700, 9999]) {
+    const v = cardView(card, T0 + age * 1000, CONFIG);
+    assert.equal(v.chip.kind, CHIP.SCHEDULED, '예약 시각이 지나도 서버가 옮겼다고 할 때까지 예약');
+    assert.equal(v.chip.label, '예약');
+    assert.equal(v.chip.canRecall, false);
+    assert.equal(v.chip.serverFinal, false);
+    assert.ok(!/띄웠|수신|전달|도달/.test(v.chip.note), v.chip.note);
+  }
+  assert.match(cardView(card, T0, CONFIG).timeText, /^\d\d:\d\d 예약$/);
+});
+
+test('예약 카드 상태 변화: 예약 → 접수(풀림) → 표시 시도, 취소는 확정, 거꾸로 가지 않는다', () => {
+  let cards = [scheduledCard()];
+  const ask = (status, extra = {}) => { cards = applyStatuses(cards, { calls: [{ id: hexId(9), status, ...extra }], boards: {} }, [hexId(9)]); return cards[0]; };
+  assert.equal(ask('SCHEDULED').status, 'SCHEDULED');
+  assert.equal(ask('ACCEPTED').status, 'ACCEPTED');
+  assert.equal(ask('SCHEDULED').status, 'ACCEPTED', '뒤로 가지 않는다');
+  assert.equal(cardView(cards[0], T0, CONFIG).timeText.endsWith('보냄'), true);
+  const c2 = applyStatuses([scheduledCard()], { calls: [{ id: hexId(9), status: 'CANCELED', receivedAt: created }], boards: {} }, [hexId(9)])[0];
+  assert.equal(c2.status, 'CANCELED');
+  assert.equal(c2.serverFinal, true);
+  assert.equal(c2.receivedAt, '', '취소 카드에 수신 시각을 두지 않는다');
+  assert.equal(cardView(c2, T0, CONFIG).chip.label, '예약 취소');
+  assert.equal(applyStatuses([c2], { calls: [{ id: hexId(9), status: 'DISPLAY_ATTEMPTED' }], boards: {} }, [hexId(9)])[0].status, 'CANCELED');
+});
+
+test('예약 카드: 예약 시각 전에는 상태를 묻지 않고, 그때까지 남은 시간을 알려 준다', () => {
+  const card = scheduledCard();
+  const normal = makeCard({ type: 'CLASS', grade: 1, class: 1 }, { id: hexId(1), createdAt: created, expiresAt: expires }, T0);
+  assert.deepEqual(pickPollIds([card, normal], 50, T0), [hexId(1)]);
+  assert.deepEqual(pickPollIds([card, normal], 50, T0 + 3_600_000), [hexId(9), hexId(1)], '예약 시각 정각부터 묻는다');
+  assert.deepEqual(pickPollIds([card, normal]), [hexId(9), hexId(1)], '시각을 주지 않으면 예전처럼');
+  assert.equal(nextScheduleDelayMs([card, normal], T0), 3_600_000);
+  assert.equal(nextScheduleDelayMs([normal], T0), null);
+  assert.equal(nextScheduleDelayMs([card], T0 + 3_600_000), null);
+});
+
+test('예약 카드는 저장했다가 읽어도 예약이다', () => {
+  const back = parseCards(serializeCards([scheduledCard()]));
+  assert.equal(back[0].status, 'SCHEDULED');
+  assert.equal(back[0].serverFinal, false);
+});
+
+test('예약 오류 코드도 안내한다', () => {
+  assert.match(describeSendError({ ok: false, error: 'past_time' }, LIMITS), /지난 시각/);
+  assert.match(describeSendError({ ok: false, error: 'already_sent' }, LIMITS), /취소할 수 없/);
+});
+
+test('로컬 검사 오류: 예약 시각을 고르지 않음·지난 시각', () => {
+  assert.match(describeLocalSendError('no_when', LIMITS), /시각/);
+  assert.match(describeLocalSendError('past_time', LIMITS), /지난 시각/);
 });
