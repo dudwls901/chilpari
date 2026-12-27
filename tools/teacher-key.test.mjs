@@ -272,3 +272,35 @@ test('링크 창: 링크를 QR로도 그린다(창 안의 화면용 core, 링크
   assert.equal(ops.length, 1 + qr.modules.flat().filter(Boolean).length);
   assert.ok(els.qr.width > 0 && els.qr.width === els.qr.height);
 });
+
+test('링크 창: 교사 안내 링크를 함께 보인다(공개 페이지 주소, 새 탭·referrer 없음, 열쇠 없음)', () => {
+  const t = env();
+  t.run('menuTeacherLink()');
+  const html = t.dialogs.at(-1).output.content;
+  const a = html.match(/<a [^>]*id="teacher-guide"[^>]*>/);
+  assert.ok(a, '교사 안내 링크가 있다');
+  const href = a[0].match(/href="([^"]*)"/)[1];
+  assert.match(href, /^https:\/\/[^?#]*guide\/teacher\/$/, '서버가 guideUrls_().teacher를 끼운다');
+  assert.ok(!href.includes(TK) && !a[0].includes(TK), '열쇠는 안내 링크에 들어가지 않는다');
+  assert.match(a[0], /target="_blank"/);
+  assert.match(a[0], /rel="noopener noreferrer"/);
+  assert.match(a[0], /referrerpolicy="no-referrer"/);
+  assert.ok(LINK_PAGE.includes('href="<?= teacherGuide ?>"'), '창 파일에는 주소를 쓰지 않는다');
+
+  // https로 시작할 때만 보인다
+  const shown = (hrefValue) => {
+    const els = {};
+    const el = (id, init = {}) => (els[id] = { id, hidden: false, value: '', textContent: '', className: '', listeners: {}, addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }, ...init });
+    el('link', { value: `${URL_}?page=teacher&k=${TK}` });
+    el('message'); el('copy'); el('close'); el('qr-box', { hidden: true }); el('qr');
+    el('teacher-guide', { hidden: true, getAttribute: (n) => (n === 'href' ? hrefValue : null) });
+    const sandbox = { document: { getElementById: (id) => els[id] }, navigator: {}, google: { script: { host: { close() {} } } } };
+    vm.createContext(sandbox);
+    for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) vm.runInContext(m[1], sandbox);
+    return !els['teacher-guide'].hidden;
+  };
+  assert.equal(shown(href), true);
+  assert.equal(shown(''), false);
+  assert.equal(shown('http://example.test/'), false);
+  assert.equal(shown('javascript:alert(1)'), false);
+});
