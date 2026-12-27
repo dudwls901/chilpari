@@ -25,10 +25,11 @@ jobs:
     outputs:
       has_key: ${{ steps.key.outputs.has_key }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
+          package-manager-cache: false # 비밀을 쓰는 워크플로우라 자동 캐시를 쓰지 않는다
       - name: 단위 테스트와 core 복사본 확인
         run: |
           node --test
@@ -56,9 +57,11 @@ jobs:
 
       - name: 묶음 올리기 (Pages 아티팩트)
         if: steps.key.outputs.has_key == 'true'
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: _site
+          # v4부터 점 파일을 빼므로 .nojekyll을 지금처럼 함께 올린다(_site는 빌드 결과라 .git이 없다)
+          include-hidden-files: true
 
   deploy:
     name: GitHub Pages 배포
@@ -74,4 +77,4 @@ jobs:
     steps:
       - name: 배포
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
