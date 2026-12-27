@@ -11,6 +11,8 @@ const T0 = Date.parse('2026-12-10T09:00:00.000Z');
 const at = (ms) => new Date(T0 + ms).toISOString();
 const MIN = 60 * 1000;
 const H = 60 * MIN;
+const D = 24 * H;
+const R = 30 * D; // 본문 보존 기간 30일 (BODY_RETENTION_SEC)
 
 function env(options = {}) {
   const { data, ...rest } = options;
@@ -104,7 +106,7 @@ test('만료: 지난 접수·보드 수신만 EXPIRED로 바꾸고 상태 칸 �
   assert.deepEqual(t.calls.log.values.map((w) => ({ r: w.r, c: w.c, v: w.v })), [{ r: 2, c: 13, v: [['EXPIRED'], ['EXPIRED']] }]);
   assert.deepEqual([1, 2, 3, 4, 5].map((n) => t.col(n + 1, '상태')), ['EXPIRED', 'EXPIRED', 'DISPLAY_ATTEMPTED', 'EXPIRED', 'ACCEPTED']);
   assert.equal(t.col(3, '수신시각'), at(MIN), '다른 열은 그대로');
-  assert.equal(t.col(2, '이름'), '별하율', '24시간 전에는 본문을 남긴다');
+  assert.equal(t.col(2, '이름'), '별하율', '30일 전에는 본문을 남긴다');
 });
 
 test('만료 시각 정각은 아직 만료가 아니다', () => {
@@ -125,30 +127,30 @@ test('떨어져 있는 행은 따로 쓴다 (사이의 행을 덮어쓰지 않�
 
 // ---- 본문 삭제 ----
 
-test('본문 삭제: 24시간이 지난 행의 보낸사람·이름·메시지·장소만 비우고 순번·상태·시각은 남긴다', () => {
+test('본문 삭제: 30일이 지난 행의 보낸사람·이름·메시지·장소만 비우고 순번·상태·시각은 남긴다', () => {
   const old = callRow({ 순번: 1, 호출ID: uid(1), 상태: 'DISPLAY_ATTEMPTED', 수신시각: at(MIN), 표시시각: at(2 * MIN), 표시상태: 'UNKNOWN' });
   const t = env({ data: [old, callRow({ 순번: 2, 호출ID: uid(2), 생성시각: at(2 * H), 만료시각: at(2 * H + 10 * MIN), 상태: 'DISPLAY_ATTEMPTED' })] });
-  t.at(24 * H + MIN);
+  t.at(R + MIN);
   assert.deepEqual(t.cleanup(), { ok: true, expired: 0, cleared: 1 });
   assert.deepEqual(t.row(2), callRow({ 순번: 1, 호출ID: uid(1), 상태: 'DISPLAY_ATTEMPTED', 수신시각: at(MIN), 표시시각: at(2 * MIN), 표시상태: 'UNKNOWN', 보낸사람: '', 이름: '', 메시지: '', 장소: '' }));
-  assert.equal(t.col(3, '이름'), '별하율', '24시간 안 된 행은 그대로');
+  assert.equal(t.col(3, '이름'), '별하율', '30일 안 된 행은 그대로');
   // 쓴 칸: 보낸사람(E=5) 한 칸, 이름·메시지·장소(J~L=10~12) 세 칸. 다른 열은 쓰지 않는다
   assert.deepEqual(t.writes().map((w) => [w.r, w.c, w.nr, w.nc, w.v]), [[2, 5, 1, 1, [['']]], [2, 10, 1, 3, [['', '', '']]]]);
 });
 
-test('본문 삭제: 정확히 24시간은 아직이고, 이미 비운 행은 다시 쓰지 않는다', () => {
+test('본문 삭제: 정확히 30일은 아직이고, 이미 비운 행은 다시 쓰지 않는다', () => {
   const t = env({ data: [callRow({ 순번: 1 }), callRow({ 순번: 2, 보낸사람: '', 이름: '', 메시지: '', 장소: '' })] });
-  t.at(24 * H);
+  t.at(R);
   t.cleanup();
-  assert.deepEqual(plain(t.calls.log.values).filter((w) => w.c !== 13), [], '24시간 정각에는 본문을 지우지 않는다');
-  t.at(24 * H + 1);
+  assert.deepEqual(plain(t.calls.log.values).filter((w) => w.c !== 13), [], '30일 정각에는 본문을 지우지 않는다');
+  t.at(R + 1);
   t.cleanup();
   assert.deepEqual(t.writes().filter((w) => w.c !== 13).map((w) => w.r), [2, 2], '비어 있던 3행은 쓰지 않는다');
 });
 
 test('이어진 행은 한 번에 쓴다', () => {
   const t = env({ data: [callRow({ 순번: 1 }), callRow({ 순번: 2 }), callRow({ 순번: 3 })] });
-  t.at(25 * H);
+  t.at(R + H);
   t.cleanup();
   const bodies = t.writes().filter((w) => w.c !== 13);
   assert.deepEqual(bodies.map((w) => [w.r, w.c, w.nr, w.nc]), [[2, 5, 3, 1], [2, 10, 3, 3]]);
@@ -156,7 +158,7 @@ test('이어진 행은 한 번에 쓴다', () => {
 
 test('다시 실행해도 더 쓰지 않는다 (멱등)', () => {
   const t = env({ data: [callRow({ 순번: 1 }), callRow({ 순번: 2, 상태: 'BOARD_RECEIVED' })] });
-  t.at(25 * H);
+  t.at(R + H);
   t.cleanup();
   const count = t.calls.log.values.length;
   assert.deepEqual(t.cleanup(), { ok: true, expired: 0, cleared: 0 });
@@ -165,7 +167,7 @@ test('다시 실행해도 더 쓰지 않는다 (멱등)', () => {
 
 test('읽을 수 없는 줄은 건드리지 않는다', () => {
   const t = env({ data: [callRow({ 순번: '' }), callRow({ 순번: 2, 만료시각: '아님', 생성시각: '아님' })] });
-  t.at(48 * H);
+  t.at(R + D);
   assert.deepEqual(t.cleanup(), { ok: true, expired: 0, cleared: 0 });
   assert.deepEqual(t.calls.log.values, []);
 });
@@ -189,7 +191,7 @@ test('보낸 호출을 시간 순서대로 정리한다 (sendCall로 쓴 줄, �
   assert.equal(t.col(3, '상태'), 'ACCEPTED');
   t.at(11 * MIN + 1);
   assert.equal(t.cleanup().expired, 1);
-  t.at(25 * H);
+  t.at(R + H);
   assert.deepEqual(t.cleanup(), { ok: true, expired: 0, cleared: 2 });
   for (const r of [2, 3]) {
     assert.deepEqual([t.col(r, '보낸사람'), t.col(r, '이름'), t.col(r, '메시지'), t.col(r, '장소')], ['', '', '', '']);
@@ -232,7 +234,7 @@ test('잠금을 기다리는 사이 보드 보고가 반영돼도 덮어쓰지 �
 
 test('잠금을 10초 안에 못 얻으면 아무것도 쓰지 않고 busy', () => {
   const t = env({ data: [callRow({ 순번: 1 })], lockTimeout: true });
-  t.at(48 * H);
+  t.at(R + D);
   assert.deepEqual(t.cleanup(), { ok: false, error: 'busy' });
   assert.deepEqual(t.calls.log.values, []);
   assert.ok(!t.events.includes('unlock'), '얻지 못한 잠금은 풀지 않는다');

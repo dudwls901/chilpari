@@ -6,7 +6,7 @@ export const CONFIG = Object.freeze({
   AUTO_CLOSE_SEC: 20, // 보드의 호출 화면이 자동으로 닫히는 시간 (최소 MIN_AUTO_CLOSE_SEC)
   MIN_AUTO_CLOSE_SEC: 5,
   CALL_TTL_SEC: 600, // 호출 만료까지 10분
-  BODY_RETENTION_SEC: 86400, // 호출 본문(보낸사람, 이름, 메시지, 장소)을 남겨 두는 시간: 24시간 (정리 작업이 지운다)
+  BODY_RETENTION_SEC: 30 * 24 * 3600, // 호출 본문(보낸사람, 이름, 메시지, 장소)을 남겨 두는 시간: 30일 고정 (2026-12-27 사용자 결정, 정리 작업이 지운다)
   POLL_INTERVAL_SEC: 3,
   NO_RESPONSE_SEC: 20, // 접수 후 보드 수신이 없으면 "응답 없음"으로 보는 시간
   ALERT_REPEAT: 2, // 알림음 뒤 음성 반복 횟수
