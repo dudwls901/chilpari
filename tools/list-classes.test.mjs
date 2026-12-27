@@ -18,10 +18,14 @@ function env(options = {}) {
   const students = fakeSheet('학생', { header: options.header ?? STUDENT_HEADER, data: options.roster ?? ROSTER, stripQuote: true });
   const calls = fakeSheet('호출', { header: CALL_HEADER });
   const sheets = options.noStudents ? [calls] : options.noCalls ? [students] : [students, calls];
-  const t = setup({ sheets, ...options });
+  const props = options.props ?? {};
+  const t = setup({ sheets, ...options, props });
+  t.props = props;
   t.students = students;
+  t.run("nowIso_ = () => '2026-03-02T01:00:00.000Z'");
   t.classes = () => plain(t.run(`() => listClasses('${TEST_TEACHER_KEY}')`)());
   t.list = (...args) => plain(t.run(`(a, b) => listStudents('${TEST_TEACHER_KEY}', a, b)`)(...args));
+  t.save = (g, c, change) => plain(t.run(`(a, b, ch) => listStudents('${TEST_TEACHER_KEY}', a, b, ch)`)(g, c, change));
   return t;
 }
 
@@ -42,8 +46,8 @@ test('listClasses: 학생이 없으면 빈 목록', () => {
 test('listStudents: 그 학급만, 표시여부 N 제외, { number, name }만', () => {
   const t = env();
   const res = t.list(1, 1);
-  assert.deepEqual(res, { ok: true, students: [{ number: 1, name: '별하율' }, { number: 2, name: '숲서윤' }], apiVersion: 1 });
-  assert.deepEqual(Object.keys(res).sort(), ['apiVersion', 'ok', 'students']);
+  assert.deepEqual(res, { ok: true, students: [{ number: 1, name: '별하율' }, { number: 2, name: '숲서윤' }], seats: null, apiVersion: 1 });
+  assert.deepEqual(Object.keys(res).sort(), ['apiVersion', 'ok', 'seats', 'students']);
   assert.ok(!JSON.stringify(res).includes('봄지아'), '숨긴 학생은 응답에 없다');
   assert.ok(!JSON.stringify(res).includes('솔민준'), '다른 학급 학생은 응답에 없다');
 });
@@ -77,7 +81,7 @@ test('호출 시트가 없어도 명단은 읽을 수 있다', () => {
   assert.equal(env({ noCalls: true }).classes().ok, true);
 });
 
-test('읽기만 한다: 시트에 아무것도 쓰지 않고 잠금도 쓰지 않는다', () => {
+test('읽기만 한다(자리표 바꾸기 없이): 시트에 아무것도 쓰지 않고 잠금도 쓰지 않는다', () => {
   const t = env();
   t.classes();
   t.list(1, 1);
@@ -102,4 +106,72 @@ test('공개 함수 목록에 listClasses, listStudents가 있고 도우미는 �
   assert.equal(t.run('typeof listClasses'), 'function');
   assert.equal(t.run('typeof listStudents'), 'function');
   assert.equal(t.run('typeof studentRows_'), 'function');
+});
+
+// ---------- 자리 반영 (2026-12-27 결정, docs/design-seat-layout.md) ----------
+const LAYOUT = { rows: 1, cols: 3, cells: [2, 0, 1] };
+
+test('자리표: 저장하면 같은 응답 모양으로 돌려주고 Script Properties 키 하나에 번호만 둔다', () => {
+  const t = env();
+  const res = t.save(1, 1, { seats: LAYOUT });
+  assert.deepEqual(res, {
+    ok: true,
+    students: [{ number: 1, name: '별하율' }, { number: 2, name: '숲서윤' }],
+    seats: { ...LAYOUT, savedAt: '2026-03-02T01:00:00.000Z' },
+    apiVersion: 1,
+  });
+  assert.ok('SEAT_1_1' in t.props);
+  assert.ok(!t.props.SEAT_1_1.includes('별하율'), '이름은 저장하지 않는다');
+  assert.equal(t.students.log.values.length, 0, '시트에는 쓰지 않는다');
+  assert.deepEqual(t.events, ['lock', 'unlock'], '잠금 안에서 쓴다');
+  // 다른 교사가 읽으면 같은 자리표가 보인다. 다른 학급에는 없다
+  assert.deepEqual(t.list(1, 1).seats, { ...LAYOUT, savedAt: '2026-03-02T01:00:00.000Z' });
+  assert.equal(t.list(1, 2).seats, null);
+});
+
+test('자리표: 지우기', () => {
+  const t = env();
+  t.save(1, 1, { seats: LAYOUT });
+  assert.equal(t.save(1, 1, { seats: null }).seats, null);
+  assert.ok(!('SEAT_1_1' in t.props));
+});
+
+test('자리표: 이상한 요청은 쓰지 않고 거부한다 (표)', () => {
+  const table = [
+    ['seats 없음', { x: 1 }, 'bad_request'],
+    ['글자', 'seats', 'bad_request'],
+    ['모양 깨짐', { seats: { rows: 2, cols: 2, cells: [1] } }, 'bad_seats'],
+    ['11줄', { seats: { rows: 11, cols: 1, cells: new Array(11).fill(0) } }, 'bad_seats'],
+    ['이름이 든 칸', { seats: { rows: 1, cols: 1, cells: ['별하율'] } }, 'bad_seats'],
+    ['같은 번호 두 자리', { seats: { rows: 1, cols: 2, cells: [1, 1] } }, 'dup_seat'],
+  ];
+  for (const [name, change, error] of table) {
+    const t = env();
+    assert.deepEqual(t.save(1, 1, change), { ok: false, error }, name);
+    assert.deepEqual(Object.keys(t.props).filter((k) => k.startsWith('SEAT_')), [], name);
+  }
+});
+
+test('자리표: 없는 학급에는 저장하지 않는다(bad_class), 잠금을 못 얻으면 busy', () => {
+  const t = env();
+  assert.deepEqual(t.save(9, 9, { seats: LAYOUT }), { ok: false, error: 'bad_class' });
+  assert.ok(!('SEAT_9_9' in t.props));
+  const busy = env({ lockTimeout: true });
+  assert.deepEqual(busy.save(1, 1, { seats: LAYOUT }), { ok: false, error: 'busy' });
+  assert.ok(!('SEAT_1_1' in busy.props));
+});
+
+test('자리표: 저장값이 깨졌으면 null로 답한다(목록은 그대로)', () => {
+  const t = env({ props: { SEAT_1_1: '{깨짐' } });
+  const res = t.list(1, 1);
+  assert.equal(res.ok, true);
+  assert.equal(res.seats, null);
+  assert.equal(res.students.length, 2);
+});
+
+test('자리표: 명단에서 빠진 번호도 저장값에는 남는다(화면이 빈 자리로 보인다)', () => {
+  const t = env();
+  t.save(1, 1, { seats: { rows: 1, cols: 2, cells: [3, 1] } }); // 3번은 숨긴 학생
+  assert.deepEqual(t.list(1, 1).seats.cells, [3, 1]);
+  assert.ok(!JSON.stringify(t.list(1, 1)).includes('봄지아'), '숨긴 학생 이름은 여전히 응답에 없다');
 });

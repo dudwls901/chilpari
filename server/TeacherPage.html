@@ -28,6 +28,11 @@
     그 학급 칠판의 대기 화면에 `공유 링크 보기` 단추가 생긴다(화면에 바로 띄우지 않는다). 끝 시각은 서버가 정한다(그 교시 뒤 쉬는 시간까지). 학급당 하나, 다시 넣으면 바뀐다.
     주소 검사는 입력하는 동안 core(classLink_.normalizeLink)로 미리 보이고, 저장은 서버(saveNotices의 link·unlink)가 다시 검사한다. 링크는 이 브라우저에 저장하지 않는다.
     서버가 links를 주지 않으면(옛 서버) 서버 업데이트가 필요하다는 안내만 보인다.
+  - 자리 반영(2026-12-27 결정, docs/design-seat-layout.md): 학급에 자리표가 있으면 학생을 교실 자리 모양으로 보여 준다([자리 보기]/[번호순 보기], 교탁 위·아래 뒤집기).
+    보기 설정은 이 기기(localStorage chilpari.seatView)에 { view, flip }만 둔다. 학생 정보는 넣지 않는다.
+    [자리 편집]은 교사 누구나 연다: 학생을 누른 뒤 자리를 누르면 앉고(휴대폰), PC에서는 끌어다 놓아도 된다. 저장은 listStudents의 넷째 인자로 한다(공개 함수 수는 그대로).
+    자리표에는 학생 번호만 들고, 이름은 늘 서버가 준 명단에서 붙인다. 명단에 없는 번호는 빈 자리로, 자리가 없는 학생은 '자리 없음'에 보인다.
+    서버가 seats 칸을 주지 않으면(옛 서버) 자리 기능을 숨기고 번호순으로만 보인다.
   - 칠판 연결 승인(2026-12-24 결정, docs/spec-board-pairing.md 2-3): 칠판이 연결을 기다리면 이 화면 맨 위에 요청 카드(`1학년 4반 칠판이 연결을 기다립니다`, 확인 숫자, [승인]/[거절])가 뜬다.
     목록은 pairInfo(열쇠)(요청번호 없이)로 묻는다. 화면이 보일 때만 5초마다(만진 지 10분이 넘으면 20초, 실패하면 늘림, core pairing_.listPollDelay), 화면이 가려지면 묻지 않는다.
     서버에 열쇠가 없으면(이행 중, 승인 없음) 묻지 않는다. 이전 서버(목록 없음)라고 답하면 목록은 그만 묻고 QR 찍기만 남는다.
@@ -207,6 +212,35 @@
   #link-list { margin-top: 12px; }
   .link-item .title { font-weight: 600; overflow-wrap: anywhere; }
   .link-item button { margin-top: 8px; min-height: 44px; }
+  /* 자리 반영 */
+  .seat-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 6px; }
+  .seat-bar button { min-height: 44px; padding: 8px 14px; }
+  .seat-bar .chip { min-width: 0; flex: 0 0 auto; }
+  .seat-bar .chip.selected::before { content: none; }
+  #seat-saved:empty { display: none; }
+  .seat-wrap { overflow-x: auto; padding: 4px; margin: 8px -4px 0; }
+  .seat-grid { display: grid; gap: 8px; min-width: min-content; }
+  .seat-front { text-align: center; font-weight: 700; font-size: 14px; color: var(--ink2); padding: 6px; margin: 6px 0; border: 1px dashed var(--line); border-radius: 12px; background: var(--g2); letter-spacing: .2em; }
+  .seat { min-height: 60px; min-width: 64px; padding: 6px 4px; border-radius: 14px; border: 1px solid var(--line); background: var(--g); color: var(--ink); box-shadow: none;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; font-weight: 600; line-height: 1.25; overflow: hidden; }
+  .seat .num { font-size: 13px; color: var(--ink3); }
+  .seat .nm { font-size: 15px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .seat.empty { background: transparent; border-style: dashed; color: var(--ink3); font-weight: 400; font-size: 13px; }
+  .seat.selected { background: var(--acc-btn); color: var(--acc-ink); border-color: transparent; box-shadow: 0 6px 18px rgba(var(--acc-rgb), .28); }
+  .seat.selected .num { color: inherit; }
+  .seat.dim { opacity: .35; }
+  .seat.over { outline: 3px solid rgba(var(--acc-rgb), .55); outline-offset: 1px; }
+  .seat-tray { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; min-height: 64px; padding: 6px; border: 1px dashed var(--line); border-radius: 16px; }
+  .seat-tray .seat { flex: 0 0 auto; min-width: 84px; }
+  .seat-tray-title { margin: 12px 0 0; font-weight: 600; color: var(--ink2); font-size: 15px; }
+  #seat-editor > h2::before { content: none; }
+  #seat-editor { border-color: rgba(var(--acc-rgb), .55); }
+  .seat-size { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+  .seat-size label { margin: 0; }
+  .seat-size select { width: auto; min-width: 88px; }
+  #seat-pick-note { margin-top: 10px; font-weight: 600; color: var(--acc-text); }
+  #seat-pick-note:empty { display: none; }
+  #seat-save-btn { flex: 1 1 160px; }
   #banner-close-btn { margin: 4px 0 8px; }
   .banner-item { margin-bottom: 10px; padding: 12px 14px; border-radius: 18px; border: 1px solid rgba(var(--bad-rgb), .6); border-left-width: 6px; background: rgba(var(--bad-rgb), .1); color: var(--ink); }
   .banner-item .banner-title { display: block; font-weight: 700; color: var(--badc); }
@@ -281,12 +315,42 @@
 
     <section id="students-box" hidden>
       <h2>학생</h2>
+      <div id="seat-bar" class="seat-bar" hidden>
+        <button id="view-seats-btn" type="button" class="chip" hidden>자리 보기</button>
+        <button id="view-list-btn" type="button" class="chip" hidden>번호순 보기</button>
+        <button id="seat-flip-btn" type="button" class="secondary" hidden>교탁을 아래로</button>
+        <button id="seat-edit-btn" type="button" class="secondary">자리 편집</button>
+      </div>
+      <p id="seat-saved" class="hint"></p>
       <label for="search">이름·번호 검색</label>
       <input id="search" type="search" autocomplete="off" placeholder="이름 또는 번호">
       <div id="students-msg" class="msg" role="status"></div>
+      <div id="seat-view" hidden></div>
       <div id="students" class="grid"></div>
       <button id="students-retry-btn" type="button" class="secondary" hidden>다시 불러오기</button>
       <div id="picked" role="status"></div>
+    </section>
+
+    <section id="seat-editor" hidden>
+      <h2>자리 편집</h2>
+      <p id="seat-editor-class"></p>
+      <p class="hint">학생을 누른 뒤 자리를 누르면 앉습니다. 앉은 학생끼리는 자리가 바뀝니다. PC에서는 끌어다 놓아도 됩니다. 저장하면 이 학급을 부르는 모든 선생님에게 보입니다.</p>
+      <div class="seat-size">
+        <label>줄 <select id="seat-rows"></select></label>
+        <label>칸 <select id="seat-cols"></select></label>
+        <button id="seat-edit-flip-btn" type="button" class="secondary">교탁을 아래로</button>
+      </div>
+      <div id="seat-edit-grid"></div>
+      <div id="seat-pick-note" role="status"></div>
+      <div class="row"><button id="seat-unseat-btn" type="button" class="secondary" hidden>자리에서 빼기</button></div>
+      <p class="seat-tray-title">자리 없음</p>
+      <div id="seat-tray" class="seat-tray"></div>
+      <div class="row">
+        <button id="seat-save-btn" type="button">자리 저장</button>
+        <button id="seat-close-btn" type="button" class="secondary">닫기</button>
+        <button id="seat-clear-btn" type="button" class="secondary" hidden>자리표 지우기</button>
+      </div>
+      <div id="seat-msg" class="msg" role="status"></div>
     </section>
 
 
@@ -419,6 +483,11 @@
   var sendError = null;      // 호출 보내기 실패: { network: true } | { result } | null (다음 보내기를 시작하면 지운다)
   var teacherKey = '';       // 서버 함수에 첫 인자로 보내는 열쇠 (이행 중인 서버면 '')
   var keyLocked = false;     // 열쇠가 없거나 거부됐다: 서버를 더 부르지 않고 안내만 보인다
+  var SEAT_PREFS_KEY = 'chilpari.seatView'; // localStorage: { view, flip }만 (학생 정보 없음)
+  var seatPrefs = loadSeatPrefs();
+  var seatInfo = { supported: false, layout: null }; // 고른 학급의 자리표 (seatLayout_.readSeatsField)
+  var seatEdit = null;       // 자리 편집 중: { grade, class, label, layout, original, pick, confirmClose, confirmClear }
+  var seatSaving = false;
 
   function $(id) { return document.getElementById(id); }
 
@@ -604,6 +673,8 @@
     students = [];
     picked = null;
     studentsState = 'loading';
+    seatInfo = { supported: false, layout: null };
+    closeSeatEditor();
     $('search').value = '';
     $('students-box').hidden = false;
     $('students-retry-btn').hidden = true;
@@ -618,6 +689,7 @@
         if (!result || !result.ok) { studentsFailed(teacherUi_.describeListError(result)); return; }
         checkServerApi(result);
         students = teacherUi_.shapeStudents(result.students);
+        seatInfo = seatLayout_.readSeatsField(result);
         studentsState = 'ready';
         renderStudents();
       })
@@ -631,6 +703,7 @@
 
   function studentsFailed(text) {
     students = [];
+    seatInfo = { supported: false, layout: null };
     studentsState = 'error';
     renderStudents();
     $('students-msg').textContent = text;
@@ -644,7 +717,11 @@
     var box = $('students');
     box.textContent = '';
     var shown = teacherUi_.filterStudents(students, $('search').value);
-    shown.forEach(function (s) {
+    var seatsOn = seatsShown();
+    box.hidden = seatsOn;
+    renderSeatBar();
+    renderSeatPicker(seatsOn ? shown : null);
+    if (!seatsOn) shown.forEach(function (s) {
       var b = document.createElement('button');
       b.type = 'button';
       var on = picked !== null && picked.number === s.number;
@@ -667,6 +744,336 @@
   }
 
   $('search').addEventListener('input', renderStudents);
+
+  // ---- 자리 반영 (2026-12-27 결정, docs/design-seat-layout.md) ----
+  function loadSeatPrefs() {
+    try { return seatLayout_.parseSeatPrefs(localStorage.getItem(SEAT_PREFS_KEY)); } catch (e) { return seatLayout_.parseSeatPrefs(null); }
+  }
+  function storeSeatPrefs() {
+    try { localStorage.setItem(SEAT_PREFS_KEY, seatLayout_.serializeSeatPrefs(seatPrefs)); } catch (e) { /* 기억하지 못해도 이번 보기는 바뀐다 */ }
+  }
+
+  // 지금 학생을 자리 모양으로 보이나
+  function seatsShown() {
+    return studentsState === 'ready' && seatInfo.supported && seatInfo.layout !== null && seatPrefs.view === 'seats';
+  }
+
+  function flipText() { return seatPrefs.flip ? '교탁을 위로' : '교탁을 아래로'; }
+
+  function renderSeatBar() {
+    var ready = studentsState === 'ready' && seatInfo.supported;
+    var has = ready && seatInfo.layout !== null;
+    $('seat-bar').hidden = !ready;
+    $('view-seats-btn').hidden = !has;
+    $('view-list-btn').hidden = !has;
+    $('seat-flip-btn').hidden = !has || seatPrefs.view !== 'seats';
+    $('view-seats-btn').className = 'chip' + (seatPrefs.view === 'seats' ? ' selected' : '');
+    $('view-list-btn').className = 'chip' + (seatPrefs.view === 'list' ? ' selected' : '');
+    $('seat-flip-btn').textContent = flipText();
+    $('seat-edit-btn').disabled = seatEdit !== null;
+    var saved = has ? seatLayout_.savedLabel(seatInfo.layout.savedAt) : '';
+    $('seat-saved').textContent = !ready ? '' : (has ? '자리표' + (saved ? ' · ' + saved : '') : '이 학급은 자리표가 없습니다. [자리 편집]으로 교실 자리 모양을 만들 수 있습니다.');
+  }
+
+  // 자리 한 칸(학생) 단추: 번호와 이름
+  function seatButton(student, cls) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'seat' + (cls ? ' ' + cls : '');
+    var num = document.createElement('span');
+    num.className = 'num';
+    num.textContent = student.number + '번';
+    var nm = document.createElement('span');
+    nm.className = 'nm';
+    nm.textContent = student.name;
+    b.appendChild(num);
+    b.appendChild(nm);
+    b.title = student.number + '번 ' + student.name;
+    return b;
+  }
+
+  // 교탁 표시와 자리 격자. makeCell(자리)는 칸 요소를 만든다
+  function seatGrid(view, makeCell) {
+    var wrap = document.createElement('div');
+    wrap.className = 'seat-wrap';
+    var front = document.createElement('div');
+    front.className = 'seat-front';
+    front.textContent = '교탁';
+    var grid = document.createElement('div');
+    grid.className = 'seat-grid';
+    if (grid.style) grid.style.gridTemplateColumns = 'repeat(' + view.cols + ', minmax(64px, 1fr))';
+    view.seats.forEach(function (cell) { grid.appendChild(makeCell(cell)); });
+    if (view.front === 'top') wrap.appendChild(front);
+    wrap.appendChild(grid);
+    if (view.front === 'bottom') wrap.appendChild(front);
+    return wrap;
+  }
+
+  // 학생 고르기 화면의 자리 보기. shown: 검색에 맞는 학생(맞지 않는 자리는 흐리게), null이면 숨긴다
+  function renderSeatPicker(shown) {
+    var box = $('seat-view');
+    box.textContent = '';
+    box.hidden = shown === null;
+    if (shown === null) return;
+    var match = {};
+    shown.forEach(function (s) { match[s.number] = true; });
+    var view = seatLayout_.layoutView(seatInfo.layout, students, seatPrefs.flip);
+    box.appendChild(seatGrid(view, function (cell) {
+      if (cell.student === null) {
+        var empty = document.createElement('div');
+        empty.className = 'seat empty';
+        return empty;
+      }
+      var s = cell.student;
+      var on = picked !== null && picked.number === s.number;
+      var b = seatButton(s, (on ? 'selected' : '') + (match[s.number] ? '' : ' dim'));
+      b.addEventListener('click', function () { pickStudent(s); });
+      return b;
+    }));
+    var rest = view.unplaced.filter(function (s) { return match[s.number]; });
+    if (rest.length > 0) {
+      var title = document.createElement('p');
+      title.className = 'seat-tray-title';
+      title.textContent = '자리 없음';
+      box.appendChild(title);
+      var tray = document.createElement('div');
+      tray.className = 'seat-tray';
+      rest.forEach(function (s) {
+        var b = seatButton(s, picked !== null && picked.number === s.number ? 'selected' : '');
+        b.addEventListener('click', function () { pickStudent(s); });
+        tray.appendChild(b);
+      });
+      box.appendChild(tray);
+    }
+  }
+
+  function setSeatView(view) {
+    seatPrefs = { view: view, flip: seatPrefs.flip };
+    storeSeatPrefs();
+    renderStudents();
+  }
+  function toggleSeatFlip() {
+    seatPrefs = { view: seatPrefs.view, flip: !seatPrefs.flip };
+    storeSeatPrefs();
+    renderStudents();
+    renderSeatEditor();
+  }
+  $('view-seats-btn').addEventListener('click', function () { setSeatView('seats'); });
+  $('view-list-btn').addEventListener('click', function () { setSeatView('list'); });
+  $('seat-flip-btn').addEventListener('click', toggleSeatFlip);
+  $('seat-edit-flip-btn').addEventListener('click', toggleSeatFlip);
+
+  // ---- 자리 편집 ----
+  (function fillSizeOptions() {
+    ['seat-rows', 'seat-cols'].forEach(function (id) {
+      for (var i = 1; i <= seatLayout_.SEAT_MAX; i++) {
+        var o = document.createElement('option');
+        o.value = String(i);
+        o.textContent = String(i);
+        $(id).appendChild(o);
+      }
+    });
+  })();
+
+  function openSeatEditor() {
+    if (!selected || studentsState !== 'ready' || !seatInfo.supported || seatEdit !== null) return;
+    var stored = seatInfo.layout;
+    var original = stored === null ? null : { rows: stored.rows, cols: stored.cols, cells: stored.cells.slice() };
+    seatEdit = {
+      grade: selected.grade, class: selected.class, label: selected.label,
+      layout: original === null ? seatLayout_.defaultLayout(students) : seatLayout_.dropMissing(original, students),
+      original: original, pick: null, confirmClose: false, confirmClear: false
+    };
+    $('seat-editor').hidden = false;
+    setSeatMsg('', false);
+    renderSeatEditor();
+    renderSeatBar();
+    if (typeof $('seat-editor').scrollIntoView === 'function') { try { $('seat-editor').scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) { /* 그대로 둔다 */ } }
+  }
+
+  function closeSeatEditor() {
+    seatEdit = null;
+    seatSaving = false;
+    $('seat-editor').hidden = true;
+    $('seat-edit-grid').textContent = '';
+    $('seat-tray').textContent = '';
+    setSeatMsg('', false);
+  }
+
+  function setSeatMsg(text, bad) {
+    $('seat-msg').textContent = text;
+    $('seat-msg').className = 'msg' + (bad ? ' bad' : '');
+  }
+
+  function seatDirty() {
+    return seatEdit !== null && (seatEdit.original === null || !seatLayout_.sameLayout(seatEdit.layout, seatEdit.original));
+  }
+
+  function studentByNumber(n) {
+    return students.filter(function (s) { return s.number === n; })[0] || null;
+  }
+
+  // 끌어 놓기 (PC). 터치 기기는 누르기 두 번으로 한다(아래 seatTap)
+  function makeDraggable(el, number) {
+    el.draggable = true;
+    el.addEventListener('dragstart', function (e) {
+      if (e && e.dataTransfer) { e.dataTransfer.setData('text/plain', String(number)); e.dataTransfer.effectAllowed = 'move'; }
+    });
+  }
+  function makeDropTarget(el, onDrop) {
+    el.addEventListener('dragover', function (e) { if (e && typeof e.preventDefault === 'function') e.preventDefault(); el.className = el.className.replace(/ over$/, '') + ' over'; });
+    el.addEventListener('dragleave', function () { el.className = el.className.replace(/ over$/, ''); });
+    el.addEventListener('drop', function (e) {
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
+      var n = e && e.dataTransfer ? parseInt(e.dataTransfer.getData('text/plain'), 10) : NaN;
+      if (n > 0) onDrop(n);
+      else renderSeatEditor();
+    });
+  }
+
+  function changeSeats(layout) {
+    seatEdit.layout = layout;
+    seatEdit.pick = null;
+    seatEdit.confirmClose = false;
+    seatEdit.confirmClear = false;
+    setSeatMsg('', false);
+    renderSeatEditor();
+  }
+
+  // 자리를 눌렀다: 고른 학생이 있으면 그 자리에 앉히고(맞바꾸기), 없으면 그 자리 학생을 고른다
+  function seatTap(index, number) {
+    if (!seatEdit || seatSaving) return;
+    if (seatEdit.pick !== null && seatEdit.pick !== number) { changeSeats(seatLayout_.placeNumber(seatEdit.layout, seatEdit.pick, index)); return; }
+    seatEdit.pick = number > 0 && seatEdit.pick !== number ? number : null;
+    renderSeatEditor();
+  }
+  function trayTap(number) {
+    if (!seatEdit || seatSaving) return;
+    seatEdit.pick = seatEdit.pick === number ? null : number;
+    renderSeatEditor();
+  }
+
+  function renderSeatEditor() {
+    var ed = seatEdit;
+    if (ed === null) return;
+    var view = seatLayout_.layoutView(ed.layout, students, seatPrefs.flip);
+    $('seat-editor-class').textContent = ed.label + ' · ' + ed.layout.rows + '줄 ' + ed.layout.cols + '칸';
+    $('seat-rows').value = String(ed.layout.rows);
+    $('seat-cols').value = String(ed.layout.cols);
+    $('seat-edit-flip-btn').textContent = flipText();
+    var box = $('seat-edit-grid');
+    box.textContent = '';
+    box.appendChild(seatGrid(view, function (cell) {
+      var s = cell.student;
+      var b;
+      if (s === null) {
+        b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'seat empty';
+        b.textContent = '빈 자리';
+      } else {
+        b = seatButton(s, ed.pick === s.number ? 'selected' : '');
+        makeDraggable(b, s.number);
+      }
+      b.addEventListener('click', function () { seatTap(cell.index, s === null ? 0 : s.number); });
+      makeDropTarget(b, function (n) { if (seatEdit && !seatSaving) changeSeats(seatLayout_.placeNumber(seatEdit.layout, n, cell.index)); });
+      return b;
+    }));
+    var tray = $('seat-tray');
+    tray.textContent = '';
+    view.unplaced.forEach(function (s) {
+      var b = seatButton(s, ed.pick === s.number ? 'selected' : '');
+      makeDraggable(b, s.number);
+      b.addEventListener('click', function () { trayTap(s.number); });
+      tray.appendChild(b);
+    });
+    if (view.unplaced.length === 0) {
+      var none = document.createElement('p');
+      none.className = 'hint';
+      none.textContent = '모든 학생이 자리에 있습니다. 자리에서 빼려면 학생을 고른 뒤 [자리에서 빼기]를 누르거나 여기로 끌어 놓으세요.';
+      tray.appendChild(none);
+    }
+    var pickedStudent = ed.pick === null ? null : studentByNumber(ed.pick);
+    var seated = ed.pick !== null && ed.layout.cells.indexOf(ed.pick) >= 0;
+    $('seat-pick-note').textContent = pickedStudent === null ? '' :
+      pickedStudent.number + '번 ' + pickedStudent.name + ' 선택: ' + (seated ? '다른 자리를 누르면 옮기거나 맞바꿉니다.' : '앉힐 자리를 누르세요.');
+    $('seat-unseat-btn').hidden = !seated;
+    $('seat-save-btn').disabled = seatSaving || !seatDirty();
+    $('seat-close-btn').disabled = seatSaving;
+    $('seat-clear-btn').hidden = ed.original === null;
+    $('seat-clear-btn').disabled = seatSaving;
+    $('seat-clear-btn').textContent = ed.confirmClear ? '한 번 더 누르면 지웁니다' : '자리표 지우기';
+    $('seat-rows').disabled = seatSaving;
+    $('seat-cols').disabled = seatSaving;
+  }
+
+  makeDropTarget($('seat-tray'), function (n) { if (seatEdit && !seatSaving) changeSeats(seatLayout_.removeNumber(seatEdit.layout, n)); });
+  $('seat-unseat-btn').addEventListener('click', function () {
+    if (seatEdit && seatEdit.pick !== null && !seatSaving) changeSeats(seatLayout_.removeNumber(seatEdit.layout, seatEdit.pick));
+  });
+  function resizeSeats() {
+    if (!seatEdit || seatSaving) return;
+    changeSeats(seatLayout_.resizeLayout(seatEdit.layout, Number($('seat-rows').value), Number($('seat-cols').value)));
+  }
+  $('seat-rows').addEventListener('change', resizeSeats);
+  $('seat-cols').addEventListener('change', resizeSeats);
+  $('seat-edit-btn').addEventListener('click', openSeatEditor);
+
+  $('seat-close-btn').addEventListener('click', function () {
+    if (!seatEdit || seatSaving) return;
+    if (seatDirty() && !seatEdit.confirmClose) {
+      seatEdit.confirmClose = true;
+      setSeatMsg('저장하지 않은 바꿈이 있습니다. [닫기]를 한 번 더 누르면 버립니다.', true);
+      return;
+    }
+    closeSeatEditor();
+    renderSeatBar();
+  });
+
+  $('seat-clear-btn').addEventListener('click', function () {
+    if (!seatEdit || seatSaving || seatEdit.original === null) return;
+    if (!seatEdit.confirmClear) { seatEdit.confirmClear = true; renderSeatEditor(); return; }
+    saveSeats(null);
+  });
+  $('seat-save-btn').addEventListener('click', function () {
+    if (!seatEdit || seatSaving || !seatDirty()) return;
+    saveSeats({ rows: seatEdit.layout.rows, cols: seatEdit.layout.cols, cells: seatEdit.layout.cells.slice() });
+  });
+
+  // 저장(layout) 또는 지우기(null). 응답은 학생 목록과 같은 모양이라 그대로 화면에 반영한다
+  function saveSeats(layout) {
+    var ed = seatEdit;
+    var c = selected;
+    if (!ed || !c || c.grade !== ed.grade || c.class !== ed.class) return;
+    seatSaving = true;
+    setSeatMsg(layout === null ? '자리표를 지우는 중입니다…' : '자리표를 저장하는 중입니다…', false);
+    renderSeatEditor();
+    var stillHere = function () { return seatEdit === ed && selected === c && !keyLocked; };
+    google.script.run
+      .withSuccessHandler(function (result) {
+        if (!stillHere()) return;
+        if (keyRejected(result)) return;
+        setConnected(true);
+        seatSaving = false;
+        if (!result || !result.ok) { setSeatMsg(seatLayout_.describeSeatError(result), true); renderSeatEditor(); return; }
+        checkServerApi(result);
+        students = teacherUi_.shapeStudents(result.students);
+        seatInfo = seatLayout_.readSeatsField(result);
+        if (picked !== null && studentByNumber(picked.number) === null) picked = null;
+        closeSeatEditor();
+        if (layout !== null && seatPrefs.view !== 'seats') { seatPrefs = { view: 'seats', flip: seatPrefs.flip }; storeSeatPrefs(); }
+        renderStudents();
+        $('seat-saved').textContent = layout === null ? '자리표를 지웠습니다. 번호순으로 보입니다.' : '자리표를 저장했습니다. 이 학급을 부르는 모든 선생님에게 보입니다.';
+      })
+      .withFailureHandler(function () {
+        if (!stillHere()) return;
+        setConnected(false);
+        seatSaving = false;
+        setSeatMsg(teacherUi_.NETWORK_ERROR_TEXT, true);
+        renderSeatEditor();
+      })
+      .listStudents(teacherKey, c.grade, c.class, { seats: layout });
+  }
 
   // ---- 호출 보내기 (#19) ----
   function setCallMsg(text, bad) {
