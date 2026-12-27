@@ -33,7 +33,7 @@ function make(options = {}) {
   t.calls = calls;
   t.send = (req) => plain(t.run(`(r) => sendCall('${TEST_TEACHER_KEY}', r)`)(req));
   t.schedule = (at, over = {}) => t.send({ ...REQ, ...over, at });
-  t.cancel = (id) => t.send({ action: 'cancel', id });
+  t.cancel = (id, sender = REQ.sender) => t.send({ action: 'cancel', id, sender });
   t.poll = (grade, klass, cursor) => plain(t.run('(a, b, c, d) => boardPoll(a, b, c, d)')(TOKEN, grade, klass, cursor));
   t.statuses = (ids) => plain(t.run(`(x) => getCallStatuses('${TEST_TEACHER_KEY}', x)`)(ids));
   t.rows = () => (calls.getLastRow() < 2 ? [] : plain(calls.getRange(2, 1, calls.getLastRow() - 1, 16).getValues()));
@@ -122,7 +122,7 @@ test('교사 상태 조회: 풀기 전에는 SCHEDULED와 목록, 시각이 되�
   assert.equal(t.rows().length, 1);
 });
 
-test('취소: 열쇠를 가진 교사 누구나, 본문을 지우고 표시만 남기며 보드에는 가지 않는다', () => {
+test('취소: 예약한 선생님이, 본문을 지우고 표시만 남기며 보드에는 가지 않는다', () => {
   const t = make();
   const id = t.schedule({ time: '10:30' }).call.id;
   const res = t.cancel(id);
@@ -153,7 +153,17 @@ test('취소 오류: 이미 보냄, 없음, 모양이 틀림, 열쇠 틀림', ()
   assert.equal(t.rows().length, 1);
   assert.deepEqual(t.cancel('f'.repeat(32)), { ok: false, error: 'not_found' });
   assert.deepEqual(t.cancel('xyz'), { ok: false, error: 'bad_id' });
-  assert.deepEqual(plain(t.run(`sendCall('틀린열쇠', { action: 'cancel', id: '${id}' })`)).error, 'bad_key');
+  assert.deepEqual(plain(t.run(`sendCall('틀린열쇠', { action: 'cancel', id: '${id}', sender: '가명교사' })`)).error, 'bad_key');
+});
+
+test('취소 주인 확인: 지금 고른 선생님 이름이 예약한 선생님과 같을 때만 (공백은 맞춰 비교)', () => {
+  const t = make();
+  const id = t.schedule({ time: '10:30' }).call.id;
+  assert.deepEqual(t.cancel(id, '다른교사'), { ok: false, error: 'not_owner' });
+  assert.deepEqual(t.cancel(id, ''), { ok: false, error: 'bad_sender' });
+  assert.deepEqual(t.send({ action: 'cancel', id }), { ok: false, error: 'bad_sender' }, '이름이 없는 옛 화면');
+  assert.equal(JSON.parse(t.props['SCHED_' + id]).canceled, false, '남의 취소는 아무것도 바꾸지 않는다');
+  assert.equal(t.cancel(id, '  가명교사 ').ok, true);
 });
 
 test('교시 예약: 종 시간으로 시각을 정한다, 종 시간이 없으면 no_bells', () => {

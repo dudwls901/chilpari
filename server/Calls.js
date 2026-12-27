@@ -18,7 +18,7 @@ function sendCall(key, req) {
     const auth = checkTeacherKey_(key);
     if (!auth.ok) return auth;
     // 예약 취소 (2026-12-27 결정, server/Schedule.js)
-    if (req && typeof req === 'object' && req.action === 'cancel') return cancelScheduledCall_(req.id);
+    if (req && typeof req === 'object' && req.action === 'cancel') return cancelScheduledCall_(req.id, req.sender);
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const sheets = callSheets_(ss);
     if (sheets === null) return { ok: false, error: 'not_ready' };

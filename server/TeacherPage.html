@@ -430,7 +430,7 @@
       <h2>예약 목록</h2>
       <button id="sched-open-btn" type="button" class="secondary">예약 목록 보기</button>
       <div id="sched-body" hidden>
-        <p class="hint">학교 전체에서 아직 보내지 않은 예약입니다. 교사용 링크가 있는 선생님은 누구나 취소할 수 있으니 예약한 선생님을 확인하세요.</p>
+        <p class="hint">학교 전체에서 아직 보내지 않은 예약입니다. [취소]는 위에서 고른 선생님 이름으로 예약한 것에만 나옵니다. 다른 선생님의 예약은 그 선생님께 말씀해 주세요.</p>
         <div id="sched-msg" class="msg" role="status"></div>
         <div id="sched-empty" class="msg" hidden>기다리는 예약이 없습니다.</div>
         <div id="sched-list"></div>
@@ -622,6 +622,7 @@
       $('store-note').textContent = '이 브라우저는 이름을 저장하지 못합니다(시크릿 모드 등). 다시 열면 이름을 다시 입력해야 합니다.';
     }
     if (firstTime) loadClasses();
+    if (schedLoaded) renderSched(); // 이름이 바뀌면 [취소]가 붙는 예약이 달라진다
   }
 
   $('name-save-btn').addEventListener('click', saveName);
@@ -1547,15 +1548,18 @@
       var meta = document.createElement('div');
       meta.className = 'note';
       meta.textContent = v.meta;
-      var del = document.createElement('button');
-      del.type = 'button';
-      del.className = 'secondary';
-      del.textContent = '취소';
-      del.disabled = schedBusy;
-      del.addEventListener('click', function () { cancelSched(item.id); });
       card.appendChild(title);
       card.appendChild(meta);
-      card.appendChild(del);
+      // 취소는 지금 고른 선생님이 예약한 것만 (2026-12-27 결정). 서버도 같은 확인을 한다
+      if (teacher && schedule_.isOwnSchedule(item, teacher.name)) {
+        var del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'secondary';
+        del.textContent = '취소';
+        del.disabled = schedBusy;
+        del.addEventListener('click', function () { cancelSched(item.id); });
+        card.appendChild(del);
+      }
       box.appendChild(card);
     });
     $('sched-refresh-btn').disabled = schedBusy;
@@ -1611,7 +1615,7 @@
         if (!result || !result.ok) {
           setSchedMsg(teacherView_.describeSendError(result, LIMITS), true);
           renderSched();
-          if (result && (result.error === 'already_sent' || result.error === 'not_found')) loadSched(true);
+          if (result && (result.error === 'already_sent' || result.error === 'not_found' || result.error === 'not_owner')) loadSched(true);
           return;
         }
         // 이 브라우저에서 예약한 것이면 최근 호출 카드도 '예약 취소'로 바꾼다
@@ -1628,7 +1632,7 @@
         renderSched();
         setSchedMsg('서버에 닿지 않았습니다. 취소됐는지 알 수 없으니 [새로 고침]으로 목록을 확인하세요.', true);
       })
-      .sendCall(teacherKey, { action: 'cancel', id: id });
+      .sendCall(teacherKey, { action: 'cancel', id: id, sender: teacher ? teacher.name : '' });
   }
 
   $('sched-open-btn').addEventListener('click', function () {
