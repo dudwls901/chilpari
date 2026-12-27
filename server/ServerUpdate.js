@@ -17,8 +17,22 @@
 const SERVER_UPDATE_LAST_PROP = 'SERVER_UPDATE_LAST'; // 마지막으로 끝낸 업데이트 { version, at } (안내용)
 
 // ---- 메뉴 ----
+// 업데이트에 필요한 구글 권한. 구글은 권한을 골라서 허용할 수 있게 바뀌어(세분화된 동의),
+// 메뉴를 다시 눌러도 빠진 권한을 저절로 묻지 않는다. 그래서 창을 열기 전에 직접 요청한다.
+const SERVER_UPDATE_SCOPES = Object.freeze([
+  'https://www.googleapis.com/auth/script.projects',
+  'https://www.googleapis.com/auth/script.deployments',
+]);
+
+// 빠진 권한이 있으면 구글 승인 창을 띄우고 이번 실행을 멈춘다(메뉴에서 부를 때만 창이 뜬다).
+// try 밖에서 불러야 한다: 잡아 버리면 승인 창이 뜨지 않는다.
+function serverUpdateRequireScopes_() {
+  if (typeof ScriptApp.requireScopes === 'function') ScriptApp.requireScopes(ScriptApp.AuthMode.FULL, SERVER_UPDATE_SCOPES);
+}
+
 function menuServerUpdate() {
   const ui = SpreadsheetApp.getUi();
+  serverUpdateRequireScopes_();
   try {
     assertEditor_();
     const tpl = HtmlService.createTemplateFromFile('ServerUpdatePage');
