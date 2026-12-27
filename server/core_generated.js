@@ -3227,7 +3227,7 @@ const cleanup_ = (() => {
 //
 // 1. 만료 처리: 저장된 상태가 ACCEPTED/BOARD_RECEIVED이고 만료 시각이 지났으면 EXPIRED로 저장한다.
 //    만료 시각 정각은 아직 만료가 아니다. DISPLAY_ATTEMPTED(띄운 사실)와 이미 EXPIRED인 행은 건드리지 않는다.
-// 2. 본문 삭제: 생성시각으로부터 BODY_RETENTION_SEC(24시간)가 지난 행의 본문(보낸사람, 이름, 메시지, 장소)을 비운다.
+// 2. 본문 삭제: 생성시각으로부터 BODY_RETENTION_SEC(30일)가 지난 행의 본문(보낸사람, 이름, 메시지, 장소)을 비운다.
 //    순번·상태·시각은 남긴다. 본문이 이미 비어 있으면 다시 쓰지 않는다.
 //
 // 읽을 수 없는 행(순번이 없거나 시각을 읽을 수 없음)은 건드리지 않고 넘어간다. 오류를 던지지 않는다.
@@ -3235,7 +3235,7 @@ const { CALL_COLUMNS } = schema_;
 const { rowToRecord } = callRecord_;
 const { STATUS, isPastExpiry } = state_;
 
-// 24시간이 지나면 비우는 열
+// 보존 기간(30일)이 지나면 비우는 열
 const BODY_COLUMNS = Object.freeze(['보낸사람', '이름', '메시지', '장소']);
 
 const validMs = (iso) => Number.isFinite(Date.parse(iso));
@@ -3287,7 +3287,7 @@ const CONFIG = Object.freeze({
   AUTO_CLOSE_SEC: 20, // 보드의 호출 화면이 자동으로 닫히는 시간 (최소 MIN_AUTO_CLOSE_SEC)
   MIN_AUTO_CLOSE_SEC: 5,
   CALL_TTL_SEC: 600, // 호출 만료까지 10분
-  BODY_RETENTION_SEC: 86400, // 호출 본문(보낸사람, 이름, 메시지, 장소)을 남겨 두는 시간: 24시간 (정리 작업이 지운다)
+  BODY_RETENTION_SEC: 30 * 24 * 3600, // 호출 본문(보낸사람, 이름, 메시지, 장소)을 남겨 두는 시간: 30일 고정 (2026-12-27 사용자 결정, 정리 작업이 지운다)
   POLL_INTERVAL_SEC: 3,
   NO_RESPONSE_SEC: 20, // 접수 후 보드 수신이 없으면 "응답 없음"으로 보는 시간
   ALERT_REPEAT: 2, // 알림음 뒤 음성 반복 횟수
