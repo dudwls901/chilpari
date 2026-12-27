@@ -2256,3 +2256,160 @@ test('수업 링크: 지우기, 오류 문구, 틀린 주소는 서버를 부르
   p.last('saveNotices').ok({ ok: false, error: 'busy' });
   assert.match(p.els['link-msg'].textContent, /다른 요청을 처리 중/);
 });
+
+// ---------- 자리 반영 (2026-12-27 결정, docs/design-seat-layout.md) ----------
+const SEAT_PREFS = 'chilpari.seatView';
+const LAYOUT_1_1 = { rows: 2, cols: 2, cells: [12, 0, 1, 7], savedAt: '2026-03-02T01:00:00.000Z' }; // 7번은 명단에 없다, 2번은 자리 없음
+const withSeats = (seats) => ({ ...STUDENTS_1_1, seats });
+// 자리 격자의 칸 글자: 학생 자리는 '번호 이름', 빈 자리는 '' 또는 '빈 자리'. 교탁 표시 위치도 돌려준다
+function seatCells(container) {
+  const wrap = container.children[0];
+  const gridIdx = wrap.children.findIndex((c) => c.className === 'seat-grid');
+  const front = wrap.children.findIndex((c) => c.className === 'seat-front') < gridIdx ? 'top' : 'bottom';
+  const cells = wrap.children[gridIdx].children.map((b) => (b.children.length === 2 ? `${b.children[0].textContent} ${b.children[1].textContent}` : b.textContent));
+  return { front, cells, buttons: wrap.children[gridIdx].children };
+}
+const trayLabels = (el) => el.children.filter((b) => b.children.length === 2).map((b) => `${b.children[0].textContent} ${b.children[1].textContent}`);
+function openSeats(seats, opts = {}) {
+  const p = openPage({ stored: saved({ grade: 1, class: 1 }), ...opts });
+  p.last('listClasses').ok(CLASSES);
+  p.last('listStudents').ok(seats === undefined ? STUDENTS_1_1 : withSeats(seats));
+  return p;
+}
+
+test('자리: 옛 서버(seats 칸 없음)는 자리 기능을 숨기고 번호순으로만 보인다', () => {
+  const p = openSeats(undefined);
+  assert.equal(p.els['seat-bar'].hidden, true);
+  assert.equal(p.els['seat-view'].hidden, true);
+  assert.equal(p.els.students.hidden, false);
+  assert.deepEqual(studentLabels(p), ['1 가명일', '2 가명 이', '12 테스트열둘']);
+});
+
+test('자리: 자리표가 없으면 번호순 + [자리 편집]과 안내', () => {
+  const p = openSeats(null);
+  assert.equal(p.els['seat-bar'].hidden, false);
+  assert.equal(p.els['seat-edit-btn'].hidden, false);
+  assert.equal(p.els['view-seats-btn'].hidden, true);
+  assert.equal(p.els['seat-view'].hidden, true);
+  assert.match(p.els['seat-saved'].textContent, /자리표가 없습니다/);
+  assert.deepEqual(studentLabels(p), ['1 가명일', '2 가명 이', '12 테스트열둘']);
+});
+
+test('자리: 자리표가 있으면 교탁이 위인 자리 모양으로 보이고, 명단에 없는 번호는 빈 자리, 자리가 없는 학생은 자리 없음', () => {
+  const p = openSeats(LAYOUT_1_1);
+  assert.equal(p.els.students.hidden, true);
+  assert.equal(p.els['seat-view'].hidden, false);
+  const g = seatCells(p.els['seat-view']);
+  assert.equal(g.front, 'top');
+  assert.deepEqual(g.cells, ['12번 테스트열둘', '', '1번 가명일', '']);
+  assert.deepEqual(trayLabels(p.els['seat-view'].children[2]), ['2번 가명 이']);
+  assert.match(p.els['seat-saved'].textContent, /3월 2일 저장/);
+  assert.equal(p.els['view-seats-btn'].className, 'chip selected');
+  // 자리를 누르면 그 학생을 고른다
+  g.buttons[2].fire('click');
+  assert.deepEqual(p.sel().student, { number: 1, name: '가명일' });
+  assert.match(seatCells(p.els['seat-view']).buttons[2].className, /selected/);
+  // 검색은 맞지 않는 자리를 흐리게
+  p.els.search.value = '12';
+  p.els.search.fire('input');
+  const dim = seatCells(p.els['seat-view']).buttons.map((b) => /dim/.test(b.className));
+  assert.deepEqual(dim, [false, false, true, false]);
+});
+
+test('자리: 번호순 보기·뒤집기는 이 기기에만 기억하고 학생 정보는 넣지 않는다', () => {
+  const p = openSeats(LAYOUT_1_1);
+  p.els['seat-flip-btn'].fire('click');
+  const g = seatCells(p.els['seat-view']);
+  assert.equal(g.front, 'bottom');
+  assert.deepEqual(g.cells, ['', '1번 가명일', '', '12번 테스트열둘']);
+  assert.equal(p.els['seat-flip-btn'].textContent, '교탁을 위로');
+  p.els['view-list-btn'].fire('click');
+  assert.equal(p.els.students.hidden, false);
+  assert.equal(p.els['seat-view'].hidden, true);
+  assert.deepEqual(JSON.parse(p.storage[SEAT_PREFS]), { view: 'list', flip: true });
+  assert.ok(!p.storage[SEAT_PREFS].includes('가명'));
+  // 다시 열면 기억한 보기
+  const again = openSeats(LAYOUT_1_1, { extraStorage: { [SEAT_PREFS]: p.storage[SEAT_PREFS] } });
+  assert.equal(again.els['seat-view'].hidden, true);
+  assert.equal(again.els.students.hidden, false);
+});
+
+test('자리 편집: 자리표가 없으면 번호순 기본 자리로 열고, 누르기 두 번으로 앉히고 맞바꾸고 빼서 저장한다', () => {
+  const p = openSeats(null);
+  p.els['seat-edit-btn'].fire('click');
+  assert.equal(p.els['seat-editor'].hidden, false);
+  assert.equal(p.els['seat-clear-btn'].hidden, true);
+  let g = seatCells(p.els['seat-edit-grid']);
+  assert.deepEqual(g.cells, ['1번 가명일', '2번 가명 이', '12번 테스트열둘']);
+  assert.equal(p.els['seat-save-btn'].disabled, false, '새 자리표는 바로 저장할 수 있다');
+  // 1번을 고르고 12번 자리를 누르면 맞바꾼다
+  g.buttons[0].fire('click');
+  assert.match(p.els['seat-pick-note'].textContent, /1번 가명일/);
+  assert.equal(p.els['seat-unseat-btn'].hidden, false);
+  seatCells(p.els['seat-edit-grid']).buttons[2].fire('click');
+  assert.deepEqual(seatCells(p.els['seat-edit-grid']).cells, ['12번 테스트열둘', '2번 가명 이', '1번 가명일']);
+  // 2번을 자리에서 뺀다 → 자리 없음
+  seatCells(p.els['seat-edit-grid']).buttons[1].fire('click');
+  p.els['seat-unseat-btn'].fire('click');
+  assert.deepEqual(seatCells(p.els['seat-edit-grid']).cells, ['12번 테스트열둘', '빈 자리', '1번 가명일']);
+  assert.deepEqual(trayLabels(p.els['seat-tray']), ['2번 가명 이']);
+  // 줄을 늘리고, 자리 없음의 2번을 새 줄 첫 자리에 앉힌다
+  p.els['seat-rows'].value = '2';
+  p.els['seat-rows'].fire('change');
+  p.els['seat-tray'].children[0].fire('click');
+  seatCells(p.els['seat-edit-grid']).buttons[3].fire('click');
+  assert.deepEqual(seatCells(p.els['seat-edit-grid']).cells, ['12번 테스트열둘', '빈 자리', '1번 가명일', '2번 가명 이', '빈 자리', '빈 자리']);
+  p.els['seat-save-btn'].fire('click');
+  const call = p.last('listStudents');
+  assert.deepEqual(plain(call.args), [1, 1, { seats: { rows: 2, cols: 3, cells: [12, 0, 1, 2, 0, 0] } }]);
+  assert.ok(!JSON.stringify(call.args).includes('가명'), '이름은 보내지 않는다');
+  assert.equal(p.els['seat-save-btn'].disabled, true, '기다리는 동안 잠긴다');
+  call.ok(withSeats({ rows: 2, cols: 3, cells: [12, 0, 1, 2, 0, 0], savedAt: '2026-03-02T01:00:00.000Z' }));
+  assert.equal(p.els['seat-editor'].hidden, true);
+  assert.equal(p.els['seat-view'].hidden, false);
+  assert.match(p.els['seat-saved'].textContent, /저장했습니다/);
+  assert.deepEqual(seatCells(p.els['seat-view']).cells, ['12번 테스트열둘', '', '1번 가명일', '2번 가명 이', '', '']);
+});
+
+test('자리 편집: 끌어 놓기(PC)로 옮기고 자리 없음으로 뺀다', () => {
+  const p = openSeats(LAYOUT_1_1);
+  p.els['seat-edit-btn'].fire('click');
+  assert.deepEqual(seatCells(p.els['seat-edit-grid']).cells, ['12번 테스트열둘', '빈 자리', '1번 가명일', '빈 자리'], '명단에 없는 7번은 편집을 열 때 빠진다');
+  assert.equal(p.els['seat-save-btn'].disabled, false, '빠진 번호가 있어 저장할 바꿈이 있다');
+  const dt = (n) => ({ preventDefault() {}, dataTransfer: { getData: () => String(n) } });
+  seatCells(p.els['seat-edit-grid']).buttons[3].fire('drop', dt(2));
+  assert.deepEqual(seatCells(p.els['seat-edit-grid']).cells, ['12번 테스트열둘', '빈 자리', '1번 가명일', '2번 가명 이']);
+  p.els['seat-tray'].fire('drop', dt(12));
+  assert.deepEqual(seatCells(p.els['seat-edit-grid']).cells, ['빈 자리', '빈 자리', '1번 가명일', '2번 가명 이']);
+  assert.deepEqual(trayLabels(p.els['seat-tray']), ['12번 테스트열둘']);
+});
+
+test('자리 편집: 저장 실패 안내, 닫기 확인, 지우기 두 번 확인, 학급을 바꾸면 닫힌다', () => {
+  const p = openSeats(LAYOUT_1_1);
+  p.els['seat-edit-btn'].fire('click');
+  p.els['seat-save-btn'].fire('click');
+  p.last('listStudents').ok({ ok: false, error: 'busy' });
+  assert.match(p.els['seat-msg'].textContent, /다른 선생님이 저장하는 중/);
+  assert.equal(p.els['seat-editor'].hidden, false);
+  p.els['seat-close-btn'].fire('click');
+  assert.match(p.els['seat-msg'].textContent, /한 번 더/);
+  assert.equal(p.els['seat-editor'].hidden, false);
+  p.els['seat-close-btn'].fire('click');
+  assert.equal(p.els['seat-editor'].hidden, true);
+  // 지우기
+  p.els['seat-edit-btn'].fire('click');
+  const n = p.all('listStudents').length;
+  p.els['seat-clear-btn'].fire('click');
+  assert.equal(p.all('listStudents').length, n, '처음 누르면 묻기만 한다');
+  assert.match(p.els['seat-clear-btn'].textContent, /한 번 더/);
+  p.els['seat-clear-btn'].fire('click');
+  assert.deepEqual(plain(p.last('listStudents').args), [1, 1, { seats: null }]);
+  p.last('listStudents').ok(withSeats(null));
+  assert.equal(p.els['seat-view'].hidden, true);
+  assert.match(p.els['seat-saved'].textContent, /지웠습니다/);
+  // 학급을 바꾸면 편집이 닫힌다
+  p.els['seat-edit-btn'].fire('click');
+  assert.equal(p.els['seat-editor'].hidden, false);
+  chip(p, '1학년 2반').fire('click');
+  assert.equal(p.els['seat-editor'].hidden, true);
+});

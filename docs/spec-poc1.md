@@ -172,6 +172,7 @@
 
 - `listClasses`: 학년·반 오름차순. `count`는 표시여부 `N`이 아닌 학생 수(번호가 겹치면 한 명으로 센다). 숨긴 학생만 있는 학급도 목록에 넣는다(`sendCall`이 받아 주는 학급과 같게 하려고, `count: 0`).
 - `listStudents`: 번호 오름차순, 표시여부 `N` 제외, 이름 앞뒤 공백 제거. 번호가 겹치면 먼저 나온 행. 학년·반은 글자로 온 숫자도 받는다.
+- 자리 반영(2026-12-27 결정, `design-seat-layout.md`): `listStudents` 응답에 그 학급의 자리표 `seats`(`{ rows, cols, cells, savedAt }` 또는 `null`)가 붙고, 넷째 인자 `{ seats: 자리표 | null }`로 저장·지우기를 한다(이때만 Script Properties에 쓴다). 오류 코드 `bad_seats`·`dup_seat`·`too_big`·`busy`가 더해진다.
 
 | 오류 코드 | 조건 |
 |---|---|
