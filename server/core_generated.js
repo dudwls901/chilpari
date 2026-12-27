@@ -6198,16 +6198,22 @@ const seatLayout_ = (() => {
 // 교사용 웹에서 학생을 고를 때 번호순 칸 대신 교실 자리 모양으로 보여 준다. 자리표는 학급마다 하나이고, 교사 누구나 고친다.
 //
 // 자리표 한 개: { rows, cols, cells }
-//   rows·cols: 1 이상 SEAT_MAX(10) 이하의 정수 (줄 수, 한 줄의 칸 수)
-//   cells: 길이 rows*cols인 배열, 줄 우선. 값은 학생 번호(1~SEAT_MAX_NUMBER) 또는 0(빈 자리). 이름은 넣지 않는다.
+//   rows·cols: 1 이상 SEAT_MAX(12) 이하의 정수 (줄 수, 한 줄의 칸 수)
+//   cells: 길이 rows*cols인 배열, 줄 우선. 값은 학생 번호(1~SEAT_MAX_NUMBER), 0(빈 자리), GAP(-1, 빈 공간: 통로·기둥 등 책상이 없는 곳).
+//   한 줄(칸) 전체가 빈 공간이면 화면이 좁게 그려 통로처럼 보인다(2판, 2026-12-27).
 //   기준 방향: 교탁이 위. 0번 줄이 교탁에 가장 가까운 앞줄이고, 0번 칸이 그림에서 왼쪽이다.
 //   교탁을 아래로 보기(뒤집기)는 기기마다 고르는 보기 설정일 뿐이고 저장값은 바뀌지 않는다(180도 돌려 그린다).
-// 저장(학교 서버 Script Properties, 학급마다 키 SEAT_<학년>_<반>): { v: 1, r, c, s: cells, at: ISO 시각 }
-// 응답(listStudents의 seats): { rows, cols, cells, savedAt } 또는 null(자리표 없음)
+// 저장(학교 서버 Script Properties, 학급마다 키 SEAT_<학년>_<반>): { v: 2, r, c, s: cells, n: names, at: ISO 시각 }
+//   names: cells와 같은 길이. 학생이 앉은 자리에는 저장할 때 학생 시트의 이름 사본(앞 SEAT_NAME_MAX글자), 나머지는 ''.
+//   명단이 바뀌어 그 번호에 다른 학생이 오면 화면이 '확인 필요'로 알린다. 1판 값({ v: 1 }, 번호만)도 읽는다(names: null).
+// 응답(listStudents의 seats): { rows, cols, cells, names, savedAt } 또는 null(자리표 없음)
 
-const SEAT_MAX = 10; // 줄·칸 최댓값
+const SEAT_MAX = 12; // 줄·칸 최댓값 (통로도 칸 하나를 쓴다: 1인 6열 = 자리 6 + 통로 5)
 const SEAT_MAX_NUMBER = 999; // 학생 번호 최댓값
-const SEAT_MAX_STORED = 2000; // 저장 글자 수 상한 (10x10에 세 자리 번호를 꽉 채워도 500자 안팎)
+const SEAT_MAX_STORED = 8000; // 저장 바이트(UTF-8) 상한. 속성 값 하나 9KB 안. 12x12를 꽉 채워도 약 6KB
+const SEAT_NAME_MAX = 10; // 이름 사본 글자 수
+const SEAT_VERSION = 2; // listStudents 응답의 seatsVersion (2판 서버 표시)
+const GAP = -1; // 빈 공간
 const KEY_PREFIX = 'SEAT_';
 const KST_MS = 9 * 3600 * 1000;
 
@@ -6227,6 +6233,10 @@ function validateLayout(input) {
   for (const v of cells) {
     if (v === 0 || v === null) {
       out.push(0);
+      continue;
+    }
+    if (v === GAP) {
+      out.push(GAP);
       continue;
     }
     if (!isInt(v, 1, SEAT_MAX_NUMBER)) return { ok: false, error: 'bad_seats' };
@@ -6257,39 +6267,77 @@ function parseSeatKey(key) {
   return m ? { grade: Number(m[1]), class: Number(m[2]) } : null;
 }
 
-// 저장할 글자. 검사를 지난 자리표만 받는다. 너무 길면 null (서버는 too_big으로 답한다).
-function serializeLayout(layout, nowMs) {
-  const text = JSON.stringify({ v: 1, r: layout.rows, c: layout.cols, s: layout.cells, at: new Date(nowMs).toISOString() });
-  return text.length <= SEAT_MAX_STORED ? text : null;
+// UTF-8 바이트 수 (Script Properties 한도는 바이트로 잰다)
+function utf8Length(text) {
+  let n = 0;
+  for (const ch of String(text)) {
+    const c = ch.codePointAt(0);
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  }
+  return n;
 }
 
-// 저장값 → 응답 모양 { rows, cols, cells, savedAt } 또는 null (없거나 깨졌으면)
+// 이름 사본 한 개: 앞뒤 공백을 지우고 안의 공백을 하나로, 앞 SEAT_NAME_MAX글자
+function snapshotName(name) {
+  const t = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
+  return [...t].slice(0, SEAT_NAME_MAX).join('');
+}
+
+// 저장할 때 붙이는 이름 사본(서버가 학생 시트로 만든다). students: 지금 명단 [{ number, name }]
+// 학생이 앉은 자리는 그 번호 학생의 이름 사본, 명단에 없는 번호(숨긴 학생 등)·빈 자리·빈 공간은 ''.
+function snapshotNames(layout, students) {
+  const byNumber = new Map();
+  for (const s of Array.isArray(students) ? students : []) if (s && !byNumber.has(s.number)) byNumber.set(s.number, s);
+  return layout.cells.map((n) => (n > 0 && byNumber.has(n) ? snapshotName(byNumber.get(n).name) : ''));
+}
+
+function validNames(names, length) {
+  return Array.isArray(names) && names.length === length && names.every((x) => typeof x === 'string' && [...x].length <= SEAT_NAME_MAX);
+}
+
+// 저장할 글자. 검사를 지난 자리표만 받는다. names가 없으면 모두 ''. 너무 길면 null (서버는 too_big으로 답한다).
+function serializeLayout(layout, nowMs, names) {
+  const n = validNames(names, layout.cells.length) ? names : layout.cells.map(() => '');
+  const text = JSON.stringify({ v: 2, r: layout.rows, c: layout.cols, s: layout.cells, n, at: new Date(nowMs).toISOString() });
+  return utf8Length(text) <= SEAT_MAX_STORED ? text : null;
+}
+
+// 저장값 → 응답 모양 { rows, cols, cells, names, savedAt } 또는 null (없거나 깨졌으면). 1판 값은 names: null
 function parseStoredLayout(raw) {
-  if (typeof raw !== 'string' || raw === '' || raw.length > SEAT_MAX_STORED) return null;
+  if (typeof raw !== 'string' || raw === '' || utf8Length(raw) > SEAT_MAX_STORED) return null;
   let data;
   try {
     data = JSON.parse(raw);
   } catch (e) {
     return null;
   }
-  if (!data || data.v !== 1) return null;
+  if (!data || (data.v !== 1 && data.v !== 2)) return null;
   const v = validateLayout({ rows: data.r, cols: data.c, cells: data.s });
   if (!v.ok) return null;
+  if (data.v === 1 && v.value.cells.includes(GAP)) return null;
+  let names = null;
+  if (data.v === 2) {
+    if (!validNames(data.n, v.value.cells.length)) return null;
+    names = data.n.slice();
+  }
   const savedAt = typeof data.at === 'string' && !Number.isNaN(Date.parse(data.at)) ? data.at : null;
-  return { ...v.value, savedAt };
+  return { ...v.value, names, savedAt };
 }
 
 // ---------- 화면: 응답 읽기 ----------
 
 // listStudents 응답의 seats 칸. 옛 서버(칸이 없음)는 supported: false라 화면은 자리 기능을 숨긴다.
-// 응답: { supported, layout: { rows, cols, cells, savedAt } | null }
+// editable: 2판 서버(seatsVersion 2)인가. 옛 서버는 빈 공간·12칸을 거부하므로 화면은 편집 대신 업데이트를 안내한다.
+// 응답: { supported, editable, layout: { rows, cols, cells, names, savedAt } | null }
 function readSeatsField(result) {
-  if (!result || typeof result !== 'object' || !('seats' in result)) return { supported: false, layout: null };
-  if (result.seats === null) return { supported: true, layout: null };
+  if (!result || typeof result !== 'object' || !('seats' in result)) return { supported: false, editable: false, layout: null };
+  const editable = result.seatsVersion === SEAT_VERSION;
+  if (result.seats === null) return { supported: true, editable, layout: null };
   const s = result.seats;
   const v = validateLayout(s);
-  if (!v.ok) return { supported: true, layout: null };
-  return { supported: true, layout: { ...v.value, savedAt: typeof s.savedAt === 'string' ? s.savedAt : null } };
+  if (!v.ok) return { supported: true, editable, layout: null };
+  const names = validNames(s.names, v.value.cells.length) ? s.names.slice() : null;
+  return { supported: true, editable, layout: { ...v.value, names, savedAt: typeof s.savedAt === 'string' ? s.savedAt : null } };
 }
 
 // 저장 시각 안내: '3월 2일 저장' (한국 시간). 없거나 이상하면 ''
@@ -6303,27 +6351,55 @@ function savedLabel(savedAt) {
 // ---------- 화면: 명단과 합치기 ----------
 
 // 자리표와 학생 목록(번호·이름)을 합쳐 그릴 모양을 만든다.
+// - 빈 공간(GAP) 칸은 gap: true. 한 줄(칸) 전체가 빈 공간이면 rowGap[i](colGap[j])가 true라 화면이 좁게 그린다(그리는 순서 기준).
 // - 명단에 없는 번호(전학·숨김 등)가 든 자리는 빈 자리로 보인다(저장값은 그대로).
+// - 이름 사본(layout.names)이 있고 그 번호 학생의 이름이 다르면 check: { name: 사본 } ('확인 필요'). 그 학생은 자리 없음으로 간다.
 // - 자리가 없는 학생은 unplaced(번호 순)로 모은다. 화면은 이것을 '자리 없음'에 보인다.
 // - flipped: 교탁을 아래로(180도 돌려) 그린다.
-// 응답: { rows, cols, front: 'top' | 'bottom', seats: [{ index, student | null }] (그리는 순서, 줄 우선), unplaced: [학생] }
+// 응답: { rows, cols, front, seats: [{ index, gap, student | null, check | null }] (그리는 순서), rowGap, colGap, unplaced, checks: 확인 필요 수 }
 // index는 저장값(cells)의 자리 번호라서 편집 동작(placeNumber 등)에 그대로 쓴다.
 function layoutView(layout, students, flipped) {
   const list = Array.isArray(students) ? students : [];
   const byNumber = new Map();
   for (const s of list) if (s && isInt(s.number, 1, Number.MAX_SAFE_INTEGER) && !byNumber.has(s.number)) byNumber.set(s.number, s);
+  const names = Array.isArray(layout.names) && layout.names.length === layout.cells.length ? layout.names : null;
   const placed = new Set();
   const total = layout.rows * layout.cols;
   const seats = [];
+  let checks = 0;
   for (let i = 0; i < total; i++) {
     const index = flipped ? total - 1 - i : i;
     const n = layout.cells[index];
-    const student = n > 0 && byNumber.has(n) && !placed.has(n) ? byNumber.get(n) : null;
+    if (n === GAP) {
+      seats.push({ index, gap: true, student: null, check: null });
+      continue;
+    }
+    let student = n > 0 && byNumber.has(n) && !placed.has(n) ? byNumber.get(n) : null;
+    let check = null;
+    if (student !== null && names !== null && names[index] !== '' && snapshotName(student.name) !== names[index]) {
+      check = { name: names[index] };
+      student = null;
+      checks++;
+    }
     if (student !== null) placed.add(n);
-    seats.push({ index, student });
+    seats.push({ index, gap: false, student, check });
   }
+  const isGap = (r, c) => layout.cells[r * layout.cols + c] === GAP;
+  const rowGap = [];
+  for (let r = 0; r < layout.rows; r++) {
+    let all = true;
+    for (let c = 0; c < layout.cols; c++) if (!isGap(r, c)) all = false;
+    rowGap.push(all);
+  }
+  const colGap = [];
+  for (let c = 0; c < layout.cols; c++) {
+    let all = true;
+    for (let r = 0; r < layout.rows; r++) if (!isGap(r, c)) all = false;
+    colGap.push(all);
+  }
+  if (flipped) { rowGap.reverse(); colGap.reverse(); }
   const unplaced = [...byNumber.values()].filter((s) => !placed.has(s.number)).sort((a, b) => a.number - b.number);
-  return { rows: layout.rows, cols: layout.cols, front: flipped ? 'bottom' : 'top', seats, unplaced };
+  return { rows: layout.rows, cols: layout.cols, front: flipped ? 'bottom' : 'top', seats, rowGap, colGap, unplaced, checks };
 }
 
 // ---------- 화면: 편집 동작 (모두 새 자리표를 돌려준다) ----------
@@ -6333,28 +6409,186 @@ function emptyLayout(rows, cols) {
   return { rows, cols, cells: new Array(rows * cols).fill(0) };
 }
 
-// 처음 편집할 때의 기본 자리표: 학생 수에 맞는 6칸 너비(학생이 적으면 그 수)로, 번호 순서대로 앞줄부터 채운다.
-function defaultLayout(students) {
+// 학생 번호(겹침 없이, 번호순)
+function sortedNumbers(students) {
   const numbers = (Array.isArray(students) ? students : []).map((s) => s && s.number).filter((n) => isInt(n, 1, SEAT_MAX_NUMBER));
-  const uniq = [...new Set(numbers)].sort((a, b) => a - b).slice(0, SEAT_MAX * SEAT_MAX);
-  const cols = Math.min(6, Math.max(1, uniq.length));
-  const rows = Math.min(SEAT_MAX, Math.max(1, Math.ceil(uniq.length / cols)));
+  return [...new Set(numbers)].sort((a, b) => a - b);
+}
+
+const clampInt = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// 모양 5가지 (2판, docs/design-seat-layout.md 5장). 한 번 누르면 지금 학생을 번호순으로 다시 앉힌다.
+const SEAT_PRESETS = Object.freeze([
+  { id: 'pairs', label: '짝 3분단' },
+  { id: 'single', label: '1인 6열' },
+  { id: 'groups', label: '모둠(4인)' },
+  { id: 'exam', label: '시험 대형' },
+  { id: 'u', label: 'ㄷ자' },
+]);
+
+// 열 무늬('S' 자리, '-' 빈 공간)로 빈 자리표를 만든다. gapRows: 빈 공간으로 둘 줄 번호
+function patterned(rows, colPattern, gapRows) {
+  const cols = colPattern.length;
   const layout = emptyLayout(rows, cols);
-  uniq.slice(0, rows * cols).forEach((n, i) => { layout.cells[i] = n; });
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) if (colPattern[c] === '-' || gapRows.has(r)) layout.cells[r * cols + c] = GAP;
+  }
   return layout;
 }
 
-// 줄·칸 수 바꾸기. 남는 범위 안의 자리는 그대로 두고, 범위 밖에 있던 학생은 자리에서 빠진다('자리 없음'으로 간다).
-function resizeLayout(layout, rows, cols) {
-  const r = Math.min(SEAT_MAX, Math.max(1, Math.floor(Number(rows)) || 1));
-  const c = Math.min(SEAT_MAX, Math.max(1, Math.floor(Number(cols)) || 1));
-  const out = emptyLayout(r, c);
-  for (let i = 0; i < r; i++) {
-    for (let j = 0; j < c; j++) {
-      if (i < layout.rows && j < layout.cols) out.cells[i * c + j] = layout.cells[i * layout.cols + j];
+// 순서(order: 자리 index 목록)대로 번호를 앉힌다. 자리가 모자라면 남는 학생은 자리 없음
+function fillInOrder(layout, numbers, order) {
+  const cells = layout.cells.slice();
+  numbers.slice(0, order.length).forEach((n, i) => { cells[order[i]] = n; });
+  return { rows: layout.rows, cols: layout.cols, cells };
+}
+
+// 앞줄 왼쪽부터 줄 우선으로 자리(빈 공간이 아닌 칸) 순서
+function rowMajorSeats(layout) {
+  const out = [];
+  layout.cells.forEach((n, i) => { if (n !== GAP) out.push(i); });
+  return out;
+}
+
+const PAIRS = 'SS-SS-SS';
+const SINGLE = 'S-S-S-S-S-S';
+
+function presetLayout(kind, students) {
+  const numbers = sortedNumbers(students);
+  const n = numbers.length;
+  const rowsFor6 = clampInt(Math.ceil(n / 6), 1, SEAT_MAX);
+  if (kind === 'single') {
+    const layout = patterned(rowsFor6, SINGLE, new Set());
+    return fillInOrder(layout, numbers, rowMajorSeats(layout));
+  }
+  if (kind === 'exam') {
+    const spaced = 2 * rowsFor6 - 1 <= SEAT_MAX;
+    const rows = spaced ? 2 * rowsFor6 - 1 : rowsFor6;
+    const gapRows = new Set();
+    if (spaced) for (let r = 1; r < rows; r += 2) gapRows.add(r);
+    const layout = patterned(rows, SINGLE, gapRows);
+    return fillInOrder(layout, numbers, rowMajorSeats(layout));
+  }
+  if (kind === 'groups') {
+    // 2x2 책상 묶음 3개를 가로로, 묶음 줄 사이에 통로 한 줄. 모둠마다 앞 왼쪽 → 앞 오른쪽 → 뒤 왼쪽 → 뒤 오른쪽
+    const bands = clampInt(Math.ceil(n / 12), 1, Math.floor((SEAT_MAX + 1) / 3));
+    const rows = bands * 3 - 1;
+    const gapRows = new Set();
+    for (let b = 1; b < bands; b++) gapRows.add(b * 3 - 1);
+    const layout = patterned(rows, PAIRS, gapRows);
+    const order = [];
+    for (let b = 0; b < bands; b++) {
+      for (let k = 0; k < 3; k++) {
+        const r0 = b * 3;
+        const c0 = k * 3;
+        for (const [dr, dc] of [[0, 0], [0, 1], [1, 0], [1, 1]]) order.push((r0 + dr) * layout.cols + c0 + dc);
+      }
+    }
+    return fillInOrder(layout, numbers, order);
+  }
+  if (kind === 'u') {
+    // 교탁 쪽이 열린 ㄷ자: 왼쪽 벽 앞→뒤, 뒷줄 왼→오, 오른쪽 벽 뒤→앞. 한 겹에 다 못 앉으면 안쪽에 한 겹 더
+    const cols = clampInt(Math.ceil(n / 3), 3, 10);
+    const rows = clampInt(Math.ceil((n - (cols - 2)) / 2), 2, SEAT_MAX);
+    const layout = emptyLayout(rows, cols);
+    layout.cells.fill(GAP);
+    const order = [];
+    for (let k = 0; order.length < Math.max(n, 1); k++) {
+      const left = k;
+      const right = cols - 1 - k;
+      const bottom = rows - 1 - k;
+      if (right - left < 2 || bottom < 0) break;
+      const ring = [];
+      for (let r = 0; r <= bottom; r++) ring.push(r * cols + left);
+      for (let c = left + 1; c < right; c++) ring.push(bottom * cols + c);
+      for (let r = bottom; r >= 0; r--) ring.push(r * cols + right);
+      for (const i of ring) { layout.cells[i] = 0; order.push(i); }
+    }
+    return fillInOrder(layout, numbers, order);
+  }
+  // 기본: 짝 3분단 (우리나라 중·고등학교 교실에서 가장 흔한 배치)
+  const layout = patterned(rowsFor6, PAIRS, new Set());
+  return fillInOrder(layout, numbers, rowMajorSeats(layout));
+}
+
+// 처음 편집할 때의 기본 자리표: 짝 3분단에 번호순, 앞줄 왼쪽부터 (2판)
+function defaultLayout(students) {
+  return presetLayout('pairs', students);
+}
+
+// 모양(자리·빈 공간)은 두고 학생만 번호순으로 다시 앉힌다(앞줄 왼쪽부터). '다른 반 모양 가져오기'도 이것을 쓴다(학생은 가져오지 않는다).
+function refillByNumber(layout, students) {
+  const shape = { rows: layout.rows, cols: layout.cols, cells: layout.cells.map((n) => (n === GAP ? GAP : 0)) };
+  return fillInOrder(shape, sortedNumbers(students), rowMajorSeats(shape));
+}
+
+// 자리 ↔ 빈 공간. 앉아 있던 학생은 자리 없음으로 간다.
+function toggleGap(layout, index) {
+  if (!isInt(index, 0, layout.cells.length - 1)) return layout;
+  const cells = layout.cells.slice();
+  cells[index] = cells[index] === GAP ? 0 : GAP;
+  return { rows: layout.rows, cols: layout.cols, cells };
+}
+
+// 가장자리에 줄·칸 더하기(+1)·빼기(-1). edge: front(앞줄) | back(뒷줄) | left | right (교탁이 위인 그림 기준)
+// 더한 줄은 빈 자리다. 뺀 줄의 학생은 자리 없음으로 간다. 1~SEAT_MAX를 넘으면 그대로.
+function editLine(layout, edge, delta) {
+  const vertical = edge === 'front' || edge === 'back';
+  if ((!vertical && edge !== 'left' && edge !== 'right') || (delta !== 1 && delta !== -1)) return layout;
+  const rows = layout.rows + (vertical ? delta : 0);
+  const cols = layout.cols + (vertical ? 0 : delta);
+  if (rows < 1 || cols < 1 || rows > SEAT_MAX || cols > SEAT_MAX) return layout;
+  const dr = edge === 'front' ? delta : 0; // 새 그림에서 옛 칸이 밀리는 만큼
+  const dc = edge === 'left' ? delta : 0;
+  const out = emptyLayout(rows, cols);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const or = r - dr;
+      const oc = c - dc;
+      if (or >= 0 && or < layout.rows && oc >= 0 && oc < layout.cols) out.cells[r * cols + c] = layout.cells[or * layout.cols + oc];
     }
   }
   return out;
+}
+
+// 편집을 열 때: 명단과 맞춰 저장할 수 있는 자리표로 만든다(이름 사본은 떼고, 저장할 때 서버가 다시 붙인다).
+// - 명단에 없는 번호는 빈 자리로.
+// - 이름 사본과 이름이 다른 자리('확인 필요'): 사본 이름의 학생이 명단에 딱 한 명이고 아직 자리가 없으면 그 학생을(번호가 바뀐 경우), 아니면 빈 자리로.
+// 응답: { layout, fixed: 이름으로 다시 앉힌 수, cleared: 비운 확인 필요 자리 수 }
+function resolveForEdit(layout, students) {
+  const list = Array.isArray(students) ? students : [];
+  const byNumber = new Map();
+  const byName = new Map();
+  for (const s of list) {
+    if (!s || !isInt(s.number, 1, SEAT_MAX_NUMBER) || byNumber.has(s.number)) continue;
+    byNumber.set(s.number, s);
+    const key = snapshotName(s.name);
+    byName.set(key, [...(byName.get(key) || []), s.number]);
+  }
+  const names = Array.isArray(layout.names) && layout.names.length === layout.cells.length ? layout.names : null;
+  const ok = (n, i) => n > 0 && byNumber.has(n) && (names === null || names[i] === '' || snapshotName(byNumber.get(n).name) === names[i]);
+  const used = new Set(layout.cells.filter((n, i) => ok(n, i)));
+  let fixed = 0;
+  let cleared = 0;
+  const cells = layout.cells.map((n, i) => {
+    if (n === GAP || n === 0) return n;
+    if (!byNumber.has(n)) return 0;
+    if (ok(n, i)) return n;
+    const cands = byName.get(names[i]) || [];
+    if (cands.length === 1 && !used.has(cands[0])) {
+      used.add(cands[0]);
+      fixed++;
+      return cands[0];
+    }
+    cleared++;
+    return 0;
+  });
+  return { layout: { rows: layout.rows, cols: layout.cols, cells }, fixed, cleared };
+}
+
+// 자리(빈 공간이 아닌 칸) 수
+function seatCount(layout) {
+  return layout.cells.filter((n) => n !== GAP).length;
 }
 
 // 번호를 자리(index)에 놓는다.
@@ -6362,7 +6596,7 @@ function resizeLayout(layout, rows, cols) {
 // - '자리 없음'에서 온 학생이면 놓는 자리에 있던 학생이 '자리 없음'으로 간다.
 // index가 범위 밖이거나 번호가 이상하면 그대로 돌려준다.
 function placeNumber(layout, number, index) {
-  if (!isInt(number, 1, SEAT_MAX_NUMBER) || !isInt(index, 0, layout.cells.length - 1)) return layout;
+  if (!isInt(number, 1, SEAT_MAX_NUMBER) || !isInt(index, 0, layout.cells.length - 1) || layout.cells[index] === GAP) return layout;
   const cells = layout.cells.slice();
   const from = cells.indexOf(number);
   if (from === index) return layout;
@@ -6381,7 +6615,7 @@ function removeNumber(layout, number) {
 // 명단에 없는 번호를 지운다 (편집을 시작할 때: 저장하면 지금 명단 기준으로 깨끗해진다)
 function dropMissing(layout, students) {
   const have = new Set((Array.isArray(students) ? students : []).map((s) => s && s.number));
-  return { rows: layout.rows, cols: layout.cols, cells: layout.cells.map((n) => (n > 0 && have.has(n) ? n : 0)) };
+  return { rows: layout.rows, cols: layout.cols, cells: layout.cells.map((n) => (n === GAP ? GAP : n > 0 && have.has(n) ? n : 0)) };
 }
 
 // 두 자리표가 같은가 (저장하지 않은 바꿈이 있는지 볼 때)
@@ -6416,6 +6650,7 @@ const SEAT_ERRORS = {
   bad_seats: '자리표 모양이 올바르지 않습니다. 화면을 새로 고친 뒤 다시 해 주세요.',
   dup_seat: '한 학생이 두 자리에 있습니다. 화면을 새로 고친 뒤 다시 해 주세요.',
   too_big: '자리표가 너무 큽니다. 줄이나 칸을 줄여 주세요.',
+  old_server: '학교 서버가 옛 버전이라 자리 편집을 할 수 없습니다. 학교 관리자에게 서버 업데이트를 부탁해 주세요.',
   busy: '다른 선생님이 저장하는 중입니다. 잠시 뒤 다시 저장해 주세요.',
   bad_class: '그 학급을 찾을 수 없습니다. 명단이 바뀌었을 수 있으니 학급을 다시 고르세요.',
   bad_request: '요청이 올바르지 않습니다. 화면을 새로 고친 뒤 다시 해 주세요.',
@@ -6429,7 +6664,165 @@ function describeSeatError(result) {
   return SEAT_ERRORS[code] || SEAT_ERRORS.server_error;
 }
 
-return { SEAT_MAX, SEAT_MAX_NUMBER, SEAT_MAX_STORED, validateLayout, validateSeatChange, seatKey, parseSeatKey, serializeLayout, parseStoredLayout, readSeatsField, savedLabel, layoutView, emptyLayout, defaultLayout, resizeLayout, placeNumber, removeNumber, dropMissing, sameLayout, SEAT_PREFS_DEFAULT, parseSeatPrefs, serializeSeatPrefs, describeSeatError };
+return { SEAT_MAX, SEAT_MAX_NUMBER, SEAT_MAX_STORED, SEAT_NAME_MAX, SEAT_VERSION, GAP, validateLayout, validateSeatChange, seatKey, parseSeatKey, utf8Length, snapshotName, snapshotNames, serializeLayout, parseStoredLayout, readSeatsField, savedLabel, layoutView, emptyLayout, SEAT_PRESETS, presetLayout, defaultLayout, refillByNumber, toggleGap, editLine, resolveForEdit, seatCount, placeNumber, removeNumber, dropMissing, sameLayout, SEAT_PREFS_DEFAULT, parseSeatPrefs, serializeSeatPrefs, describeSeatError };
+})();
+
+const seatPaste_ = (() => {
+// 자리표 붙여넣기 (2026-12-27, docs/design-seat-layout.md 6장). 환경에 의존하지 않는 순수 함수.
+// 선생님이 엑셀·구글 시트·한글에서 자리표 칸을 복사해 붙여 넣으면, 같은 모양으로 지금 학급 명단에 맞춰 앉힌다.
+// 붙여 넣은 글은 브라우저 안에서만 읽는다(저장할 때는 번호만 학교 서버로 간다).
+//
+// 칸 하나: 비어 있으면 빈 공간(GAP), '빈자리'·'공석'·'X'·'-'면 빈 자리(0), 그 밖에는 이름 / 번호 / '번호 이름' / '이름(번호)'.
+// 맞추기: 이름이 같은 학생(띄어쓰기 무시) → 동명이인이면 함께 적은 번호로 가르기 → 이름으로 못 찾으면 번호로(알림) → 번호만 있으면 번호로.
+// '교탁'·'칠판' 같은 글만 있는 줄은 버린다. 그 줄이 표 아래쪽에 있었으면 그림을 180도 돌린다(저장값은 늘 교탁이 위).
+
+const { GAP, SEAT_MAX } = seatLayout_;
+
+// 탭·줄바꿈으로 나눈 표. 엑셀이 따옴표로 감싼 칸(칸 안 줄바꿈·탭·따옴표 "")도 읽는다.
+function splitTable(text) {
+  const src = typeof text === 'string' ? text.replace(/\r\n?/g, '\n') : '';
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let i = 0;
+  let atCellStart = true;
+  while (i < src.length) {
+    const ch = src[i];
+    if (atCellStart && ch === '"') {
+      // 따옴표 칸: 닫는 따옴표 뒤가 탭·줄바꿈·끝일 때만 따옴표 칸으로 본다
+      let j = i + 1;
+      let buf = '';
+      let closed = false;
+      while (j < src.length) {
+        if (src[j] === '"' && src[j + 1] === '"') { buf += '"'; j += 2; continue; }
+        if (src[j] === '"') { closed = true; break; }
+        buf += src[j];
+        j++;
+      }
+      if (closed && (j + 1 >= src.length || src[j + 1] === '\t' || src[j + 1] === '\n')) {
+        cell = buf;
+        i = j + 1;
+        atCellStart = false;
+        continue;
+      }
+    }
+    if (ch === '\t') { row.push(cell); cell = ''; atCellStart = true; i++; continue; }
+    if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; atCellStart = true; i++; continue; }
+    cell += ch;
+    atCellStart = false;
+    i++;
+  }
+  if (cell !== '' || row.length > 0) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+const clean = (v) => String(v).replace(/\s+/g, ' ').trim();
+const nameKey = (v) => String(v).replace(/\s+/g, '');
+const FRONT_RE = /^(교탁|칠판|교단|앞|앞쪽|앞면|전면|교사|교사석|교사책상|선생님|선생님자리|tv|티비|모니터|스크린|화이트보드|전자칠판)$/i;
+const EMPTY_RE = /^(빈자리|빈칸|공석|없음|x|-|–|—|·|\.)$/i;
+const isFront = (t) => FRONT_RE.test(nameKey(t).replace(/[[\]()<>【】〈〉{}"'*]/g, ''));
+
+// 칸 글 → { number, name } (둘 다 없을 수 있다)
+function parseCellText(text) {
+  const t = clean(text);
+  let m = /^(\d{1,3})\s*번?\s*[.)\-:,]?\s*(.*)$/.exec(t);
+  if (m) return { number: Number(m[1]), name: m[2].trim() };
+  m = /^(.*?\S)\s*[([]?\s*(\d{1,3})\s*번?\s*[)\]]?$/.exec(t);
+  if (m) return { number: Number(m[2]), name: m[1].trim() };
+  return { number: null, name: t };
+}
+
+// 붙여 넣은 글을 자리표로. students: 지금 학급 명단 [{ number, name }]
+// 성공: { ok: true, layout: { rows, cols, cells }, issues: [{ row, col, text, reason }], placed, flipped }
+//   issues.reason: not_found(명단에서 못 찾음) | ambiguous(같은 이름이 여럿) | duplicate(이미 다른 칸에 앉음) | name_differs(이름은 다르지만 번호로 앉힘)
+//   row·col은 결과 그림(교탁이 위)에서 앞에서 몇째 줄, 왼쪽에서 몇째 칸 (1부터)
+// 실패: { ok: false, error: 'empty' | 'too_big_grid', rows?, cols? }
+function parseSeatPaste(text, students) {
+  let grid = splitTable(text).map((r) => r.map(clean));
+  // 교탁 줄 찾아 버리기
+  const frontRows = [];
+  grid.forEach((r, i) => {
+    const filled = r.filter((c) => c !== '');
+    if (filled.length > 0 && filled.every(isFront)) frontRows.push(i);
+  });
+  const height = grid.length;
+  const flipped = frontRows.length > 0 && frontRows.every((i) => i >= height / 2);
+  grid = grid.filter((_, i) => !frontRows.includes(i)).map((r) => r.map((c) => (isFront(c) ? '' : c)));
+  // 위아래·양옆 빈 줄·칸 잘라 내기
+  const width = grid.reduce((w, r) => Math.max(w, r.length), 0);
+  grid = grid.map((r) => [...r, ...new Array(width - r.length).fill('')]);
+  const filledRow = (r) => r.some((c) => c !== '');
+  while (grid.length > 0 && !filledRow(grid[0])) grid.shift();
+  while (grid.length > 0 && !filledRow(grid[grid.length - 1])) grid.pop();
+  if (grid.length === 0) return { ok: false, error: 'empty' };
+  const colFilled = (j) => grid.some((r) => r[j] !== '');
+  let left = 0;
+  let right = width - 1;
+  while (!colFilled(left)) left++;
+  while (!colFilled(right)) right--;
+  grid = grid.map((r) => r.slice(left, right + 1));
+  if (flipped) grid = grid.reverse().map((r) => r.slice().reverse());
+  const rows = grid.length;
+  const cols = grid[0].length;
+  if (rows > SEAT_MAX || cols > SEAT_MAX) return { ok: false, error: 'too_big_grid', rows, cols };
+
+  const byNumber = new Map();
+  const byName = new Map();
+  for (const s of Array.isArray(students) ? students : []) {
+    if (!s || !Number.isInteger(s.number) || byNumber.has(s.number)) continue;
+    byNumber.set(s.number, s);
+    const key = nameKey(s.name);
+    byName.set(key, [...(byName.get(key) || []), s]);
+  }
+  const placedNumbers = new Set();
+  const issues = [];
+  const cells = [];
+  grid.forEach((r, ri) => r.forEach((text, ci) => {
+    const issue = (reason) => issues.push({ row: ri + 1, col: ci + 1, text, reason });
+    if (text === '') { cells.push(GAP); return; }
+    if (EMPTY_RE.test(nameKey(text))) { cells.push(0); return; }
+    const { number, name } = parseCellText(text);
+    let found = null;
+    if (name !== '') {
+      const cands = byName.get(nameKey(name)) || [];
+      if (cands.length === 1) found = cands[0];
+      else if (cands.length > 1) {
+        found = cands.filter((s) => s.number === number)[0] || null;
+        if (found === null) { issue('ambiguous'); cells.push(0); return; }
+      } else if (number !== null && byNumber.has(number)) {
+        found = byNumber.get(number);
+        issue('name_differs');
+      }
+    } else if (number !== null && byNumber.has(number)) {
+      found = byNumber.get(number);
+    }
+    if (found === null) { issue('not_found'); cells.push(0); return; }
+    if (placedNumbers.has(found.number)) { issue('duplicate'); cells.push(0); return; }
+    placedNumbers.add(found.number);
+    cells.push(found.number);
+  }));
+  return { ok: true, layout: { rows, cols, cells }, issues, placed: placedNumbers.size, flipped };
+}
+
+// 화면용 안내
+function describePasteIssue(issue) {
+  const where = `앞에서 ${issue.row}째 줄 왼쪽에서 ${issue.col}째 칸 "${issue.text}"`;
+  const why = {
+    not_found: '명단에서 찾지 못해 빈 자리로 둡니다',
+    ambiguous: '이름이 같은 학생이 여럿이라 빈 자리로 둡니다(번호를 함께 적어 주세요)',
+    duplicate: '이미 다른 칸에 앉은 학생이라 빈 자리로 둡니다',
+    name_differs: '이름이 명단과 달라 번호로 앉혔습니다',
+  }[issue.reason] || '확인이 필요합니다';
+  return `${where}: ${why}`;
+}
+
+function describePasteError(result) {
+  const code = result && result.error;
+  if (code === 'too_big_grid') return `표가 너무 큽니다(${result.rows}줄 ${result.cols}칸). ${SEAT_MAX}줄 ${SEAT_MAX}칸까지 붙여 넣을 수 있습니다.`;
+  return '붙여 넣은 표가 비어 있습니다. 엑셀·한글의 자리표 칸을 골라 복사한 뒤 붙여 넣어 주세요.';
+}
+
+return { splitTable, parseCellText, parseSeatPaste, describePasteIssue, describePasteError };
 })();
 
 const teacherUi_ = (() => {
