@@ -9,7 +9,8 @@
   규칙
   - 가입·로그인은 없다. 이름은 한 번 입력하면 이 브라우저(localStorage)에만 기억한다.
   - 외부 주소로 아무것도 보내지 않는다. 서버와의 통신은 google.script.run뿐이다.
-    이 화면이 부르는 서버 함수: listClasses, listStudents, sendCall, getCallStatuses, 공지용 listNotices, saveNotices(이슈 #139). 그 밖의 함수는 부르지 않는다(테스트로 확인).
+    이 화면이 부르는 서버 함수: listClasses, listStudents, sendCall, getCallStatuses, 공지용 listNotices, saveNotices(이슈 #139).
+    예약 호출(2026-12-27)은 새 함수 없이 sendCall(at·취소)과 getCallStatuses(scheduled)로 한다. 그 밖의 함수는 부르지 않는다(테스트로 확인).
   - 교사용 링크 열쇠(2026-12-21 결정, docs/spec-board-pairing.md 9장): 서버 함수 6개는 모두 첫 인자로 열쇠를 보낸다.
     열쇠는 주소(&k=, 서버가 모양을 확인해 끼워 줌)에서 오고 이 기기(localStorage)에 기억한다. 주소에 없으면 기억한 열쇠를 쓴다.
     둘 다 없고 서버에 열쇠가 있으면 서버를 부르지 않고 안내만 보인다. 서버가 bad_key로 답하면 기억한 열쇠를 지우고 안내만 보인다.
@@ -300,6 +301,17 @@
       <input id="message" type="text" autocomplete="off" placeholder="예: 교무실로 오세요">
       <label for="place">장소 (선택, 20자까지. 마지막에 쓴 장소를 기억합니다)</label>
       <input id="place" type="text" autocomplete="off" placeholder="예: 과학실">
+      <label>보낼 때</label>
+      <div id="when-chips" class="chips">
+        <button id="when-now-btn" type="button" class="chip selected">지금</button>
+        <button id="when-later-btn" type="button" class="chip">예약</button>
+      </div>
+      <div id="when-box" hidden>
+        <div id="period-chips" class="chips"></div>
+        <label for="when-time">시각 (오늘 안, 24시간)</label>
+        <input id="when-time" type="time">
+        <p class="hint">오늘 안에서만 예약할 수 있습니다. 그 시각에 학교 서버가 칠판으로 보내니 이 창을 닫아도 됩니다.</p>
+      </div>
       <div class="row">
         <button id="call-btn" type="button">호출하기</button>
         <button id="class-call-btn" type="button" class="secondary">반 전체 호출</button>
@@ -346,6 +358,18 @@
       <div id="recent-note" class="msg" role="status"></div>
       <div id="recent-empty" class="msg">이 브라우저에서 보낸 호출이 여기에 나타납니다. (탭을 닫으면 사라집니다)</div>
       <div id="recent-list"></div>
+    </section>
+
+    <section id="sched-box">
+      <h2>예약 목록</h2>
+      <button id="sched-open-btn" type="button" class="secondary">예약 목록 보기</button>
+      <div id="sched-body" hidden>
+        <p class="hint">학교 전체에서 아직 보내지 않은 예약입니다. 교사용 링크가 있는 선생님은 누구나 취소할 수 있으니 예약한 선생님을 확인하세요.</p>
+        <div id="sched-msg" class="msg" role="status"></div>
+        <div id="sched-empty" class="msg" hidden>기다리는 예약이 없습니다.</div>
+        <div id="sched-list"></div>
+        <div class="row"><button id="sched-refresh-btn" type="button" class="secondary">새로 고침</button></div>
+      </div>
     </section>
 
     <section id="notice-box">
@@ -419,6 +443,10 @@
   var sendError = null;      // 호출 보내기 실패: { network: true } | { result } | null (다음 보내기를 시작하면 지운다)
   var teacherKey = '';       // 서버 함수에 첫 인자로 보내는 열쇠 (이행 중인 서버면 '')
   var keyLocked = false;     // 열쇠가 없거나 거부됐다: 서버를 더 부르지 않고 안내만 보인다
+  // 예약 호출 (2026-12-27 결정, docs/design-scheduled-call.md)
+  var bells = null;          // listClasses가 준 종 시간 { periods: [{ start, end }] } 또는 null (교시 예약 단추용)
+  var whenMode = 'now';      // 'now' | 'later'
+  var whenPeriod = null;     // 고른 교시 번호 또는 null (시각 칸과 둘 중 하나)
 
   function $(id) { return document.getElementById(id); }
 
@@ -555,6 +583,8 @@
         setConnected(true);
         if (!result || !result.ok) { classesFailed(teacherUi_.describeListError(result)); return; }
         checkServerApi(result);
+        bells = result.bells && Array.isArray(result.bells.periods) ? result.bells : null;
+        renderWhen();
         chips = teacherUi_.shapeClassChips(result.classes);
         if (chips.length === 0) {
           classesFailed('등록된 학급이 없습니다. 관리자에게 명단 등록을 요청하세요.');
@@ -680,6 +710,8 @@
     var busy = sending || confirming;
     $('call-btn').disabled = busy || picked === null;
     $('class-call-btn').disabled = busy || selected === null;
+    $('call-btn').textContent = whenMode === 'later' ? '예약하기' : '호출하기';
+    $('class-call-btn').textContent = whenMode === 'later' ? '반 전체 예약' : '반 전체 호출';
     $('call-target').textContent = picked
       ? '호출 대상: ' + selected.label + ' ' + picked.number + '번 ' + picked.name
       : '위에서 학생을 고르면 호출할 수 있습니다. 반 전체에 부르려면 [반 전체 호출]을 누르세요.';
@@ -693,11 +725,65 @@
 
   function buildRequest(type) {
     var sel = getSelection();
-    return teacherView_.buildSendRequest({
+    var built = teacherView_.buildSendRequest({
       sender: sel.name, grade: sel.grade, class: sel.class, type: type, student: type === 'STUDENT' ? sel.student : null,
       message: $('message').value, place: $('place').value
     }, LIMITS);
+    if (!built.ok || whenMode !== 'later') return built;
+    var at = whenAt();
+    if (at === null) return { ok: false, error: 'no_when' };
+    // 서버가 다시 검사한다. 여기서는 지난 시각만 먼저 걸러 헛된 왕복을 줄인다
+    var checked = schedule_.resolveAt(at, new Date().toISOString(), bells);
+    if (!checked.ok && checked.error === 'past_time') return { ok: false, error: 'past_time' };
+    built.req.at = at;
+    built.label = checked.ok ? checked.label : '';
+    return built;
   }
+
+  // ---- 보낼 때: 지금 / 예약 (2026-12-27) ----
+  function whenAt() {
+    if (whenPeriod !== null) return { period: whenPeriod };
+    var t = $('when-time').value;
+    return typeof t === 'string' && t !== '' ? { time: t.slice(0, 5) } : null;
+  }
+
+  function renderWhen() {
+    var later = whenMode === 'later';
+    $('when-now-btn').className = 'chip' + (later ? '' : ' selected');
+    $('when-later-btn').className = 'chip' + (later ? ' selected' : '');
+    $('when-box').hidden = !later;
+    var box = $('period-chips');
+    box.textContent = '';
+    var left = later ? schedule_.remainingPeriods(bells, new Date().toISOString()) : [];
+    if (whenPeriod !== null && !left.some(function (p) { return p.period === whenPeriod; })) whenPeriod = null;
+    left.forEach(function (p) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + (whenPeriod === p.period ? ' selected' : '');
+      b.textContent = p.period + '교시 시작 ' + p.start;
+      b.addEventListener('click', function () {
+        whenPeriod = whenPeriod === p.period ? null : p.period;
+        if (whenPeriod !== null) $('when-time').value = '';
+        renderWhen();
+      });
+      box.appendChild(b);
+    });
+    box.hidden = left.length === 0;
+    updateCallControls();
+  }
+
+  function setWhenMode(mode) {
+    if (sending || confirming) return;
+    whenMode = mode;
+    if (mode === 'now') { whenPeriod = null; $('when-time').value = ''; }
+    renderWhen();
+  }
+
+  $('when-now-btn').addEventListener('click', function () { setWhenMode('now'); });
+  $('when-later-btn').addEventListener('click', function () { setWhenMode('later'); });
+  $('when-time').addEventListener('input', function () {
+    if ($('when-time').value !== '' && whenPeriod !== null) { whenPeriod = null; renderWhen(); }
+  });
 
   function setRecentNote(text, bad) {
     $('recent-note').textContent = text;
@@ -744,8 +830,9 @@
     sendError = null;
     renderBanner();
     updateCallControls();
+    var scheduling = !recall && built.req.at !== undefined;
     if (recall) setRecentNote('다시 호출을 보내는 중입니다…', false);
-    else setCallMsg('호출을 보내는 중입니다…', false);
+    else setCallMsg(scheduling ? '예약하는 중입니다…' : '호출을 보내는 중입니다…', false);
     var target;
     if (recall) {
       target = { type: recall.card.type, grade: recall.card.grade, class: recall.card.class, number: recall.card.number, name: recall.card.name };
@@ -781,6 +868,13 @@
           recalled[recall.card.id] = true;
           selectedCardId = card.id; // 새 호출의 상태를 바로 볼 수 있게 펼친다
           setRecentNote('다시 호출을 접수했습니다. 새 호출의 상태를 확인하세요.', false);
+        } else if (parsed.call.status === 'SCHEDULED') {
+          $('message').value = '';
+          var label = result.call && typeof result.call.label === 'string' ? result.call.label : '';
+          setCallMsg('예약했습니다' + (label ? ' (' + label + ')' : '') + '. 그 시각에 학교 서버가 보냅니다. 이 창을 닫아도 됩니다.', false);
+          whenMode = 'now'; whenPeriod = null; $('when-time').value = '';
+          renderWhen();
+          if (schedLoaded) takeSchedList(result.scheduled);
         } else {
           $('message').value = '';
           setCallMsg('호출을 접수했습니다. 아래 최근 호출에서 상태를 확인하세요.', false);
@@ -821,7 +915,9 @@
     var built = buildRequest('CLASS');
     if (!built.ok) { setCallMsg(teacherView_.describeLocalSendError(built.error, LIMITS), true); return; }
     confirming = true;
-    $('confirm-text').textContent = selected.label + ' 전체에 호출할까요?';
+    var later = built.req.at !== undefined;
+    $('confirm-text').textContent = selected.label + ' 전체에 ' + (later ? (built.label || '예약한 시각') + '에 호출을 예약할까요?' : '호출할까요?');
+    $('confirm-yes-btn').textContent = later ? '예약하기' : '호출 보내기';
     $('confirm-box').hidden = false;
     setCallMsg('', false);
     updateCallControls();
@@ -868,7 +964,7 @@
       title.textContent = v.title;
       var time = document.createElement('span');
       time.className = 'time';
-      time.textContent = v.time + ' 보냄';
+      time.textContent = v.timeText;
       var chip = document.createElement('span');
       chip.className = 'status s-' + v.chip.kind.toLowerCase();
       chip.textContent = v.chip.label;
@@ -966,16 +1062,21 @@
 
   // 3초마다 물어본다. 이전 응답이 온 뒤에 다음 요청을 예약하므로 요청이 겹치지 않고, 실패하면 간격을 늘린다(3·6·12·24초).
   // 물어볼 호출이 없으면(모두 표시 시도·만료로 확정됐거나 서버가 모른다고 한 것) 예약하지 않는다.
+  // 예약 카드는 예약 시각까지 묻지 않는다: 물어볼 것이 예약뿐이면 가장 이른 예약 시각(+1초)에 다시 시작한다.
   function ensurePolling(delayMs) {
     if (pollTimer !== null || pollBusy || keyLocked) return;
-    if (teacherView_.pickPollIds(cards).length === 0) return;
+    if (teacherView_.pickPollIds(cards, undefined, Date.now()).length === 0) {
+      var wait = teacherView_.nextScheduleDelayMs(cards, Date.now());
+      if (wait !== null) pollTimer = setTimeout(pollStatuses, Math.max(delayMs, wait + 1000));
+      return;
+    }
     pollTimer = setTimeout(pollStatuses, delayMs);
   }
 
   function pollStatuses() {
     pollTimer = null;
-    var ids = teacherView_.pickPollIds(cards); // 최근 것부터 최대 50개
-    if (ids.length === 0) return;
+    var ids = teacherView_.pickPollIds(cards, undefined, Date.now()); // 최근 것부터 최대 50개
+    if (ids.length === 0) { ensurePolling(POLL_INTERVAL_SEC * 1000); return; }
     pollBusy = true;
     var startedAt = Date.now();
     var done = function (ok, result) {
@@ -987,6 +1088,7 @@
         setConnected(true);
         cards = teacherView_.applyStatuses(cards, result, ids);
         saveCards();
+        if (schedLoaded && Array.isArray(result.scheduled)) takeSchedList(result.scheduled);
         pollError = null; // 다시 닿았으니 상태 조회 오류는 걷는다
       } else {
         pollFailures++;
@@ -1002,6 +1104,127 @@
       .withFailureHandler(function () { done(false, null); })
       .getCallStatuses(teacherKey, ids);
   }
+
+  // ---- 예약 목록 (2026-12-27) ----
+  // 학교 전체의 기다리는 예약. getCallStatuses(열쇠, [])의 scheduled로 받고, 취소는 sendCall(열쇠, { action: 'cancel', id }).
+  var schedItems = [];
+  var schedLoaded = false;
+  var schedBusy = false;
+  var schedRun = 0;
+  var schedTimer = null;
+  var SCHED_REFRESH_MS = 60000;
+
+  function setSchedMsg(text, bad) {
+    $('sched-msg').textContent = text;
+    $('sched-msg').className = 'msg' + (bad ? ' bad' : '');
+  }
+
+  function renderSched() {
+    var box = $('sched-list');
+    box.textContent = '';
+    $('sched-empty').hidden = schedItems.length > 0 || !schedLoaded;
+    schedItems.forEach(function (item) {
+      var v = schedule_.scheduleRowView(item);
+      var card = document.createElement('div');
+      card.className = 'card sched-item';
+      var title = document.createElement('div');
+      title.className = 'title';
+      title.textContent = v.title;
+      var meta = document.createElement('div');
+      meta.className = 'note';
+      meta.textContent = v.meta;
+      var del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'secondary';
+      del.textContent = '취소';
+      del.disabled = schedBusy;
+      del.addEventListener('click', function () { cancelSched(item.id); });
+      card.appendChild(title);
+      card.appendChild(meta);
+      card.appendChild(del);
+      box.appendChild(card);
+    });
+    $('sched-refresh-btn').disabled = schedBusy;
+  }
+
+  function takeSchedList(list) {
+    schedItems = schedule_.shapeScheduleList(list);
+    schedLoaded = true;
+    try { renderSched(); } catch (e) { setSchedMsg('예약 목록을 그리지 못했습니다. 페이지를 새로고침하세요.', true); }
+  }
+
+  // 목록을 연 동안 1분마다 새로 받는다(나간 예약이 빠진다)
+  function scheduleSchedRefresh() {
+    if (schedTimer !== null) { clearTimeout(schedTimer); schedTimer = null; }
+    if ($('sched-body').hidden || keyLocked) return;
+    schedTimer = setTimeout(function () { schedTimer = null; if (!$('sched-body').hidden && pageVisible()) loadSched(false); else scheduleSchedRefresh(); }, SCHED_REFRESH_MS);
+  }
+
+  // keepMsg: 취소 실패 안내처럼 지금 보이는 글을 그대로 둔다
+  function loadSched(keepMsg) {
+    var run = ++schedRun;
+    if (!keepMsg) setSchedMsg(schedLoaded ? '' : '예약 목록을 불러오는 중입니다…', false);
+    google.script.run
+      .withSuccessHandler(function (result) {
+        if (run !== schedRun || keyLocked) return;
+        if (keyRejected(result)) return;
+        setConnected(true);
+        if (!result || !result.ok) { setSchedMsg('예약 목록을 가져오지 못했습니다. 잠시 뒤 [새로 고침]을 누르세요.', true); scheduleSchedRefresh(); return; }
+        if (!keepMsg) setSchedMsg('', false);
+        takeSchedList(result.scheduled);
+        scheduleSchedRefresh();
+      })
+      .withFailureHandler(function () {
+        if (run !== schedRun || keyLocked) return;
+        setConnected(false);
+        setSchedMsg(teacherUi_.NETWORK_ERROR_TEXT, true);
+        scheduleSchedRefresh();
+      })
+      .getCallStatuses(teacherKey, []);
+  }
+
+  function cancelSched(id) {
+    if (schedBusy) return;
+    schedRun++; // 아직 오지 않은 목록 응답은 버린다
+    schedBusy = true;
+    renderSched();
+    setSchedMsg('예약을 취소하는 중입니다…', false);
+    google.script.run
+      .withSuccessHandler(function (result) {
+        schedBusy = false;
+        if (keyLocked || keyRejected(result)) return;
+        setConnected(true);
+        if (!result || !result.ok) {
+          setSchedMsg(teacherView_.describeSendError(result, LIMITS), true);
+          renderSched();
+          if (result && (result.error === 'already_sent' || result.error === 'not_found')) loadSched(true);
+          return;
+        }
+        // 이 브라우저에서 예약한 것이면 최근 호출 카드도 '예약 취소'로 바꾼다
+        cards = teacherView_.applyStatuses(cards, { calls: [{ id: id, status: 'CANCELED' }], boards: {} }, [id]);
+        saveCards();
+        renderCards();
+        takeSchedList(result.scheduled);
+        setSchedMsg('예약을 취소했습니다. 보내지 않습니다.', false);
+      })
+      .withFailureHandler(function () {
+        schedBusy = false;
+        if (keyLocked) return;
+        setConnected(false);
+        renderSched();
+        setSchedMsg('서버에 닿지 않았습니다. 취소됐는지 알 수 없으니 [새로 고침]으로 목록을 확인하세요.', true);
+      })
+      .sendCall(teacherKey, { action: 'cancel', id: id });
+  }
+
+  $('sched-open-btn').addEventListener('click', function () {
+    var body = $('sched-body');
+    body.hidden = !body.hidden;
+    $('sched-open-btn').textContent = body.hidden ? '예약 목록 보기' : '예약 목록 닫기';
+    if (body.hidden) { scheduleSchedRefresh(); return; }
+    loadSched(false);
+  });
+  $('sched-refresh-btn').addEventListener('click', function () { if (!schedBusy) loadSched(false); });
 
   // ---- 공지 (이슈 #139) ----
   var notices = [];          // 서버가 준 공지 목록 { id, text, grade, class, expiresAt, createdAt }
