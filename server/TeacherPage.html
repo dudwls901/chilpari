@@ -32,8 +32,11 @@
   - 자리 반영(2026-12-27 결정, docs/design-seat-layout.md): 학급에 자리표가 있으면 학생을 교실 자리 모양으로 보여 준다([자리 보기]/[번호순 보기], 교탁 위·아래 뒤집기).
     보기 설정은 이 기기(localStorage chilpari.seatView)에 { view, flip }만 둔다. 학생 정보는 넣지 않는다.
     [자리 편집]은 교사 누구나 연다: 학생을 누른 뒤 자리를 누르면 앉고(휴대폰), PC에서는 끌어다 놓아도 된다. 저장은 listStudents의 넷째 인자로 한다(공개 함수 수는 그대로).
-    자리표에는 학생 번호만 들고, 이름은 늘 서버가 준 명단에서 붙인다. 명단에 없는 번호는 빈 자리로, 자리가 없는 학생은 '자리 없음'에 보인다.
-    서버가 seats 칸을 주지 않으면(옛 서버) 자리 기능을 숨기고 번호순으로만 보인다.
+    자리표에는 학생 번호와 서버가 붙인 이름 사본이 든다(2판). 이름은 늘 서버가 준 명단에서 붙이고, 사본과 다르면 '확인 필요'로 보인다.
+    명단에 없는 번호는 빈 자리로, 자리가 없는 학생은 '자리 없음'에 보인다. 빈 공간(-1) 칸은 그리지 않고, 한 줄(칸)이 모두 빈 공간이면 좁게(통로) 그린다.
+    편집(2판): 기본 짝 3분단, 모양 5가지, 빈 공간 바꾸기, 가장자리 줄·칸 더하기·빼기, 번호순 다시 채우기, 다른 반 모양 가져오기(listStudents로 읽기만),
+    자리표 붙여넣기(엑셀·한글에서 복사한 글을 이 브라우저 안에서만 읽는다, core seatPaste_).
+    서버가 seats 칸을 주지 않으면(옛 서버) 자리 기능을 숨기고 번호순으로만 보인다. seatsVersion 2가 없으면(1판 서버) 보기만 하고 편집은 서버 업데이트를 안내한다.
   - 칠판 연결 승인(2026-12-24 결정, docs/spec-board-pairing.md 2-3): 칠판이 연결을 기다리면 이 화면 맨 위에 요청 카드(`1학년 4반 칠판이 연결을 기다립니다`, 확인 숫자, [승인]/[거절])가 뜬다.
     목록은 pairInfo(열쇠)(요청번호 없이)로 묻는다. 화면이 보일 때만 5초마다(만진 지 10분이 넘으면 20초, 실패하면 늘림, core pairing_.listPollDelay), 화면이 가려지면 묻지 않는다.
     서버에 열쇠가 없으면(이행 중, 승인 없음) 묻지 않는다. 이전 서버(목록 없음)라고 답하면 목록은 그만 묻고 QR 찍기만 남는다.
@@ -227,6 +230,14 @@
   .seat .num { font-size: 13px; color: var(--ink3); }
   .seat .nm { font-size: 15px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .seat.empty { background: transparent; border-style: dashed; color: var(--ink3); font-weight: 400; font-size: 13px; }
+  .seat.gap { min-width: 0; min-height: 0; padding: 0; border: none; background: transparent; box-shadow: none; }
+  .seat.gap.edit { min-height: 32px; border: 1px dotted var(--line); color: var(--ink3); font-size: 11px; font-weight: 400; }
+  .seat.check { border-style: dashed; border-color: var(--badc); color: var(--ink3); font-weight: 400; }
+  .seat.check .num { color: var(--badc); font-weight: 700; }
+  .seat-lines { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+  .seat-lines button { min-height: 44px; padding: 6px 10px; font-size: 14px; }
+  #seat-paste-input { width: 100%; min-height: 120px; font: inherit; }
+  .seat-issue { margin: 4px 0; font-size: 14px; color: var(--ink2); }
   .seat.selected { background: var(--acc-btn); color: var(--acc-ink); border-color: transparent; box-shadow: 0 6px 18px rgba(var(--acc-rgb), .28); }
   .seat.selected .num { color: inherit; }
   .seat.dim { opacity: .35; }
@@ -335,17 +346,45 @@
     <section id="seat-editor" hidden>
       <h2>자리 편집</h2>
       <p id="seat-editor-class"></p>
-      <p class="hint">학생을 누른 뒤 자리를 누르면 앉습니다. 앉은 학생끼리는 자리가 바뀝니다. PC에서는 끌어다 놓아도 됩니다. 저장하면 이 학급을 부르는 모든 선생님에게 보입니다.</p>
+      <p class="hint">모양을 고른 뒤 교실에 맞게 고치세요. 학생을 누른 뒤 자리를 누르면 앉습니다(앉은 학생끼리는 맞바꿈). PC에서는 끌어다 놓아도 됩니다. 저장하면 이 학급을 부르는 모든 선생님에게 보입니다.</p>
+      <p class="seat-tray-title">모양 고르기</p>
+      <div id="seat-presets" class="seat-bar"></div>
       <div class="seat-size">
-        <label>줄 <select id="seat-rows"></select></label>
-        <label>칸 <select id="seat-cols"></select></label>
+        <button id="seat-gap-btn" type="button" class="secondary">빈 공간 바꾸기</button>
+        <button id="seat-refill-btn" type="button" class="secondary">번호순으로 다시 채우기</button>
         <button id="seat-edit-flip-btn" type="button" class="secondary">교탁을 아래로</button>
+      </div>
+      <div class="seat-lines">
+        <button id="seat-line-front-add" type="button" class="secondary">교탁 쪽 줄 +</button>
+        <button id="seat-line-front-del" type="button" class="secondary">교탁 쪽 줄 −</button>
+        <button id="seat-line-back-add" type="button" class="secondary">뒷줄 +</button>
+        <button id="seat-line-back-del" type="button" class="secondary">뒷줄 −</button>
+        <button id="seat-line-left-add" type="button" class="secondary">왼쪽 칸 +</button>
+        <button id="seat-line-left-del" type="button" class="secondary">왼쪽 칸 −</button>
+        <button id="seat-line-right-add" type="button" class="secondary">오른쪽 칸 +</button>
+        <button id="seat-line-right-del" type="button" class="secondary">오른쪽 칸 −</button>
       </div>
       <div id="seat-edit-grid"></div>
       <div id="seat-pick-note" role="status"></div>
       <div class="row"><button id="seat-unseat-btn" type="button" class="secondary" hidden>자리에서 빼기</button></div>
       <p class="seat-tray-title">자리 없음</p>
       <div id="seat-tray" class="seat-tray"></div>
+      <div class="seat-size">
+        <label>다른 반 모양 <select id="seat-copy-class"></select></label>
+        <button id="seat-copy-btn" type="button" class="secondary">모양 가져오기</button>
+      </div>
+      <div class="row"><button id="seat-paste-open-btn" type="button" class="secondary">자리표 붙여넣기 (엑셀·한글)</button></div>
+      <div id="seat-paste-box" hidden>
+        <p class="hint">엑셀·구글 시트·한글 자리표에서 학생 칸을 골라 복사(Ctrl+C)한 뒤 아래에 붙여 넣으세요. 칸에는 이름, 번호, '번호 이름'을 쓸 수 있고 빈 칸은 빈 공간(통로)이 됩니다. '교탁' 줄은 알아서 뺍니다. 붙여 넣은 글은 이 브라우저 안에서만 읽습니다.</p>
+        <textarea id="seat-paste-input" rows="6" placeholder="여기에 붙여 넣기"></textarea>
+        <div class="row">
+          <button id="seat-paste-preview-btn" type="button" class="secondary">미리 보기</button>
+          <button id="seat-paste-apply-btn" type="button" hidden>이대로 적용</button>
+        </div>
+        <div id="seat-paste-msg" class="msg" role="status"></div>
+        <div id="seat-paste-preview"></div>
+        <div id="seat-paste-issues"></div>
+      </div>
       <div class="row">
         <button id="seat-save-btn" type="button">자리 저장</button>
         <button id="seat-close-btn" type="button" class="secondary">닫기</button>
@@ -511,8 +550,8 @@
   var keyLocked = false;     // 열쇠가 없거나 거부됐다: 서버를 더 부르지 않고 안내만 보인다
   var SEAT_PREFS_KEY = 'chilpari.seatView'; // localStorage: { view, flip }만 (학생 정보 없음)
   var seatPrefs = loadSeatPrefs();
-  var seatInfo = { supported: false, layout: null }; // 고른 학급의 자리표 (seatLayout_.readSeatsField)
-  var seatEdit = null;       // 자리 편집 중: { grade, class, label, layout, original, pick, confirmClose, confirmClear }
+  var seatInfo = { supported: false, editable: false, layout: null }; // 고른 학급의 자리표 (seatLayout_.readSeatsField)
+  var seatEdit = null;       // 자리 편집 중: { grade, class, label, layout, start, original, pick, gapMode, confirm, confirmClose, confirmClear, paste, copying }
   var seatSaving = false;
   // 예약 호출 (2026-12-27 결정, docs/design-scheduled-call.md)
   var bells = null;          // listClasses가 준 종 시간 { periods: [{ start, end }] } 또는 null (교시 예약 단추용)
@@ -709,7 +748,7 @@
     students = [];
     picked = null;
     studentsState = 'loading';
-    seatInfo = { supported: false, layout: null };
+    seatInfo = { supported: false, editable: false, layout: null };
     closeSeatEditor();
     $('search').value = '';
     $('students-box').hidden = false;
@@ -739,7 +778,7 @@
 
   function studentsFailed(text) {
     students = [];
-    seatInfo = { supported: false, layout: null };
+    seatInfo = { supported: false, editable: false, layout: null };
     studentsState = 'error';
     renderStudents();
     $('students-msg').textContent = text;
@@ -806,9 +845,13 @@
     $('view-seats-btn').className = 'chip' + (seatPrefs.view === 'seats' ? ' selected' : '');
     $('view-list-btn').className = 'chip' + (seatPrefs.view === 'list' ? ' selected' : '');
     $('seat-flip-btn').textContent = flipText();
-    $('seat-edit-btn').disabled = seatEdit !== null;
+    $('seat-edit-btn').disabled = seatEdit !== null || !seatInfo.editable;
     var saved = has ? seatLayout_.savedLabel(seatInfo.layout.savedAt) : '';
-    $('seat-saved').textContent = !ready ? '' : (has ? '자리표' + (saved ? ' · ' + saved : '') : '이 학급은 자리표가 없습니다. [자리 편집]으로 교실 자리 모양을 만들 수 있습니다.');
+    var checks = has ? seatLayout_.layoutView(seatInfo.layout, students, false).checks : 0;
+    var text = !ready ? '' : (has ? '자리표' + (saved ? ' · ' + saved : '') : '이 학급은 자리표가 없습니다. [자리 편집]으로 교실 자리 모양을 만들 수 있습니다.');
+    if (checks > 0) text += ' · 명단이 바뀌어 확인할 자리가 ' + checks + '곳 있습니다. [자리 편집]에서 고치세요.';
+    if (ready && !seatInfo.editable) text += ' 자리 편집은 학교 서버를 새 버전으로 올린 뒤 쓸 수 있습니다.';
+    $('seat-saved').textContent = text;
   }
 
   // 자리 한 칸(학생) 단추: 번호와 이름
@@ -828,8 +871,25 @@
     return b;
   }
 
+  // 명단이 바뀌어 확인이 필요한 자리: 누를 수 없다. 저장할 때의 이름 사본을 흐리게 보인다
+  function checkCell(check) {
+    var d = document.createElement('div');
+    d.className = 'seat check';
+    var num = document.createElement('span');
+    num.className = 'num';
+    num.textContent = '확인 필요';
+    var nm = document.createElement('span');
+    nm.className = 'nm';
+    nm.textContent = check.name;
+    d.appendChild(num);
+    d.appendChild(nm);
+    d.title = '명단이 바뀌었습니다. 저장할 때는 ' + check.name + ' 학생의 자리였습니다. [자리 편집]에서 고치세요.';
+    return d;
+  }
+
   // 교탁 표시와 자리 격자. makeCell(자리)는 칸 요소를 만든다
-  function seatGrid(view, makeCell) {
+  // editing: 편집 화면이면 빈 공간 칸도 누를 수 있게 조금 넓게 그린다. 모두 빈 공간인 줄·칸(통로)은 좁게
+  function seatGrid(view, makeCell, editing) {
     var wrap = document.createElement('div');
     wrap.className = 'seat-wrap';
     var front = document.createElement('div');
@@ -837,7 +897,10 @@
     front.textContent = '교탁';
     var grid = document.createElement('div');
     grid.className = 'seat-grid';
-    if (grid.style) grid.style.gridTemplateColumns = 'repeat(' + view.cols + ', minmax(64px, 1fr))';
+    if (grid.style) {
+      grid.style.gridTemplateColumns = view.colGap.map(function (g) { return g ? (editing ? '40px' : '18px') : 'minmax(64px, 1fr)'; }).join(' ');
+      grid.style.gridTemplateRows = view.rowGap.map(function (g) { return g ? (editing ? '32px' : '12px') : 'auto'; }).join(' ');
+    }
     view.seats.forEach(function (cell) { grid.appendChild(makeCell(cell)); });
     if (view.front === 'top') wrap.appendChild(front);
     wrap.appendChild(grid);
@@ -855,6 +918,12 @@
     shown.forEach(function (s) { match[s.number] = true; });
     var view = seatLayout_.layoutView(seatInfo.layout, students, seatPrefs.flip);
     box.appendChild(seatGrid(view, function (cell) {
+      if (cell.gap) {
+        var gap = document.createElement('div');
+        gap.className = 'seat gap';
+        return gap;
+      }
+      if (cell.check) return checkCell(cell.check);
       if (cell.student === null) {
         var empty = document.createElement('div');
         empty.className = 'seat empty';
@@ -899,29 +968,40 @@
   $('seat-flip-btn').addEventListener('click', toggleSeatFlip);
   $('seat-edit-flip-btn').addEventListener('click', toggleSeatFlip);
 
-  // ---- 자리 편집 ----
-  (function fillSizeOptions() {
-    ['seat-rows', 'seat-cols'].forEach(function (id) {
-      for (var i = 1; i <= seatLayout_.SEAT_MAX; i++) {
-        var o = document.createElement('option');
-        o.value = String(i);
-        o.textContent = String(i);
-        $(id).appendChild(o);
-      }
+  // ---- 자리 편집 (2판: docs/design-seat-layout.md 5·6장) ----
+  (function fillPresetButtons() {
+    seatLayout_.SEAT_PRESETS.forEach(function (p) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip';
+      b.textContent = p.label;
+      b.addEventListener('click', function () { applyPreset(p.id, p.label); });
+      $('seat-presets').appendChild(b);
     });
   })();
 
   function openSeatEditor() {
-    if (!selected || studentsState !== 'ready' || !seatInfo.supported || seatEdit !== null) return;
+    if (!selected || studentsState !== 'ready' || !seatInfo.supported || !seatInfo.editable || seatEdit !== null) return;
     var stored = seatInfo.layout;
     var original = stored === null ? null : { rows: stored.rows, cols: stored.cols, cells: stored.cells.slice() };
+    var resolved = stored === null ? null : seatLayout_.resolveForEdit(stored, students);
+    var start = resolved === null ? seatLayout_.defaultLayout(students) : resolved.layout;
     seatEdit = {
       grade: selected.grade, class: selected.class, label: selected.label,
-      layout: original === null ? seatLayout_.defaultLayout(students) : seatLayout_.dropMissing(original, students),
-      original: original, pick: null, confirmClose: false, confirmClear: false
+      layout: start, start: start, original: original, pick: null, gapMode: false,
+      confirm: null, confirmClose: false, confirmClear: false, paste: null, copying: false
     };
     $('seat-editor').hidden = false;
-    setSeatMsg('', false);
+    closePaste();
+    fillCopyClasses();
+    var touched = resolved === null ? 0 : resolved.fixed + resolved.cleared;
+    if (touched > 0) {
+      setSeatMsg('명단이 바뀐 자리 ' + touched + '곳을 확인했습니다' + (resolved.fixed > 0 ? '(' + resolved.fixed + '곳은 같은 이름의 학생을 다시 앉힘)' : '') + '. 확인하고 [자리 저장]을 누르세요.', false);
+    } else if (stored === null) {
+      setSeatMsg('가장 흔한 짝 3분단에 번호순으로 앉혔습니다. 교실에 맞는 모양을 고르거나 고친 뒤 저장하세요.', false);
+    } else {
+      setSeatMsg('', false);
+    }
     renderSeatEditor();
     renderSeatBar();
     if (typeof $('seat-editor').scrollIntoView === 'function') { try { $('seat-editor').scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) { /* 그대로 둔다 */ } }
@@ -933,6 +1013,7 @@
     $('seat-editor').hidden = true;
     $('seat-edit-grid').textContent = '';
     $('seat-tray').textContent = '';
+    closePaste();
     setSeatMsg('', false);
   }
 
@@ -943,6 +1024,18 @@
 
   function seatDirty() {
     return seatEdit !== null && (seatEdit.original === null || !seatLayout_.sameLayout(seatEdit.layout, seatEdit.original));
+  }
+
+  // 지금 자리를 통째로 바꾸는 동작(모양·다시 채우기·가져오기)에 앞서 물어야 하나: 저장된 자리표가 있거나 연 뒤 고쳤으면
+  function wholeChangeNeedsConfirm() {
+    return seatEdit.original !== null || !seatLayout_.sameLayout(seatEdit.layout, seatEdit.start);
+  }
+  // 처음 누르면 묻고 true(멈춤), 같은 것을 한 번 더 누르면 false(진행)
+  function askFirst(key, label) {
+    if (!wholeChangeNeedsConfirm() || seatEdit.confirm === key) return false;
+    seatEdit.confirm = key;
+    setSeatMsg('지금 자리가 모두 바뀝니다. [' + label + '] 단추를 한 번 더 누르면 바꿉니다.', true);
+    return true;
   }
 
   function studentByNumber(n) {
@@ -967,24 +1060,28 @@
     });
   }
 
-  function changeSeats(layout) {
+  // keepMsg: 바꾼 뒤 보일 안내(없으면 지운다)
+  function changeSeats(layout, msg) {
     seatEdit.layout = layout;
     seatEdit.pick = null;
+    seatEdit.confirm = null;
     seatEdit.confirmClose = false;
     seatEdit.confirmClear = false;
-    setSeatMsg('', false);
+    setSeatMsg(msg || '', false);
     renderSeatEditor();
   }
 
-  // 자리를 눌렀다: 고른 학생이 있으면 그 자리에 앉히고(맞바꾸기), 없으면 그 자리 학생을 고른다
-  function seatTap(index, number) {
+  // 자리를 눌렀다: 빈 공간 바꾸기 중이면 자리 ↔ 빈 공간. 아니면 고른 학생이 있으면 그 자리에 앉히고(맞바꾸기), 없으면 그 자리 학생을 고른다
+  function seatTap(index, number, gap) {
     if (!seatEdit || seatSaving) return;
+    if (seatEdit.gapMode) { changeSeats(seatLayout_.toggleGap(seatEdit.layout, index)); return; }
+    if (gap) return;
     if (seatEdit.pick !== null && seatEdit.pick !== number) { changeSeats(seatLayout_.placeNumber(seatEdit.layout, seatEdit.pick, index)); return; }
     seatEdit.pick = number > 0 && seatEdit.pick !== number ? number : null;
     renderSeatEditor();
   }
   function trayTap(number) {
-    if (!seatEdit || seatSaving) return;
+    if (!seatEdit || seatSaving || seatEdit.gapMode) return;
     seatEdit.pick = seatEdit.pick === number ? null : number;
     renderSeatEditor();
   }
@@ -993,16 +1090,19 @@
     var ed = seatEdit;
     if (ed === null) return;
     var view = seatLayout_.layoutView(ed.layout, students, seatPrefs.flip);
-    $('seat-editor-class').textContent = ed.label + ' · ' + ed.layout.rows + '줄 ' + ed.layout.cols + '칸';
-    $('seat-rows').value = String(ed.layout.rows);
-    $('seat-cols').value = String(ed.layout.cols);
+    $('seat-editor-class').textContent = ed.label + ' · 자리 ' + seatLayout_.seatCount(ed.layout) + '개 (' + ed.layout.rows + '줄 ' + ed.layout.cols + '칸)';
     $('seat-edit-flip-btn').textContent = flipText();
     var box = $('seat-edit-grid');
     box.textContent = '';
     box.appendChild(seatGrid(view, function (cell) {
       var s = cell.student;
       var b;
-      if (s === null) {
+      if (cell.gap) {
+        b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'seat gap edit';
+        b.textContent = '빈 공간';
+      } else if (s === null) {
         b = document.createElement('button');
         b.type = 'button';
         b.className = 'seat empty';
@@ -1011,10 +1111,10 @@
         b = seatButton(s, ed.pick === s.number ? 'selected' : '');
         makeDraggable(b, s.number);
       }
-      b.addEventListener('click', function () { seatTap(cell.index, s === null ? 0 : s.number); });
-      makeDropTarget(b, function (n) { if (seatEdit && !seatSaving) changeSeats(seatLayout_.placeNumber(seatEdit.layout, n, cell.index)); });
+      b.addEventListener('click', function () { seatTap(cell.index, s === null ? 0 : s.number, cell.gap); });
+      if (!cell.gap) makeDropTarget(b, function (n) { if (seatEdit && !seatSaving) changeSeats(seatLayout_.placeNumber(seatEdit.layout, n, cell.index)); });
       return b;
-    }));
+    }, true));
     var tray = $('seat-tray');
     tray.textContent = '';
     view.unplaced.forEach(function (s) {
@@ -1031,28 +1131,173 @@
     }
     var pickedStudent = ed.pick === null ? null : studentByNumber(ed.pick);
     var seated = ed.pick !== null && ed.layout.cells.indexOf(ed.pick) >= 0;
-    $('seat-pick-note').textContent = pickedStudent === null ? '' :
-      pickedStudent.number + '번 ' + pickedStudent.name + ' 선택: ' + (seated ? '다른 자리를 누르면 옮기거나 맞바꿉니다.' : '앉힐 자리를 누르세요.');
-    $('seat-unseat-btn').hidden = !seated;
+    $('seat-pick-note').textContent = ed.gapMode ? '칸을 누르면 자리 ↔ 빈 공간(통로·기둥·문)이 바뀝니다. 한 줄이 모두 빈 공간이면 통로로 좁게 보입니다. 다 했으면 [빈 공간 바꾸기 끝]을 누르세요.' :
+      (pickedStudent === null ? '' : pickedStudent.number + '번 ' + pickedStudent.name + ' 선택: ' + (seated ? '다른 자리를 누르면 옮기거나 맞바꿉니다.' : '앉힐 자리를 누르세요.'));
+    $('seat-gap-btn').textContent = ed.gapMode ? '빈 공간 바꾸기 끝' : '빈 공간 바꾸기';
+    $('seat-gap-btn').className = ed.gapMode ? '' : 'secondary';
+    $('seat-unseat-btn').hidden = !seated || ed.gapMode;
     $('seat-save-btn').disabled = seatSaving || !seatDirty();
     $('seat-close-btn').disabled = seatSaving;
     $('seat-clear-btn').hidden = ed.original === null;
     $('seat-clear-btn').disabled = seatSaving;
     $('seat-clear-btn').textContent = ed.confirmClear ? '한 번 더 누르면 지웁니다' : '자리표 지우기';
-    $('seat-rows').disabled = seatSaving;
-    $('seat-cols').disabled = seatSaving;
+    var r = ed.layout.rows;
+    var c = ed.layout.cols;
+    var max = seatLayout_.SEAT_MAX;
+    $('seat-line-front-add').disabled = seatSaving || r >= max;
+    $('seat-line-back-add').disabled = seatSaving || r >= max;
+    $('seat-line-left-add').disabled = seatSaving || c >= max;
+    $('seat-line-right-add').disabled = seatSaving || c >= max;
+    $('seat-line-front-del').disabled = seatSaving || r <= 1;
+    $('seat-line-back-del').disabled = seatSaving || r <= 1;
+    $('seat-line-left-del').disabled = seatSaving || c <= 1;
+    $('seat-line-right-del').disabled = seatSaving || c <= 1;
+    $('seat-copy-btn').disabled = seatSaving || ed.copying || $('seat-copy-class').children.length === 0;
   }
+
+  function applyPreset(id, label) {
+    if (!seatEdit || seatSaving) return;
+    if (askFirst('preset:' + id, label)) return;
+    seatEdit.gapMode = false;
+    changeSeats(seatLayout_.presetLayout(id, students), label + ' 모양으로 번호순으로 앉혔습니다. 교실에 맞게 고친 뒤 저장하세요.');
+  }
+
+  $('seat-refill-btn').addEventListener('click', function () {
+    if (!seatEdit || seatSaving) return;
+    if (askFirst('refill', '번호순으로 다시 채우기')) return;
+    changeSeats(seatLayout_.refillByNumber(seatEdit.layout, students), '모양은 그대로 두고 번호순으로 다시 앉혔습니다.');
+  });
+
+  $('seat-gap-btn').addEventListener('click', function () {
+    if (!seatEdit || seatSaving) return;
+    seatEdit.gapMode = !seatEdit.gapMode;
+    seatEdit.pick = null;
+    renderSeatEditor();
+  });
+
+  // 가장자리 줄·칸. 뒤집어 볼 때는 화면의 왼쪽이 저장값의 오른쪽이다
+  [['front', 'front'], ['back', 'back'], ['left', 'left'], ['right', 'right']].forEach(function (pair) {
+    var id = pair[0];
+    function edge() {
+      if (!seatPrefs.flip || id === 'front' || id === 'back') return id;
+      return id === 'left' ? 'right' : 'left';
+    }
+    $('seat-line-' + id + '-add').addEventListener('click', function () { if (seatEdit && !seatSaving) changeSeats(seatLayout_.editLine(seatEdit.layout, edge(), 1)); });
+    $('seat-line-' + id + '-del').addEventListener('click', function () { if (seatEdit && !seatSaving) changeSeats(seatLayout_.editLine(seatEdit.layout, edge(), -1)); });
+  });
+
+  // ---- 다른 반 모양 가져오기: 그 반의 자리/빈 공간 모양만 쓰고 이 반 학생을 번호순으로 앉힌다 ----
+  function fillCopyClasses() {
+    var sel = $('seat-copy-class');
+    sel.textContent = '';
+    chips.forEach(function (c) {
+      if (!seatEdit || (c.grade === seatEdit.grade && c.class === seatEdit.class)) return;
+      var o = document.createElement('option');
+      o.value = c.grade + '-' + c.class;
+      o.textContent = c.label;
+      sel.appendChild(o);
+    });
+    if (sel.children.length > 0) sel.value = sel.children[0].value;
+  }
+
+  $('seat-copy-btn').addEventListener('click', function () {
+    var ed = seatEdit;
+    if (!ed || seatSaving || ed.copying) return;
+    var m = /^(\d+)-(\d+)$/.exec($('seat-copy-class').value || '');
+    if (!m) return;
+    var g = Number(m[1]);
+    var k = Number(m[2]);
+    var from = chips.filter(function (c) { return c.grade === g && c.class === k; })[0];
+    var label = from ? from.label : g + '학년 ' + k + '반';
+    if (askFirst('copy:' + g + '-' + k, '모양 가져오기')) return;
+    ed.copying = true;
+    setSeatMsg(label + ' 자리 모양을 가져오는 중입니다…', false);
+    renderSeatEditor();
+    google.script.run
+      .withSuccessHandler(function (result) {
+        if (seatEdit !== ed || keyLocked) return;
+        if (keyRejected(result)) return;
+        setConnected(true);
+        ed.copying = false;
+        var info = result && result.ok ? seatLayout_.readSeatsField(result) : null;
+        if (info === null) { setSeatMsg(teacherUi_.describeListError(result), true); renderSeatEditor(); return; }
+        if (info.layout === null) { setSeatMsg(label + '은 저장된 자리표가 없습니다.', true); renderSeatEditor(); return; }
+        changeSeats(seatLayout_.refillByNumber(info.layout, students), label + ' 자리 모양을 가져왔습니다. 학생은 이 반 번호순으로 앉혔습니다.');
+      })
+      .withFailureHandler(function () {
+        if (seatEdit !== ed || keyLocked) return;
+        setConnected(false);
+        ed.copying = false;
+        setSeatMsg(teacherUi_.NETWORK_ERROR_TEXT, true);
+        renderSeatEditor();
+      })
+      .listStudents(teacherKey, g, k);
+  });
+
+  // ---- 자리표 붙여넣기 (엑셀·한글): 이 브라우저 안에서만 읽는다 ----
+  function closePaste() {
+    $('seat-paste-box').hidden = true;
+    $('seat-paste-input').value = '';
+    $('seat-paste-msg').textContent = '';
+    $('seat-paste-preview').textContent = '';
+    $('seat-paste-issues').textContent = '';
+    $('seat-paste-apply-btn').hidden = true;
+    if (seatEdit) seatEdit.paste = null;
+  }
+  function setPasteMsg(text, bad) {
+    $('seat-paste-msg').textContent = text;
+    $('seat-paste-msg').className = 'msg' + (bad ? ' bad' : '');
+  }
+  $('seat-paste-open-btn').addEventListener('click', function () {
+    if (!seatEdit) return;
+    var open = $('seat-paste-box').hidden;
+    closePaste();
+    $('seat-paste-box').hidden = !open;
+  });
+  $('seat-paste-input').addEventListener('input', function () {
+    if (!seatEdit) return;
+    seatEdit.paste = null;
+    $('seat-paste-apply-btn').hidden = true;
+  });
+  $('seat-paste-preview-btn').addEventListener('click', function () {
+    var ed = seatEdit;
+    if (!ed) return;
+    $('seat-paste-preview').textContent = '';
+    $('seat-paste-issues').textContent = '';
+    var r = seatPaste_.parseSeatPaste($('seat-paste-input').value, students);
+    if (!r.ok) { ed.paste = null; $('seat-paste-apply-btn').hidden = true; setPasteMsg(seatPaste_.describePasteError(r), true); return; }
+    ed.paste = r.layout;
+    var missing = students.length - r.placed;
+    setPasteMsg(r.layout.rows + '줄 ' + r.layout.cols + '칸, ' + r.placed + '명을 앉혔습니다' + (missing > 0 ? '(자리가 없는 ' + missing + '명은 자리 없음으로)' : '') + (r.flipped ? '. 교탁이 아래에 있어 돌려서 읽었습니다' : '') + '. 확인한 뒤 [이대로 적용]을 누르세요.', false);
+    var view = seatLayout_.layoutView(r.layout, students, seatPrefs.flip);
+    $('seat-paste-preview').appendChild(seatGrid(view, function (cell) {
+      if (cell.gap) { var g = document.createElement('div'); g.className = 'seat gap'; return g; }
+      if (cell.student === null) { var e = document.createElement('div'); e.className = 'seat empty'; return e; }
+      var d = seatButton(cell.student, '');
+      d.disabled = true;
+      return d;
+    }));
+    r.issues.forEach(function (issue) {
+      var p = document.createElement('p');
+      p.className = 'seat-issue';
+      p.textContent = seatPaste_.describePasteIssue(issue);
+      $('seat-paste-issues').appendChild(p);
+    });
+    $('seat-paste-apply-btn').hidden = false;
+  });
+  $('seat-paste-apply-btn').addEventListener('click', function () {
+    var ed = seatEdit;
+    if (!ed || seatSaving || ed.paste === null) return;
+    var layout = ed.paste;
+    ed.gapMode = false;
+    closePaste();
+    changeSeats(layout, '붙여 넣은 자리표를 적용했습니다. 확인하고 [자리 저장]을 누르세요.');
+  });
 
   makeDropTarget($('seat-tray'), function (n) { if (seatEdit && !seatSaving) changeSeats(seatLayout_.removeNumber(seatEdit.layout, n)); });
   $('seat-unseat-btn').addEventListener('click', function () {
     if (seatEdit && seatEdit.pick !== null && !seatSaving) changeSeats(seatLayout_.removeNumber(seatEdit.layout, seatEdit.pick));
   });
-  function resizeSeats() {
-    if (!seatEdit || seatSaving) return;
-    changeSeats(seatLayout_.resizeLayout(seatEdit.layout, Number($('seat-rows').value), Number($('seat-cols').value)));
-  }
-  $('seat-rows').addEventListener('change', resizeSeats);
-  $('seat-cols').addEventListener('change', resizeSeats);
   $('seat-edit-btn').addEventListener('click', openSeatEditor);
 
   $('seat-close-btn').addEventListener('click', function () {

@@ -22,8 +22,10 @@ function listClasses(key) {
   }
 }
 
-// 자리 반영(2026-12-27 결정, docs/design-seat-layout.md): 응답에 그 학급의 자리표(seats, 없으면 null)를 함께 준다. 학생 번호만 든다.
+// 자리 반영(2026-12-27 결정, docs/design-seat-layout.md): 응답에 그 학급의 자리표(seats, 없으면 null)와 seatsVersion(2판 서버 표시)을 함께 준다.
+// 자리표: 번호·빈 자리(0)·빈 공간(-1)과, 저장할 때 학생 시트에서 붙인 이름 사본(names). 명단이 바뀌면 화면이 '확인 필요'로 알린다.
 // 넷째 인자 change가 있으면 자리표를 바꾼 뒤 같은 모양으로 답한다: { seats: { rows, cols, cells } } 저장, { seats: null } 지우기.
+// 이름 사본은 화면이 보낸 값이 아니라 서버가 학생 시트로 만든다.
 // 공개 함수를 늘리지 않으려고 목록 함수가 저장도 맡는다(같은 학급의 학생과 자리표를 늘 함께 돌려주는 함수라서).
 // 저장 오류: bad_request | bad_seats | dup_seat | too_big | busy (학급 검사는 저장 전에 한다: bad_class)
 function listStudents(key, grade, klass, change) {
@@ -42,10 +44,11 @@ function listStudents(key, grade, klass, change) {
     const students = classList_.buildStudentList(rows, args.grade, args.class);
     if (students === null) return { ok: false, error: 'bad_class' };
     if (seatChange !== null) {
-      const saved = saveSeats_(args.grade, args.class, seatChange.seats);
+      const names = seatChange.seats === null ? null : seatLayout_.snapshotNames(seatChange.seats, students);
+      const saved = saveSeats_(args.grade, args.class, seatChange.seats, names);
       if (!saved.ok) return saved;
     }
-    return { ok: true, students: students, seats: readSeats_(args.grade, args.class), ...apiVersionField_() };
+    return { ok: true, students: students, seats: readSeats_(args.grade, args.class), seatsVersion: seatLayout_.SEAT_VERSION, ...apiVersionField_() };
   } catch (e) {
     console.error('listStudents 실패: ' + (e && e.message ? e.message : e));
     return { ok: false, error: 'server_error' };
@@ -57,10 +60,10 @@ function readSeats_(grade, klass) {
   return seatLayout_.parseStoredLayout(PropertiesService.getScriptProperties().getProperty(seatLayout_.seatKey(grade, klass)));
 }
 
-// 자리표 저장(layout) 또는 지우기(null). 스크립트 잠금 안에서 쓴다. 두 선생님이 동시에 저장하면 나중 것이 남는다.
+// 자리표 저장(layout + 이름 사본 names) 또는 지우기(null). 스크립트 잠금 안에서 쓴다. 두 선생님이 동시에 저장하면 나중 것이 남는다.
 // 응답: { ok: true } 또는 { ok: false, error: too_big | busy }
-function saveSeats_(grade, klass, layout) {
-  const text = layout === null ? null : seatLayout_.serializeLayout(layout, Date.parse(nowIso_()));
+function saveSeats_(grade, klass, layout, names) {
+  const text = layout === null ? null : seatLayout_.serializeLayout(layout, Date.parse(nowIso_()), names);
   if (layout !== null && text === null) return { ok: false, error: 'too_big' };
   const lock = LockService.getScriptLock();
   try {
