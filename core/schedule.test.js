@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   resolveAt, remainingPeriods, kstHm, kstDayStartMs, bellsFromStored, buildEntry, serializeEntry, parseEntry, entryKey, idFromKey,
-  nextAt, mayBeDue, planDue, releaseRecord, teacherList, scheduledStatuses, cancelEntry, pendingCount, describeScheduleError, NEXT_NONE, MAX_PENDING,
+  nextAt, mayBeDue, planDue, releaseRecord, teacherList, scheduledStatuses, cancelEntry, pendingCount, isOwnSchedule, normalizeSender, describeScheduleError, NEXT_NONE, MAX_PENDING,
 } from './schedule.js';
 import { serializeBells } from './bell.js';
 import { CONFIG } from './config.js';
@@ -155,4 +155,21 @@ test('scheduleRowView·shapeScheduleList: 예약 목록 한 줄', async () => {
   assert.deepEqual(scheduleRowView({ ...item, label: '14:30', at: '2026-12-28T05:30:00.000Z', type: 'CLASS', number: null, name: '' }), { title: '14:30 · 1학년 2반 전체', meta: '가명교사 선생님 예약' });
   assert.deepEqual(shapeScheduleList([item, { id: 'x' }, null, { ...item, at: '없음' }]), [item]);
   assert.deepEqual(shapeScheduleList(undefined), []);
+});
+
+test('isOwnSchedule: 지금 고른 이름과 예약한 이름이 같을 때만 (공백은 맞춰 비교)', () => {
+  const rows = [
+    ['가명교사', '가명교사', true],
+    ['가명교사', '  가명교사 ', true],
+    ['김 가명', '김   가명', true],
+    ['가명교사', '다른교사', false],
+    ['가명교사', '', false],
+    ['', '', false],
+    ['가명교사', null, false],
+    [undefined, '가명교사', false],
+  ];
+  for (const [stored, mine, want] of rows) assert.equal(isOwnSchedule({ sender: stored }, mine), want, `${stored}/${mine}`);
+  assert.equal(isOwnSchedule(null, '가명교사'), false);
+  assert.equal(normalizeSender(' a  b '), 'a b');
+  assert.match(describeScheduleError('not_owner'), /예약한 선생님만 취소할 수 있습니다/);
 });

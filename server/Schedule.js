@@ -1,6 +1,6 @@
 // U1 서버: 예약 호출 (2026-12-27 결정, docs/design-scheduled-call.md). 공개 함수는 늘리지 않는다:
 //   - 예약하기: sendCall(열쇠, { ...호출, at: { period: N } | { time: 'HH:MM' } })
-//   - 취소: sendCall(열쇠, { action: 'cancel', id })
+//   - 취소: sendCall(열쇠, { action: 'cancel', id, sender }) (예약한 선생님 이름과 같을 때만)
 //   - 예약 목록·상태: getCallStatuses(열쇠, ids) 응답의 scheduled, 그리고 calls 안의 SCHEDULED / CANCELED
 // 저장: Script Properties에 한 건에 키 하나(SCHED_<호출ID>, JSON). 시트 탭·열은 늘리지 않는다. 운영자 쪽으로 나가지 않는다.
 // 풀어 주기(시각이 된 예약을 호출 시트에 보통 호출로 쓰기): 새 트리거 없이, 보드 폴링·교사 상태 조회·정리 작업(1시간마다) 중 먼저 온 것이 한다.
@@ -154,10 +154,12 @@ function scheduleCall_(value, at) {
   }
 }
 
-// sendCall(열쇠, { action: 'cancel', id }). 열쇠를 가진 교사 누구나 취소할 수 있다(가입 없음). 목록에 보낸 사람 이름이 보인다.
-// 응답: { ok: true, canceled: id, scheduled } 또는 { ok: false, error: bad_id | not_found | already_sent | busy }
-function cancelScheduledCall_(id) {
+// sendCall(열쇠, { action: 'cancel', id, sender }). 2026-12-27 사용자 결정: 교사용 웹에서 지금 고른 선생님(sender)이
+// 예약한 선생님과 같을 때만 취소한다(schedule_.isOwnSchedule). 가입이 없으므로 인증이 아니라 실수 막기다.
+// 응답: { ok: true, canceled: id, scheduled } 또는 { ok: false, error: bad_id | bad_sender | not_found | already_sent | not_owner | busy }
+function cancelScheduledCall_(id, sender) {
   if (typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id)) return { ok: false, error: 'bad_id' };
+  if (schedule_.normalizeSender(sender) === '') return { ok: false, error: 'bad_sender' };
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(schema_.SHEET_NAMES.CALLS);
   if (sheet === null) return { ok: false, error: 'not_ready' };
   const lock = LockService.getScriptLock();
@@ -176,6 +178,7 @@ function cancelScheduledCall_(id) {
     const entry = entries.filter((e) => e.id === id)[0];
     if (!entry) return { ok: false, error: findCallRow_(sheet, id) === -1 ? 'not_found' : 'already_sent' };
     if (entry.canceled) return { ok: false, error: 'not_found' };
+    if (!schedule_.isOwnSchedule(entry, sender)) return { ok: false, error: 'not_owner' };
     const canceled = schedule_.cancelEntry(entry);
     PropertiesService.getScriptProperties().setProperty(schedule_.entryKey(id), schedule_.serializeEntry(canceled));
     const all = entries.map((e) => (e.id === id ? canceled : e));

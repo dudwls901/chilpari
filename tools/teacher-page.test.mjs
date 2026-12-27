@@ -2498,7 +2498,7 @@ test('예약: 종 시간이 없으면 교시 단추 없이 시각 칸만, 반 �
   assert.deepEqual(plain(p.last('sendCall').args[0].at), { time: '14:30' });
 });
 
-test('예약 목록: 열면 getCallStatuses(열쇠, [])로 받고, 보낸 사람이 보이며, [취소]는 sendCall cancel이고 내 카드는 예약 취소가 된다', () => {
+test('예약 목록: 열면 getCallStatuses(열쇠, [])로 받고, 보낸 사람이 보이며, [취소]는 내 예약에만 있고 sendCall cancel(이름 포함)이며 내 카드는 예약 취소가 된다', () => {
   const p = readyWithBells();
   p.els['when-later-btn'].fire('click');
   p.els['period-chips'].children[0].fire('click');
@@ -2506,19 +2506,31 @@ test('예약 목록: 열면 getCallStatuses(열쇠, [])로 받고, 보낸 사람
   p.last('sendCall').ok(schedResult(1, AT_3, '3교시 시작(10:50)'));
   p.els['sched-open-btn'].fire('click');
   assert.deepEqual(plain(p.last('getCallStatuses').args), [[]]);
-  const item = { id: hexId(1), at: iso(AT_3), label: '3교시 시작(10:50)', sender: '다른교사', grade: 1, class: 1, type: 'STUDENT', number: 2, name: '가명 이' };
-  p.last('getCallStatuses').ok({ ok: true, calls: [], boards: {}, scheduled: [item] });
+  const item = { id: hexId(1), at: iso(AT_3), label: '3교시 시작(10:50)', sender: '가명교사', grade: 1, class: 1, type: 'STUDENT', number: 2, name: '가명 이' };
+  const other = { ...item, id: hexId(2), sender: '다른교사' };
+  p.last('getCallStatuses').ok({ ok: true, calls: [], boards: {}, scheduled: [item, other] });
   const rows = p.els['sched-list'].children;
-  assert.equal(rows.length, 1);
+  assert.equal(rows.length, 2);
   assert.equal(rows[0].children[0].textContent, '3교시 시작(10:50) · 1학년 1반 2번 가명 이');
-  assert.equal(rows[0].children[1].textContent, '다른교사 선생님 예약');
+  assert.equal(rows[0].children[1].textContent, '가명교사 선생님 예약');
+  assert.equal(rows[1].children[1].textContent, '다른교사 선생님 예약');
+  assert.equal(rows[1].children.length, 2, '다른 선생님의 예약에는 [취소]가 없다');
   rows[0].children[2].fire('click');
-  assert.deepEqual(plain(p.last('sendCall').args), [{ action: 'cancel', id: hexId(1) }]);
-  p.last('sendCall').ok({ ok: true, canceled: hexId(1), scheduled: [] });
-  assert.equal(p.els['sched-list'].children.length, 0);
-  assert.equal(p.els['sched-empty'].hidden, false);
+  assert.deepEqual(plain(p.last('sendCall').args), [{ action: 'cancel', id: hexId(1), sender: '가명교사' }]);
+  p.last('sendCall').ok({ ok: true, canceled: hexId(1), scheduled: [other] });
+  assert.equal(p.els['sched-list'].children.length, 1);
   assert.match(p.els['sched-msg'].textContent, /취소했습니다/);
   assert.deepEqual(chips(p), ['예약 취소']);
+});
+
+test('예약 목록: 서버가 not_owner로 거절하면 안내하고 목록을 다시 받는다', () => {
+  const p = readyWithBells();
+  p.els['sched-open-btn'].fire('click');
+  p.last('getCallStatuses').ok({ ok: true, calls: [], boards: {}, scheduled: [{ id: hexId(6), at: iso(AT_3), label: '10:50', sender: '가명교사', grade: 1, class: 1, type: 'CLASS', number: null, name: '' }] });
+  p.els['sched-list'].children[0].children[2].fire('click');
+  p.last('sendCall').ok({ ok: false, error: 'not_owner' });
+  assert.match(p.els['sched-msg'].textContent, /예약한 선생님만 취소할 수 있습니다/);
+  assert.equal(p.all('getCallStatuses').length, 2);
 });
 
 test('예약 목록: 이미 보낸 예약을 취소하면 안내하고 목록을 다시 받는다', () => {

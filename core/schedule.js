@@ -188,6 +188,17 @@ export function cancelEntry(entry) {
   return { ...entry, canceled: true, name: '', message: '', place: '' };
 }
 
+// 예약 취소 주인 확인 (2026-12-27 사용자 결정): 교사용 웹에서 지금 고른 선생님 이름이 예약한 선생님 이름과 같을 때만 취소한다.
+// 이름은 호출 요청의 보낸 사람 검사(core/call.js)와 같이 앞뒤 공백을 지우고 안의 연속 공백을 하나로 맞춰 비교한다.
+// 가입이 없으므로 인증이 아니다: 다른 이름을 고르면 누구나 취소할 수 있다. 실수로 남의 예약을 지우지 않게 하는 예의 확인이다.
+export function normalizeSender(v) {
+  return typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
+}
+export function isOwnSchedule(item, sender) {
+  const mine = normalizeSender(sender);
+  return mine !== '' && item !== null && typeof item === 'object' && normalizeSender(item.sender) === mine;
+}
+
 // 화면용: 서버 오류 코드 → 안내 (예약·취소에서만 나는 것)
 export function describeScheduleError(error) {
   const texts = {
@@ -199,6 +210,7 @@ export function describeScheduleError(error) {
     already_sent: '이미 보낸 호출이라 취소할 수 없습니다. 최근 호출에서 상태를 확인하세요.',
     not_found: '그 예약을 찾을 수 없습니다. 이미 취소됐을 수 있습니다.',
     bad_id: '예약을 알 수 없습니다. 화면을 새로 고치세요.',
+    not_owner: '예약한 선생님만 취소할 수 있습니다.',
   };
   return texts[error] ?? null;
 }
