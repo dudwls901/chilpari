@@ -185,7 +185,7 @@ for (const [name, stored, toast] of [
     assert.equal(t.toasts.length, toast ? 1 : 0);
     if (toast) {
       assert.equal(t.toasts[0].title, '칠팔이 업데이트');
-      assert.equal(t.toasts[0].msg, `칠팔이 새 버전 9.0.0이 나왔습니다. 이 학교 서버는 ${SERVER_VERSION}입니다. 업데이트 방법은 칠팔이 설치 안내를 보세요.`);
+      assert.equal(t.toasts[0].msg, `칠팔이 새 버전 9.0.0이 나왔습니다. 이 학교 서버는 ${SERVER_VERSION}입니다. 시트 메뉴 칠팔이 > 서버 업데이트를 누르세요.`);
     }
   });
 }
@@ -209,10 +209,10 @@ test('onOpen: 처음 설정이 덜 됐으면 처음 설정 안내를 띄우고(�
   assert.match(t.toasts[0].msg, /칠팔이 > 처음 설정/);
 });
 
-test('버전 확인(0단계)은 메뉴를 늘리지 않는다. 업데이트 메뉴는 2단계의 선택 메뉴 `화면 자동 업데이트 켜기·끄기` 하나뿐이다', () => {
+test('버전 확인(0단계)은 메뉴를 늘리지 않는다. 업데이트 메뉴는 `화면 자동 업데이트 켜기·끄기`와 `서버 업데이트`(이슈 #180) 둘뿐이다', () => {
   const t = env();
   t.run('onOpen()');
-  assert.deepEqual(t.menus[0].items.filter(([label]) => /업데이트|버전/.test(label)), [['화면 자동 업데이트 켜기·끄기', 'menuScreenUpdate']]);
+  assert.deepEqual(t.menus[0].items.filter(([label]) => /업데이트|버전/.test(label)), [['화면 자동 업데이트 켜기·끄기', 'menuScreenUpdate'], ['서버 업데이트', 'menuServerUpdate']]);
 });
 
 // ---------- 주소는 한 곳에만 ----------

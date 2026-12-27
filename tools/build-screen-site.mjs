@@ -11,12 +11,16 @@
 // - 목록(manifest.json)에는 API 버전·릴리스 번호(core/version.js)와 묶음마다 SHA-256·크기만 쓴다. 만든 시각을 넣지 않아 같은 원본이면 같은 결과다.
 // - 서명은 ECDSA P-256 / SHA-256, r||s 64바이트(WebCrypto 모양)의 base64. 비밀 키는 환경 변수로만 받고 파일·로그에 쓰지 않는다.
 // - 비밀 키의 공개키가 server/ScreenUpdate.js의 SCREEN_PUBLIC_KEY와 다르면 만들지 않는다(학교 화면이 확인에 실패해 내장본만 쓰게 되므로).
+// - 서버 코드 묶음(이슈 #180, docs/design-server-update.md): <out>/server1/manifest.json·manifest.sig·files.json.
+//   files.json은 clasp push가 올리는 server/의 .js·.html·appsscript.json 그대로이고, 목록에는 버전·API 버전·변경 요약(release/server-changes.md의
+//   그 버전 절)과 files.json의 SHA-256·크기를 쓴다. 같은 키로 서명하고, 목록의 kind: 'server'로 화면 목록과 구별한다.
 import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { API_VERSION, SERVER_VERSION } from '../core/version.js';
 import { MANIFEST_FORMAT, PAGES, MAX_FILE_BYTES, MAX_MANIFEST_BYTES, bytesToBase64, isPublicKeyText } from '../core/screen-update.js';
+import { SERVER_BUNDLE_FORMAT, SERVER_BUNDLE_DIR, SERVER_FILES_NAME, MAX_SERVER_FILES_BYTES, MAX_SERVER_MANIFEST_BYTES, checkChanges, fileEntryOf, orderServerFiles, parseServerFiles } from '../core/server-update.js';
 import { buildPublicPages, readPublicSources } from './build-public-pages.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -102,6 +106,43 @@ export function signManifest(manifestText, privateKeyPem) {
   return sign('sha256', Buffer.from(manifestText, 'utf8'), { key: p256Key(privateKeyPem), dsaEncoding: 'ieee-p1363' }).toString('base64') + '\n';
 }
 
+// ---------- 서버 코드 묶음 ----------
+
+// release/server-changes.md에서 그 버전 절(`## 0.2.0`)의 `- ` 줄들 → 변경 요약. 없거나 모양이 틀리면 던진다
+export function readServerChanges(markdown, version) {
+  const lines = String(markdown).split('\n');
+  const start = lines.findIndex((l) => l.trim() === `## ${version}`);
+  if (start < 0) throw new Error(`release/server-changes.md에 '## ${version}' 절이 없습니다. 서버 버전을 올릴 때 변경 요약을 함께 씁니다`);
+  const out = [];
+  for (let i = start + 1; i < lines.length && !/^## /.test(lines[i]); i++) {
+    const m = /^- (.+)$/.exec(lines[i].trim());
+    if (m) out.push(m[1].trim());
+  }
+  const checked = checkChanges(out);
+  if (checked === null) throw new Error(`release/server-changes.md의 '## ${version}' 절은 '- '로 시작하는 줄이 1~20개, 줄마다 200자 이하여야 합니다`);
+  return checked;
+}
+
+// { '파일 이름': 글 } (server/ 안의 파일) → files.json 글. clasp push가 올리지 않는 파일(README.md 등)은 뺀다
+export function buildServerFiles(sources, version) {
+  const files = [];
+  for (const fileName of Object.keys(sources).sort()) {
+    const entry = fileEntryOf(fileName);
+    if (entry !== null) files.push({ name: entry.name, type: entry.type, source: sources[fileName] });
+  }
+  const text = JSON.stringify({ format: SERVER_BUNDLE_FORMAT, kind: 'server', version, files: orderServerFiles(files) });
+  if (Buffer.byteLength(text) > MAX_SERVER_FILES_BYTES) throw new Error('서버 묶음(files.json)이 너무 큽니다');
+  const parsed = parseServerFiles(text, version);
+  if (!parsed.ok) throw new Error(`서버 묶음이 학교 서버가 받는 모양이 아닙니다 (${parsed.reason}). server/appsscript.json의 권한·웹앱 설정을 확인하세요`);
+  return text;
+}
+
+export function buildServerManifest({ api, version, changes, filesText }) {
+  const text = JSON.stringify({ format: SERVER_BUNDLE_FORMAT, kind: 'server', version, api, changes, files: { [SERVER_FILES_NAME]: { sha256: sha256Base64(filesText), size: Buffer.byteLength(filesText) } } }, null, 2) + '\n';
+  if (Buffer.byteLength(text) > MAX_SERVER_MANIFEST_BYTES) throw new Error('서버 묶음 목록이 너무 큽니다 (변경 요약을 줄이세요)');
+  return text;
+}
+
 const INDEX_HTML = `<!DOCTYPE html>
 <html lang="ko">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>칠팔이 화면 코드</title></head>
@@ -113,7 +154,8 @@ const INDEX_HTML = `<!DOCTYPE html>
 `;
 
 // 저장소 원본 → { '상대 경로': 글 }. privateKeyPem이 null이면 서명 파일을 만들지 않는다
-export function buildSite({ pages, coreClient, screenUpdateJs, privateKeyPem, api = API_VERSION, version = SERVER_VERSION }) {
+// serverSources({ '파일 이름': 글 })와 serverChanges(release/server-changes.md 글)가 있으면 서버 코드 묶음(server1/)도 만든다(readRepo는 늘 준다)
+export function buildSite({ pages, coreClient, screenUpdateJs, privateKeyPem, api = API_VERSION, version = SERVER_VERSION, serverSources = null, serverChanges = null }) {
   if (privateKeyPem !== null) {
     const { publicKey } = readScreenConstants(screenUpdateJs);
     if (!isPublicKeyText(publicKey)) throw new Error('server/ScreenUpdate.js의 SCREEN_PUBLIC_KEY가 아직 자리표시자입니다. docs/screen-signing.md대로 공개키를 넣으세요');
@@ -125,6 +167,14 @@ export function buildSite({ pages, coreClient, screenUpdateJs, privateKeyPem, ap
   const files = { 'index.html': INDEX_HTML, '.nojekyll': '', [`${dir}manifest.json`]: manifest };
   for (const [name, text] of Object.entries(bundles)) files[dir + name] = text;
   if (privateKeyPem !== null) files[`${dir}manifest.sig`] = signManifest(manifest, privateKeyPem);
+  if (serverSources !== null || serverChanges !== null) {
+    if (serverSources === null || serverChanges === null) throw new Error('서버 묶음에는 server/ 파일과 release/server-changes.md가 모두 필요합니다');
+    const filesText = buildServerFiles(serverSources, version);
+    const serverManifest = buildServerManifest({ api, version, changes: readServerChanges(serverChanges, version), filesText });
+    files[`${SERVER_BUNDLE_DIR}${SERVER_FILES_NAME}`] = filesText;
+    files[`${SERVER_BUNDLE_DIR}manifest.json`] = serverManifest;
+    if (privateKeyPem !== null) files[`${SERVER_BUNDLE_DIR}manifest.sig`] = signManifest(serverManifest, privateKeyPem);
+  }
   return files;
 }
 
@@ -136,7 +186,7 @@ export function buildFullSite(siteInput, publicInput) {
 export function mergeSite(site, pages) {
   for (const rel of Object.keys(pages)) {
     if (rel !== 'index.html' && Object.prototype.hasOwnProperty.call(site, rel)) throw new Error(`사람용 페이지가 화면 코드 묶음 파일을 덮으려 합니다: ${rel}`);
-    if (/^api\d+\//.test(rel) || rel === '.nojekyll') throw new Error(`사람용 페이지가 화면 코드 경로를 씁니다: ${rel}`);
+    if (/^(?:api|server)\d+\//.test(rel) || rel === '.nojekyll') throw new Error(`사람용 페이지가 화면·서버 코드 경로를 씁니다: ${rel}`);
   }
   return { ...site, ...pages };
 }
@@ -148,7 +198,16 @@ export function readRepo(root = ROOT) {
     pages,
     coreClient: readFileSync(join(root, 'server', 'core_client.html'), 'utf8'),
     screenUpdateJs: readFileSync(join(root, 'server', 'ScreenUpdate.js'), 'utf8'),
+    serverSources: readServerSources(root),
+    serverChanges: readFileSync(join(root, 'release', 'server-changes.md'), 'utf8'),
   };
+}
+
+// server/ 안에서 clasp push가 올리는 파일만 { 이름: 글 }
+export function readServerSources(root = ROOT) {
+  const out = {};
+  for (const name of readdirSync(join(root, 'server'))) if (fileEntryOf(name) !== null) out[name] = readFileSync(join(root, 'server', name), 'utf8');
+  return out;
 }
 
 function main() {
@@ -177,7 +236,7 @@ function main() {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, text);
   }
-  console.log(`화면 코드 묶음과 사람용 페이지: api${API_VERSION}, 릴리스 ${SERVER_VERSION}, 파일 ${Object.keys(files).length}개${unsigned ? ' (서명 없음)' : ''} → ${out}`);
+  console.log(`화면·서버 코드 묶음과 사람용 페이지: api${API_VERSION}, server1, 릴리스 ${SERVER_VERSION}, 파일 ${Object.keys(files).length}개${unsigned ? ' (서명 없음)' : ''} → ${out}`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main();

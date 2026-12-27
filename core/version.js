@@ -66,7 +66,7 @@ export function shouldCheckRelease(lastCheckedMs, nowMs) {
 // 시트를 열 때 띄울 안내 한 줄. 알릴 것이 없으면 null
 export function releaseNoticeText(current, latest) {
   if (!isNewerRelease(current, latest)) return null;
-  return `칠팔이 새 버전 ${latest}이 나왔습니다. 이 학교 서버는 ${current}입니다. 업데이트 방법은 칠팔이 설치 안내를 보세요.`;
+  return `칠팔이 새 버전 ${latest}이 나왔습니다. 이 학교 서버는 ${current}입니다. 시트 메뉴 칠팔이 > 서버 업데이트를 누르세요.`;
 }
 
 // 서버 응답의 apiVersion → 정수. 없거나 모양이 틀리면 0 (0단계 이전 서버)

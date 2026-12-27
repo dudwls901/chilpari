@@ -95,7 +95,7 @@ for (const [name, last, now, want] of [
 }
 
 test('releaseNoticeText: 새 버전이 있을 때만 고정 문구에 번호 둘을 넣는다', () => {
-  assert.equal(releaseNoticeText('0.1.0', '0.2.0'), '칠팔이 새 버전 0.2.0이 나왔습니다. 이 학교 서버는 0.1.0입니다. 업데이트 방법은 칠팔이 설치 안내를 보세요.');
+  assert.equal(releaseNoticeText('0.1.0', '0.2.0'), '칠팔이 새 버전 0.2.0이 나왔습니다. 이 학교 서버는 0.1.0입니다. 시트 메뉴 칠팔이 > 서버 업데이트를 누르세요.');
   assert.equal(releaseNoticeText('0.1.0', '0.1.0'), null);
   assert.equal(releaseNoticeText('0.1.0', null), null);
   assert.equal(releaseNoticeText('0.1.0', '9.9.9<b>'), null, '모양이 틀린 글은 보이지 않는다');

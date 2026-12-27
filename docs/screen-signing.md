@@ -14,6 +14,8 @@
 | 묶음 만들기 | `tools/build-screen-site.mjs` | |
 | 배포 | `.github/workflows/screen-pages.yml`(`main`에서만, Secret이 없으면 건너뜀) | |
 
+같은 키로 서버 코드 묶음도 서명한다(`/server1/manifest.json`·`manifest.sig`·`files.json`, `docs/design-server-update.md`, 이슈 #180). 학교 서버가 메뉴 `서버 업데이트`에서 직접 확인한다. 변경 요약은 `release/server-changes.md`의 `## <SERVER_VERSION>` 절(서버 버전을 올리는 PR에서 함께 쓴다. 없으면 `npm test`가 실패한다).
+
 공개 페이지 `/api<N>/`에는 `manifest.json`(API 버전·릴리스 번호·묶음마다 SHA-256과 크기), `manifest.sig`(목록의 서명), `board.json`·`teacher.json`(스타일·화면 틀·화면용 core·화면 JS)이 있다. 학교 화면의 껍데기는 서명과 해시가 맞을 때만 묶음을 실행한다.
 
 ## 처음 한 번 (개발자)
@@ -33,7 +35,7 @@
    더 막고 싶으면 `github-pages` 환경의 Secret으로 두고 환경에 `main`만 배포하도록 규칙을 건다(그때 워크플로우의 build 작업에도 `environment: github-pages`를 더한다).
 5. **GitHub Pages 켜기**: 저장소 Settings → Pages → Build and deployment → Source를 **GitHub Actions**로. (`gh api -X POST repos/<계정>/chilpari/pages -f build_type=workflow`도 같다.)
 6. **릴리스**: 3이 든 `develop`을 `main`에 병합하면 워크플로우가 묶음을 만들고 서명해 배포한다. 비밀 키의 공개키가 `SCREEN_PUBLIC_KEY`와 다르면 만들지 않고 실패한다.
-7. **확인**: 공개 페이지의 `api1/manifest.json`이 열리는지 본다(주소는 `SCREEN_PAGE_URL` + `api1/manifest.json`).
+7. **확인**: 공개 페이지의 `api1/manifest.json`과 `server1/manifest.json`이 열리는지 본다(주소는 `SCREEN_PAGE_URL` + 그 경로).
 
 학교 쪽: 3의 공개키가 든 서버 코드를 설치(재배포)한 학교부터 자동 업데이트가 돈다. 그 뒤 화면만 바뀐 릴리스는 학교 관리자 할 일이 없다. 끄려면 시트 메뉴 `화면 자동 업데이트 켜기·끄기`.
 

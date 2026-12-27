@@ -46,10 +46,14 @@ test('항목 설명: 상태마다 고정 문구 (표)', () => {
 
 test('선택 항목은 체크리스트 완료와 상관없다', () => {
   const extras = setupExtras({});
-  assert.deepEqual(extras.map((x) => x.id), ['bells', 'neisKey']);
+  assert.deepEqual(extras.map((x) => x.id), ['bells', 'neisKey', 'serverUpdate']);
   assert.ok(extras.every((x) => !x.done));
   assert.match(extras[1].detail, /급식·학사일정은 키 없이 나옵니다/);
-  assert.ok(setupExtras({ bells: true, neisKey: true }).every((x) => x.done));
+  assert.ok(setupExtras({ bells: true, neisKey: true, updateApi: 'ok' }).every((x) => x.done));
+  // 서버 업데이트 준비: 켜기 전에는 사용자 설정 링크, 켠 뒤에는 링크 없음
+  assert.equal(extras[2].link, 'https://script.google.com/home/usersettings');
+  assert.equal(setupExtras({ updateApi: 'ok' })[2].link, '');
+  assert.match(setupExtras({ updateApi: 'project_disabled' })[2].detail, /쓸 수 없습니다/);
   assert.equal(nextStep(setupSteps(ALL_DONE)), null, '선택 항목이 없어도 끝');
 });
 

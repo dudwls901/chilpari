@@ -6,3 +6,4 @@
 - 모양: `{ "version": "주.부.수" }`. 다른 칸은 읽지 않는다.
 - 릴리스할 때 `core/version.js`의 `SERVER_VERSION`과 이 파일의 `version`을 같은 PR에서 함께 올린다(다르면 `npm test`가 실패한다). develop → main 병합으로 학교들에 알림이 간다.
 - 학생 정보·학교 정보·비밀은 이 폴더에 두지 않는다.
+- `server-changes.md`: 학교 관리자가 메뉴 `서버 업데이트`에서 보는 "바뀐 것"의 원문(`docs/design-server-update.md`). 서버 버전을 올릴 때 `## 주.부.수` 절을 함께 쓴다(없으면 `npm test`가 실패한다).
