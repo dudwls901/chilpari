@@ -17,6 +17,8 @@ function sendCall(key, req) {
   try {
     const auth = checkTeacherKey_(key);
     if (!auth.ok) return auth;
+    // 예약 취소 (2026-12-27 결정, server/Schedule.js)
+    if (req && typeof req === 'object' && req.action === 'cancel') return cancelScheduledCall_(req.id);
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const sheets = callSheets_(ss);
     if (sheets === null) return { ok: false, error: 'not_ready' };
@@ -29,6 +31,8 @@ function sendCall(key, req) {
     };
     const checked = call_.validateCallRequest(req, ctx, config_.CONFIG);
     if (!checked.ok) return { ok: false, error: checked.error };
+    // 예약 호출: 지금 시트에 쓰지 않고 예약으로 둔다. 시각이 되면 서버가 보통 호출로 쓴다 (server/Schedule.js)
+    if (req.at !== undefined && req.at !== null) return scheduleCall_(checked.value, req.at);
 
     const lock = LockService.getScriptLock();
     try {
@@ -68,16 +72,21 @@ function readRows_(sheet, columns) {
 
 // 잠금 안에서 불러야 한다: 순번을 정하고 한 줄을 쓴다
 function appendCall_(sheet, value) {
+  return appendRecord_(sheet, (seq) => callRecord_.buildCallRecord({
+    value: value,
+    id: callRecord_.makeCallId(Utilities.getUuid()),
+    seq: seq,
+    now: nowIso_(),
+    config: config_.CONFIG,
+  }));
+}
+
+// 잠금 안에서 불러야 한다: 순번을 정하고 makeRecord(순번)이 만든 기록을 다음 줄에 쓴다 (예약 호출을 풀어 줄 때도 쓴다)
+function appendRecord_(sheet, makeRecord) {
   const last = sheet.getLastRow(); // 머리글이 있으니 1 이상
   const lastSeq = Math.max(sheetLastSeq_(sheet, last), cachedLastSeq_());
   const row = last + 1;
-  const record = callRecord_.buildCallRecord({
-    value: value,
-    id: callRecord_.makeCallId(Utilities.getUuid()),
-    seq: lastSeq + 1,
-    now: nowIso_(),
-    config: config_.CONFIG,
-  });
+  const record = makeRecord(lastSeq + 1);
   if (sheet.getMaxRows() < row) sheet.insertRowsAfter(sheet.getMaxRows(), row - sheet.getMaxRows());
   sheet.getRange(row, 1, 1, schema_.CALL_COLUMNS.length).setValues([callRecord_.recordToRow(record)]);
   // 쓴 값을 시트에 반영한다. 반영하기 전에 잠금이 풀리면 동시에 온 다음 호출이 이전 줄·순번을 읽어 순번이 겹치고 줄을 덮어쓴다

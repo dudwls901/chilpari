@@ -16,6 +16,7 @@
 | [spec-board-pairing.md](spec-board-pairing.md) | 칠판 QR 연결 설계 [결정 2026-12-21]: 학교 고르기 → 학년·반 → QR → 교사 폰 승인(교사용 링크 열쇠), 연결 기록, 공개 학교 목록, 기술 시험 결과 |
 | [design-auto-update.md](design-auto-update.md) | 업데이트를 학교에 전하는 방법 [제안, 설계 검토]: 바뀌는 것의 종류, 선택지(업데이트 메뉴·개발자 공개 페이지·라이브러리 등) 비교, 신뢰·보안, 추천 단계, 사용자 결정 |
 | [design-class-link.md](design-class-link.md) | 수업 링크 [결정 2026-12-24]: 교사용 웹에 링크를 넣어 두면 그 학급 칠판에 `공유 링크 보기` 단추, 눌러서 큰 QR + 다듬은 주소를 켜고 끔. 그 교시 뒤 쉬는 시간 끝에 사라짐. 간편주소 선택지, 공지 함수 재사용 |
+| [design-scheduled-call.md](design-scheduled-call.md) | 예약 호출 [결정 2026-12-27]: 오늘 안 교시 시작·시각으로 예약, 서버가 그 시각에 보냄(브라우저를 닫아도), 예약 목록·취소. Script Properties 저장, 풀 때 순번, 공개 함수 13개 그대로 |
 | [spike-sheet-text-write.md](spike-sheet-text-write.md) | 실험 결과: 스크립트로 쓴 글이 시트에 어떻게 저장되나 (수식·날짜·숫자 변환) |
 | [spike-webview-background.md](spike-webview-background.md) | 스파이크 #84: 서비스가 쥔 WebView가 앱이 뒤에 있어도 사는가 (측정 전, 절차와 표) |
 | [research-offline-tts.md](research-offline-tts.md) | 조사 #75 [제안]: 오프라인 한국어 음성 엔진 후보의 크기·구조·라이선스 비교, 보드 점검 순서 |

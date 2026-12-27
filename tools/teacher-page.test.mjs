@@ -2413,3 +2413,120 @@ test('자리 편집: 저장 실패 안내, 닫기 확인, 지우기 두 번 확�
   chip(p, '1학년 2반').fire('click');
   assert.equal(p.els['seat-editor'].hidden, true);
 });
+
+// ---------- 예약 호출 (2026-12-27) ----------
+// T0 = 한국 시간 10:00. 종 시간: 1교시 09:00 … 3교시 10:50, 4교시 11:45, 5교시 13:30
+const BELLS_ANSWER = { ...CLASSES, schedule: true, bells: { periods: [{ start: '09:00', end: '09:45' }, { start: '09:55', end: '10:40' }, { start: '10:50', end: '11:35' }, { start: '11:45', end: '12:30' }, { start: '13:30', end: '14:15' }] } };
+const AT_3 = T0 + 50 * 60_000; // 10:50
+const schedResult = (n, at, label) => ({ ok: true, call: { id: hexId(n), status: 'SCHEDULED', at: iso(at), label, createdAt: iso(at), expiresAt: iso(at + 600_000) }, scheduled: [], apiVersion: 1 });
+function readyWithBells() {
+  const p = openPage({ stored: saved() });
+  p.last('listClasses').ok(BELLS_ANSWER);
+  chip(p, '1학년 1반').fire('click');
+  p.last('listStudents').ok(STUDENTS_1_1);
+  student(p, '2 가명 이').fire('click');
+  return p;
+}
+const periodLabels = (p) => p.els['period-chips'].children.map((c) => c.textContent);
+
+test('예약: [예약]을 누르면 남은 교시 단추와 시각 칸이 나오고, 교시로 예약하면 sendCall에 at을 붙인다', () => {
+  const p = readyWithBells();
+  assert.equal(p.els['when-box'].hidden, true, '처음은 지금 보내기');
+  assert.equal(p.els['call-btn'].textContent, '호출하기');
+  p.els['when-later-btn'].fire('click');
+  assert.equal(p.els['when-box'].hidden, false);
+  assert.deepEqual(periodLabels(p), ['3교시 시작 10:50', '4교시 시작 11:45', '5교시 시작 13:30'], '이미 시작한 교시는 없다');
+  assert.equal(p.els['call-btn'].textContent, '예약하기');
+  assert.equal(p.els['class-call-btn'].textContent, '반 전체 예약');
+  p.els['period-chips'].children[0].fire('click');
+  p.els['call-btn'].fire('click');
+  const call = p.last('sendCall');
+  assert.deepEqual(plain(call.args[0].at), { period: 3 });
+  call.ok(schedResult(1, AT_3, '3교시 시작(10:50)'));
+  assert.match(p.els['call-msg'].textContent, /예약했습니다 \(3교시 시작\(10:50\)\)/);
+  assert.deepEqual(chips(p), ['예약']);
+  assert.equal(cardInfo(cardEls(p)[0]).time, hhmmss(AT_3).slice(0, 5) + ' 예약');
+  assert.equal(p.els['when-box'].hidden, true, '예약한 뒤에는 지금 보내기로 돌아간다');
+  assert.equal(p.els['call-btn'].textContent, '호출하기');
+  // 예약 시각까지는 묻지 않는다: 타이머는 예약 시각 + 1초 하나
+  assert.deepEqual(p.timers.map((t) => t.due), [AT_3 + 1000]);
+  p.fire();
+  assert.deepEqual(plain(p.last('getCallStatuses').args), [[hexId(1)]]);
+  p.last('getCallStatuses').ok({ ok: true, calls: [{ id: hexId(1), status: 'ACCEPTED', receivedAt: '', displayedAt: '', displayState: '' }], boards: { '1-1': null }, scheduled: [] });
+  assert.deepEqual(chips(p), ['접수'], '서버가 풀어 주면 보통 호출처럼 이어진다');
+});
+
+test('예약: 시각으로 예약, 고르지 않았거나 지난 시각이면 보내지 않는다', () => {
+  const p = readyWithBells();
+  p.els['when-later-btn'].fire('click');
+  p.els['call-btn'].fire('click');
+  assert.equal(p.all('sendCall').length, 0);
+  assert.match(p.els['call-msg'].textContent, /교시를 누르거나 시각/);
+  p.els['when-time'].value = '09:30';
+  p.els['call-btn'].fire('click');
+  assert.equal(p.all('sendCall').length, 0);
+  assert.match(p.els['call-msg'].textContent, /지난 시각/);
+  p.els['when-time'].value = '14:30';
+  p.els['call-btn'].fire('click');
+  assert.deepEqual(plain(p.last('sendCall').args[0].at), { time: '14:30' });
+});
+
+test('예약: 옛 서버(schedule 표시 없음)에서는 보낼 때 칸이 숨고 at을 보내지 않는다', () => {
+  const p = ready();
+  assert.equal(p.els['when-row'].hidden, true);
+  p.els['when-later-btn'].fire('click');
+  assert.equal(p.els['when-box'].hidden, true);
+  p.els['call-btn'].fire('click');
+  assert.equal(p.last('sendCall').args[0].at, undefined);
+});
+
+test('예약: 종 시간이 없으면 교시 단추 없이 시각 칸만, 반 전체 예약은 확인 문구에 시각이 나온다', () => {
+  const p = openPage({ stored: saved() });
+  p.last('listClasses').ok({ ...CLASSES, schedule: true });
+  chip(p, '1학년 1반').fire('click');
+  p.last('listStudents').ok(STUDENTS_1_1);
+  assert.equal(p.els['when-row'].hidden, false);
+  p.els['when-later-btn'].fire('click');
+  assert.deepEqual(periodLabels(p), []);
+  assert.equal(p.els['period-chips'].hidden, true);
+  p.els['when-time'].value = '14:30';
+  p.els['class-call-btn'].fire('click');
+  assert.match(p.els['confirm-text'].textContent, /1학년 1반 전체에 14:30에 호출을 예약할까요/);
+  assert.equal(p.els['confirm-yes-btn'].textContent, '예약하기');
+  p.els['confirm-yes-btn'].fire('click');
+  assert.equal(p.last('sendCall').args[0].type, 'CLASS');
+  assert.deepEqual(plain(p.last('sendCall').args[0].at), { time: '14:30' });
+});
+
+test('예약 목록: 열면 getCallStatuses(열쇠, [])로 받고, 보낸 사람이 보이며, [취소]는 sendCall cancel이고 내 카드는 예약 취소가 된다', () => {
+  const p = readyWithBells();
+  p.els['when-later-btn'].fire('click');
+  p.els['period-chips'].children[0].fire('click');
+  p.els['call-btn'].fire('click');
+  p.last('sendCall').ok(schedResult(1, AT_3, '3교시 시작(10:50)'));
+  p.els['sched-open-btn'].fire('click');
+  assert.deepEqual(plain(p.last('getCallStatuses').args), [[]]);
+  const item = { id: hexId(1), at: iso(AT_3), label: '3교시 시작(10:50)', sender: '다른교사', grade: 1, class: 1, type: 'STUDENT', number: 2, name: '가명 이' };
+  p.last('getCallStatuses').ok({ ok: true, calls: [], boards: {}, scheduled: [item] });
+  const rows = p.els['sched-list'].children;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].children[0].textContent, '3교시 시작(10:50) · 1학년 1반 2번 가명 이');
+  assert.equal(rows[0].children[1].textContent, '다른교사 선생님 예약');
+  rows[0].children[2].fire('click');
+  assert.deepEqual(plain(p.last('sendCall').args), [{ action: 'cancel', id: hexId(1) }]);
+  p.last('sendCall').ok({ ok: true, canceled: hexId(1), scheduled: [] });
+  assert.equal(p.els['sched-list'].children.length, 0);
+  assert.equal(p.els['sched-empty'].hidden, false);
+  assert.match(p.els['sched-msg'].textContent, /취소했습니다/);
+  assert.deepEqual(chips(p), ['예약 취소']);
+});
+
+test('예약 목록: 이미 보낸 예약을 취소하면 안내하고 목록을 다시 받는다', () => {
+  const p = readyWithBells();
+  p.els['sched-open-btn'].fire('click');
+  p.last('getCallStatuses').ok({ ok: true, calls: [], boards: {}, scheduled: [{ id: hexId(5), at: iso(AT_3), label: '10:50', sender: '가명교사', grade: 1, class: 1, type: 'CLASS', number: null, name: '' }] });
+  p.els['sched-list'].children[0].children[2].fire('click');
+  p.last('sendCall').ok({ ok: false, error: 'already_sent' });
+  assert.match(p.els['sched-msg'].textContent, /이미 보낸 호출/);
+  assert.equal(p.all('getCallStatuses').length, 2, '목록을 다시 받는다');
+});

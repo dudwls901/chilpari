@@ -6,11 +6,15 @@ import { MAX_STATUS_IDS } from './call-status.js';
 import { clockOffsetMs } from './board-queue.js';
 import { className } from './board-ui.js';
 import { cleanText } from './teacher-ui.js';
+import { SCHEDULE_STATUS, describeScheduleError } from './schedule.js';
 
 // ---------- 4-3 표시 상태 ----------
 
-// 칩 종류. 화면에 보이는 글자(label)는 접수 / 보드 수신 / 표시 시도 / 응답 없음 / 만료 다섯 가지뿐이다.
+// 칩 종류. 화면에 보이는 글자(label)는 접수 / 보드 수신 / 표시 시도 / 응답 없음 / 만료, 그리고 예약 호출(2026-12-27)의 예약 / 예약 취소뿐이다.
+// '예약'은 서버가 아직 보내지 않았다는 뜻이다. 보드에 닿았다는 뜻이 아니다(절대 규칙 8).
 export const CHIP = Object.freeze({
+  SCHEDULED: 'SCHEDULED',
+  CANCELED: 'CANCELED',
   ACCEPTED: 'ACCEPTED',
   RECEIVED: 'RECEIVED',
   DISPLAY_ATTEMPTED: 'DISPLAY_ATTEMPTED',
@@ -26,6 +30,8 @@ const CHIP_TEXT = Object.freeze({
   [CHIP.DISPLAY_ATTEMPTED]: { label: '표시 시도', note: DISPLAY_ATTEMPTED_NOTE },
   [CHIP.NO_RESPONSE]: { label: '응답 없음', note: '보드가 호출을 받았다는 신호가 아직 없습니다. 보드가 켜져 있고 연결됐는지 확인하세요.' },
   [CHIP.EXPIRED]: { label: '만료', note: '보드에 띄우기 전에 시간이 지났습니다.' },
+  [CHIP.SCHEDULED]: { label: '예약', note: '예약한 시각이 되면 서버가 보냅니다. 아직 보내지 않았습니다.' },
+  [CHIP.CANCELED]: { label: '예약 취소', note: '예약을 취소했습니다. 보내지 않았습니다.' },
 });
 
 const toMs = (iso) => (typeof iso === 'string' ? Date.parse(iso) : NaN);
@@ -48,9 +54,13 @@ export function deriveTeacherStatus(call, boardLastSeen, now, config) {
     label: CHIP_TEXT[kind].label,
     note: CHIP_TEXT[kind].note,
     canRecall: kind === CHIP.NO_RESPONSE || kind === CHIP.EXPIRED,
-    serverFinal: c.status === STATUS.DISPLAY_ATTEMPTED || c.status === STATUS.EXPIRED,
+    serverFinal: c.status === STATUS.DISPLAY_ATTEMPTED || c.status === STATUS.EXPIRED || c.status === SCHEDULE_STATUS.CANCELED,
     boardSeenAgoSec,
   });
+
+  // 예약: 서버가 아직 호출 시트에 옮기지 않았다. 예약 시각이 지났어도 서버가 옮겼다고 알려 줄 때까지 '예약'으로 둔다.
+  if (c.status === SCHEDULE_STATUS.SCHEDULED) return done(CHIP.SCHEDULED);
+  if (c.status === SCHEDULE_STATUS.CANCELED) return done(CHIP.CANCELED);
 
   if (c.status === STATUS.DISPLAY_ATTEMPTED) return done(CHIP.DISPLAY_ATTEMPTED);
   if (c.status === STATUS.EXPIRED) return done(CHIP.EXPIRED);
@@ -101,8 +111,9 @@ export function describeLocalSendError(error, limits) {
     message_too_long: `메시지는 ${limits.MESSAGE_MAX_LEN}자까지 쓸 수 있습니다.`,
     place_too_long: `장소는 ${limits.PLACE_MAX_LEN}자까지 쓸 수 있습니다.`,
     bad_type: '호출 종류를 알 수 없습니다. 화면을 새로 고치세요.',
+    no_when: '예약할 교시를 누르거나 시각을 넣어 주세요.',
   };
-  return texts[error] ?? '호출 내용을 확인하세요.';
+  return texts[error] ?? describeScheduleError(error) ?? '호출 내용을 확인하세요.';
 }
 
 // 서버가 돌려준 오류 코드 → 안내. 서버 문구는 내보내지 않고 코드만 본다. 아래는 server/Calls.js와 core/call.js가 돌려주는 코드 전부다.
@@ -120,7 +131,7 @@ export function describeSendError(result, limits) {
     busy: '서버가 바쁩니다. 호출은 보내지지 않았습니다. 잠시 뒤 다시 보내세요.',
     server_error: '서버에 문제가 있습니다. 호출이 보내졌는지 최근 호출을 확인한 뒤, 없으면 다시 보내세요.',
   };
-  return texts[result.error] ?? '호출을 보내지 못했습니다. 최근 호출을 확인한 뒤, 없으면 다시 보내세요.';
+  return texts[result.error] ?? describeScheduleError(result.error) ?? '호출을 보내지 못했습니다. 최근 호출을 확인한 뒤, 없으면 다시 보내세요.';
 }
 
 // 서버에 닿지 않았을 때: 서버가 호출을 저장했는지 알 수 없다. 그래서 자동으로 다시 보내지 않고 사람에게 알린다.
@@ -133,14 +144,16 @@ export const STATUS_FAIL_TEXT = '서버에서 호출 상태를 가져오지 못�
 const ID_RE = /^[0-9a-f]{32}$/;
 
 // sendCall 성공 응답을 검사한다. 호출ID·시각이 올바르지 않으면 카드를 만들지 않는다(없는 호출을 있다고 보여 주지 않는다).
-// 성공: { ok: true, call: { id, createdAt, expiresAt } }  실패: { ok: false, result }  (result는 describeSendError에 넘긴다)
+// 성공: { ok: true, call: { id, createdAt, expiresAt, status } }  실패: { ok: false, result }  (result는 describeSendError에 넘긴다)
+//   예약 호출이면 status가 SCHEDULED이고 createdAt은 예약 시각이다. 그 밖에는 ACCEPTED.
 export function parseSendResult(result) {
   if (!result || typeof result !== 'object' || result.ok !== true) return { ok: false, result };
   const c = result.call;
   if (!c || typeof c.id !== 'string' || !ID_RE.test(c.id) || !Number.isFinite(toMs(c.createdAt)) || !Number.isFinite(toMs(c.expiresAt))) {
     return { ok: false, result: { ok: false, error: 'bad_response' } };
   }
-  return { ok: true, call: { id: c.id, createdAt: c.createdAt, expiresAt: c.expiresAt } };
+  const status = c.status === SCHEDULE_STATUS.SCHEDULED ? SCHEDULE_STATUS.SCHEDULED : STATUS.ACCEPTED;
+  return { ok: true, call: { id: c.id, createdAt: c.createdAt, expiresAt: c.expiresAt, status } };
 }
 
 // ---------- 최근 호출 카드 ----------
@@ -151,6 +164,7 @@ export const MAX_MISSES = 3; // 서버가 연달아 이만큼 "그런 호출 없
 
 // 새 카드. target: { type, grade, class, number?, name? } (교사가 고른 대상), call: parseSendResult가 돌려준 call.
 // offsetMs(서버 시계 − 기기 시계)는 서버가 호출을 만든 시각(createdAt)과 응답을 받은 기기 시각(deviceNowMs)으로 어림한다.
+// 예약 호출이면 createdAt이 앞으로의 예약 시각이라 시계 차이를 어림할 수 없다: 0으로 둔다(교사 기기 시계를 믿는다).
 // 응답이 오는 데 걸린 시간만큼 서버 시계를 조금 이르게 어림하므로 "응답 없음"이 더 일찍이 아니라 조금 늦게 뜬다(거짓 도달은 없다).
 export function makeCard(target, call, deviceNowMs) {
   const isStudent = target.type === 'STUDENT';
@@ -163,8 +177,8 @@ export function makeCard(target, call, deviceNowMs) {
     name: isStudent ? target.name : '',
     createdAt: call.createdAt,
     expiresAt: call.expiresAt,
-    offsetMs: clockOffsetMs(call.createdAt, deviceNowMs),
-    status: STATUS.ACCEPTED,
+    offsetMs: call.status === SCHEDULE_STATUS.SCHEDULED ? 0 : clockOffsetMs(call.createdAt, deviceNowMs),
+    status: call.status === SCHEDULE_STATUS.SCHEDULED ? SCHEDULE_STATUS.SCHEDULED : STATUS.ACCEPTED,
     receivedAt: '',
     displayedAt: '',
     displayState: '',
@@ -181,6 +195,7 @@ const cleanDisplayState = (v) => (DISPLAY_STATES.includes(v) ? v : '');
 // 단계별 시각·표시 상태를 카드에 둘 값. 서버가 준 사실만 두되, 낮은 상태에서는 더 높은 단계의 값을 두지 않는다(거짓 도달 방지).
 //   수신 시각은 접수 상태가 아닐 때만, 표시 시각·표시 상태는 표시 시도일 때만.
 function stageFields(status, got, prev) {
+  if (status === SCHEDULE_STATUS.SCHEDULED || status === SCHEDULE_STATUS.CANCELED) return { receivedAt: '', displayedAt: '', displayState: '' };
   const receivedAt = status === STATUS.ACCEPTED ? '' : cleanIso(got.receivedAt) || prev.receivedAt;
   if (status !== STATUS.DISPLAY_ATTEMPTED) return { receivedAt, displayedAt: '', displayState: '' };
   return { receivedAt, displayedAt: cleanIso(got.displayedAt) || prev.displayedAt, displayState: cleanDisplayState(got.displayState) || prev.displayState };
@@ -192,12 +207,29 @@ export function addCard(cards, card, max = MAX_CARDS) {
 }
 
 // 상태를 물어볼 호출ID (최근 것부터, 최대 max개). 서버가 값을 확정한 카드와 서버가 모른다고 한 카드는 뺀다.
-export function pickPollIds(cards, max = MAX_STATUS_IDS) {
-  return cards.filter((c) => !c.serverFinal && c.misses < MAX_MISSES).slice(0, max).map((c) => c.id);
+// deviceNowMs를 주면 예약 시각이 아직 오지 않은 예약 카드도 뺀다(예약 시각까지는 물어볼 것이 없다).
+export function pickPollIds(cards, max = MAX_STATUS_IDS, deviceNowMs) {
+  return cards.filter((c) => !c.serverFinal && c.misses < MAX_MISSES && !waitingSchedule(c, deviceNowMs)).slice(0, max).map((c) => c.id);
 }
 
-const VALID_STATUS = new Set(Object.values(STATUS));
-const RANK = { [STATUS.ACCEPTED]: 0, [STATUS.BOARD_RECEIVED]: 1, [STATUS.DISPLAY_ATTEMPTED]: 2, [STATUS.EXPIRED]: 2 };
+function waitingSchedule(card, deviceNowMs) {
+  return card.status === SCHEDULE_STATUS.SCHEDULED && Number.isFinite(deviceNowMs) && toMs(card.createdAt) > deviceNowMs + (Number.isFinite(card.offsetMs) ? card.offsetMs : 0);
+}
+
+// 예약 시각이 아직 오지 않은 예약 카드 중 가장 이른 것까지 남은 ms (없으면 null). 그때 상태 조회를 다시 시작한다.
+export function nextScheduleDelayMs(cards, deviceNowMs) {
+  let best = null;
+  for (const c of cards) {
+    if (!waitingSchedule(c, deviceNowMs) || c.misses >= MAX_MISSES) continue;
+    const ms = toMs(c.createdAt) - (deviceNowMs + (Number.isFinite(c.offsetMs) ? c.offsetMs : 0));
+    if (best === null || ms < best) best = ms;
+  }
+  return best;
+}
+
+const VALID_STATUS = new Set([...Object.values(STATUS), ...Object.values(SCHEDULE_STATUS)]);
+// 예약은 가장 낮고, 예약 취소는 확정(더 바뀌지 않는다)
+const RANK = { [SCHEDULE_STATUS.SCHEDULED]: -1, [STATUS.ACCEPTED]: 0, [STATUS.BOARD_RECEIVED]: 1, [STATUS.DISPLAY_ATTEMPTED]: 2, [STATUS.EXPIRED]: 2, [SCHEDULE_STATUS.CANCELED]: 2 };
 
 // getCallStatuses 응답을 카드에 반영한다. requestedIds는 그때 물어본 ID.
 // - 응답에 있는 카드: 상태·보드 마지막 신호를 갱신한다. 뒤로 가지 않는다(표시 시도·만료는 그대로, 접수가 수신보다 뒤에 오지 않는다).
@@ -220,19 +252,24 @@ export function applyStatuses(cards, response, requestedIds) {
       status,
       ...stageFields(status, got, card),
       boardSeen: typeof seen === 'string' && seen !== '' ? seen : null,
-      serverFinal: status === STATUS.DISPLAY_ATTEMPTED || status === STATUS.EXPIRED,
+      serverFinal: isFinalStatus(status),
       misses: 0,
     };
   });
 }
 
-// 카드 한 장을 화면에 그릴 값으로: { title, time, chip }
+const isFinalStatus = (status) => status === STATUS.DISPLAY_ATTEMPTED || status === STATUS.EXPIRED || status === SCHEDULE_STATUS.CANCELED;
+
+// 카드 한 장을 화면에 그릴 값으로: { title, time, timeText, chip }
 //   title: '1학년 2반 12번 가명열둘' / '1학년 2반 전체'    time: 'HH:MM:SS'(기기의 시간대, 서버가 호출을 만든 시각)
+//   timeText: 'HH:MM:SS 보냄' 또는 예약·예약 취소 카드면 'HH:MM 예약'
 export function cardView(card, deviceNowMs, config) {
   const where = className(card.grade, card.class);
   const title = card.type === 'STUDENT' ? `${where} ${card.number}번 ${card.name}` : `${where} 전체`;
   const chip = deriveTeacherStatus(card, card.boardSeen, deviceToServerNow(deviceNowMs, card.offsetMs), config);
-  return { title, time: formatClock(toMs(card.createdAt)), chip };
+  const time = formatClock(toMs(card.createdAt));
+  const scheduled = card.status === SCHEDULE_STATUS.SCHEDULED || card.status === SCHEDULE_STATUS.CANCELED;
+  return { title, time, timeText: scheduled ? `${time.slice(0, 5)} 예약` : `${time} 보냄`, chip };
 }
 
 export function formatClock(ms) {
@@ -292,7 +329,7 @@ export function parseCards(text) {
       status,
       ...stages,
       boardSeen: typeof c.boardSeen === 'string' && c.boardSeen !== '' ? c.boardSeen : null,
-      serverFinal: status === STATUS.DISPLAY_ATTEMPTED || status === STATUS.EXPIRED,
+      serverFinal: isFinalStatus(status),
       misses: Number.isInteger(c.misses) && c.misses >= 0 ? c.misses : 0,
     });
   }

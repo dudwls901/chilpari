@@ -10,6 +10,8 @@ function boardPoll(token, grade, klass, cursor) {
     const args = poll_.validatePollArgs(grade, klass, cursor);
     if (!args.ok) return { ok: false, error: args.error };
 
+    // 시각이 된 예약 호출을 먼저 호출 시트에 쓴다(있을 때만 잠근다, server/Schedule.js). 그래서 아래의 순번·커서 비교에 들어간다
+    releaseScheduleIfDue_();
     const now = nowIso_();
     const cache = CacheService.getScriptCache();
     try {
