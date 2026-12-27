@@ -113,7 +113,7 @@ test('상태: 빈 새 시트에서 열면 시트 준비는 끝나 있고, 다음
   assert.deepEqual(res.state.steps.map((s) => [s.id, s.done]), [['sheets', true], ['webapp', true], ['roster', false], ['school', false], ['link', false]]);
   assert.equal(res.state.next, 'roster');
   assert.equal(t.props.WEB_APP_URL, SERVER_URL, '점검을 통과한 주소를 저장한다');
-  assert.deepEqual(res.state.extras.map((x) => [x.id, x.done]), [['bells', false], ['neisKey', false], ['serverUpdate', false]]);
+  assert.deepEqual(res.state.extras.map((x) => [x.id, x.done]), [['bells', false], ['neisKey', false]]);
 });
 
 test('자동 초기화는 멱등하다: 여러 번 불러도 시트·트리거가 늘지 않고, 겹친 트리거는 하나만 남긴다', () => {

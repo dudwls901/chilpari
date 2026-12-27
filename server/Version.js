@@ -30,20 +30,38 @@ function refreshLatestRelease_() {
     const raw = props.getProperty(RELEASE_CHECKED_PROP);
     if (!version_.shouldCheckRelease(raw === null ? null : Number(raw), now)) return 'skipped';
     props.setProperty(RELEASE_CHECKED_PROP, String(now));
-    let res;
-    try {
-      res = UrlFetchApp.fetch(RELEASE_LATEST_URL, { method: 'get', muteHttpExceptions: true, followRedirects: true });
-    } catch (e) {
-      return 'failed'; // 닿지 못함. 예외 문구는 남기지 않는다
-    }
-    if (res.getResponseCode() !== 200) return 'failed';
-    const latest = version_.readLatestRelease(res.getContentText());
-    if (latest === null) return 'bad';
-    props.setProperty(RELEASE_LATEST_PROP, latest);
+    const got = readLatestReleaseFile_();
+    if (got.result !== 'saved') return got.result;
+    props.setProperty(RELEASE_LATEST_PROP, got.latest);
     return 'saved';
   } catch (e) {
     console.error('최신 릴리스 확인 실패');
     return 'failed';
+  }
+}
+
+// release/latest.json을 한 번 읽는다(주소만 있는 GET). 결과 { result: 'saved'|'bad'|'failed', latest }
+function readLatestReleaseFile_() {
+  let res;
+  try {
+    res = UrlFetchApp.fetch(RELEASE_LATEST_URL, { method: 'get', muteHttpExceptions: true, followRedirects: true });
+  } catch (e) {
+    return { result: 'failed', latest: null }; // 닿지 못함. 예외 문구는 남기지 않는다
+  }
+  if (res.getResponseCode() !== 200) return { result: 'failed', latest: null };
+  const latest = version_.readLatestRelease(res.getContentText());
+  return latest === null ? { result: 'bad', latest: null } : { result: 'saved', latest };
+}
+
+// 메뉴 `서버 업데이트` 창이 부른다: 지금 최신 번호(못 읽으면 null). 읽으면 알림용 값도 고쳐 둔다
+function fetchLatestRelease_() {
+  try {
+    const got = readLatestReleaseFile_();
+    if (got.result !== 'saved') return null;
+    PropertiesService.getScriptProperties().setProperty(RELEASE_LATEST_PROP, got.latest);
+    return got.latest;
+  } catch (e) {
+    return null;
   }
 }
 

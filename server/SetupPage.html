@@ -74,7 +74,6 @@
   .extras { margin-top: 12px; font-size: 13.5px; color: var(--ink3); }
   .extras li { margin: 2px 0; }
   .extras button { min-height: 30px; padding: 2px 12px; font-size: 13px; margin-left: 6px; }
-  .extras .extra-link { margin: 0 0 0 6px; }
   .guide { display: inline-block; margin: 0 0 8px; font-weight: 600; color: var(--acc-text); text-decoration: none; }
   .guide:hover { text-decoration: underline; }
   .guide:focus-visible { outline: 3px solid rgba(var(--acc-rgb), .45); outline-offset: 2px; border-radius: 6px; }
@@ -213,23 +212,6 @@
         b.type = 'button';
         b.addEventListener('click', function () { run({ action: 'bells' }, function () {}); });
         li.appendChild(b);
-      }
-      if (x.id === 'serverUpdate') {
-        // 서버 업데이트 준비: 구글 Apps Script 사용자 설정을 새 탭으로 열고(주소는 서버가 정한 고정 값), 켠 뒤 [확인]으로 다시 본다
-        if (x.link && /^https:\/\/script\.google\.com\//.test(x.link)) {
-          var a = el('a', 'guide extra-link', '설정 열기');
-          a.href = x.link;
-          a.target = '_blank';
-          a.rel = 'noopener noreferrer';
-          a.setAttribute('referrerpolicy', 'no-referrer');
-          li.appendChild(a);
-        }
-        var c = el('button', 'secondary', '확인');
-        c.type = 'button';
-        c.addEventListener('click', function () {
-          run({ action: 'updateApi' }, function (res) { say(res.ok ? '서버 업데이트를 쓸 수 있습니다. 새 버전이 나오면 칠팔이 > 서버 업데이트를 누르세요.' : errorText(res), res.ok ? '' : 'warn'); });
-        });
-        li.appendChild(c);
       }
       extras.appendChild(li);
     });
