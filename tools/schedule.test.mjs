@@ -227,6 +227,7 @@ test('listClasses가 종 시간을 같이 준다 (교시 예약 단추용), 없�
   const withBells = make({ props: { BELL_SCHEDULE: BELLS } });
   const r = plain(withBells.run(`listClasses('${TEST_TEACHER_KEY}')`));
   assert.equal(r.bells.periods.length, 5);
+  assert.equal(r.schedule, true, '예약을 아는 서버라는 표시');
   const none = plain(make().run(`listClasses('${TEST_TEACHER_KEY}')`));
   assert.equal('bells' in none, false);
 });

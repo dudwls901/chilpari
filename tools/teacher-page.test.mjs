@@ -2259,7 +2259,7 @@ test('수업 링크: 지우기, 오류 문구, 틀린 주소는 서버를 부르
 
 // ---------- 예약 호출 (2026-12-27) ----------
 // T0 = 한국 시간 10:00. 종 시간: 1교시 09:00 … 3교시 10:50, 4교시 11:45, 5교시 13:30
-const BELLS_ANSWER = { ...CLASSES, bells: { periods: [{ start: '09:00', end: '09:45' }, { start: '09:55', end: '10:40' }, { start: '10:50', end: '11:35' }, { start: '11:45', end: '12:30' }, { start: '13:30', end: '14:15' }] } };
+const BELLS_ANSWER = { ...CLASSES, schedule: true, bells: { periods: [{ start: '09:00', end: '09:45' }, { start: '09:55', end: '10:40' }, { start: '10:50', end: '11:35' }, { start: '11:45', end: '12:30' }, { start: '13:30', end: '14:15' }] } };
 const AT_3 = T0 + 50 * 60_000; // 10:50
 const schedResult = (n, at, label) => ({ ok: true, call: { id: hexId(n), status: 'SCHEDULED', at: iso(at), label, createdAt: iso(at), expiresAt: iso(at + 600_000) }, scheduled: [], apiVersion: 1 });
 function readyWithBells() {
@@ -2314,8 +2314,21 @@ test('예약: 시각으로 예약, 고르지 않았거나 지난 시각이면 �
   assert.deepEqual(plain(p.last('sendCall').args[0].at), { time: '14:30' });
 });
 
-test('예약: 종 시간이 없으면 교시 단추 없이 시각 칸만, 반 전체 예약은 확인 문구에 시각이 나온다', () => {
+test('예약: 옛 서버(schedule 표시 없음)에서는 보낼 때 칸이 숨고 at을 보내지 않는다', () => {
   const p = ready();
+  assert.equal(p.els['when-row'].hidden, true);
+  p.els['when-later-btn'].fire('click');
+  assert.equal(p.els['when-box'].hidden, true);
+  p.els['call-btn'].fire('click');
+  assert.equal(p.last('sendCall').args[0].at, undefined);
+});
+
+test('예약: 종 시간이 없으면 교시 단추 없이 시각 칸만, 반 전체 예약은 확인 문구에 시각이 나온다', () => {
+  const p = openPage({ stored: saved() });
+  p.last('listClasses').ok({ ...CLASSES, schedule: true });
+  chip(p, '1학년 1반').fire('click');
+  p.last('listStudents').ok(STUDENTS_1_1);
+  assert.equal(p.els['when-row'].hidden, false);
   p.els['when-later-btn'].fire('click');
   assert.deepEqual(periodLabels(p), []);
   assert.equal(p.els['period-chips'].hidden, true);

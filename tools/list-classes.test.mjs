@@ -31,12 +31,13 @@ test('listClasses: 학년·반 순으로 학급과 보이는 학생 수만 돌�
   assert.deepEqual(res, {
     ok: true,
     classes: [{ grade: 1, class: 1, count: 2 }, { grade: 1, class: 2, count: 1 }, { grade: 2, class: 1, count: 1 }],
+    schedule: true, // 예약 호출을 아는 서버 (2026-12-27)
     apiVersion: 1,
   });
 });
 
 test('listClasses: 학생이 없으면 빈 목록', () => {
-  assert.deepEqual(env({ roster: [] }).classes(), { ok: true, classes: [], apiVersion: 1 });
+  assert.deepEqual(env({ roster: [] }).classes(), { ok: true, classes: [], schedule: true, apiVersion: 1 });
 });
 
 test('listStudents: 그 학급만, 표시여부 N 제외, { number, name }만', () => {

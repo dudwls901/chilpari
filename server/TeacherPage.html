@@ -301,10 +301,12 @@
       <input id="message" type="text" autocomplete="off" placeholder="예: 교무실로 오세요">
       <label for="place">장소 (선택, 20자까지. 마지막에 쓴 장소를 기억합니다)</label>
       <input id="place" type="text" autocomplete="off" placeholder="예: 과학실">
+      <div id="when-row" hidden>
       <label>보낼 때</label>
       <div id="when-chips" class="chips">
         <button id="when-now-btn" type="button" class="chip selected">지금</button>
         <button id="when-later-btn" type="button" class="chip">예약</button>
+      </div>
       </div>
       <div id="when-box" hidden>
         <div id="period-chips" class="chips"></div>
@@ -445,6 +447,7 @@
   var keyLocked = false;     // 열쇠가 없거나 거부됐다: 서버를 더 부르지 않고 안내만 보인다
   // 예약 호출 (2026-12-27 결정, docs/design-scheduled-call.md)
   var bells = null;          // listClasses가 준 종 시간 { periods: [{ start, end }] } 또는 null (교시 예약 단추용)
+  var canSchedule = false;   // 학교 서버가 예약을 아는가 (listClasses의 schedule: true). 옛 서버는 at을 모르고 바로 보내므로 예약 칸을 숨긴다
   var whenMode = 'now';      // 'now' | 'later'
   var whenPeriod = null;     // 고른 교시 번호 또는 null (시각 칸과 둘 중 하나)
 
@@ -584,6 +587,8 @@
         if (!result || !result.ok) { classesFailed(teacherUi_.describeListError(result)); return; }
         checkServerApi(result);
         bells = result.bells && Array.isArray(result.bells.periods) ? result.bells : null;
+        canSchedule = result.schedule === true;
+        if (!canSchedule) { whenMode = 'now'; whenPeriod = null; }
         renderWhen();
         chips = teacherUi_.shapeClassChips(result.classes);
         if (chips.length === 0) {
@@ -710,8 +715,9 @@
     var busy = sending || confirming;
     $('call-btn').disabled = busy || picked === null;
     $('class-call-btn').disabled = busy || selected === null;
-    $('call-btn').textContent = whenMode === 'later' ? '예약하기' : '호출하기';
-    $('class-call-btn').textContent = whenMode === 'later' ? '반 전체 예약' : '반 전체 호출';
+    var later = whenMode === 'later' && canSchedule;
+    $('call-btn').textContent = later ? '예약하기' : '호출하기';
+    $('class-call-btn').textContent = later ? '반 전체 예약' : '반 전체 호출';
     $('call-target').textContent = picked
       ? '호출 대상: ' + selected.label + ' ' + picked.number + '번 ' + picked.name
       : '위에서 학생을 고르면 호출할 수 있습니다. 반 전체에 부르려면 [반 전체 호출]을 누르세요.';
@@ -729,7 +735,7 @@
       sender: sel.name, grade: sel.grade, class: sel.class, type: type, student: type === 'STUDENT' ? sel.student : null,
       message: $('message').value, place: $('place').value
     }, LIMITS);
-    if (!built.ok || whenMode !== 'later') return built;
+    if (!built.ok || whenMode !== 'later' || !canSchedule) return built;
     var at = whenAt();
     if (at === null) return { ok: false, error: 'no_when' };
     // 서버가 다시 검사한다. 여기서는 지난 시각만 먼저 걸러 헛된 왕복을 줄인다
@@ -748,7 +754,8 @@
   }
 
   function renderWhen() {
-    var later = whenMode === 'later';
+    var later = whenMode === 'later' && canSchedule;
+    $('when-row').hidden = !canSchedule;
     $('when-now-btn').className = 'chip' + (later ? '' : ' selected');
     $('when-later-btn').className = 'chip' + (later ? ' selected' : '');
     $('when-box').hidden = !later;
@@ -773,7 +780,7 @@
   }
 
   function setWhenMode(mode) {
-    if (sending || confirming) return;
+    if (sending || confirming || !canSchedule) return;
     whenMode = mode;
     if (mode === 'now') { whenPeriod = null; $('when-time').value = ''; }
     renderWhen();
