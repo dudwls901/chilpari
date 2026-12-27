@@ -3,9 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   validateLayout, validateSeatChange, seatKey, parseSeatKey, serializeLayout, parseStoredLayout, readSeatsField, savedLabel,
-  layoutView, emptyLayout, defaultLayout, placeNumber, removeNumber, dropMissing, sameLayout,
+  layoutView, emptyLayout, defaultLayout, placeNumber, removeNumber, growLayout, dropStudent,
   parseSeatPrefs, serializeSeatPrefs, describeSeatError, SEAT_MAX, SEAT_MAX_STORED, SEAT_NAME_MAX, GAP,
-  utf8Length, snapshotName, snapshotNames, presetLayout, refillByNumber, toggleGap, editLine, resolveForEdit, seatCount, SEAT_PRESETS,
+  utf8Length, snapshotName, snapshotNames, resolveForEdit,
 } from './seat-layout.js';
 
 const L = (rows, cols, cells) => ({ rows, cols, cells });
@@ -192,11 +192,10 @@ test('placeNumber: 놓기·옮기기·맞바꾸기 (표)', () => {
   assert.deepEqual(base.cells, [1, 2, 0, 0], '원래 자리표는 바뀌지 않는다');
 });
 
-test('removeNumber·dropMissing', () => {
+test('removeNumber', () => {
   assert.deepEqual(removeNumber(L(1, 3, [1, 2, 3]), 2).cells, [1, 0, 3]);
   const same = L(1, 1, [1]);
   assert.equal(removeNumber(same, 9), same);
-  assert.deepEqual(dropMissing(L(1, 4, [1, 7, 0, 3]), S(1, 3)).cells, [1, 0, 0, 3]);
 });
 
 const G = GAP;
@@ -214,74 +213,52 @@ test('defaultLayout: 짝 3분단(자리 6 + 통로 2)에 번호순, 앞줄 왼�
   assert.deepEqual(emptyLayout(2, 2), L(2, 2, [0, 0, 0, 0]));
 });
 
-test('presetLayout: 모양 5가지 (30명)', () => {
-  const st = S(...Array.from({ length: 30 }, (_, i) => i + 1));
-  const placed = (l) => l.cells.filter((n) => n > 0).length;
-  const rowsOf = (l) => Array.from({ length: l.rows }, (_, r) => l.cells.slice(r * l.cols, (r + 1) * l.cols));
-  for (const { id } of SEAT_PRESETS) {
-    const l = presetLayout(id, st);
-    assert.equal(validateLayout(l).ok, true, id);
-    assert.equal(placed(l), 30, `${id}: 모두 앉는다`);
-    assert.ok(l.rows <= SEAT_MAX && l.cols <= SEAT_MAX, id);
-  }
-  const single = presetLayout('single', st);
-  assert.deepEqual([single.rows, single.cols], [5, 11]);
-  assert.deepEqual(rowsOf(single)[0], [1, G, 2, G, 3, G, 4, G, 5, G, 6]);
-  const exam = presetLayout('exam', st);
-  assert.deepEqual([exam.rows, exam.cols], [9, 11], '줄 사이도 띄운다');
-  assert.ok(rowsOf(exam)[1].every((n) => n === G));
-  assert.deepEqual(rowsOf(exam)[2].slice(0, 3), [7, G, 8]);
-  const examBig = presetLayout('exam', S(...Array.from({ length: 40 }, (_, i) => i + 1)));
-  assert.equal(examBig.rows, 7, '12줄을 넘으면 줄 사이 띄움을 뺀다');
-  const groups = presetLayout('groups', st);
-  assert.deepEqual([groups.rows, groups.cols], [8, 8]);
-  assert.deepEqual(rowsOf(groups)[0], [1, 2, G, 5, 6, G, 9, 10], '모둠마다 앞 왼쪽 → 앞 오른쪽 → 뒤');
-  assert.deepEqual(rowsOf(groups)[1], [3, 4, G, 7, 8, G, 11, 12]);
-  assert.ok(rowsOf(groups)[2].every((n) => n === G), '모둠 줄 사이 통로');
-  const u = presetLayout('u', st);
-  assert.deepEqual([u.rows, u.cols], [11, 10]);
-  assert.equal(rowsOf(u)[0][0], 1, '왼쪽 벽 앞에서 시작');
-  assert.equal(rowsOf(u)[10][1], 12, '뒷줄 왼쪽에서 오른쪽으로');
-  assert.equal(rowsOf(u)[0][9], 30, '오른쪽 벽 앞에서 끝');
-  assert.equal(rowsOf(u)[0][5], G, '가운데는 빈 공간');
-  assert.equal(placed(presetLayout('u', S(...Array.from({ length: 45 }, (_, i) => i + 1)))), 45, '한 겹에 못 앉으면 안쪽에 한 겹 더');
-  assert.deepEqual(presetLayout('모르는 것', S(1)), defaultLayout(S(1)));
+test('placeNumber: 빈 공간에는 앉지 않는다', () => {
+  assert.deepEqual(placeNumber(L(1, 2, [1, G]), 1, 1).cells, [1, G]);
 });
 
-test('refillByNumber: 모양은 두고 번호순으로 다시 (다른 반 모양 가져오기)', () => {
-  const other = L(2, 3, [9, G, 8, 7, G, 0]);
-  assert.deepEqual(refillByNumber(other, S(3, 1)), L(2, 3, [1, G, 3, 0, G, 0]));
-  assert.deepEqual(refillByNumber(L(1, 2, [G, 5]), S(1, 2, 3)), L(1, 2, [G, 1]), '자리가 모자라면 남는 학생은 자리 없음');
-});
-
-test('toggleGap·seatCount: 자리 ↔ 빈 공간, 학생은 빠진다', () => {
-  assert.deepEqual(toggleGap(L(1, 3, [1, 0, G]), 0).cells, [G, 0, G]);
-  assert.deepEqual(toggleGap(L(1, 3, [1, 0, G]), 2).cells, [1, 0, 0]);
-  const same = L(1, 1, [0]);
-  assert.equal(toggleGap(same, 5), same);
-  assert.equal(seatCount(L(1, 3, [1, 0, G])), 2);
-  assert.deepEqual(placeNumber(L(1, 2, [1, G]), 1, 1).cells, [1, G], '빈 공간에는 앉지 않는다');
-  assert.deepEqual(dropMissing(L(1, 3, [1, G, 7]), S(1)).cells, [1, G, 0]);
-});
-
-test('editLine: 가장자리 줄·칸 더하기·빼기 (표)', () => {
-  const base = L(2, 2, [1, 2, 3, 4]);
+test('growLayout: 자리 없는 학생보다 빈 자리가 적으면 뒷줄 모양을 따라 줄을 더한다 (표)', () => {
   const table = [
-    ['앞줄 +', 'front', 1, L(3, 2, [0, 0, 1, 2, 3, 4])],
-    ['뒷줄 +', 'back', 1, L(3, 2, [1, 2, 3, 4, 0, 0])],
-    ['왼쪽 +', 'left', 1, L(2, 3, [0, 1, 2, 0, 3, 4])],
-    ['오른쪽 +', 'right', 1, L(2, 3, [1, 2, 0, 3, 4, 0])],
-    ['앞줄 −', 'front', -1, L(1, 2, [3, 4])],
-    ['뒷줄 −', 'back', -1, L(1, 2, [1, 2])],
-    ['왼쪽 −', 'left', -1, L(2, 1, [2, 4])],
-    ['오른쪽 −', 'right', -1, L(2, 1, [1, 3])],
-    ['모르는 가장자리', 'top', 1, base],
-    ['2칸 한꺼번에', 'left', 2, base],
+    ['빈 자리가 넉넉하면 그대로', L(1, 3, [1, 0, G]), S(1, 2), L(1, 3, [1, 0, G])],
+    ['한 줄 더 (빈 공간 모양 따름)', L(1, 3, [1, G, 2]), S(1, 2, 3), L(2, 3, [1, G, 2, 0, G, 0])],
+    ['두 줄 더', L(1, 3, [1, G, 2]), S(1, 2, 3, 4, 5), L(3, 3, [1, G, 2, 0, G, 0, 0, G, 0])],
+    ['통로 줄은 건너뛰고 본뜬다', L(2, 2, [1, G, G, G]), S(1, 2), L(3, 2, [1, G, G, G, 0, G])],
+    ['모두 빈 공간이면 모두 자리', L(1, 2, [G, G]), S(1), L(2, 2, [G, G, 0, 0])],
+    ['명단에 없는 번호 자리도 빈 자리로 센다', L(1, 2, [1, 9]), S(1, 2), L(1, 2, [1, 9])],
   ];
-  for (const [name, edge, delta, want] of table) assert.deepEqual(editLine(base, edge, delta), want, name);
-  assert.deepEqual(editLine(L(1, 1, [1]), 'front', -1), L(1, 1, [1]), '1줄 아래로는 못 뺀다');
-  const wide = emptyLayout(1, SEAT_MAX);
-  assert.equal(editLine(wide, 'right', 1), wide, `${SEAT_MAX}칸 위로는 못 더한다`);
+  for (const [name, layout, students, want] of table) assert.deepEqual(growLayout(layout, students), want, name);
+  const full = L(SEAT_MAX, 1, new Array(SEAT_MAX).fill(0).map((_, i) => i + 1));
+  assert.equal(growLayout(full, S(...Array.from({ length: SEAT_MAX + 3 }, (_, i) => i + 1))), full, `${SEAT_MAX}줄 위로는 더하지 않는다`);
+  // 이름 사본·저장 시각은 이어 간다
+  const named = { rows: 1, cols: 1, cells: [1], names: ['가명1'], savedAt: '2026-03-02T01:00:00.000Z' };
+  assert.deepEqual(growLayout(named, S(1, 2)), { rows: 2, cols: 1, cells: [1, 0], names: ['가명1', ''], savedAt: '2026-03-02T01:00:00.000Z' });
+  // 확인 필요 자리는 빈 자리로 세지 않는다
+  assert.equal(growLayout({ rows: 1, cols: 2, cells: [1, 2], names: ['가명1', '옛이름'] }, S(1, 2)).rows, 2);
+});
+
+test('dropStudent: 끌어 놓기 한 번 → 저장할 자리표 (표)', () => {
+  const base = L(2, 3, [1, G, 2, 3, G, 0]);
+  const st = S(1, 2, 3, 4);
+  const table = [
+    ['빈 자리로 옮긴다', base, 1, 5, true, [0, G, 2, 3, G, 1], 0],
+    ['앉은 학생끼리 맞바꾼다', base, 1, 2, true, [2, G, 1, 3, G, 0], 0],
+    ['자리 없음 학생을 빈 자리에', base, 4, 5, true, [1, G, 2, 3, G, 4], 0],
+    ['자리 없음 학생을 앉은 자리에 놓으면 그 학생이 자리 없음으로', base, 4, 0, true, [4, G, 2, 3, G, 0], 0],
+    ['자리 없음으로 뺀다', base, 2, null, true, [1, G, 0, 3, G, 0], 0],
+    ['같은 자리는 바뀜 없음', base, 1, 0, false, [1, G, 2, 3, G, 0], 0],
+    ['빈 공간에는 놓지 않는다', base, 1, 1, false, [1, G, 2, 3, G, 0], 0],
+    ['이미 자리 없음인 학생을 자리 없음으로', base, 4, null, false, [1, G, 2, 3, G, 0], 0],
+  ];
+  for (const [name, shown, number, target, changed, cells, tidied] of table) {
+    const r = dropStudent(shown, st, number, target);
+    assert.deepEqual([r.changed, r.layout.cells, r.tidied], [changed, cells, tidied], name);
+    assert.equal(validateLayout(r.layout).ok, true, name);
+  }
+  // 명단이 바뀐 자리를 먼저 정리한다: 2번 자리 사본은 '가명옛날'이라 비우고, 명단에 없는 9번도 비운 뒤 놓는다
+  const stale = { rows: 1, cols: 3, cells: [1, 2, 9], names: ['가명1', '가명옛날', ''] };
+  const r = dropStudent(stale, S(1, 2), 2, 2);
+  assert.deepEqual([r.changed, r.layout.cells, r.tidied], [true, [1, 0, 2], 1]);
+  assert.equal(r.layout.names, undefined, '이름 사본은 서버가 다시 붙인다');
 });
 
 test('layoutView: 빈 공간·통로 줄·이름 사본 확인 필요', () => {
@@ -323,32 +300,24 @@ test('resolveForEdit: 명단이 바뀐 자리를 정리한다 (표)', () => {
   assert.deepEqual(resolveForEdit({ rows: 1, cols: 1, cells: [2], names: ['가명같음'] }, twins).layout.cells, [0]);
 });
 
-test('sameLayout', () => {
-  assert.equal(sameLayout(L(1, 2, [1, 0]), L(1, 2, [1, 0])), true);
-  assert.equal(sameLayout(L(1, 2, [1, 0]), L(1, 2, [0, 1])), false);
-  assert.equal(sameLayout(L(1, 2, [1, 0]), L(2, 1, [1, 0])), false);
-  assert.equal(sameLayout(null, null), true);
-  assert.equal(sameLayout(null, L(1, 1, [0])), false);
-});
-
 // ---------- 보기 설정 ----------
 test('parseSeatPrefs·serializeSeatPrefs: 기본값과 이상한 값 (표)', () => {
   const table = [
-    [null, { view: 'seats', flip: false }],
-    ['', { view: 'seats', flip: false }],
-    ['{', { view: 'seats', flip: false }],
-    ['"list"', { view: 'seats', flip: false }],
-    ['{"view":"list","flip":true}', { view: 'list', flip: true }],
-    ['{"view":"x","flip":"yes"}', { view: 'seats', flip: false }],
+    [null, { flip: false }],
+    ['', { flip: false }],
+    ['{', { flip: false }],
+    ['"list"', { flip: false }],
+    ['{"view":"list","flip":true}', { flip: true }],
+    ['{"view":"x","flip":"yes"}', { flip: false }],
   ];
   for (const [raw, want] of table) assert.deepEqual(parseSeatPrefs(raw), want, String(raw));
-  assert.equal(serializeSeatPrefs({ view: 'list', flip: true, name: '가명' }), '{"view":"list","flip":true}', '다른 값은 넣지 않는다');
-  assert.deepEqual(parseSeatPrefs(serializeSeatPrefs({ view: 'seats', flip: true })), { view: 'seats', flip: true });
+  assert.equal(serializeSeatPrefs({ view: 'list', flip: true, name: '가명' }), '{"flip":true}', '다른 값은 넣지 않는다');
+  assert.deepEqual(parseSeatPrefs(serializeSeatPrefs({ flip: true })), { flip: true });
 });
 
 test('describeSeatError: 코드별 안내, 모르는 코드는 서버 문제', () => {
   assert.match(describeSeatError({ ok: false, error: 'busy' }), /다른 선생님/);
-  assert.match(describeSeatError({ ok: false, error: 'too_big' }), /줄이나 칸/);
+  assert.match(describeSeatError({ ok: false, error: 'too_big' }), /되돌리기/);
   assert.equal(describeSeatError({ ok: false, error: '???' }), describeSeatError({ ok: false, error: 'server_error' }));
   assert.equal(describeSeatError(null), describeSeatError({ ok: false, error: 'server_error' }));
 });
