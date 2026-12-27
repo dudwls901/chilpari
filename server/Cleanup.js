@@ -16,6 +16,7 @@ const CLEANUP_INTERVAL_HOURS = 1;
 
 // 트리거가 부르는 진입점
 function cleanupCalls() {
+  releaseScheduleForCleanup_(); // 보드도 교사 화면도 없어 남은 예약 호출을 풀어 준다 (server/Schedule.js)
   cleanupCalls_();
   purgeNotices_(); // 만료된 공지도 함께 지운다 (이슈 #139)
   purgeClassLinks_(); // 끝난 수업 링크 키도 지운다 (server/ClassLink.js)

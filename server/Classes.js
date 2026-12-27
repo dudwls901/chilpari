@@ -13,7 +13,8 @@ function listClasses(key) {
     if (!auth.ok) return auth;
     const rows = studentRows_();
     if (rows === null) return { ok: false, error: 'not_ready' };
-    return { ok: true, classes: classList_.buildClassList(rows), ...apiVersionField_() };
+    // bells: 교사용 웹의 예약 호출에서 'N교시 시작' 단추를 만들 종 시간(없으면 칸이 빠진다, server/Bell.js)
+    return { ok: true, classes: classList_.buildClassList(rows), ...bellsField_(), ...apiVersionField_() };
   } catch (e) {
     console.error('listClasses 실패: ' + (e && e.message ? e.message : e));
     return { ok: false, error: 'server_error' };
