@@ -31,8 +31,8 @@ test('전체 사이트: 화면 코드 묶음 파일은 buildSite 결과와 글�
 test('전체 사이트: 사람용 페이지가 화면 코드 경로를 쓰면 만들지 않는다 (index.html만 덮을 수 있다)', () => {
   const site = buildSite({ ...REPO, privateKeyPem: null });
   assert.throws(() => mergeSite(site, { [`api${API_VERSION}/board.json`]: 'x' }), /덮으려/);
-  assert.throws(() => mergeSite(site, { 'api9/x.json': 'x' }), /화면 코드 경로/);
-  assert.throws(() => mergeSite(site, { '.nojekyll': 'x' }), /덮으려|화면 코드 경로/);
+  assert.throws(() => mergeSite(site, { 'api9/x.json': 'x' }), /화면·서버 코드 경로/);
+  assert.throws(() => mergeSite(site, { '.nojekyll': 'x' }), /덮으려|화면·서버 코드 경로/);
   assert.equal(mergeSite(site, { 'index.html': 'L' })['index.html'], 'L');
 });
 

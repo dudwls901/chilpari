@@ -2,13 +2,642 @@
 // 원본은 core/ 이고, `npm run sync:core`로 다시 만듭니다. (tools/sync-core.mjs)
 // 파일마다 `이름_` 상수 하나만 전역에 둡니다. 함수가 아니라서 화면에서 부를 수 없습니다.
 
+const screenUpdate_ = (() => {
+// 화면 코드 업데이트 2단계 (docs/design-auto-update.md 3장 (b-2)·7장, docs/decisions.md `화면 코드 업데이트 (2026-12-23 결정)`).
+// 보드(?page=board)·교사용 웹(?page=teacher)은 학교 서버가 연다. 그 안의 껍데기가 개발자 공개 페이지의 /api<N>/에서
+// 서명된 목록(manifest.json + manifest.sig)과 화면 묶음(<page>.json)을 받아 확인한 뒤에만 그린다. 아니면 학교 서버에 든 내장본을 그린다.
+//
+// 규칙
+// - 이 파일은 아무것도 import하지 않는다. 껍데기(server/screen_loader.html)에 따로 들어가므로, 화면용 core(core_client)와
+//   같은 전역 이름(version_ 등)을 만들면 화면 코드를 실행할 때 이름이 겹쳐 깨진다(tools/sync-core.mjs가 확인).
+// - 개발자 공개 페이지에는 주소만 있는 GET을 보낸다. 쿠키·Referer를 보내지 않는다(credentials: 'omit', referrerPolicy: 'no-referrer').
+//   학교 서버 주소·교사 열쇠·토큰·학생 정보는 주소·헤더·본문 어디에도 넣지 않는다(절대 규칙 2).
+// - 받은 글은 서명과 해시가 맞을 때만 쓴다. 서명 확인 도구(crypto.subtle)가 없거나, 공개키가 자리표시자이거나,
+//   5초 안에 끝나지 않거나, 무엇이든 틀리면 내장본이다(지금보다 나빠지지 않는다).
+// - 내장본과 공개 페이지 화면은 둘 중 하나만, 한 번만 실행한다(createOnce). 받기 실패(onerror)와 시간 초과가 둘 다 와도 예비 전환은 한 번이다.
+// - 공개 페이지 화면이 실행 중에 깨지면 이 기기에 그 묶음 표시(목록 해시)를 남기고 다시 연다. 다음에는 그 묶음을 건너뛰고 내장본을 쓴다.
+
+const MANIFEST_FORMAT = 1;
+const LOAD_TIMEOUT_MS = 5000;
+const MAX_FILE_BYTES = 2000000; // 묶음 한 개의 최대 크기. 넘으면 받지 않은 것으로 본다
+const MAX_MANIFEST_BYTES = 4096;
+const PAGES = ['board', 'teacher'];
+const SCREEN_UPDATE_PROP = 'SCREEN_UPDATE'; // Script Properties. 'off'이면 내장본만 쓴다. 없거나 그 밖의 값이면 켜짐
+const BAD_STORE_KEY = 'chilpari.screen.bad'; // 이 기기에서 실행 중에 깨진 묶음의 목록 해시
+const OK_FLAG = '__chilpariScreenOk'; // 공개 페이지 화면 JS가 끝까지 돌았는지 껍데기가 확인하는 전역 표시
+
+// ---------- 설정 값 모양 ----------
+
+// 개발자 공개 페이지 주소: https, 호스트와 경로, '/'로 끝남. 쿼리·조각 없음
+const BASE_RE = /^https:\/\/[a-z0-9.-]+(?:\/[A-Za-z0-9._-]+)*\/$/;
+const isBaseUrl = (s) => typeof s === 'string' && s.length <= 200 && BASE_RE.test(s);
+
+// 공개키: P-256 압축하지 않은 점(65바이트, 0x04로 시작)의 base64(88자). 자리표시자('')는 false
+function isPublicKeyText(s) {
+  if (typeof s !== 'string' || !/^[A-Za-z0-9+/]{87}=$/.test(s)) return false;
+  const bytes = base64ToBytes(s);
+  return bytes !== null && bytes.length === 65 && bytes[0] === 4;
+}
+
+const isApi = (n) => Number.isInteger(n) && n >= 1 && n <= 9999;
+
+// 이 서버에 맞는 화면 폴더 주소. 모양이 틀리면 null
+function apiDirUrl(base, api) {
+  if (!isBaseUrl(base) || !isApi(api)) return null;
+  return `${base}api${api}/`;
+}
+
+const bundleName = (page) => (PAGES.includes(page) ? `${page}.json` : null);
+
+// ---------- base64 (atob가 없는 곳에서도 같게) ----------
+
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function bytesToBase64(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i];
+    const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    const n = (a << 16) | (b << 8) | c;
+    out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63];
+    out += i + 1 < bytes.length ? B64[(n >> 6) & 63] : '=';
+    out += i + 2 < bytes.length ? B64[n & 63] : '=';
+  }
+  return out;
+}
+
+// 표준 base64 → Uint8Array. 모양이 틀리면 null
+function base64ToBytes(s) {
+  if (typeof s !== 'string' || s.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(s)) return null;
+  const pad = s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0;
+  const out = new Uint8Array((s.length / 4) * 3 - pad);
+  let o = 0;
+  for (let i = 0; i < s.length; i += 4) {
+    const n = (B64.indexOf(s[i]) << 18) | (B64.indexOf(s[i + 1]) << 12) | ((s[i + 2] === '=' ? 0 : B64.indexOf(s[i + 2])) << 6) | (s[i + 3] === '=' ? 0 : B64.indexOf(s[i + 3]));
+    if (o < out.length) out[o++] = (n >> 16) & 255;
+    if (o < out.length) out[o++] = (n >> 8) & 255;
+    if (o < out.length) out[o++] = n & 255;
+  }
+  return out;
+}
+
+// ---------- 버전 비교 (version.js를 import하지 않으려고 따로 둔다) ----------
+
+const VERSION_RE = /^(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/;
+
+// a >= b 인가. 모양이 틀리면 false
+function versionAtLeast(a, b) {
+  const x = typeof a === 'string' ? VERSION_RE.exec(a) : null;
+  const y = typeof b === 'string' ? VERSION_RE.exec(b) : null;
+  if (!x || !y) return false;
+  for (let i = 1; i <= 3; i++) {
+    if (Number(x[i]) !== Number(y[i])) return Number(x[i]) > Number(y[i]);
+  }
+  return true;
+}
+
+// ---------- 목록(manifest)과 묶음 ----------
+// 목록 모양: { format: 1, api: <정수>, version: '주.부.수', files: { 'board.json': { sha256: '<base64>', size: <바이트> }, ... } }
+// 묶음 모양: { format: 1, page: 'board', css, html, core, js } (모두 글자)
+
+const SHA_RE = /^[A-Za-z0-9+/]{43}=$/;
+
+function isPlainObject(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+// 목록 글 → { ok: true, version, file: { name, sha256, size } } 또는 { ok: false, reason }
+// api: 이 서버의 API_VERSION, serverVersion: 이 서버의 SERVER_VERSION(내장본 버전). 내장본보다 오래된 화면은 쓰지 않는다
+function parseManifest(text, { api, serverVersion, page }) {
+  if (typeof text !== 'string' || text.length > MAX_MANIFEST_BYTES) return { ok: false, reason: 'manifest_size' };
+  let m;
+  try {
+    m = JSON.parse(text);
+  } catch (e) {
+    return { ok: false, reason: 'manifest_json' };
+  }
+  if (!isPlainObject(m) || m.format !== MANIFEST_FORMAT) return { ok: false, reason: 'manifest_format' };
+  if (m.api !== api) return { ok: false, reason: 'manifest_api' };
+  if (!VERSION_RE.test(String(m.version))) return { ok: false, reason: 'manifest_version' };
+  if (!versionAtLeast(m.version, serverVersion)) return { ok: false, reason: 'older_than_builtin' };
+  const name = bundleName(page);
+  const f = name && isPlainObject(m.files) && Object.prototype.hasOwnProperty.call(m.files, name) ? m.files[name] : null;
+  if (!isPlainObject(f) || !SHA_RE.test(String(f.sha256)) || !Number.isInteger(f.size) || f.size < 1 || f.size > MAX_FILE_BYTES) return { ok: false, reason: 'manifest_file' };
+  return { ok: true, version: m.version, file: { name, sha256: f.sha256, size: f.size } };
+}
+
+// 묶음 글 → { css, html, core, js } 또는 null
+function parseBundle(text, page) {
+  let b;
+  try {
+    b = JSON.parse(text);
+  } catch (e) {
+    return null;
+  }
+  if (!isPlainObject(b) || b.format !== MANIFEST_FORMAT || b.page !== page) return null;
+  for (const k of ['css', 'html', 'core', 'js']) if (typeof b[k] !== 'string') return null;
+  if (b.js.length === 0 || b.core.length === 0) return null;
+  return { css: b.css, html: b.html, core: b.core, js: b.js };
+}
+
+// ---------- 한 번만 정하기 ----------
+// decide(무엇)는 처음 부를 때만 true. 받기 실패와 시간 초과가 함께 와도 화면은 한 번만 그린다.
+function createOnce() {
+  let chosen = null;
+  return {
+    decide(kind) {
+      if (chosen !== null) return false;
+      chosen = kind;
+      return true;
+    },
+    get chosen() {
+      return chosen;
+    },
+  };
+}
+
+// ---------- 서명·해시 (WebCrypto. 브라우저와 Node가 같다) ----------
+
+async function sha256Base64(subtle, bytes) {
+  return bytesToBase64(new Uint8Array(await subtle.digest('SHA-256', bytes)));
+}
+
+// ECDSA P-256 / SHA-256. 서명은 r||s 64바이트(WebCrypto 모양)의 base64. 무엇이든 틀리거나 오류면 false
+async function verifySignature(subtle, publicKeyB64, dataBytes, sigText) {
+  try {
+    if (!isPublicKeyText(publicKeyB64)) return false;
+    const sig = base64ToBytes(String(sigText).trim());
+    if (sig === null || sig.length !== 64) return false;
+    const key = await subtle.importKey('raw', base64ToBytes(publicKeyB64), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+    return (await subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, sig, dataBytes)) === true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// ---------- 받기 ----------
+// fetchBytes(url) → Promise<Uint8Array> (실패하면 reject). decode(bytes) → 글자(UTF-8)
+// 돌려주는 값: { ok: true, version, id, bundle } 또는 { ok: false, reason }. id는 목록의 해시(이 묶음을 가리키는 표시)
+async function loadRemote({ fetchBytes, decode, subtle, base, api, serverVersion, page, publicKey }) {
+  const dir = apiDirUrl(base, api);
+  const name = bundleName(page);
+  if (dir === null || name === null) return { ok: false, reason: 'config' };
+  if (!isPublicKeyText(publicKey)) return { ok: false, reason: 'no_key' };
+  if (!subtle) return { ok: false, reason: 'no_crypto' };
+  let manifestBytes;
+  let sigBytes;
+  try {
+    [manifestBytes, sigBytes] = await Promise.all([fetchBytes(dir + 'manifest.json'), fetchBytes(dir + 'manifest.sig')]);
+  } catch (e) {
+    return { ok: false, reason: 'fetch_manifest' };
+  }
+  if (manifestBytes.length > MAX_MANIFEST_BYTES || sigBytes.length > 200) return { ok: false, reason: 'manifest_size' };
+  if (!(await verifySignature(subtle, publicKey, manifestBytes, decode(sigBytes)))) return { ok: false, reason: 'signature' };
+  const m = parseManifest(decode(manifestBytes), { api, serverVersion, page });
+  if (!m.ok) return m;
+  let bundleBytes;
+  try {
+    bundleBytes = await fetchBytes(dir + m.file.name);
+  } catch (e) {
+    return { ok: false, reason: 'fetch_bundle' };
+  }
+  if (bundleBytes.length !== m.file.size) return { ok: false, reason: 'bundle_size' };
+  let hash;
+  try {
+    hash = await sha256Base64(subtle, bundleBytes);
+  } catch (e) {
+    return { ok: false, reason: 'no_crypto' };
+  }
+  if (hash !== m.file.sha256) return { ok: false, reason: 'bundle_hash' };
+  const bundle = parseBundle(decode(bundleBytes), page);
+  if (bundle === null) return { ok: false, reason: 'bundle_format' };
+  return { ok: true, version: m.version, id: await sha256Base64(subtle, manifestBytes), bundle };
+}
+
+// ---------- 껍데기 (브라우저) ----------
+// env: { document, window, fetch, subtle, setTimeout, clearTimeout, storage, decode, reload }
+//   storage: { get(key), set(key, value), remove(key) } (localStorage 감싼 것. 실패하면 throw 해도 된다)
+// cfg: { mode: 'on'|'off', base, publicKey, api, serverVersion, page }
+// 내장본: 문서 안의 <script type="text/x-chilpari-builtin" data-part="core|page">(실행되지 않는 글)를 차례로 실행한다.
+// 결과는 window.chilpariScreen = { source: 'remote'|'builtin', reason, version }에 둔다(진단 화면용, 서버로 보내지 않는다).
+function boot(env, cfg) {
+  const once = createOnce();
+  const doc = env.document;
+  const win = env.window;
+  let timer = null;
+
+  const unhide = () => {
+    const w = doc.getElementById('chilpari-wait');
+    if (w && w.parentNode) w.parentNode.removeChild(w);
+  };
+  const runScript = (text) => {
+    const s = doc.createElement('script');
+    s.textContent = text;
+    doc.body.appendChild(s);
+  };
+
+  const builtin = (reason) => {
+    if (!once.decide('builtin')) return false;
+    if (timer !== null) env.clearTimeout(timer);
+    win.chilpariScreen = { source: 'builtin', reason, version: cfg.serverVersion };
+    unhide();
+    const parts = doc.querySelectorAll('script[type="text/x-chilpari-builtin"]');
+    for (let i = 0; i < parts.length; i++) runScript(parts[i].textContent);
+    return true;
+  };
+
+  const remote = (r) => {
+    // 내장본의 자리: 스타일은 가림 스타일(chilpari-wait) 바로 앞, 화면 틀은 body 처음부터 표시(chilpari-screen-end)까지.
+    // 이 자리만 걷어 낸다(구글이 페이지에 넣었을 수 있는 다른 것은 건드리지 않는다). 자리를 못 찾으면 내장본
+    const wait = doc.getElementById('chilpari-wait');
+    const style = wait ? wait.previousElementSibling : null;
+    const end = doc.getElementById('chilpari-screen-end');
+    if (!style || String(style.tagName).toLowerCase() !== 'style' || !end || end.parentNode !== doc.body) return builtin('config');
+    if (!once.decide('remote')) return false;
+    if (timer !== null) env.clearTimeout(timer);
+    style.parentNode.removeChild(style);
+    while (doc.body.firstChild && doc.body.firstChild !== end) doc.body.removeChild(doc.body.firstChild);
+    doc.body.removeChild(end);
+    const inert = doc.querySelectorAll('script[type="text/x-chilpari-builtin"]');
+    for (let i = 0; i < inert.length; i++) if (inert[i].parentNode) inert[i].parentNode.removeChild(inert[i]);
+    const st = doc.createElement('style');
+    st.textContent = r.bundle.css;
+    wait.parentNode.insertBefore(st, wait);
+    doc.body.insertAdjacentHTML('afterbegin', r.bundle.html);
+    win.chilpariScreen = { source: 'remote', reason: '', version: r.version };
+    unhide();
+    let marked = true;
+    try {
+      env.storage.set(BAD_STORE_KEY, r.id); // 끝까지 돌면 지운다. 남아 있으면 다음에 이 묶음을 건너뛴다
+    } catch (e) {
+      marked = false;
+    }
+    win[OK_FLAG] = false;
+    runScript(r.bundle.core + '\n;window.' + OK_FLAG + ' = "core";');
+    if (win[OK_FLAG] === 'core') runScript(r.bundle.js + '\n;window.' + OK_FLAG + ' = true;');
+    if (win[OK_FLAG] === true) {
+      try {
+        env.storage.remove(BAD_STORE_KEY);
+      } catch (e) {
+        // 지우지 못하면 다음에 내장본을 쓸 뿐이다
+      }
+      return true;
+    }
+    // 반쯤 실행된 화면 위에 내장본을 또 돌리지 않는다. 표시를 남겼으면 다시 열어 내장본을 띄운다
+    // (표시를 남기지 못했으면 다시 열어도 같은 묶음이 돌므로 다시 열지 않는다)
+    win.chilpariScreen = { source: 'remote', reason: 'crashed', version: r.version };
+    if (marked) env.reload();
+    return true;
+  };
+
+  if (cfg.mode !== 'on') return builtin('off');
+  if (!isPublicKeyText(cfg.publicKey)) return builtin('no_key');
+  if (apiDirUrl(cfg.base, cfg.api) === null || bundleName(cfg.page) === null) return builtin('config');
+  if (!env.subtle || typeof env.fetch !== 'function' || typeof env.decode !== 'function') return builtin('no_crypto');
+  let bad;
+  try {
+    bad = env.storage.get(BAD_STORE_KEY);
+  } catch (e) {
+    return builtin('no_storage'); // 깨진 묶음을 기억할 수 없으면 공개 페이지 화면을 쓰지 않는다(다시 열기가 되풀이되지 않게)
+  }
+
+  timer = env.setTimeout(() => builtin('timeout'), LOAD_TIMEOUT_MS);
+  const fetchBytes = (url) =>
+    env.fetch(url, { method: 'GET', mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-cache' }).then((res) => {
+      if (!res || !res.ok) throw new Error('http');
+      return res.arrayBuffer().then((buf) => {
+        if (buf.byteLength > MAX_FILE_BYTES) throw new Error('size');
+        return new Uint8Array(buf);
+      });
+    });
+  loadRemote({ fetchBytes, decode: env.decode, subtle: env.subtle, base: cfg.base, api: cfg.api, serverVersion: cfg.serverVersion, page: cfg.page, publicKey: cfg.publicKey })
+    .then((r) => {
+      if (!r.ok) return builtin(r.reason);
+      if (bad === r.id) return builtin('crashed_before');
+      return remote(r);
+    })
+    .catch(() => builtin('error'));
+  return true;
+}
+
+// 브라우저의 window로 boot의 env를 만든다. 없는 기능은 null로 두어 boot가 내장본을 고르게 한다
+function browserEnv(win) {
+  return {
+    document: win.document,
+    window: win,
+    fetch: typeof win.fetch === 'function' ? (url, opts) => win.fetch(url, opts) : null,
+    subtle: win.crypto && win.crypto.subtle ? win.crypto.subtle : null,
+    setTimeout: (f, ms) => win.setTimeout(f, ms),
+    clearTimeout: (t) => win.clearTimeout(t),
+    storage: {
+      get: (k) => win.localStorage.getItem(k),
+      set: (k, v) => win.localStorage.setItem(k, v),
+      remove: (k) => win.localStorage.removeItem(k),
+    },
+    decode: typeof win.TextDecoder === 'function' ? (bytes) => new win.TextDecoder('utf-8').decode(bytes) : null,
+    reload: () => win.location.reload(),
+  };
+}
+
+return { MANIFEST_FORMAT, LOAD_TIMEOUT_MS, MAX_FILE_BYTES, MAX_MANIFEST_BYTES, PAGES, SCREEN_UPDATE_PROP, BAD_STORE_KEY, OK_FLAG, isBaseUrl, isPublicKeyText, apiDirUrl, bundleName, bytesToBase64, base64ToBytes, versionAtLeast, parseManifest, parseBundle, createOnce, sha256Base64, verifySignature, loadRemote, boot, browserEnv };
+})();
+
+const serverUpdate_ = (() => {
+// 서버 코드 업데이트 (이슈 #180, docs/design-server-update.md). 학교 관리자가 시트 메뉴 `칠팔이 > 서버 업데이트`를 누르면
+// 학교 서버가 개발자 공개 페이지의 서명된 서버 묶음(/server1/)을 받아 확인하고, Apps Script API로 자기 프로젝트 내용을 바꾼 뒤
+// 새 버전을 만들어 지금 웹앱 배포를 그 버전으로 옮긴다(웹앱 주소는 그대로). 이 파일은 그 규칙을 담은 순수 함수다.
+//
+// 규칙
+// - 공개 페이지에는 주소만 있는 GET이 간다. 학교 서버 주소·토큰·열쇠·학생 정보는 보내지 않는다(절대 규칙 2).
+// - 받은 목록(manifest.json)은 서명이 맞을 때만 읽고, 묶음(files.json)은 목록의 SHA-256·크기가 맞을 때만 읽는다(서버가 확인, core/ecdsa-p256.js).
+// - 묶음의 appsscript.json은 업데이트에 필요한 권한을 모두 갖고, 웹앱 설정(나로 실행, 모든 사용자)이 지금과 같아야 한다.
+//   아니면 받지 않는다(업데이트 뒤 다음 업데이트를 못 하거나 칠판이 끊기는 묶음을 막는다).
+// - 사람에게 보이는 글은 고정 문구와, 모양을 검사한 버전 번호·서명된 변경 요약뿐이다.
+// - 구글 오류 글에서 꺼내는 링크는 정해진 두 모양(사용자 설정, Cloud 콘솔의 Apps Script API 페이지)만 쓴다.
+
+const { isBaseUrl, versionAtLeast } = screenUpdate_;
+
+const SERVER_BUNDLE_FORMAT = 1;
+const SERVER_BUNDLE_DIR = 'server1/'; // 묶음 모양(형식 번호)이 바뀌면 server2/로 옮긴다. 옛 서버는 server1/만 본다
+const SERVER_FILES_NAME = 'files.json';
+const MAX_SERVER_MANIFEST_BYTES = 16384;
+const MAX_SERVER_FILES_BYTES = 8000000;
+const MAX_CHANGES = 20;
+const MAX_CHANGE_CHARS = 200;
+
+const SCOPE_SPREADSHEETS = 'https://www.googleapis.com/auth/spreadsheets';
+const SCOPE_EXTERNAL = 'https://www.googleapis.com/auth/script.external_request';
+const SCOPE_PROJECTS = 'https://www.googleapis.com/auth/script.projects';
+const SCOPE_DEPLOYMENTS = 'https://www.googleapis.com/auth/script.deployments';
+// 서버 묶음의 appsscript.json에 반드시 있어야 하는 권한: 시트, 외부 요청(묶음 받기·Apps Script API), 프로젝트·배포 고치기
+const REQUIRED_SCOPES = Object.freeze([SCOPE_SPREADSHEETS, SCOPE_EXTERNAL, SCOPE_PROJECTS, SCOPE_DEPLOYMENTS]);
+
+const API_BASE = 'https://script.googleapis.com/v1/projects/';
+const USER_SETTINGS_URL = 'https://script.google.com/home/usersettings';
+const PENDING_PROP = 'SERVER_UPDATE_PENDING'; // 내용은 바꿨지만 배포를 아직 옮기지 못한 업데이트 (JSON)
+const API_STATE_PROP = 'SERVER_UPDATE_API'; // 마지막으로 확인한 Apps Script API 상태 (처음 설정 창 표시용)
+
+const VERSION_RE = /^(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/;
+const SHA_RE = /^[A-Za-z0-9+/]{43}=$/;
+const FILE_NAME_RE = /^[A-Za-z0-9_]{1,60}$/;
+const FILE_TYPES = ['SERVER_JS', 'HTML', 'JSON'];
+// 묶음에 반드시 있어야 하는 파일: 설정, 진입점, core, 이 업데이트 기능(빠지면 다음 업데이트를 못 한다)
+const REQUIRED_FILES = Object.freeze(['appsscript', 'Code', 'core_generated', 'ServerUpdate', 'ServerUpdatePage']);
+
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+function serverManifestUrl(base) {
+  return isBaseUrl(base) ? base + SERVER_BUNDLE_DIR + 'manifest.json' : null;
+}
+
+function serverFileUrl(base, name) {
+  return isBaseUrl(base) && name === SERVER_FILES_NAME ? base + SERVER_BUNDLE_DIR + name : null;
+}
+
+// ---------- 묶음 만들기(빌드)와 받기에 같이 쓰는 모양 ----------
+
+// clasp push가 올리는 파일 이름 → { name, type } (확장자를 뺀 이름). 올리지 않는 파일이면 null
+function fileEntryOf(fileName) {
+  if (fileName === 'appsscript.json') return { name: 'appsscript', type: 'JSON' };
+  let m = /^([A-Za-z0-9_]{1,60})\.js$/.exec(fileName);
+  if (m) return { name: m[1], type: 'SERVER_JS' };
+  m = /^([A-Za-z0-9_]{1,60})\.html$/.exec(fileName);
+  if (m) return { name: m[1], type: 'HTML' };
+  return null;
+}
+
+// 파일 순서: 설정 → core(다른 파일이 쓰는 전역) → 나머지 .js 이름순 → .html 이름순
+function orderServerFiles(files) {
+  const rank = (f) => (f.name === 'appsscript' ? 0 : f.name === 'core_generated' ? 1 : f.type === 'SERVER_JS' ? 2 : 3);
+  return [...files].sort((a, b) => rank(a) - rank(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+// appsscript.json 글 → { ok: true, scopes } 또는 { ok: false, reason }
+function checkAppsscript(text) {
+  let m;
+  try {
+    m = JSON.parse(text);
+  } catch (e) {
+    return { ok: false, reason: 'appsscript_json' };
+  }
+  if (!isPlainObject(m)) return { ok: false, reason: 'appsscript_json' };
+  if (m.timeZone !== 'Asia/Seoul' || m.runtimeVersion !== 'V8') return { ok: false, reason: 'appsscript_runtime' };
+  if (!isPlainObject(m.webapp) || m.webapp.executeAs !== 'USER_DEPLOYING' || m.webapp.access !== 'ANYONE_ANONYMOUS') return { ok: false, reason: 'appsscript_webapp' };
+  if (!Array.isArray(m.oauthScopes) || m.oauthScopes.some((s) => typeof s !== 'string')) return { ok: false, reason: 'appsscript_scopes' };
+  for (const s of REQUIRED_SCOPES) if (m.oauthScopes.indexOf(s) < 0) return { ok: false, reason: 'appsscript_scopes' };
+  return { ok: true, scopes: [...m.oauthScopes] };
+}
+
+// 지금 프로젝트의 appsscript.json 글(모르면 null)과 새 권한 목록 → 새로 승인받아야 하는 권한
+// 지금 목록을 모르거나(권한을 자동으로 정하는 옛 설정) 읽지 못하면 모두 새 권한으로 본다(승인을 한 번 더 받는 쪽이 안전하다)
+function scopesAdded(currentAppsscriptText, nextScopes) {
+  let current = [];
+  try {
+    const m = JSON.parse(currentAppsscriptText);
+    if (isPlainObject(m) && Array.isArray(m.oauthScopes)) current = m.oauthScopes;
+  } catch (e) {
+    current = [];
+  }
+  return (Array.isArray(nextScopes) ? nextScopes : []).filter((s) => current.indexOf(s) < 0);
+}
+
+// 변경 요약: 글줄 배열(최대 20줄, 줄마다 200자). 모양이 틀리면 null
+function checkChanges(changes) {
+  if (!Array.isArray(changes) || changes.length < 1 || changes.length > MAX_CHANGES) return null;
+  for (const c of changes) if (typeof c !== 'string' || c.trim() === '' || c.length > MAX_CHANGE_CHARS || /[\u0000-\u001f]/.test(c)) return null;
+  return [...changes];
+}
+
+// ---------- 목록 ----------
+// 모양: { format: 1, kind: 'server', version: '주.부.수', api: <정수>, changes: ['…'], files: { 'files.json': { sha256, size } } }
+// currentVersion: 이 서버의 SERVER_VERSION. 결과 { ok: true, version, api, changes, file, newer } 또는 { ok: false, reason }
+function parseServerManifest(text, currentVersion) {
+  if (typeof text !== 'string' || text.length > MAX_SERVER_MANIFEST_BYTES) return { ok: false, reason: 'manifest_size' };
+  let m;
+  try {
+    m = JSON.parse(text);
+  } catch (e) {
+    return { ok: false, reason: 'manifest_json' };
+  }
+  // kind가 'server'인 목록만 읽는다. 화면 코드 목록(같은 키로 서명)을 서버 목록으로 쓰지 못하게 한다
+  if (!isPlainObject(m) || m.format !== SERVER_BUNDLE_FORMAT || m.kind !== 'server') return { ok: false, reason: 'manifest_format' };
+  if (!VERSION_RE.test(String(m.version))) return { ok: false, reason: 'manifest_version' };
+  if (!Number.isInteger(m.api) || m.api < 1 || m.api > 9999) return { ok: false, reason: 'manifest_api' };
+  const changes = checkChanges(m.changes);
+  if (changes === null) return { ok: false, reason: 'manifest_changes' };
+  const f = isPlainObject(m.files) && Object.keys(m.files).length === 1 && isPlainObject(m.files[SERVER_FILES_NAME]) ? m.files[SERVER_FILES_NAME] : null;
+  if (!f || !SHA_RE.test(String(f.sha256)) || !Number.isInteger(f.size) || f.size < 1 || f.size > MAX_SERVER_FILES_BYTES) return { ok: false, reason: 'manifest_file' };
+  const newer = VERSION_RE.test(String(currentVersion)) ? !versionAtLeast(currentVersion, m.version) : false;
+  return { ok: true, version: m.version, api: m.api, changes, file: { name: SERVER_FILES_NAME, sha256: f.sha256, size: f.size }, newer };
+}
+
+// ---------- 묶음 ----------
+// 모양: { format: 1, kind: 'server', version, files: [{ name, type, source }] }
+// 결과 { ok: true, files(순서 정리됨), scopes } 또는 { ok: false, reason }
+function parseServerFiles(text, version) {
+  let b;
+  try {
+    b = JSON.parse(text);
+  } catch (e) {
+    return { ok: false, reason: 'files_json' };
+  }
+  if (!isPlainObject(b) || b.format !== SERVER_BUNDLE_FORMAT || b.kind !== 'server' || b.version !== version || !Array.isArray(b.files)) return { ok: false, reason: 'files_format' };
+  const seen = {};
+  const files = [];
+  for (const f of b.files) {
+    if (!isPlainObject(f) || typeof f.name !== 'string' || !FILE_NAME_RE.test(f.name) || FILE_TYPES.indexOf(f.type) < 0 || typeof f.source !== 'string') return { ok: false, reason: 'files_entry' };
+    if ((f.type === 'JSON') !== (f.name === 'appsscript')) return { ok: false, reason: 'files_entry' };
+    const key = f.name.toLowerCase(); // Apps Script는 확장자를 뺀 이름이 겹치면 안 된다
+    if (seen[key]) return { ok: false, reason: 'files_duplicate' };
+    seen[key] = true;
+    files.push({ name: f.name, type: f.type, source: f.source });
+  }
+  for (const need of REQUIRED_FILES) if (!files.some((f) => f.name === need)) return { ok: false, reason: 'files_missing' };
+  const manifest = checkAppsscript(files.find((f) => f.name === 'appsscript').source);
+  if (!manifest.ok) return { ok: false, reason: manifest.reason };
+  return { ok: true, files: orderServerFiles(files), scopes: manifest.scopes };
+}
+
+// ---------- 배포 ----------
+
+// 웹앱 주소 → 배포 ID. https://script.google.com/macros/s/<ID>/exec 또는 /a/macros/<도메인>/s/<ID>/exec. 아니면 null
+function deploymentIdFromUrl(url) {
+  if (typeof url !== 'string' || url.length > 300) return null;
+  const m = /^https:\/\/script\.google\.com\/(?:a\/macros\/[A-Za-z0-9.-]+|macros)\/s\/([A-Za-z0-9_-]{10,200})\/exec$/.exec(url);
+  return m ? m[1] : null;
+}
+
+// deployments.list 응답(JSON 글 또는 객체)과 점검을 통과한 웹앱 주소의 배포 ID(모르면 null) → 옮길 배포
+// 웹앱 진입점이 있고 버전이 정해진 배포(HEAD 시험 배포는 제외)만 옮긴다. 주 배포(점검한 주소)는 반드시 있어야 한다.
+// 결과 { ok: true, primary, targets: [ID...] } 또는 { ok: false, reason: 'list_bad'|'primary_missing'|'none'|'ambiguous' }
+function planDeployments(list, primaryId) {
+  let body = list;
+  if (typeof list === 'string') {
+    try {
+      body = JSON.parse(list);
+    } catch (e) {
+      return { ok: false, reason: 'list_bad' };
+    }
+  }
+  if (!isPlainObject(body)) return { ok: false, reason: 'list_bad' };
+  const all = Array.isArray(body.deployments) ? body.deployments : [];
+  const web = [];
+  for (const d of all) {
+    if (!isPlainObject(d) || typeof d.deploymentId !== 'string') continue;
+    const cfg = isPlainObject(d.deploymentConfig) ? d.deploymentConfig : {};
+    if (!Number.isInteger(cfg.versionNumber)) continue; // HEAD(@HEAD, 시험 배포)
+    const eps = Array.isArray(d.entryPoints) ? d.entryPoints : [];
+    if (!eps.some((e) => isPlainObject(e) && e.entryPointType === 'WEB_APP')) continue;
+    web.push(d.deploymentId);
+  }
+  if (web.length === 0) return { ok: false, reason: 'none' };
+  let primary = typeof primaryId === 'string' && primaryId !== '' ? primaryId : null;
+  if (primary === null) {
+    if (web.length !== 1) return { ok: false, reason: 'ambiguous' };
+    primary = web[0];
+  }
+  if (web.indexOf(primary) < 0) return { ok: false, reason: 'primary_missing' };
+  return { ok: true, primary, targets: [primary, ...web.filter((id) => id !== primary)] };
+}
+
+// 배포 옮기기 요청 본문 (deployments.update)
+function deploymentUpdateBody(scriptId, versionNumber, version) {
+  return { deploymentConfig: { scriptId, versionNumber, manifestFileName: 'appsscript', description: `칠팔이 ${version}` } };
+}
+
+// ---------- Apps Script API 오류 ----------
+// 응답 코드와 본문 → { kind, link }
+//   kind: 'user_disabled'(사용자 설정에서 API가 꺼짐) | 'project_disabled'(스크립트의 Cloud 프로젝트에서 API가 꺼짐) | 'auth'(권한 승인 필요)
+//         | 'not_found' | 'quota' | 'server' | 'other'
+//   link: 관리자에게 보일 설정 주소(정해진 모양만) 또는 ''
+const CONSOLE_LINK_RE = /https:\/\/console\.(?:developers|cloud)\.google\.com\/apis\/(?:api\/script\.googleapis\.com\/overview|library\/script\.googleapis\.com)\?project=\d{1,20}/;
+
+function classifyApiError(code, bodyText) {
+  const text = typeof bodyText === 'string' ? bodyText.slice(0, 20000) : '';
+  let err = {};
+  try {
+    const parsed = JSON.parse(text);
+    if (isPlainObject(parsed) && isPlainObject(parsed.error)) err = parsed.error;
+  } catch (e) {
+    err = {};
+  }
+  const message = typeof err.message === 'string' ? err.message : text;
+  const details = Array.isArray(err.details) ? err.details : [];
+  const reasons = details.filter(isPlainObject).map((d) => String(d.reason || ''));
+  if (/User has not enabled the Apps Script API/i.test(message)) return { kind: 'user_disabled', link: USER_SETTINGS_URL };
+  if (reasons.indexOf('SERVICE_DISABLED') >= 0 || /has not been used in project|accessNotConfigured|it is disabled/i.test(message)) {
+    const m = CONSOLE_LINK_RE.exec(message) || CONSOLE_LINK_RE.exec(text);
+    return { kind: 'project_disabled', link: m ? m[0] : '' };
+  }
+  if (code === 401 || reasons.indexOf('ACCESS_TOKEN_SCOPE_INSUFFICIENT') >= 0 || /insufficient authentication scopes|insufficientPermissions/i.test(message)) return { kind: 'auth', link: '' };
+  if (code === 404) return { kind: 'not_found', link: '' };
+  if (code === 429) return { kind: 'quota', link: '' };
+  if (code >= 500 && code <= 599) return { kind: 'server', link: '' };
+  return { kind: 'other', link: '' };
+}
+
+// 관리자에게 보일 안내 (고정 문구)
+const API_GUIDE = Object.freeze({
+  ok: '서버 업데이트를 쓸 수 있습니다.',
+  user_disabled: '구글 Apps Script API 설정이 꺼져 있습니다. 아래 [설정 열기]로 Apps Script 설정 페이지를 열고 "Google Apps Script API"를 사용으로 바꾼 뒤 [다시 확인]을 눌러 주세요. 바꾸고 나서 몇 분 걸릴 수 있습니다.',
+  project_disabled: '이 시트의 Apps Script 프로젝트에서 Apps Script API가 꺼져 있습니다. 아래 [설정 열기]로 구글 Cloud 콘솔 페이지를 열어 "사용"을 누른 뒤 몇 분 뒤 [다시 확인]을 눌러 주세요. 열리지 않거나 "사용"이 없으면 서버 업데이트는 쓸 수 없고, 서버 코드는 지금처럼 사본을 새로 받아 옮깁니다(칠팔이 설치 안내의 업데이트).',
+  auth: '구글 권한 승인이 필요합니다. 창을 닫고 시트 메뉴 칠팔이 > 서버 업데이트를 다시 누르면 구글이 승인 창을 띄웁니다. 처음 설치 때처럼 허용해 주세요.',
+  not_found: '이 시트의 Apps Script 프로젝트를 찾지 못했습니다. 잠시 뒤 다시 시도해 주세요.',
+  quota: '구글이 요청이 많다고 잠시 막았습니다. 몇 분 뒤 다시 시도해 주세요.',
+  server: '구글 서버가 잠시 답하지 않습니다. 몇 분 뒤 다시 시도해 주세요.',
+  network: '구글 서버에 닿지 못했습니다. 잠시 뒤 다시 시도해 주세요.',
+  other: '구글이 요청을 거절했습니다. 잠시 뒤 다시 시도해 주세요. 계속되면 칠팔이 설치 안내의 업데이트 방법(사본 새로 받기)을 써 주세요.',
+});
+
+// 처음 설정 창의 선택 항목 한 줄 (stored: API_STATE_PROP 값, 없으면 확인 전)
+function apiStateDetail(stored) {
+  if (stored === 'ok') return '준비됨 · 새 버전이 나오면 칠팔이 > 서버 업데이트로 받습니다';
+  if (stored === 'user_disabled') return 'Apps Script API 설정이 꺼져 있습니다 · [설정 열기]에서 켠 뒤 [확인]';
+  if (stored === 'project_disabled') return '이 프로젝트에서 Apps Script API를 쓸 수 없습니다 · 서버 업데이트는 사본 새로 받기로 합니다';
+  return '새 버전을 메뉴 한 번으로 받으려면 Apps Script API 설정을 한 번 켭니다 · [설정 열기]에서 켠 뒤 [확인]';
+}
+
+// ---------- 마무리 기다리는 업데이트 ----------
+// { version, versionNumber(없으면 null), needsAuth, at(ms) }
+function makePending(version, versionNumber, needsAuth, at) {
+  return JSON.stringify({ version, versionNumber: Number.isInteger(versionNumber) ? versionNumber : null, needsAuth: needsAuth === true, at: Number.isFinite(at) ? at : 0 });
+}
+
+function parsePending(text) {
+  if (typeof text !== 'string' || text === '') return null;
+  try {
+    const p = JSON.parse(text);
+    if (!isPlainObject(p) || !VERSION_RE.test(String(p.version))) return null;
+    return { version: p.version, versionNumber: Number.isInteger(p.versionNumber) && p.versionNumber > 0 ? p.versionNumber : null, needsAuth: p.needsAuth === true, at: Number.isFinite(p.at) ? p.at : 0 };
+  } catch (e) {
+    return null;
+  }
+}
+
+// 묶음을 받지 못하거나 확인에 실패했을 때 관리자에게 보일 글
+function releaseProblemText(reason) {
+  if (reason === 'unreachable') return '칠팔이 공개 페이지에 닿지 못했습니다. 잠시 뒤 다시 시도해 주세요.';
+  if (reason === 'not_published') return '아직 공개된 서버 업데이트가 없습니다.';
+  if (reason === 'no_verifier') return '이 구글 실행 환경에서는 서명을 확인할 수 없어 업데이트하지 않습니다.';
+  if (reason === 'signature') return '받은 업데이트의 서명이 맞지 않아 쓰지 않았습니다. 지금 버전 그대로 둡니다.';
+  if (reason === 'changed') return '그 사이 공개된 업데이트가 바뀌었습니다. 창을 닫고 다시 열어 주세요.';
+  if (reason === 'hash') return '받은 서버 코드가 목록과 맞지 않아 쓰지 않았습니다. 잠시 뒤 다시 시도해 주세요.';
+  return '받은 업데이트의 모양이 맞지 않아 쓰지 않았습니다. 지금 버전 그대로 둡니다.';
+}
+
+return { SERVER_BUNDLE_FORMAT, SERVER_BUNDLE_DIR, SERVER_FILES_NAME, MAX_SERVER_MANIFEST_BYTES, MAX_SERVER_FILES_BYTES, MAX_CHANGES, MAX_CHANGE_CHARS, SCOPE_SPREADSHEETS, SCOPE_EXTERNAL, SCOPE_PROJECTS, SCOPE_DEPLOYMENTS, REQUIRED_SCOPES, API_BASE, USER_SETTINGS_URL, PENDING_PROP, API_STATE_PROP, REQUIRED_FILES, serverManifestUrl, serverFileUrl, fileEntryOf, orderServerFiles, checkAppsscript, scopesAdded, checkChanges, parseServerManifest, parseServerFiles, deploymentIdFromUrl, planDeployments, deploymentUpdateBody, classifyApiError, API_GUIDE, apiStateDetail, makePending, parsePending, releaseProblemText };
+})();
+
 const adminSetup_ = (() => {
 // 학교 관리자 `처음 설정` 체크리스트 (이슈 #187, docs/design-admin-setup.md 2-1). 서버(server/SetupWizard.js)가 모은 사실로 항목과 다음 할 일을 정하는 순수 함수.
 //
 // 규칙
 // - 사실(facts)은 참/거짓·개수·상태 이름뿐이다. 키·토큰·주소·학생 이름은 받지 않는다(학교 이름만 공개 값으로 받는다).
 // - 항목 순서는 관리자 흐름(docs/admin-flow.md) 순서다. 다음 할 일은 끝나지 않은 첫 항목 하나다.
-// - 선택 항목(교시 시간, NEIS 인증키)은 체크리스트가 끝났는지에 넣지 않는다.
+// - 선택 항목(교시 시간, NEIS 인증키, 서버 업데이트 준비)은 체크리스트가 끝났는지에 넣지 않는다.
+
+const { apiStateDetail, USER_SETTINGS_URL } = serverUpdate_;
 
 const STEP_IDS = Object.freeze(['sheets', 'webapp', 'roster', 'school', 'link']);
 
@@ -69,6 +698,9 @@ function setupExtras(f) {
   return [
     { id: 'bells', title: '교시 시간 (선택)', done: facts.bells === true, detail: facts.bells === true ? '저장됨' : '칠판에 지금 몇 교시인지 보입니다' },
     { id: 'neisKey', title: 'NEIS 인증키 (선택, 시간표용)', done: facts.neisKey === true, detail: facts.neisKey === true ? '저장됨 · 주간 시간표 나옴' : '급식·학사일정은 키 없이 나옵니다. 주간 시간표만 키가 필요합니다 (메뉴 `NEIS 인증키 넣기`)' },
+    // 서버 업데이트 준비(이슈 #180, docs/design-server-update.md): 구글 Apps Script API 설정을 한 번 켠다. 켜지 않아도 칠팔이는 동작하고 서버 업데이트 메뉴만 못 쓴다.
+    // updateApi: 마지막으로 확인한 상태('ok'|'user_disabled'|'project_disabled', 모르면 없음). 창의 [확인]이 다시 본다
+    { id: 'serverUpdate', title: '서버 업데이트 준비 (선택)', done: facts.updateApi === 'ok', detail: apiStateDetail(facts.updateApi), link: facts.updateApi === 'ok' ? '' : USER_SETTINGS_URL },
   ];
 }
 
@@ -3475,7 +4107,7 @@ function shouldCheckRelease(lastCheckedMs, nowMs) {
 // 시트를 열 때 띄울 안내 한 줄. 알릴 것이 없으면 null
 function releaseNoticeText(current, latest) {
   if (!isNewerRelease(current, latest)) return null;
-  return `칠팔이 새 버전 ${latest}이 나왔습니다. 이 학교 서버는 ${current}입니다. 업데이트 방법은 칠팔이 설치 안내를 보세요.`;
+  return `칠팔이 새 버전 ${latest}이 나왔습니다. 이 학교 서버는 ${current}입니다. 시트 메뉴 칠팔이 > 서버 업데이트를 누르세요.`;
 }
 
 // 서버 응답의 apiVersion → 정수. 없거나 모양이 틀리면 0 (0단계 이전 서버)
@@ -3746,6 +4378,159 @@ function readCandidates(res) {
 }
 
 return { LISTCHECK_PREFIX, LISTCHECK_NONCE_SEC, SEARCH_MIN, SEARCH_MAX, SEARCH_LIMIT, isWebAppUrl, isNonce, isSecret, isSchoolCode, makeNonce, makeSecret, listcheckUrl, listcheckReply, isListcheckOk, normalizeSearchQuery, directoryNotice, schoolLabel, registerConfirmText, readCandidates };
+})();
+
+const ecdsaP256_ = (() => {
+// ECDSA P-256 / SHA-256 서명 확인 (서버 코드 업데이트, docs/design-server-update.md 4장).
+// Apps Script에는 서명을 확인하는 도구가 없다(Utilities에는 해시·RSA 서명 만들기만 있다). 그래서 학교 서버가 직접 확인하려고
+// 공개된 수식(FIPS 186-4, SEC 1)대로 BigInt로 쓴 확인 함수다. 서명을 만들지는 않는다(비밀 키는 개발자 쪽 CI에만 있다).
+//
+// 규칙
+// - 확인만 한다. 같은 값이 들어오면 같은 답이다. 시간·난수·외부 요청이 없다.
+// - BigInt 리터럴(123n)을 쓰지 않는다: 이 파일은 server/core_generated.js 한 파일에 함께 들어가므로, 리터럴을 못 읽는 실행 환경이면
+//   파일 전체가 깨져 서버가 멈춘다. 상수는 함수 안에서 BigInt('0x…')로 만든다. BigInt가 없으면 supported()가 false이고 확인은 false(닫힌 쪽으로 실패).
+// - 모양이 틀린 입력(길이, 범위 밖 값, 곡선 위에 없는 공개키)은 모두 false.
+// - 입력 바이트는 0~255 정수 배열(Uint8Array 또는 Array). Apps Script의 부호 있는 바이트(-128~127)는 부르는 쪽이 & 255로 바꿔 넘긴다.
+
+let curveCache = null;
+
+function supported() {
+  return typeof BigInt === 'function';
+}
+
+function curve() {
+  if (curveCache !== null) return curveCache;
+  const B = (hex) => BigInt('0x' + hex);
+  curveCache = {
+    p: B('ffffffff00000001000000000000000000000000ffffffffffffffffffffffff'),
+    b: B('5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b'),
+    n: B('ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551'),
+    gx: B('6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'),
+    gy: B('4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5'),
+    zero: BigInt(0),
+    one: BigInt(1),
+    two: BigInt(2),
+    three: BigInt(3),
+    four: BigInt(4),
+    eight: BigInt(8),
+  };
+  return curveCache;
+}
+
+function isByteArray(a, len) {
+  if (!a || typeof a.length !== 'number' || a.length !== len) return false;
+  for (let i = 0; i < len; i++) if (!Number.isInteger(a[i]) || a[i] < 0 || a[i] > 255) return false;
+  return true;
+}
+
+function toBig(bytes, from, to) {
+  let hex = '';
+  for (let i = from; i < to; i++) hex += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
+  return BigInt('0x' + (hex || '0'));
+}
+
+function mod(a, m) {
+  const r = a % m;
+  return r < curve().zero ? r + m : r;
+}
+
+function powMod(base, exp, m) {
+  const c = curve();
+  let result = c.one;
+  let b = mod(base, m);
+  let e = exp;
+  while (e > c.zero) {
+    if (e & c.one) result = (result * b) % m;
+    b = (b * b) % m;
+    e >>= c.one;
+  }
+  return result;
+}
+
+// m은 소수(p, n)라서 페르마의 작은 정리로 역원을 구한다
+const invMod = (a, m) => powMod(a, m - curve().two, m);
+
+// 야코비 좌표 (X, Y, Z). Z = 0이면 무한원점
+function jDouble(P) {
+  const c = curve();
+  const p = c.p;
+  if (P.z === c.zero || P.y === c.zero) return { x: c.one, y: c.one, z: c.zero };
+  const delta = (P.z * P.z) % p;
+  const gamma = (P.y * P.y) % p;
+  const beta = (P.x * gamma) % p;
+  const alpha = mod(c.three * mod(P.x - delta, p) * ((P.x + delta) % p), p); // a = -3
+  const x3 = mod(alpha * alpha - c.eight * beta, p);
+  const z3 = mod((P.y + P.z) * (P.y + P.z) - gamma - delta, p);
+  const y3 = mod(alpha * mod(c.four * beta - x3, p) - c.eight * ((gamma * gamma) % p), p);
+  return { x: x3, y: y3, z: z3 };
+}
+
+function jAdd(P, Q) {
+  const c = curve();
+  const p = c.p;
+  if (P.z === c.zero) return Q;
+  if (Q.z === c.zero) return P;
+  const z1z1 = (P.z * P.z) % p;
+  const z2z2 = (Q.z * Q.z) % p;
+  const u1 = (P.x * z2z2) % p;
+  const u2 = (Q.x * z1z1) % p;
+  const s1 = (((P.y * Q.z) % p) * z2z2) % p;
+  const s2 = (((Q.y * P.z) % p) * z1z1) % p;
+  if (u1 === u2) return s1 === s2 ? jDouble(P) : { x: c.one, y: c.one, z: c.zero };
+  const h = mod(u2 - u1, p);
+  const i = (c.four * h * h) % p;
+  const j = (h * i) % p;
+  const r = mod(c.two * (s2 - s1), p);
+  const v = (u1 * i) % p;
+  const x3 = mod(r * r - j - c.two * v, p);
+  const y3 = mod(r * mod(v - x3, p) - c.two * ((s1 * j) % p), p);
+  const z3 = mod(((P.z + Q.z) * (P.z + Q.z) - z1z1 - z2z2) * h, p);
+  return { x: x3, y: y3, z: z3 };
+}
+
+// u1·G + u2·Q (두 배수를 한 번에, 샤미르 방법)
+function twoMul(u1, G, u2, Q) {
+  const c = curve();
+  const GQ = jAdd(G, Q);
+  let R = { x: c.one, y: c.one, z: c.zero };
+  const bits = Math.max(u1.toString(2).length, u2.toString(2).length);
+  for (let i = bits - 1; i >= 0; i--) {
+    R = jDouble(R);
+    const k = BigInt(i);
+    const a = (u1 >> k) & c.one;
+    const b = (u2 >> k) & c.one;
+    if (a === c.one && b === c.one) R = jAdd(R, GQ);
+    else if (a === c.one) R = jAdd(R, G);
+    else if (b === c.one) R = jAdd(R, Q);
+  }
+  return R;
+}
+
+// publicKey: 65바이트(0x04 || X || Y), digest: SHA-256 32바이트, signature: r || s 64바이트(WebCrypto 모양)
+function verifyP256(publicKey, digest, signature) {
+  if (!supported()) return false;
+  if (!isByteArray(publicKey, 65) || publicKey[0] !== 4 || !isByteArray(digest, 32) || !isByteArray(signature, 64)) return false;
+  const c = curve();
+  const qx = toBig(publicKey, 1, 33);
+  const qy = toBig(publicKey, 33, 65);
+  if (qx >= c.p || qy >= c.p) return false;
+  // 공개키가 곡선 위에 있는가: y² = x³ - 3x + b (mod p)
+  if (mod(qy * qy, c.p) !== mod(qx * qx * qx - c.three * qx + c.b, c.p)) return false;
+  const r = toBig(signature, 0, 32);
+  const s = toBig(signature, 32, 64);
+  if (r <= c.zero || r >= c.n || s <= c.zero || s >= c.n) return false;
+  const e = toBig(digest, 0, 32);
+  const w = invMod(s, c.n);
+  const u1 = (e * w) % c.n;
+  const u2 = (r * w) % c.n;
+  const R = twoMul(u1, { x: c.gx, y: c.gy, z: c.one }, u2, { x: qx, y: qy, z: c.one });
+  if (R.z === c.zero) return false;
+  const zinv = invMod(R.z, c.p);
+  const x = (R.x * ((zinv * zinv) % c.p)) % c.p;
+  return x % c.n === r;
+}
+
+return { supported, verifyP256 };
 })();
 
 const permission_ = (() => {
@@ -5169,347 +5954,6 @@ async function readUpload(bytes, fileName, { inflate } = {}) {
 }
 
 return { FILE_LIMITS, classFromName, decodeStudentId, detectGroups, readUpload };
-})();
-
-const screenUpdate_ = (() => {
-// 화면 코드 업데이트 2단계 (docs/design-auto-update.md 3장 (b-2)·7장, docs/decisions.md `화면 코드 업데이트 (2026-12-23 결정)`).
-// 보드(?page=board)·교사용 웹(?page=teacher)은 학교 서버가 연다. 그 안의 껍데기가 개발자 공개 페이지의 /api<N>/에서
-// 서명된 목록(manifest.json + manifest.sig)과 화면 묶음(<page>.json)을 받아 확인한 뒤에만 그린다. 아니면 학교 서버에 든 내장본을 그린다.
-//
-// 규칙
-// - 이 파일은 아무것도 import하지 않는다. 껍데기(server/screen_loader.html)에 따로 들어가므로, 화면용 core(core_client)와
-//   같은 전역 이름(version_ 등)을 만들면 화면 코드를 실행할 때 이름이 겹쳐 깨진다(tools/sync-core.mjs가 확인).
-// - 개발자 공개 페이지에는 주소만 있는 GET을 보낸다. 쿠키·Referer를 보내지 않는다(credentials: 'omit', referrerPolicy: 'no-referrer').
-//   학교 서버 주소·교사 열쇠·토큰·학생 정보는 주소·헤더·본문 어디에도 넣지 않는다(절대 규칙 2).
-// - 받은 글은 서명과 해시가 맞을 때만 쓴다. 서명 확인 도구(crypto.subtle)가 없거나, 공개키가 자리표시자이거나,
-//   5초 안에 끝나지 않거나, 무엇이든 틀리면 내장본이다(지금보다 나빠지지 않는다).
-// - 내장본과 공개 페이지 화면은 둘 중 하나만, 한 번만 실행한다(createOnce). 받기 실패(onerror)와 시간 초과가 둘 다 와도 예비 전환은 한 번이다.
-// - 공개 페이지 화면이 실행 중에 깨지면 이 기기에 그 묶음 표시(목록 해시)를 남기고 다시 연다. 다음에는 그 묶음을 건너뛰고 내장본을 쓴다.
-
-const MANIFEST_FORMAT = 1;
-const LOAD_TIMEOUT_MS = 5000;
-const MAX_FILE_BYTES = 2000000; // 묶음 한 개의 최대 크기. 넘으면 받지 않은 것으로 본다
-const MAX_MANIFEST_BYTES = 4096;
-const PAGES = ['board', 'teacher'];
-const SCREEN_UPDATE_PROP = 'SCREEN_UPDATE'; // Script Properties. 'off'이면 내장본만 쓴다. 없거나 그 밖의 값이면 켜짐
-const BAD_STORE_KEY = 'chilpari.screen.bad'; // 이 기기에서 실행 중에 깨진 묶음의 목록 해시
-const OK_FLAG = '__chilpariScreenOk'; // 공개 페이지 화면 JS가 끝까지 돌았는지 껍데기가 확인하는 전역 표시
-
-// ---------- 설정 값 모양 ----------
-
-// 개발자 공개 페이지 주소: https, 호스트와 경로, '/'로 끝남. 쿼리·조각 없음
-const BASE_RE = /^https:\/\/[a-z0-9.-]+(?:\/[A-Za-z0-9._-]+)*\/$/;
-const isBaseUrl = (s) => typeof s === 'string' && s.length <= 200 && BASE_RE.test(s);
-
-// 공개키: P-256 압축하지 않은 점(65바이트, 0x04로 시작)의 base64(88자). 자리표시자('')는 false
-function isPublicKeyText(s) {
-  if (typeof s !== 'string' || !/^[A-Za-z0-9+/]{87}=$/.test(s)) return false;
-  const bytes = base64ToBytes(s);
-  return bytes !== null && bytes.length === 65 && bytes[0] === 4;
-}
-
-const isApi = (n) => Number.isInteger(n) && n >= 1 && n <= 9999;
-
-// 이 서버에 맞는 화면 폴더 주소. 모양이 틀리면 null
-function apiDirUrl(base, api) {
-  if (!isBaseUrl(base) || !isApi(api)) return null;
-  return `${base}api${api}/`;
-}
-
-const bundleName = (page) => (PAGES.includes(page) ? `${page}.json` : null);
-
-// ---------- base64 (atob가 없는 곳에서도 같게) ----------
-
-const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-
-function bytesToBase64(bytes) {
-  let out = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i];
-    const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
-    const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
-    const n = (a << 16) | (b << 8) | c;
-    out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63];
-    out += i + 1 < bytes.length ? B64[(n >> 6) & 63] : '=';
-    out += i + 2 < bytes.length ? B64[n & 63] : '=';
-  }
-  return out;
-}
-
-// 표준 base64 → Uint8Array. 모양이 틀리면 null
-function base64ToBytes(s) {
-  if (typeof s !== 'string' || s.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(s)) return null;
-  const pad = s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0;
-  const out = new Uint8Array((s.length / 4) * 3 - pad);
-  let o = 0;
-  for (let i = 0; i < s.length; i += 4) {
-    const n = (B64.indexOf(s[i]) << 18) | (B64.indexOf(s[i + 1]) << 12) | ((s[i + 2] === '=' ? 0 : B64.indexOf(s[i + 2])) << 6) | (s[i + 3] === '=' ? 0 : B64.indexOf(s[i + 3]));
-    if (o < out.length) out[o++] = (n >> 16) & 255;
-    if (o < out.length) out[o++] = (n >> 8) & 255;
-    if (o < out.length) out[o++] = n & 255;
-  }
-  return out;
-}
-
-// ---------- 버전 비교 (version.js를 import하지 않으려고 따로 둔다) ----------
-
-const VERSION_RE = /^(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/;
-
-// a >= b 인가. 모양이 틀리면 false
-function versionAtLeast(a, b) {
-  const x = typeof a === 'string' ? VERSION_RE.exec(a) : null;
-  const y = typeof b === 'string' ? VERSION_RE.exec(b) : null;
-  if (!x || !y) return false;
-  for (let i = 1; i <= 3; i++) {
-    if (Number(x[i]) !== Number(y[i])) return Number(x[i]) > Number(y[i]);
-  }
-  return true;
-}
-
-// ---------- 목록(manifest)과 묶음 ----------
-// 목록 모양: { format: 1, api: <정수>, version: '주.부.수', files: { 'board.json': { sha256: '<base64>', size: <바이트> }, ... } }
-// 묶음 모양: { format: 1, page: 'board', css, html, core, js } (모두 글자)
-
-const SHA_RE = /^[A-Za-z0-9+/]{43}=$/;
-
-function isPlainObject(v) {
-  return v !== null && typeof v === 'object' && !Array.isArray(v);
-}
-
-// 목록 글 → { ok: true, version, file: { name, sha256, size } } 또는 { ok: false, reason }
-// api: 이 서버의 API_VERSION, serverVersion: 이 서버의 SERVER_VERSION(내장본 버전). 내장본보다 오래된 화면은 쓰지 않는다
-function parseManifest(text, { api, serverVersion, page }) {
-  if (typeof text !== 'string' || text.length > MAX_MANIFEST_BYTES) return { ok: false, reason: 'manifest_size' };
-  let m;
-  try {
-    m = JSON.parse(text);
-  } catch (e) {
-    return { ok: false, reason: 'manifest_json' };
-  }
-  if (!isPlainObject(m) || m.format !== MANIFEST_FORMAT) return { ok: false, reason: 'manifest_format' };
-  if (m.api !== api) return { ok: false, reason: 'manifest_api' };
-  if (!VERSION_RE.test(String(m.version))) return { ok: false, reason: 'manifest_version' };
-  if (!versionAtLeast(m.version, serverVersion)) return { ok: false, reason: 'older_than_builtin' };
-  const name = bundleName(page);
-  const f = name && isPlainObject(m.files) && Object.prototype.hasOwnProperty.call(m.files, name) ? m.files[name] : null;
-  if (!isPlainObject(f) || !SHA_RE.test(String(f.sha256)) || !Number.isInteger(f.size) || f.size < 1 || f.size > MAX_FILE_BYTES) return { ok: false, reason: 'manifest_file' };
-  return { ok: true, version: m.version, file: { name, sha256: f.sha256, size: f.size } };
-}
-
-// 묶음 글 → { css, html, core, js } 또는 null
-function parseBundle(text, page) {
-  let b;
-  try {
-    b = JSON.parse(text);
-  } catch (e) {
-    return null;
-  }
-  if (!isPlainObject(b) || b.format !== MANIFEST_FORMAT || b.page !== page) return null;
-  for (const k of ['css', 'html', 'core', 'js']) if (typeof b[k] !== 'string') return null;
-  if (b.js.length === 0 || b.core.length === 0) return null;
-  return { css: b.css, html: b.html, core: b.core, js: b.js };
-}
-
-// ---------- 한 번만 정하기 ----------
-// decide(무엇)는 처음 부를 때만 true. 받기 실패와 시간 초과가 함께 와도 화면은 한 번만 그린다.
-function createOnce() {
-  let chosen = null;
-  return {
-    decide(kind) {
-      if (chosen !== null) return false;
-      chosen = kind;
-      return true;
-    },
-    get chosen() {
-      return chosen;
-    },
-  };
-}
-
-// ---------- 서명·해시 (WebCrypto. 브라우저와 Node가 같다) ----------
-
-async function sha256Base64(subtle, bytes) {
-  return bytesToBase64(new Uint8Array(await subtle.digest('SHA-256', bytes)));
-}
-
-// ECDSA P-256 / SHA-256. 서명은 r||s 64바이트(WebCrypto 모양)의 base64. 무엇이든 틀리거나 오류면 false
-async function verifySignature(subtle, publicKeyB64, dataBytes, sigText) {
-  try {
-    if (!isPublicKeyText(publicKeyB64)) return false;
-    const sig = base64ToBytes(String(sigText).trim());
-    if (sig === null || sig.length !== 64) return false;
-    const key = await subtle.importKey('raw', base64ToBytes(publicKeyB64), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
-    return (await subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, sig, dataBytes)) === true;
-  } catch (e) {
-    return false;
-  }
-}
-
-// ---------- 받기 ----------
-// fetchBytes(url) → Promise<Uint8Array> (실패하면 reject). decode(bytes) → 글자(UTF-8)
-// 돌려주는 값: { ok: true, version, id, bundle } 또는 { ok: false, reason }. id는 목록의 해시(이 묶음을 가리키는 표시)
-async function loadRemote({ fetchBytes, decode, subtle, base, api, serverVersion, page, publicKey }) {
-  const dir = apiDirUrl(base, api);
-  const name = bundleName(page);
-  if (dir === null || name === null) return { ok: false, reason: 'config' };
-  if (!isPublicKeyText(publicKey)) return { ok: false, reason: 'no_key' };
-  if (!subtle) return { ok: false, reason: 'no_crypto' };
-  let manifestBytes;
-  let sigBytes;
-  try {
-    [manifestBytes, sigBytes] = await Promise.all([fetchBytes(dir + 'manifest.json'), fetchBytes(dir + 'manifest.sig')]);
-  } catch (e) {
-    return { ok: false, reason: 'fetch_manifest' };
-  }
-  if (manifestBytes.length > MAX_MANIFEST_BYTES || sigBytes.length > 200) return { ok: false, reason: 'manifest_size' };
-  if (!(await verifySignature(subtle, publicKey, manifestBytes, decode(sigBytes)))) return { ok: false, reason: 'signature' };
-  const m = parseManifest(decode(manifestBytes), { api, serverVersion, page });
-  if (!m.ok) return m;
-  let bundleBytes;
-  try {
-    bundleBytes = await fetchBytes(dir + m.file.name);
-  } catch (e) {
-    return { ok: false, reason: 'fetch_bundle' };
-  }
-  if (bundleBytes.length !== m.file.size) return { ok: false, reason: 'bundle_size' };
-  let hash;
-  try {
-    hash = await sha256Base64(subtle, bundleBytes);
-  } catch (e) {
-    return { ok: false, reason: 'no_crypto' };
-  }
-  if (hash !== m.file.sha256) return { ok: false, reason: 'bundle_hash' };
-  const bundle = parseBundle(decode(bundleBytes), page);
-  if (bundle === null) return { ok: false, reason: 'bundle_format' };
-  return { ok: true, version: m.version, id: await sha256Base64(subtle, manifestBytes), bundle };
-}
-
-// ---------- 껍데기 (브라우저) ----------
-// env: { document, window, fetch, subtle, setTimeout, clearTimeout, storage, decode, reload }
-//   storage: { get(key), set(key, value), remove(key) } (localStorage 감싼 것. 실패하면 throw 해도 된다)
-// cfg: { mode: 'on'|'off', base, publicKey, api, serverVersion, page }
-// 내장본: 문서 안의 <script type="text/x-chilpari-builtin" data-part="core|page">(실행되지 않는 글)를 차례로 실행한다.
-// 결과는 window.chilpariScreen = { source: 'remote'|'builtin', reason, version }에 둔다(진단 화면용, 서버로 보내지 않는다).
-function boot(env, cfg) {
-  const once = createOnce();
-  const doc = env.document;
-  const win = env.window;
-  let timer = null;
-
-  const unhide = () => {
-    const w = doc.getElementById('chilpari-wait');
-    if (w && w.parentNode) w.parentNode.removeChild(w);
-  };
-  const runScript = (text) => {
-    const s = doc.createElement('script');
-    s.textContent = text;
-    doc.body.appendChild(s);
-  };
-
-  const builtin = (reason) => {
-    if (!once.decide('builtin')) return false;
-    if (timer !== null) env.clearTimeout(timer);
-    win.chilpariScreen = { source: 'builtin', reason, version: cfg.serverVersion };
-    unhide();
-    const parts = doc.querySelectorAll('script[type="text/x-chilpari-builtin"]');
-    for (let i = 0; i < parts.length; i++) runScript(parts[i].textContent);
-    return true;
-  };
-
-  const remote = (r) => {
-    // 내장본의 자리: 스타일은 가림 스타일(chilpari-wait) 바로 앞, 화면 틀은 body 처음부터 표시(chilpari-screen-end)까지.
-    // 이 자리만 걷어 낸다(구글이 페이지에 넣었을 수 있는 다른 것은 건드리지 않는다). 자리를 못 찾으면 내장본
-    const wait = doc.getElementById('chilpari-wait');
-    const style = wait ? wait.previousElementSibling : null;
-    const end = doc.getElementById('chilpari-screen-end');
-    if (!style || String(style.tagName).toLowerCase() !== 'style' || !end || end.parentNode !== doc.body) return builtin('config');
-    if (!once.decide('remote')) return false;
-    if (timer !== null) env.clearTimeout(timer);
-    style.parentNode.removeChild(style);
-    while (doc.body.firstChild && doc.body.firstChild !== end) doc.body.removeChild(doc.body.firstChild);
-    doc.body.removeChild(end);
-    const inert = doc.querySelectorAll('script[type="text/x-chilpari-builtin"]');
-    for (let i = 0; i < inert.length; i++) if (inert[i].parentNode) inert[i].parentNode.removeChild(inert[i]);
-    const st = doc.createElement('style');
-    st.textContent = r.bundle.css;
-    wait.parentNode.insertBefore(st, wait);
-    doc.body.insertAdjacentHTML('afterbegin', r.bundle.html);
-    win.chilpariScreen = { source: 'remote', reason: '', version: r.version };
-    unhide();
-    let marked = true;
-    try {
-      env.storage.set(BAD_STORE_KEY, r.id); // 끝까지 돌면 지운다. 남아 있으면 다음에 이 묶음을 건너뛴다
-    } catch (e) {
-      marked = false;
-    }
-    win[OK_FLAG] = false;
-    runScript(r.bundle.core + '\n;window.' + OK_FLAG + ' = "core";');
-    if (win[OK_FLAG] === 'core') runScript(r.bundle.js + '\n;window.' + OK_FLAG + ' = true;');
-    if (win[OK_FLAG] === true) {
-      try {
-        env.storage.remove(BAD_STORE_KEY);
-      } catch (e) {
-        // 지우지 못하면 다음에 내장본을 쓸 뿐이다
-      }
-      return true;
-    }
-    // 반쯤 실행된 화면 위에 내장본을 또 돌리지 않는다. 표시를 남겼으면 다시 열어 내장본을 띄운다
-    // (표시를 남기지 못했으면 다시 열어도 같은 묶음이 돌므로 다시 열지 않는다)
-    win.chilpariScreen = { source: 'remote', reason: 'crashed', version: r.version };
-    if (marked) env.reload();
-    return true;
-  };
-
-  if (cfg.mode !== 'on') return builtin('off');
-  if (!isPublicKeyText(cfg.publicKey)) return builtin('no_key');
-  if (apiDirUrl(cfg.base, cfg.api) === null || bundleName(cfg.page) === null) return builtin('config');
-  if (!env.subtle || typeof env.fetch !== 'function' || typeof env.decode !== 'function') return builtin('no_crypto');
-  let bad;
-  try {
-    bad = env.storage.get(BAD_STORE_KEY);
-  } catch (e) {
-    return builtin('no_storage'); // 깨진 묶음을 기억할 수 없으면 공개 페이지 화면을 쓰지 않는다(다시 열기가 되풀이되지 않게)
-  }
-
-  timer = env.setTimeout(() => builtin('timeout'), LOAD_TIMEOUT_MS);
-  const fetchBytes = (url) =>
-    env.fetch(url, { method: 'GET', mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-cache' }).then((res) => {
-      if (!res || !res.ok) throw new Error('http');
-      return res.arrayBuffer().then((buf) => {
-        if (buf.byteLength > MAX_FILE_BYTES) throw new Error('size');
-        return new Uint8Array(buf);
-      });
-    });
-  loadRemote({ fetchBytes, decode: env.decode, subtle: env.subtle, base: cfg.base, api: cfg.api, serverVersion: cfg.serverVersion, page: cfg.page, publicKey: cfg.publicKey })
-    .then((r) => {
-      if (!r.ok) return builtin(r.reason);
-      if (bad === r.id) return builtin('crashed_before');
-      return remote(r);
-    })
-    .catch(() => builtin('error'));
-  return true;
-}
-
-// 브라우저의 window로 boot의 env를 만든다. 없는 기능은 null로 두어 boot가 내장본을 고르게 한다
-function browserEnv(win) {
-  return {
-    document: win.document,
-    window: win,
-    fetch: typeof win.fetch === 'function' ? (url, opts) => win.fetch(url, opts) : null,
-    subtle: win.crypto && win.crypto.subtle ? win.crypto.subtle : null,
-    setTimeout: (f, ms) => win.setTimeout(f, ms),
-    clearTimeout: (t) => win.clearTimeout(t),
-    storage: {
-      get: (k) => win.localStorage.getItem(k),
-      set: (k, v) => win.localStorage.setItem(k, v),
-      remove: (k) => win.localStorage.removeItem(k),
-    },
-    decode: typeof win.TextDecoder === 'function' ? (bytes) => new win.TextDecoder('utf-8').decode(bytes) : null,
-    reload: () => win.location.reload(),
-  };
-}
-
-return { MANIFEST_FORMAT, LOAD_TIMEOUT_MS, MAX_FILE_BYTES, MAX_MANIFEST_BYTES, PAGES, SCREEN_UPDATE_PROP, BAD_STORE_KEY, OK_FLAG, isBaseUrl, isPublicKeyText, apiDirUrl, bundleName, bytesToBase64, base64ToBytes, versionAtLeast, parseManifest, parseBundle, createOnce, sha256Base64, verifySignature, loadRemote, boot, browserEnv };
 })();
 
 const seatLayout_ = (() => {

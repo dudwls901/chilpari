@@ -97,6 +97,7 @@ function setupFacts_() {
     linkShown: props.getProperty(TEACHER_LINK_SHOWN_PROP) === '1',
     bells: bellStored_() !== null,
     neisKey: neisSavedKey_() !== null,
+    updateApi: String(props.getProperty(serverUpdate_.API_STATE_PROP) || ''), // 저장된 확인 결과만 본다(외부 요청 없음). 창의 [확인]이 updateApi 단계로 다시 본다
   };
 }
 
@@ -149,6 +150,7 @@ function menuHelp() {
 //     search { q }              학교 찾기. q가 비면 저장된 NEIS 학교를 제안한다
 //     register { code, confirmToken }  학교 등록(빠진 교사용 열쇠·칠판 토큰도 만든다)
 //     link { confirm }          교사용 링크 (열쇠가 없으면 confirm 뒤 만든다)
+//     updateApi                 서버 업데이트 준비: Apps Script API를 쓸 수 있는지 다시 본다(server/ServerUpdate.js serverUpdateProbe_)
 function setupRun(req) {
   try {
     assertEditor_();
@@ -157,7 +159,11 @@ function setupRun(req) {
       ensureSetupQuietly_();
       return { ok: true, state: setupStatePayload_() };
     }
-    if (['init', 'webapp', 'roster', 'bells', 'search', 'register', 'link'].indexOf(action) < 0) return { ok: false, error: 'bad_request' };
+    if (['init', 'webapp', 'roster', 'bells', 'search', 'register', 'link', 'updateApi'].indexOf(action) < 0) return { ok: false, error: 'bad_request' };
+    if (action === 'updateApi') {
+      const probe = serverUpdateProbe_();
+      return { ok: probe.kind === 'ok', error: probe.kind === 'ok' ? undefined : 'update_api', message: probe.kind === 'ok' ? undefined : serverUpdate_.API_GUIDE[probe.kind] || serverUpdate_.API_GUIDE.other, state: setupStatePayload_() };
+    }
     if (action !== 'init') ensureSetupQuietly_(); // 어느 단계에서 시작해도 시트·정리 작업은 준비돼 있다(멱등)
     if (action === 'init') {
       const r = ensureSetup_();
