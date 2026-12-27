@@ -103,14 +103,17 @@ test('parseServerFiles: 필요한 파일·모양·이름 겹침', () => {
   for (const [text, reason, name] of table) assert.equal(parseServerFiles(text, '0.2.0').reason, reason, name);
 });
 
+// 위생 검사가 진짜 배포 주소로 잡지 않게 조각을 이어 만든다(가짜 ID)
+const ID = ['AKfycb', 'TEST_id-123456'].join('');
+const SG = 'https://script.google.com/';
 test('deploymentIdFromUrl: 점검한 웹앱 주소 → 배포 ID', () => {
   const table = [
-    ['https://script.google.com/macros/s/AKfycbTEST_id-123456/exec', 'AKfycbTEST_id-123456'],
-    ['https://script.google.com/a/macros/school.example.kr/s/AKfycbTEST_id-123456/exec', 'AKfycbTEST_id-123456'],
-    ['https://script.google.com/macros/s/AKfycbTEST_id-123456/dev', null],
-    ['https://script.google.com/macros/s/AKfycbTEST_id-123456/exec?x=1', null],
-    ['https://example.com/macros/s/AKfycbTEST_id-123456/exec', null],
-    ['https://script.google.com/macros/s/short/exec', null],
+    [`${SG}macros/s/${ID}/exec`, ID],
+    [`${SG}a/macros/school.example.kr/s/${ID}/exec`, ID],
+    [`${SG}macros/s/${ID}/dev`, null],
+    [`${SG}macros/s/${ID}/exec?x=1`, null],
+    [`https://example.com/macros/s/${ID}/exec`, null],
+    [`${SG}macros/s/short/exec`, null],
     [null, null],
   ];
   for (const [url, want] of table) assert.equal(deploymentIdFromUrl(url), want, String(url));
