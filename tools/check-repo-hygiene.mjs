@@ -125,6 +125,28 @@ export function hasForbiddenSheetUrl(path, text) {
   return false;
 }
 
+// 서버 업데이트 페이지의 구글 OAuth 클라이언트 ID(2026-12-27 결정): 공개 값이지만 저장소에는 public-site/update/config.js의
+// `export const OAUTH_CLIENT_ID = '<ID>';` 한 줄에만 쓴다. 그 밖의 파일·줄, 같은 파일의 다른 줄에 클라이언트 ID 모양이 있으면 막는다.
+// 클라이언트 보안 비밀(GOCSPX-로 시작)은 어디에도 두지 않는다.
+const OAUTH_CLIENT_ID = new RegExp('[0-9]{6,30}-[a-z0-9]{10,64}\\.apps\\.googleusercontent\\.com');
+const OAUTH_CLIENT_SECRET = new RegExp('GOCSPX' + '-[A-Za-z0-9_-]{10,}');
+export const CLIENT_ID_FILE = 'public-site/update/config.js';
+const CLIENT_ID_LINE = /^export const OAUTH_CLIENT_ID = '[^'\n]*';(?: \/\/ gitleaks:allow[^\n]*)?$/;
+
+// 클라이언트 ID가 있는 줄이 허용된 한 줄 밖에 있으면 true
+export function hasForbiddenClientId(path, text) {
+  let allowedUsed = false;
+  for (const line of text.split('\n')) {
+    if (!OAUTH_CLIENT_ID.test(line)) continue;
+    if (path === CLIENT_ID_FILE && !allowedUsed && CLIENT_ID_LINE.test(line)) {
+      allowedUsed = true;
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
 export function findContentViolations(files) {
   const violations = [];
   const screenFile = files.find((f) => f.path.replace(/\\/g, '/') === SCREEN_URL_FILE);
@@ -137,6 +159,8 @@ export function findContentViolations(files) {
     else if (BASE64_BLOB.test(text)) violations.push({ path: p, reason: '긴 base64 덩어리(keystore일 수 있음)가 들어 있다' });
     else if (hasForbiddenWebAppUrl(p, text)) violations.push({ path: p, reason: `웹앱 배포 주소가 들어 있다 (허용: ${DIRECTORY_URL_FILE}의 DIRECTORY_URL 한 줄뿐)` });
     else if (hasForbiddenSheetUrl(p, text)) violations.push({ path: p, reason: `구글 시트 주소가 들어 있다 (허용: ${TEMPLATE_URL_FILE}의 '템플릿 사본 만들기' 한 줄뿐)` });
+    else if (OAUTH_CLIENT_SECRET.test(text)) violations.push({ path: p, reason: '구글 OAuth 클라이언트 보안 비밀이 들어 있다 (업데이트 페이지는 쓰지 않는다)' });
+    else if (hasForbiddenClientId(p, text)) violations.push({ path: p, reason: `구글 OAuth 클라이언트 ID가 들어 있다 (허용: ${CLIENT_ID_FILE}의 OAUTH_CLIENT_ID 한 줄뿐)` });
     else if (hasForbiddenScreenUrl(p, text, screenHost)) violations.push({ path: p, reason: `화면 코드 공개 페이지 주소가 들어 있다 (허용: ${SCREEN_URL_FILE}의 SCREEN_PAGE_URL 한 줄뿐)` });
   }
   return violations;

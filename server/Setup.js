@@ -35,9 +35,8 @@ function onOpen() {
     .addItem('교사용 열쇠 새로 만들기', 'menuTeacherKeyRenew')
     .addItem('칠판 토큰 새로 만들기', 'menuBoardTokenRenew')
     .addToUi();
-  // 오른쪽 아래 알림은 한 번에 하나: 처음 설정이 덜 됐으면 그 안내(server/SetupWizard.js), 서버 업데이트 마무리가 남았으면 그 안내(server/ServerUpdate.js),
-  // 아니면 새 버전 알림(server/Version.js). 모두 외부 요청은 하지 않는다
-  if (!setupNoticeOnOpen_() && !serverUpdateNoticeOnOpen_()) releaseNoticeOnOpen_();
+  // 오른쪽 아래 알림은 한 번에 하나: 처음 설정이 덜 됐으면 그 안내(server/SetupWizard.js), 아니면 새 버전 알림(server/Version.js). 둘 다 외부 요청은 하지 않는다
+  if (!setupNoticeOnOpen_()) releaseNoticeOnOpen_();
 }
 
 function menuInit() {

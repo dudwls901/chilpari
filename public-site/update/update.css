@@ -1,0 +1,23 @@
+/* 서버 업데이트 페이지 (public-site/update/index.html). 공통 스타일은 ../site.css */
+.upd { max-width: 760px; }
+.upd h1 { font-size: clamp(28px, 5vw, 38px); letter-spacing: -.6px; margin: 8px 0 6px; line-height: 1.25; }
+.upd .card { margin-top: 16px; }
+.upd .card h2 { font-size: 20px; margin: 0 0 8px; }
+.upd .card h3 { font-size: 16px; margin: 12px 0 4px; }
+.lead-s { color: var(--ink2); margin: 0 0 8px; }
+.status { font-weight: 700; color: var(--ink2); margin: 12px 0 0; white-space: pre-line; }
+.status.bad, .error { color: var(--badc, #C4271C); }
+.ver strong { font-size: 18px; }
+#changes { margin: 4px 0 0; padding-left: 22px; color: var(--ink2); }
+.how { padding-left: 22px; margin: 4px 0 8px; }
+.note { font-size: 15px; color: var(--ink3); }
+.warn { font-weight: 700; color: var(--acc-text); white-space: pre-line; }
+.error { font-weight: 700; white-space: pre-line; }
+.foot { margin-top: 24px; }
+button.btn { font: inherit; font-weight: 700; cursor: pointer; border: 1px solid transparent; background: var(--acc-btn); color: var(--acc-ink); }
+button.btn:disabled { opacity: .45; cursor: default; }
+.steps { margin: 16px 0 0; padding-left: 22px; color: var(--ink3); }
+.steps li.now { color: var(--ink); font-weight: 700; }
+.steps li.ok { color: var(--ink2); }
+.steps li.ok::after { content: " ✓"; color: var(--acc-text); }
+.steps li.fail { color: var(--badc, #C4271C); font-weight: 700; }

@@ -4,6 +4,7 @@
 //   /guide/          설치 안내(관리자용)    ← docs/install-guide.md를 변환
 //   /guide/teacher/  선생님 안내            ← docs/teacher-guide.md를 변환
 //   /guide/images/   설치 안내 그림         ← docs/images/install/에서 안내가 쓰는 것만 복사
+//   /update/         서버 업데이트 페이지   ← public-site/update/ 그대로 + key.js(공개키, server/ScreenUpdate.js에서) + core/(core/update-page.js와 그 import)
 // 화면 코드 묶음(/api<N>/)은 tools/build-screen-site.mjs가 만들고, 이 파일은 그 옆에 페이지만 더한다(묶음은 건드리지 않는다).
 //
 // 규칙
@@ -11,10 +12,14 @@
 // - 템플릿 사본 만들기 주소는 server/README.md의 그 한 줄에서 빌드할 때 읽는다(저장소에 새로 쓰지 않는다, 절대 규칙 4).
 // - 공개 페이지 주소(github.io)도 저장소에 쓰지 않는다. 페이지끼리는 상대 주소로 잇는다.
 // - 정적 파일만: 스크립트·외부 글꼴·분석 도구 없음. 페이지마다 CSP로 자기 파일만 받게 한다.
-import { readFileSync } from 'node:fs';
+//   예외는 서버 업데이트 페이지(/update/, 2026-12-27 결정) 하나: 자기 스크립트와 구글 로그인 라이브러리만 쓰고, CSP로 연결할 곳을 좁힌다.
+// - 업데이트 페이지의 서명 확인 공개키는 손으로 옮기지 않고 server/ScreenUpdate.js의 SCREEN_PUBLIC_KEY 한 줄에서 빌드할 때 읽는다.
+//   OAuth 클라이언트 ID는 public-site/update/config.js의 한 줄에만 있다(절대 규칙 4 예외).
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { escapeHtml, mdToHtml } from './md-to-html.mjs';
+import { isPublicKeyText } from '../core/screen-update.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const REPO_URL = 'https://github.com/dudwls901/chilpari';
@@ -127,8 +132,60 @@ ${bodyHtml}
 `;
 }
 
+// ---------- 서버 업데이트 페이지 ----------
+export const UPDATE_DIR = 'update/';
+export const UPDATE_FILES = Object.freeze(['index.html', 'update.css', 'app.js', 'config.js']);
+const UPDATE_CORE_ENTRIES = ['update-page', 'server-update']; // app.js가 부르는 core 파일
+const CLIENT_ID_LINE = /^export const OAUTH_CLIENT_ID = '([^'\n]*)';(?: \/\/ gitleaks:allow[^\n]*)?$/m;
+const CLIENT_ID_RE = /^(?:|[0-9]{6,30}-[a-z0-9]{10,64}\.apps\.googleusercontent\.com)$/;
+
+// server/ScreenUpdate.js 글 → 공개키(화면 코드와 같은 키)
+export function readPublicKey(screenUpdateJs) {
+  const m = /^const SCREEN_PUBLIC_KEY = '([^'\n]*)';/m.exec(String(screenUpdateJs));
+  if (!m || !isPublicKeyText(m[1])) throw new Error('server/ScreenUpdate.js에서 SCREEN_PUBLIC_KEY(공개키)를 읽지 못했습니다');
+  return m[1];
+}
+
+// config.js 글 → 클라이언트 ID('' = 준비 중). 모양이 틀리면 던진다
+export function readClientId(configJs) {
+  const m = CLIENT_ID_LINE.exec(String(configJs));
+  if (!m || !CLIENT_ID_RE.test(m[1])) throw new Error("public-site/update/config.js의 `export const OAUTH_CLIENT_ID = '...';` 줄이 없거나 모양이 틀립니다 (웹 애플리케이션 클라이언트 ID 또는 '')");
+  return m[1];
+}
+
+// core 파일 { 이름: 글 } 중 entries와 그 파일들이 부르는 것(이어서 부르는 것까지) → { 이름: 글 }
+export function coreClosure(coreSources, entries = UPDATE_CORE_ENTRIES) {
+  const out = {};
+  const queue = [...entries];
+  while (queue.length > 0) {
+    const name = queue.shift();
+    if (out[name] !== undefined) continue;
+    const text = coreSources[name];
+    if (typeof text !== 'string') throw new Error(`업데이트 페이지에 넣을 core/${name}.js가 없습니다`);
+    out[name] = text;
+    for (const m of text.matchAll(/^import \{[^}]*\} from '\.\/([a-z0-9-]+)\.js';$/gm)) queue.push(m[1]);
+    if (/^import\b(?! \{[^}]*\} from '\.\/[a-z0-9-]+\.js';$)/m.test(text)) throw new Error(`core/${name}.js에 업데이트 페이지가 읽을 수 없는 import가 있습니다`);
+  }
+  return out;
+}
+
+// { update: { 파일 이름: 글 }, coreSources, publicKey } → { 'update/…': 글 }
+export function buildUpdatePage({ update, coreSources, publicKey }) {
+  if (!isPublicKeyText(publicKey)) throw new Error('업데이트 페이지의 공개키 모양이 틀립니다');
+  const files = {};
+  for (const name of UPDATE_FILES) {
+    if (typeof update[name] !== 'string') throw new Error(`public-site/update/${name}가 없습니다`);
+    files[UPDATE_DIR + name] = update[name];
+  }
+  readClientId(update['config.js']);
+  files[`${UPDATE_DIR}key.js`] = `// 빌드가 server/ScreenUpdate.js의 SCREEN_PUBLIC_KEY에서 만든 파일입니다(화면 코드·서버 묶음 서명 확인용 공개키).\nexport const PUBLIC_KEY = '${publicKey}';\n`;
+  for (const [name, text] of Object.entries(coreClosure(coreSources))) files[`${UPDATE_DIR}core/${name}.js`] = text;
+  return files;
+}
+
 // 저장소 원본 → { '사이트 경로': 글 또는 Buffer }
-export function buildPublicPages({ landing, css, guides, images, serverReadme }) {
+// updatePublicKey: 업데이트 페이지에 넣을 공개키(없으면 screenUpdateJs의 SCREEN_PUBLIC_KEY). 로컬 시험 서버가 일회용 키를 넣을 때만 준다
+export function buildPublicPages({ landing, css, guides, images, serverReadme, update, coreSources, screenUpdateJs, updatePublicKey = null }) {
   const templateUrl = readTemplateUrl(serverReadme);
   const files = { 'index.html': landing, 'site.css': css };
   const used = new Set();
@@ -146,6 +203,7 @@ export function buildPublicPages({ landing, css, guides, images, serverReadme })
     if (!images[name]) throw new Error(`안내 그림이 없습니다: docs/${IMAGE_SRC_DIR}${name}`);
     files[IMAGE_OUT_DIR + name] = images[name];
   }
+  Object.assign(files, buildUpdatePage({ update, coreSources, publicKey: updatePublicKey ?? readPublicKey(screenUpdateJs) }));
   return files;
 }
 
@@ -163,7 +221,14 @@ export function readPublicSources(root = ROOT) {
       }
     },
   });
+  const update = {};
+  for (const name of UPDATE_FILES) update[name] = readFileSync(join(root, 'public-site', 'update', name), 'utf8');
+  const coreSources = {};
+  for (const n of readdirSync(join(root, 'core'))) if (n.endsWith('.js') && !n.endsWith('.test.js')) coreSources[n.slice(0, -3)] = readFileSync(join(root, 'core', n), 'utf8');
   return {
+    update,
+    coreSources,
+    screenUpdateJs: readFileSync(join(root, 'server', 'ScreenUpdate.js'), 'utf8'),
     landing: readFileSync(join(root, 'public-site', 'index.html'), 'utf8'),
     css: readFileSync(join(root, 'public-site', 'site.css'), 'utf8'),
     guides,

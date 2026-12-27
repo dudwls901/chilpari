@@ -3,9 +3,7 @@
 // 규칙
 // - 사실(facts)은 참/거짓·개수·상태 이름뿐이다. 키·토큰·주소·학생 이름은 받지 않는다(학교 이름만 공개 값으로 받는다).
 // - 항목 순서는 관리자 흐름(docs/admin-flow.md) 순서다. 다음 할 일은 끝나지 않은 첫 항목 하나다.
-// - 선택 항목(교시 시간, NEIS 인증키, 서버 업데이트 준비)은 체크리스트가 끝났는지에 넣지 않는다.
-
-import { apiStateDetail, USER_SETTINGS_URL } from './server-update.js';
+// - 선택 항목(교시 시간, NEIS 인증키)은 체크리스트가 끝났는지에 넣지 않는다.
 
 export const STEP_IDS = Object.freeze(['sheets', 'webapp', 'roster', 'school', 'link']);
 
@@ -66,9 +64,6 @@ export function setupExtras(f) {
   return [
     { id: 'bells', title: '교시 시간 (선택)', done: facts.bells === true, detail: facts.bells === true ? '저장됨' : '칠판에 지금 몇 교시인지 보입니다' },
     { id: 'neisKey', title: 'NEIS 인증키 (선택, 시간표용)', done: facts.neisKey === true, detail: facts.neisKey === true ? '저장됨 · 주간 시간표 나옴' : '급식·학사일정은 키 없이 나옵니다. 주간 시간표만 키가 필요합니다 (메뉴 `NEIS 인증키 넣기`)' },
-    // 서버 업데이트 준비(이슈 #180, docs/design-server-update.md): 구글 Apps Script API 설정을 한 번 켠다. 켜지 않아도 칠팔이는 동작하고 서버 업데이트 메뉴만 못 쓴다.
-    // updateApi: 마지막으로 확인한 상태('ok'|'user_disabled'|'project_disabled', 모르면 없음). 창의 [확인]이 다시 본다
-    { id: 'serverUpdate', title: '서버 업데이트 준비 (선택)', done: facts.updateApi === 'ok', detail: apiStateDetail(facts.updateApi), link: facts.updateApi === 'ok' ? '' : USER_SETTINGS_URL },
   ];
 }
 

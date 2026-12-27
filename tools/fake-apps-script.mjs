@@ -150,8 +150,7 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
     // 트리거: triggers에 만든 것이 쌓인다. 시험이 미리 넣어 둘 수 있다 ({ handler, type, hours })
     ScriptApp: {
       getService: () => ({ getUrl: () => serverUrl }),
-      getScriptId: () => 'TEST_SCRIPT_ID', // 시험용 가짜 값
-      getOAuthToken: () => 'test-oauth-token', // 시험용 가짜 값
+      getScriptId: () => 'TEST_SCRIPT_ID_0123456789', // 시험용 가짜 값
       getProjectTriggers: () => triggers.map((t) => ({ getHandlerFunction: () => t.handler, getEventType: () => t.type, _t: t })),
       deleteTrigger: (h) => { const i = triggers.indexOf(h._t); if (i >= 0) triggers.splice(i, 1); },
       newTrigger: (handler) => {
@@ -165,7 +164,6 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
       },
     },
     LockService: {
-      getDocumentLock: () => ({ tryLock: () => { events.push('doclock'); return true; }, releaseLock() { events.push('docunlock'); } }),
       getScriptLock: () => ({
         waitLock() { if (lockTimeout) throw new Error('잠금을 얻지 못했습니다 (시험용)'); events.push('lock'); },
         releaseLock() { events.push('unlock'); },

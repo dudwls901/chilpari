@@ -2,10 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  REQUIRED_SCOPES, REQUIRED_FILES, USER_SETTINGS_URL, API_GUIDE,
-  serverManifestUrl, serverFileUrl, fileEntryOf, orderServerFiles, checkAppsscript, scopesAdded, checkChanges,
-  parseServerManifest, parseServerFiles, deploymentIdFromUrl, planDeployments, deploymentUpdateBody, classifyApiError,
-  apiStateDetail, makePending, parsePending, releaseProblemText,
+  REQUIRED_SCOPES, REQUIRED_FILES,
+  fileEntryOf, orderServerFiles, checkAppsscript, scopesAdded, checkChanges,
+  parseServerManifest, parseServerFiles, deploymentIdFromUrl, buildUpdateFragment, parseUpdateFragment,
 } from './server-update.js';
 
 const SHA = 'A'.repeat(43) + '=';
@@ -13,13 +12,6 @@ const APPS = JSON.stringify({ timeZone: 'Asia/Seoul', runtimeVersion: 'V8', oaut
 const manifest = (over = {}) => JSON.stringify({ format: 1, kind: 'server', version: '0.2.0', api: 1, changes: ['메뉴 추가'], files: { 'files.json': { sha256: SHA, size: 100 } }, ...over });
 const filesOf = (list, over = {}) => JSON.stringify({ format: 1, kind: 'server', version: '0.2.0', files: list, ...over });
 const base = () => REQUIRED_FILES.map((name) => (name === 'appsscript' ? { name, type: 'JSON', source: APPS } : { name, type: name.endsWith('Page') ? 'HTML' : 'SERVER_JS', source: '//' }));
-
-test('주소: 공개 페이지 폴더 아래 server1/', () => {
-  assert.equal(serverManifestUrl('https://example.github.io/chilpari/'), 'https://example.github.io/chilpari/server1/manifest.json');
-  assert.equal(serverFileUrl('https://example.github.io/chilpari/', 'files.json'), 'https://example.github.io/chilpari/server1/files.json');
-  assert.equal(serverFileUrl('https://example.github.io/chilpari/', '../x'), null);
-  assert.equal(serverManifestUrl('http://example.com/'), null);
-});
 
 test('fileEntryOf: clasp push가 올리는 파일만', () => {
   const table = [
@@ -42,7 +34,7 @@ test('checkAppsscript: 권한·웹앱 설정이 모자라면 받지 않는다', 
   assert.equal(checkAppsscript(APPS).ok, true);
   const m = JSON.parse(APPS);
   const table = [
-    [{ ...m, oauthScopes: m.oauthScopes.filter((s) => !/script\.projects/.test(s)) }, 'appsscript_scopes'],
+    [{ ...m, oauthScopes: m.oauthScopes.filter((s) => !/external_request/.test(s)) }, 'appsscript_scopes'],
     [{ ...m, oauthScopes: undefined }, 'appsscript_scopes'],
     [{ ...m, webapp: { executeAs: 'USER_ACCESSING', access: 'ANYONE_ANONYMOUS' } }, 'appsscript_webapp'],
     [{ ...m, webapp: { executeAs: 'USER_DEPLOYING', access: 'DOMAIN' } }, 'appsscript_webapp'],
@@ -89,7 +81,7 @@ test('parseServerFiles: 필요한 파일·모양·이름 겹침', () => {
   const ok = parseServerFiles(filesOf(base()), '0.2.0');
   assert.equal(ok.ok, true);
   assert.equal(ok.files[0].name, 'appsscript');
-  assert.ok(ok.scopes.includes('https://www.googleapis.com/auth/script.deployments'));
+  assert.ok(ok.scopes.includes('https://www.googleapis.com/auth/script.external_request'));
   const table = [
     [filesOf(base(), { version: '0.3.0' }), 'files_format', '버전이 목록과 다름'],
     [filesOf(base().filter((f) => f.name !== 'ServerUpdate')), 'files_missing', '업데이트 기능이 빠짐'],
@@ -119,52 +111,21 @@ test('deploymentIdFromUrl: 점검한 웹앱 주소 → 배포 ID', () => {
   for (const [url, want] of table) assert.equal(deploymentIdFromUrl(url), want, String(url));
 });
 
-test('planDeployments: 웹앱이고 버전이 있는 배포만, 주 배포가 먼저', () => {
-  const dep = (id, versionNumber, type = 'WEB_APP') => ({ deploymentId: id, deploymentConfig: versionNumber === null ? {} : { versionNumber }, entryPoints: [{ entryPointType: type }] });
-  const list = { deployments: [dep('HEADID', null), dep('A', 3), dep('B', 5), dep('LIB', 2, 'EXECUTION_API')] };
-  assert.deepEqual(planDeployments(list, 'B'), { ok: true, primary: 'B', targets: ['B', 'A'] });
-  assert.deepEqual(planDeployments(JSON.stringify(list), 'A'), { ok: true, primary: 'A', targets: ['A', 'B'] });
-  assert.deepEqual(planDeployments(list, 'HEADID'), { ok: false, reason: 'primary_missing' }, 'HEAD 배포는 옮기지 않는다');
-  assert.deepEqual(planDeployments(list, null), { ok: false, reason: 'ambiguous' }, '주소를 모르고 웹앱 배포가 여럿');
-  assert.deepEqual(planDeployments({ deployments: [dep('A', 1)] }, null), { ok: true, primary: 'A', targets: ['A'] }, '하나뿐이면 그것');
-  assert.deepEqual(planDeployments({ deployments: [dep('HEADID', null)] }, null), { ok: false, reason: 'none' });
-  assert.deepEqual(planDeployments({}, 'A'), { ok: false, reason: 'none' });
-  assert.deepEqual(planDeployments('{', 'A'), { ok: false, reason: 'list_bad' });
-});
-
-test('deploymentUpdateBody: 같은 배포를 새 버전으로', () => {
-  assert.deepEqual(deploymentUpdateBody('SID', 7, '0.2.0'), { deploymentConfig: { scriptId: 'SID', versionNumber: 7, manifestFileName: 'appsscript', description: '칠팔이 0.2.0' } });
-});
-
-test('classifyApiError: 구글 오류 → 종류와 안내 링크(정해진 모양만)', () => {
-  const g = (code, message, details) => JSON.stringify({ error: { code, message, status: 'PERMISSION_DENIED', details } });
-  const userOff = g(403, 'User has not enabled the Apps Script API. Enable it by visiting https://script.google.com/home/usersettings then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry.');
-  const projOff = g(403, 'Apps Script API has not been used in project 123456789012 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/script.googleapis.com/overview?project=123456789012 then retry.', [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'SERVICE_DISABLED', metadata: { activationUrl: 'https://console.developers.google.com/apis/api/script.googleapis.com/overview?project=123456789012' } }]);
+test('buildUpdateFragment·parseUpdateFragment: 스크립트 ID·배포 ID·버전만, 모양이 틀리면 통째로 거절', () => {
+  const SID = 'S'.repeat(30) + '_-x';
+  const frag = buildUpdateFragment({ scriptId: SID, deploymentIds: [ID], version: '0.2.0' });
+  assert.equal(frag, `#s=${SID}&d=${ID}&v=0.2.0`);
+  assert.deepEqual(parseUpdateFragment(frag), { ok: true, scriptId: SID, deploymentIds: [ID], version: '0.2.0' });
+  assert.equal(buildUpdateFragment({ scriptId: SID, version: '0.2.0' }), `#s=${SID}&v=0.2.0`, '배포 ID를 모르면 넣지 않는다');
+  assert.deepEqual(parseUpdateFragment(`#s=${SID}&v=0.2.0`).deploymentIds, []);
+  for (const bad of [{ scriptId: 'short', version: '0.2.0' }, { scriptId: SID, version: '1.2' }, { scriptId: SID, version: '0.2.0', deploymentIds: ['a/b'] }, { scriptId: SID + '&x=1', version: '0.2.0' }]) assert.equal(buildUpdateFragment(bad), null, JSON.stringify(bad));
   const table = [
-    [403, userOff, { kind: 'user_disabled', link: USER_SETTINGS_URL }],
-    [403, projOff, { kind: 'project_disabled', link: 'https://console.developers.google.com/apis/api/script.googleapis.com/overview?project=123456789012' }],
-    [403, g(403, 'it is disabled. https://evil.example/apis/api/script.googleapis.com/overview?project=1'), { kind: 'project_disabled', link: '' }],
-    [403, g(403, 'Request had insufficient authentication scopes.', [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }]), { kind: 'auth', link: '' }],
-    [401, g(401, 'Request had invalid authentication credentials.'), { kind: 'auth', link: '' }],
-    [404, g(404, 'Requested entity was not found.'), { kind: 'not_found', link: '' }],
-    [429, g(429, 'Quota exceeded'), { kind: 'quota', link: '' }],
-    [503, 'Service Unavailable', { kind: 'server', link: '' }],
-    [400, g(400, 'Invalid argument'), { kind: 'other', link: '' }],
-    [403, '<html>', { kind: 'other', link: '' }],
+    ['', 'empty'], ['#', 'empty'], [undefined, 'empty'],
+    [`#s=${SID}`, 'format'], ['#v=0.2.0', 'format'],
+    [`#s=${SID}&v=0.2.0&x=1`, 'format'], [`#s=${SID}&s=${SID}&v=0.2.0`, 'format'],
+    [`#s=${SID}&v=0.2.0&d=${ID}&d=${ID}`, 'format'], [`#s=${SID}&v=0.2.0&d=<x>`, 'format'],
+    [`#s=${SID}&v=0.2.0&d`, 'format'], [`s=${SID}&v=0.2.0`, 'format'], ['#' + 'a'.repeat(2001), 'format'],
+    [`#s=${SID}&v=0.2.0&` + [1, 2, 3, 4, 5, 6].map((i) => `d=${ID}${i}`).join('&'), 'format'],
   ];
-  for (const [code, body, want] of table) assert.deepEqual(classifyApiError(code, body), want, `${code} ${body.slice(0, 40)}`);
-});
-
-test('안내 문구: 모든 종류에 고정 문구가 있고, 꺼짐 안내는 켜는 곳을 말한다', () => {
-  for (const k of ['ok', 'user_disabled', 'project_disabled', 'auth', 'not_found', 'quota', 'server', 'network', 'other']) assert.equal(typeof API_GUIDE[k], 'string', k);
-  assert.match(API_GUIDE.user_disabled, /Google Apps Script API/);
-  assert.match(apiStateDetail(undefined), /설정을 한 번 켭니다/);
-  assert.match(apiStateDetail('ok'), /준비됨/);
-  for (const r of ['unreachable', 'not_published', 'no_verifier', 'signature', 'changed', 'hash', 'format']) assert.equal(typeof releaseProblemText(r), 'string');
-});
-
-test('makePending·parsePending: 마무리할 업데이트 기록', () => {
-  assert.deepEqual(parsePending(makePending('0.2.0', 7, true, 1000)), { version: '0.2.0', versionNumber: 7, needsAuth: true, at: 1000 });
-  assert.deepEqual(parsePending(makePending('0.2.0', null, false, 5)), { version: '0.2.0', versionNumber: null, needsAuth: false, at: 5 });
-  for (const bad of [null, '', '{', '{"version":"x"}', '[]']) assert.equal(parsePending(bad), null, String(bad));
+  for (const [hash, reason] of table) assert.deepEqual(parseUpdateFragment(hash), { ok: false, reason }, String(hash).slice(0, 50));
 });

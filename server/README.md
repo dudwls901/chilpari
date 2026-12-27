@@ -21,7 +21,7 @@
 
 그림이 든 단계별 안내(구글 경고 화면 넘기기, 칠판 설치·연결 포함)는 [`docs/install-guide.md`](../docs/install-guide.md).
 
-이 링크는 저장소에서 이 한 줄에만 둔다(학교 시트 주소는 저장소에 쓰지 않는다. `npm run hygiene`이 다른 곳의 시트 주소를 막는다). 템플릿의 서버 코드는 개발자가 서버 릴리스마다 새로 넣는다. 화면 코드는 자동 업데이트로 바뀌므로 템플릿을 고칠 필요가 없다. 이미 설치한 학교의 서버 코드 업데이트는 시트 메뉴 `서버 업데이트`로 한다(2026-12-27, `docs/design-server-update.md`. 그 메뉴가 든 버전으로는 한 번 사본으로 옮긴다).
+이 링크는 저장소에서 이 한 줄에만 둔다(학교 시트 주소는 저장소에 쓰지 않는다. `npm run hygiene`이 다른 곳의 시트 주소를 막는다). 템플릿의 서버 코드는 개발자가 서버 릴리스마다 새로 넣는다. 화면 코드는 자동 업데이트로 바뀌므로 템플릿을 고칠 필요가 없다. 이미 설치한 학교의 서버 코드 업데이트는 시트 메뉴 `서버 업데이트`가 여는 공개 업데이트 페이지로 한다(2026-12-27, `docs/design-server-update.md`. 그 메뉴가 든 버전으로는 한 번 사본으로 옮긴다).
 
 ## 설치 뒤 교사용 링크 보내기
 
@@ -46,9 +46,9 @@
 
 | 파일 | 내용 |
 |---|---|
-| `appsscript.json` | Apps Script 설정 (시간대 Asia/Seoul, V8, 웹앱: 나로 실행·모든 사용자). 권한 목록(`oauthScopes`)을 명시한다: 지금 쓰는 권한 + 서버 업데이트용 `script.projects`·`script.deployments`(`docs/design-server-update.md` 5장). 권한을 더하면 이 목록에 적는다 |
-| `ServerUpdate.js` | 메뉴 `서버 업데이트`(`menuServerUpdate`, 편집자만)와 창이 부르는 `serverUpdateRun({ action })`(`check`·`apply`·`finish`·`probe`, 편집자만, 공개 함수 13개 그대로). 개발자 공개 페이지 `/server1/`의 서명된 묶음을 받아 이 서버가 직접 확인(`ecdsaP256_`, 공개키 `SCREEN_PUBLIC_KEY`)하고, Apps Script API(`ScriptApp.getOAuthToken`)로 프로젝트 내용 → 새 버전 → 점검한 웹앱 주소의 배포를 새 버전으로 옮긴다(주소 그대로). 마무리 못 한 업데이트는 `SERVER_UPDATE_PENDING`, API 확인 결과는 `SERVER_UPDATE_API`. `onOpen` 알림 `serverUpdateNoticeOnOpen_` |
-| `ServerUpdatePage.html` | 서버 업데이트 창. 지금 버전, 새 버전과 바뀐 것, [업데이트]·[지금 버전 그대로 두기], API 설정 안내([설정 열기]·[다시 확인]), [마무리하기]. `serverUpdateRun`만 부르고 글자는 textContent로만 |
+| `appsscript.json` | Apps Script 설정 (시간대 Asia/Seoul, V8, 웹앱: 나로 실행·모든 사용자). 권한 목록(`oauthScopes`)을 명시한다: 지금 쓰는 권한 다섯(`docs/design-server-update.md` 6장). Apps Script API 권한은 두지 않는다(업데이트 페이지가 그때마다 받는다). 권한을 더하면 이 목록에 적고, 그 버전은 업데이트 페이지가 "권한이 하나 더 필요"로 다룬다 |
+| `ServerUpdate.js` | 메뉴 `서버 업데이트`(`menuServerUpdate`, 편집자만). 지금 버전·최신 버전(`release/latest.json`, `fetchLatestRelease_`)과 업데이트 페이지 링크(`SCREEN_PAGE_URL + 'update/'` + 조각 `#s=스크립트 ID&d=웹앱 배포 ID&v=버전`, 배포 ID는 `?page=listcheck`로 점검한 주소에서)를 창에 넘긴다. Apps Script API는 부르지 않는다(`docs/design-server-update.md`) |
+| `ServerUpdatePage.html` | 서버 업데이트 창. 지금·최신 버전과 [업데이트 페이지 열기](새 탭, referrer·opener 없음). 서버를 부르지 않고 글자는 textContent로만 |
 | `Code.js` | 웹앱 진입점. `doGet`(화면·상태 글자, `?page=approve` 승인 화면), `doPost`(화면 없는 보드용 JSON 진입점: `boardPoll`·`boardReport`와 칠판 연결 `pairClasses`·`pairStart`·`pairClaim`만 열고 같은 함수를 부른다, 명세 5-3b) |
 | `Pairing.js` | 칠판 QR 연결: `pairStart`(요청, 캐시 10분, 10분 30건), `pairClaim`(S 확인, 승인되면 토큰), `pairInfo`·`pairDecide`(교사용 웹·승인 화면, 교사 열쇠 필수. `pairInfo(열쇠)`는 요청번호 없이 부르면 기다리는 요청 목록, 캐시 `PAIR_INDEX`), `doPost` 전용 `pairClassesPost_`(학년·반 번호 쌍), 연결 기록 `PAIR_LOG`와 메뉴 `칠판 연결 기록 보기`. 시트를 건드리지 않는다 |
 | `ApprovePage.html` | 칠판 연결 승인 화면(폰 기본 카메라로 QR을 찍었을 때의 지름길). 열쇠는 이 기기 저장소에서만 꺼내고, 없으면 `교사용 웹에서 승인하세요` 안내만(서버를 부르지 않고 아무것도 기억하지 않는다). 부르는 서버 함수는 `pairInfo`, `pairDecide` 둘뿐 |

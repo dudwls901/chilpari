@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--
+  칠팔이 서버 업데이트 페이지 (이슈 #180, docs/design-server-update.md, 2026-12-27 결정).
+  학교 시트 메뉴 `칠팔이 > 서버 업데이트`가 주소의 조각(#s=스크립트 ID&d=배포 ID&v=지금 버전)을 붙여 새 탭으로 연다.
+  - 스크립트는 이 사이트의 파일과 구글 로그인 라이브러리(accounts.google.com/gsi/client)만. 분석 도구 없음.
+  - 연결은 이 사이트(서명된 서버 묶음), 구글 로그인, Apps Script API(script.googleapis.com), 토큰 돌려주기(oauth2.googleapis.com)뿐.
+  - 접근 토큰은 이 페이지 메모리에만 있고, 끝나면 돌려준다(revoke). 어디에도 저장하거나 보내지 않는다.
+-->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; connect-src 'self' https://script.googleapis.com https://oauth2.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; style-src 'self' https://accounts.google.com/gsi/style; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>서버 업데이트 · 칠팔이</title>
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="update.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../">칠팔이</a>
+    <nav aria-label="사이트">
+      <ul class="nav">
+        <li><a href="../">소개</a></li>
+        <li><a href="../guide/">설치 안내</a></li>
+        <li><a href="../guide/teacher/">선생님 안내</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="upd">
+  <h1>학교 서버 업데이트</h1>
+  <p class="lead-s">학교 시트의 칠팔이 서버 코드를 새 버전으로 바꿉니다. 웹앱 주소는 그대로라 칠판·교사용 링크는 다시 보내지 않아도 됩니다.</p>
+
+  <p id="status" class="status" role="status" aria-live="polite">불러오는 중…</p>
+
+  <section class="card" id="c-version" hidden aria-labelledby="v-title">
+    <h2 id="v-title">버전</h2>
+    <p class="ver">이 학교 서버: <strong id="current"></strong> → 새 버전: <strong id="latest"></strong></p>
+    <h3>바뀐 것</h3>
+    <ul id="changes"></ul>
+  </section>
+
+  <section class="card" id="c-go" hidden aria-labelledby="go-title">
+    <h2 id="go-title">업데이트</h2>
+    <ol class="how">
+      <li>[업데이트]를 누르면 구글 로그인 창이 뜹니다. <strong>칠팔이 시트를 만든(웹앱을 배포한) 구글 계정</strong>을 고릅니다.</li>
+      <li>"Google에서 확인하지 않은 앱" 화면이 나오면 <strong>고급 → 칠팔이 업데이트(으)로 이동</strong>을 누릅니다.</li>
+      <li>권한 두 개(Apps Script 프로젝트·배포 관리)를 <strong>모두 체크</strong>하고 허용합니다. 이 권한은 이번 업데이트에만 쓰고, 끝나면 돌려줍니다.</li>
+    </ol>
+    <p class="note">처음 한 번은 이 구글 계정의 <strong>Apps Script API 설정</strong>을 켜야 합니다. <a id="settings-link" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Apps Script 설정 열기</a> → "Google Apps Script API"를 사용으로. 꺼져 있으면 업데이트 도중 이 안내가 다시 나옵니다.</p>
+    <p class="warn" id="scopes-warn" hidden></p>
+    <div class="btns">
+      <button type="button" class="btn" id="update-btn">업데이트</button>
+      <button type="button" class="btn" id="continue-btn" hidden>새 권한을 알고 계속하기</button>
+      <button type="button" class="btn" id="deploy-btn" hidden>승인했습니다 · 웹앱 옮기기</button>
+      <button type="button" class="btn" id="retry-btn" hidden>남은 단계 다시 하기</button>
+    </div>
+    <ol class="steps" id="steps" hidden>
+      <li id="step-check">이 시트의 서버 코드 확인</li>
+      <li id="step-content">서버 코드 바꾸기</li>
+      <li id="step-version">새 버전 만들기</li>
+      <li id="step-deploy">웹앱을 새 버전으로 옮기기</li>
+    </ol>
+    <p class="error" id="error" hidden></p>
+    <p class="note" id="manual" hidden></p>
+  </section>
+
+  <section class="card" id="c-done" hidden aria-labelledby="done-title">
+    <h2 id="done-title">업데이트를 마쳤습니다</h2>
+    <p id="done-text"></p>
+    <p class="note">이 탭은 닫아도 됩니다. 구글에 받은 권한은 돌려줬습니다.</p>
+  </section>
+
+  <p class="note foot">이 페이지는 학교 시트가 알려 준 스크립트에만, 선생님이 로그인한 구글 계정의 권한으로 요청합니다. 학생 정보·교사용 링크·칠판 토큰은 이 페이지로 오지 않습니다. 원본: <a href="https://github.com/dudwls901/chilpari" rel="noopener">GitHub</a></p>
+</main>
+</body>
+</html>
