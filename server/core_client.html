@@ -4385,6 +4385,231 @@ async function readUpload(bytes, fileName, { inflate } = {}) {
 return { FILE_LIMITS, classFromName, decodeStudentId, detectGroups, readUpload };
 })();
 
+const schedule_ = (() => {
+// 예약 호출(2026-12-27 결정, docs/design-scheduled-call.md)의 순수 로직. 시트·Script Properties·캐시는 읽지 않는다.
+// - 예약은 오늘(한국 시간) 안에서만: 'N교시 시작'(종 시간, core/bell.js) 또는 'HH:MM'.
+// - 예약은 호출 시트가 아니라 학교 서버의 Script Properties에 한 건에 키 하나(SCHED_<호출ID>)로 둔다.
+//   보낼 시각이 지나면 서버(보드 폴링·교사 상태 조회·정리 작업 중 먼저 온 것)가 호출 시트에 보통 호출로 옮긴다(풀어 주기).
+//   순번은 풀어 줄 때 정한다. 그래서 보드의 커서(마지막 순번)보다 언제나 크고, 보드가 건너뛰지 않는다.
+// - 풀어 주기 전 상태는 '예약'(SCHEDULED)뿐이다. 보드가 받았다는 뜻이 아니다(절대 규칙 8).
+const { normalizeHm, hmToMin, parseStored } = bell_;
+const { STATUS } = state_;
+
+const SCHEDULE_STATUS = Object.freeze({ SCHEDULED: 'SCHEDULED', CANCELED: 'CANCELED' });
+const KEY_PREFIX = 'SCHED_';
+const MAX_PENDING = 30; // 학교 전체에서 기다리는 예약 수 한도
+const STORE_VERSION = 1;
+
+const KST_MS = 9 * 3600 * 1000;
+const DAY_MS = 86400 * 1000;
+const ID_RE = /^[0-9a-f]{32}$/;
+const toMs = (iso) => (typeof iso === 'string' ? Date.parse(iso) : NaN);
+const addSeconds = (iso, sec) => new Date(Date.parse(iso) + sec * 1000).toISOString();
+
+// 그날 한국 시간 0시(ms)
+function kstDayStartMs(nowMs) {
+  return Math.floor((nowMs + KST_MS) / DAY_MS) * DAY_MS - KST_MS;
+}
+
+// 한국 시간 'HH:MM' (분 단위)
+function kstHm(iso) {
+  const ms = toMs(iso);
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms + KST_MS);
+  return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0');
+}
+
+// 오늘 아직 시작하지 않은 교시: [{ period, start }]. 종 시간이 없으면 빈 배열.
+//   bells: { periods: [{ start, end }] } (boardBells·listClasses 응답 모양) 또는 null
+function remainingPeriods(bells, nowIso) {
+  const nowMs = toMs(nowIso);
+  if (!bells || !Array.isArray(bells.periods) || !Number.isFinite(nowMs)) return [];
+  const day = kstDayStartMs(nowMs);
+  const out = [];
+  bells.periods.forEach((p, i) => {
+    const min = hmToMin(p && p.start);
+    if (min === null) return;
+    if (day + min * 60000 > nowMs) out.push({ period: i + 1, start: normalizeHm(p.start) });
+  });
+  return out;
+}
+
+// 예약 시각 풀기. at: { period: N } 또는 { time: 'HH:MM' }. bells: remainingPeriods와 같은 모양 또는 null.
+// 성공: { ok: true, at(ISO), label }   label: '3교시 시작(10:50)' / '14:30'
+// 실패: bad_at(모양이 틀림) | no_bells(종 시간이 없는데 교시로 예약) | bad_period(없는 교시) | past_time(지금이거나 지난 시각, 오늘 안만 된다)
+function resolveAt(at, nowIso, bells) {
+  const nowMs = toMs(nowIso);
+  if (!at || typeof at !== 'object' || Array.isArray(at) || !Number.isFinite(nowMs)) return { ok: false, error: 'bad_at' };
+  const day = kstDayStartMs(nowMs);
+  let min;
+  let label;
+  if (at.period !== undefined && at.time === undefined) {
+    if (!bells || !Array.isArray(bells.periods) || bells.periods.length === 0) return { ok: false, error: 'no_bells' };
+    const n = at.period;
+    if (!Number.isInteger(n) || n < 1 || n > bells.periods.length) return { ok: false, error: 'bad_period' };
+    min = hmToMin(bells.periods[n - 1].start);
+    if (min === null) return { ok: false, error: 'bad_period' };
+    label = `${n}교시 시작(${normalizeHm(bells.periods[n - 1].start)})`;
+  } else if (at.time !== undefined && at.period === undefined) {
+    const hm = typeof at.time === 'string' && /^\d{1,2}:\d{2}$/.test(at.time.trim()) ? normalizeHm(at.time) : null;
+    if (hm === null) return { ok: false, error: 'bad_at' };
+    min = hmToMin(hm);
+    label = hm;
+  } else {
+    return { ok: false, error: 'bad_at' };
+  }
+  const ms = day + min * 60000;
+  if (ms <= nowMs) return { ok: false, error: 'past_time' };
+  return { ok: true, at: new Date(ms).toISOString(), label };
+}
+
+// 종 시간 저장 글자(Script Properties BELL_SCHEDULE) → resolveAt이 받는 모양 또는 null
+function bellsFromStored(stored) {
+  const s = parseStored(stored);
+  return s ? { periods: s.periods } : null;
+}
+
+// ---------- 저장 ----------
+
+const entryKey = (id) => KEY_PREFIX + id;
+function idFromKey(key) {
+  if (typeof key !== 'string' || !key.startsWith(KEY_PREFIX)) return null;
+  const id = key.slice(KEY_PREFIX.length);
+  return ID_RE.test(id) ? id : null;
+}
+
+// 새 예약. value: validateCallRequest가 통과시킨 값. resolved: resolveAt의 성공 값.
+function buildEntry({ value, id, resolved, now }) {
+  return {
+    v: STORE_VERSION, id, at: resolved.at, label: resolved.label, createdAt: now,
+    sender: value.sender, grade: value.grade, class: value.class, type: value.type, number: value.number,
+    name: value.name, message: value.message, place: value.place, canceled: false,
+  };
+}
+
+function serializeEntry(e) {
+  return JSON.stringify(e);
+}
+
+// 저장 글자 → 예약 또는 null(깨짐). 키의 ID와 안의 ID가 다르면 깨진 것으로 본다.
+function parseEntry(key, raw) {
+  const id = idFromKey(key);
+  if (id === null || typeof raw !== 'string' || raw === '') return null;
+  let o;
+  try { o = JSON.parse(raw); } catch (e) { return null; }
+  if (!o || typeof o !== 'object' || o.v !== STORE_VERSION || o.id !== id) return null;
+  if (!Number.isFinite(toMs(o.at)) || !Number.isInteger(o.grade) || !Number.isInteger(o.class)) return null;
+  if (o.type !== 'STUDENT' && o.type !== 'CLASS') return null;
+  const str = (v) => (typeof v === 'string' ? v : '');
+  return {
+    v: STORE_VERSION, id, at: o.at, label: str(o.label), createdAt: str(o.createdAt),
+    sender: str(o.sender), grade: o.grade, class: o.class, type: o.type,
+    number: o.type === 'STUDENT' && Number.isInteger(o.number) ? o.number : null,
+    name: str(o.name), message: str(o.message), place: str(o.place), canceled: o.canceled === true,
+  };
+}
+
+const pending = (entries) => entries.filter((e) => !e.canceled);
+
+function pendingCount(entries) {
+  return pending(entries).length;
+}
+
+// 가장 이른 기다리는 예약 시각(ISO) 또는 null. 캐시(SCHED_NEXT)에 두어 보드 폴링이 Script Properties를 매번 읽지 않게 한다.
+function nextAt(entries) {
+  let best = null;
+  for (const e of pending(entries)) if (best === null || toMs(e.at) < toMs(best)) best = e.at;
+  return best;
+}
+
+// 캐시 값(가장 이른 시각 또는 'none')을 보고 풀어 줄 때가 됐는지. 캐시가 없거나 깨졌으면 true(확인해 본다).
+const NEXT_NONE = 'none';
+function mayBeDue(cached, nowIso) {
+  if (cached === NEXT_NONE) return false;
+  const ms = toMs(cached);
+  if (!Number.isFinite(ms)) return true;
+  return ms <= toMs(nowIso);
+}
+
+// 정리 계획: { release: [기다리던 예약 중 시각이 된 것(시각 순)], drop: [지울 키] }
+//   취소한 예약은 예약 시각 + 만료 시간이 지나면 지운다(그때까지는 보낸 교사의 화면이 '예약 취소'를 받아 갈 수 있다).
+function planDue(entries, nowIso, config) {
+  const nowMs = toMs(nowIso);
+  const release = pending(entries).filter((e) => toMs(e.at) <= nowMs).sort((a, b) => toMs(a.at) - toMs(b.at) || (a.id < b.id ? -1 : 1));
+  const drop = entries.filter((e) => e.canceled && nowMs > toMs(e.at) + config.CALL_TTL_SEC * 1000).map((e) => entryKey(e.id));
+  return { release, drop };
+}
+
+// 풀어 줄 때 호출 시트에 쓸 기록. 호출ID는 예약 때와 같다(교사 화면이 같은 ID로 상태를 이어 본다).
+// 생성시각은 실제로 풀어 준 시각, 만료시각은 예약 시각 + CALL_TTL_SEC. 이미 지났으면(보드도 교사 화면도 없어 늦게 풀림) 만료로 쓴다.
+function releaseRecord(entry, { seq, now, config }) {
+  const expiresAt = addSeconds(entry.at, config.CALL_TTL_SEC);
+  return {
+    seq, id: entry.id, createdAt: now, expiresAt,
+    sender: entry.sender, grade: entry.grade, class: entry.class, type: entry.type, number: entry.number,
+    name: entry.name, message: entry.message, place: entry.place,
+    status: toMs(now) > toMs(expiresAt) ? STATUS.EXPIRED : STATUS.ACCEPTED,
+    receivedAt: '', displayedAt: '', displayState: '',
+  };
+}
+
+// 교사용 웹의 예약 목록(기다리는 것만, 시각 순). 메시지·장소는 넣지 않는다.
+function teacherList(entries) {
+  return pending(entries)
+    .sort((a, b) => toMs(a.at) - toMs(b.at))
+    .map((e) => ({ id: e.id, at: e.at, label: e.label, sender: e.sender, grade: e.grade, class: e.class, type: e.type, number: e.number, name: e.name }));
+}
+
+// getCallStatuses에서 호출 시트에 없는 ID의 상태: [{ id, status: SCHEDULED | CANCELED, at }]
+function scheduledStatuses(entries, ids) {
+  const byId = new Map(entries.map((e) => [e.id, e]));
+  const out = [];
+  for (const id of ids) {
+    const e = byId.get(id);
+    if (e) out.push({ id, status: e.canceled ? SCHEDULE_STATUS.CANCELED : SCHEDULE_STATUS.SCHEDULED, at: e.at });
+  }
+  return out;
+}
+
+// 취소: 본문을 지우고 표시만 남긴다. 이미 취소했으면 그대로.
+function cancelEntry(entry) {
+  return { ...entry, canceled: true, name: '', message: '', place: '' };
+}
+
+// 화면용: 서버 오류 코드 → 안내 (예약·취소에서만 나는 것)
+function describeScheduleError(error) {
+  const texts = {
+    bad_at: '예약 시각이 올바르지 않습니다. 교시를 고르거나 09:00처럼 시각을 넣어 주세요.',
+    no_bells: '이 학교는 교시 시간이 설정되지 않아 교시로 예약할 수 없습니다. 시각으로 예약하세요.',
+    bad_period: '그 교시는 없습니다. 교시를 다시 고르세요.',
+    past_time: '이미 지난 시각입니다. 오늘 안의 앞으로 시각만 예약할 수 있습니다.',
+    too_many_scheduled: `기다리는 예약이 너무 많습니다(학교 전체 ${MAX_PENDING}건). 지난 예약이 나간 뒤 다시 예약하세요.`,
+    already_sent: '이미 보낸 호출이라 취소할 수 없습니다. 최근 호출에서 상태를 확인하세요.',
+    not_found: '그 예약을 찾을 수 없습니다. 이미 취소됐을 수 있습니다.',
+    bad_id: '예약을 알 수 없습니다. 화면을 새로 고치세요.',
+  };
+  return texts[error] ?? null;
+}
+
+// 교사용 웹 예약 목록 한 줄: { title: '10:30 · 1학년 2반 3번 별하율', meta: '가명교사 선생님 예약' }
+function scheduleRowView(item) {
+  const i = item && typeof item === 'object' ? item : {};
+  const where = `${i.grade}학년 ${i.class}반`;
+  const who = i.type === 'STUDENT' ? `${where} ${i.number}번 ${typeof i.name === 'string' ? i.name : ''}`.trim() : `${where} 전체`;
+  const when = typeof i.label === 'string' && /교시/.test(i.label) ? i.label : kstHm(i.at);
+  const sender = typeof i.sender === 'string' && i.sender !== '' ? `${i.sender} 선생님 예약` : '예약';
+  return { title: `${when} · ${who}`, meta: sender };
+}
+
+// 교사용 웹에서 받은 예약 목록을 믿을 만한 것만 남긴다
+function shapeScheduleList(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter((x) => x && typeof x.id === 'string' && ID_RE.test(x.id) && Number.isFinite(toMs(x.at)) && Number.isInteger(x.grade) && Number.isInteger(x.class));
+}
+
+return { SCHEDULE_STATUS, KEY_PREFIX, MAX_PENDING, STORE_VERSION, kstDayStartMs, kstHm, remainingPeriods, resolveAt, bellsFromStored, entryKey, idFromKey, buildEntry, serializeEntry, parseEntry, pendingCount, nextAt, NEXT_NONE, mayBeDue, planDue, releaseRecord, teacherList, scheduledStatuses, cancelEntry, describeScheduleError, scheduleRowView, shapeScheduleList };
+})();
+
 const teacherUi_ = (() => {
 // 교사용 웹 화면(T1 호출 화면)의 순수 로직 (docs/spec-poc1.md 9장). 시계·저장소·서버는 인자로 받는다.
 // 가입은 없다: 이름은 그 브라우저에만 기억한다.
@@ -4512,11 +4737,15 @@ const { MAX_STATUS_IDS } = callStatus_;
 const { clockOffsetMs } = boardQueue_;
 const { className } = boardUi_;
 const { cleanText } = teacherUi_;
+const { SCHEDULE_STATUS, describeScheduleError } = schedule_;
 
 // ---------- 4-3 표시 상태 ----------
 
-// 칩 종류. 화면에 보이는 글자(label)는 접수 / 보드 수신 / 표시 시도 / 응답 없음 / 만료 다섯 가지뿐이다.
+// 칩 종류. 화면에 보이는 글자(label)는 접수 / 보드 수신 / 표시 시도 / 응답 없음 / 만료, 그리고 예약 호출(2026-12-27)의 예약 / 예약 취소뿐이다.
+// '예약'은 서버가 아직 보내지 않았다는 뜻이다. 보드에 닿았다는 뜻이 아니다(절대 규칙 8).
 const CHIP = Object.freeze({
+  SCHEDULED: 'SCHEDULED',
+  CANCELED: 'CANCELED',
   ACCEPTED: 'ACCEPTED',
   RECEIVED: 'RECEIVED',
   DISPLAY_ATTEMPTED: 'DISPLAY_ATTEMPTED',
@@ -4532,6 +4761,8 @@ const CHIP_TEXT = Object.freeze({
   [CHIP.DISPLAY_ATTEMPTED]: { label: '표시 시도', note: DISPLAY_ATTEMPTED_NOTE },
   [CHIP.NO_RESPONSE]: { label: '응답 없음', note: '보드가 호출을 받았다는 신호가 아직 없습니다. 보드가 켜져 있고 연결됐는지 확인하세요.' },
   [CHIP.EXPIRED]: { label: '만료', note: '보드에 띄우기 전에 시간이 지났습니다.' },
+  [CHIP.SCHEDULED]: { label: '예약', note: '예약한 시각이 되면 서버가 보냅니다. 아직 보내지 않았습니다.' },
+  [CHIP.CANCELED]: { label: '예약 취소', note: '예약을 취소했습니다. 보내지 않았습니다.' },
 });
 
 const toMs = (iso) => (typeof iso === 'string' ? Date.parse(iso) : NaN);
@@ -4554,9 +4785,13 @@ function deriveTeacherStatus(call, boardLastSeen, now, config) {
     label: CHIP_TEXT[kind].label,
     note: CHIP_TEXT[kind].note,
     canRecall: kind === CHIP.NO_RESPONSE || kind === CHIP.EXPIRED,
-    serverFinal: c.status === STATUS.DISPLAY_ATTEMPTED || c.status === STATUS.EXPIRED,
+    serverFinal: c.status === STATUS.DISPLAY_ATTEMPTED || c.status === STATUS.EXPIRED || c.status === SCHEDULE_STATUS.CANCELED,
     boardSeenAgoSec,
   });
+
+  // 예약: 서버가 아직 호출 시트에 옮기지 않았다. 예약 시각이 지났어도 서버가 옮겼다고 알려 줄 때까지 '예약'으로 둔다.
+  if (c.status === SCHEDULE_STATUS.SCHEDULED) return done(CHIP.SCHEDULED);
+  if (c.status === SCHEDULE_STATUS.CANCELED) return done(CHIP.CANCELED);
 
   if (c.status === STATUS.DISPLAY_ATTEMPTED) return done(CHIP.DISPLAY_ATTEMPTED);
   if (c.status === STATUS.EXPIRED) return done(CHIP.EXPIRED);
@@ -4607,8 +4842,9 @@ function describeLocalSendError(error, limits) {
     message_too_long: `메시지는 ${limits.MESSAGE_MAX_LEN}자까지 쓸 수 있습니다.`,
     place_too_long: `장소는 ${limits.PLACE_MAX_LEN}자까지 쓸 수 있습니다.`,
     bad_type: '호출 종류를 알 수 없습니다. 화면을 새로 고치세요.',
+    no_when: '예약할 교시를 누르거나 시각을 넣어 주세요.',
   };
-  return texts[error] ?? '호출 내용을 확인하세요.';
+  return texts[error] ?? describeScheduleError(error) ?? '호출 내용을 확인하세요.';
 }
 
 // 서버가 돌려준 오류 코드 → 안내. 서버 문구는 내보내지 않고 코드만 본다. 아래는 server/Calls.js와 core/call.js가 돌려주는 코드 전부다.
@@ -4626,7 +4862,7 @@ function describeSendError(result, limits) {
     busy: '서버가 바쁩니다. 호출은 보내지지 않았습니다. 잠시 뒤 다시 보내세요.',
     server_error: '서버에 문제가 있습니다. 호출이 보내졌는지 최근 호출을 확인한 뒤, 없으면 다시 보내세요.',
   };
-  return texts[result.error] ?? '호출을 보내지 못했습니다. 최근 호출을 확인한 뒤, 없으면 다시 보내세요.';
+  return texts[result.error] ?? describeScheduleError(result.error) ?? '호출을 보내지 못했습니다. 최근 호출을 확인한 뒤, 없으면 다시 보내세요.';
 }
 
 // 서버에 닿지 않았을 때: 서버가 호출을 저장했는지 알 수 없다. 그래서 자동으로 다시 보내지 않고 사람에게 알린다.
@@ -4639,14 +4875,16 @@ const STATUS_FAIL_TEXT = '서버에서 호출 상태를 가져오지 못했습�
 const ID_RE = /^[0-9a-f]{32}$/;
 
 // sendCall 성공 응답을 검사한다. 호출ID·시각이 올바르지 않으면 카드를 만들지 않는다(없는 호출을 있다고 보여 주지 않는다).
-// 성공: { ok: true, call: { id, createdAt, expiresAt } }  실패: { ok: false, result }  (result는 describeSendError에 넘긴다)
+// 성공: { ok: true, call: { id, createdAt, expiresAt, status } }  실패: { ok: false, result }  (result는 describeSendError에 넘긴다)
+//   예약 호출이면 status가 SCHEDULED이고 createdAt은 예약 시각이다. 그 밖에는 ACCEPTED.
 function parseSendResult(result) {
   if (!result || typeof result !== 'object' || result.ok !== true) return { ok: false, result };
   const c = result.call;
   if (!c || typeof c.id !== 'string' || !ID_RE.test(c.id) || !Number.isFinite(toMs(c.createdAt)) || !Number.isFinite(toMs(c.expiresAt))) {
     return { ok: false, result: { ok: false, error: 'bad_response' } };
   }
-  return { ok: true, call: { id: c.id, createdAt: c.createdAt, expiresAt: c.expiresAt } };
+  const status = c.status === SCHEDULE_STATUS.SCHEDULED ? SCHEDULE_STATUS.SCHEDULED : STATUS.ACCEPTED;
+  return { ok: true, call: { id: c.id, createdAt: c.createdAt, expiresAt: c.expiresAt, status } };
 }
 
 // ---------- 최근 호출 카드 ----------
@@ -4657,6 +4895,7 @@ const MAX_MISSES = 3; // 서버가 연달아 이만큼 "그런 호출 없음"이
 
 // 새 카드. target: { type, grade, class, number?, name? } (교사가 고른 대상), call: parseSendResult가 돌려준 call.
 // offsetMs(서버 시계 − 기기 시계)는 서버가 호출을 만든 시각(createdAt)과 응답을 받은 기기 시각(deviceNowMs)으로 어림한다.
+// 예약 호출이면 createdAt이 앞으로의 예약 시각이라 시계 차이를 어림할 수 없다: 0으로 둔다(교사 기기 시계를 믿는다).
 // 응답이 오는 데 걸린 시간만큼 서버 시계를 조금 이르게 어림하므로 "응답 없음"이 더 일찍이 아니라 조금 늦게 뜬다(거짓 도달은 없다).
 function makeCard(target, call, deviceNowMs) {
   const isStudent = target.type === 'STUDENT';
@@ -4669,8 +4908,8 @@ function makeCard(target, call, deviceNowMs) {
     name: isStudent ? target.name : '',
     createdAt: call.createdAt,
     expiresAt: call.expiresAt,
-    offsetMs: clockOffsetMs(call.createdAt, deviceNowMs),
-    status: STATUS.ACCEPTED,
+    offsetMs: call.status === SCHEDULE_STATUS.SCHEDULED ? 0 : clockOffsetMs(call.createdAt, deviceNowMs),
+    status: call.status === SCHEDULE_STATUS.SCHEDULED ? SCHEDULE_STATUS.SCHEDULED : STATUS.ACCEPTED,
     receivedAt: '',
     displayedAt: '',
     displayState: '',
@@ -4687,6 +4926,7 @@ const cleanDisplayState = (v) => (DISPLAY_STATES.includes(v) ? v : '');
 // 단계별 시각·표시 상태를 카드에 둘 값. 서버가 준 사실만 두되, 낮은 상태에서는 더 높은 단계의 값을 두지 않는다(거짓 도달 방지).
 //   수신 시각은 접수 상태가 아닐 때만, 표시 시각·표시 상태는 표시 시도일 때만.
 function stageFields(status, got, prev) {
+  if (status === SCHEDULE_STATUS.SCHEDULED || status === SCHEDULE_STATUS.CANCELED) return { receivedAt: '', displayedAt: '', displayState: '' };
   const receivedAt = status === STATUS.ACCEPTED ? '' : cleanIso(got.receivedAt) || prev.receivedAt;
   if (status !== STATUS.DISPLAY_ATTEMPTED) return { receivedAt, displayedAt: '', displayState: '' };
   return { receivedAt, displayedAt: cleanIso(got.displayedAt) || prev.displayedAt, displayState: cleanDisplayState(got.displayState) || prev.displayState };
@@ -4698,12 +4938,29 @@ function addCard(cards, card, max = MAX_CARDS) {
 }
 
 // 상태를 물어볼 호출ID (최근 것부터, 최대 max개). 서버가 값을 확정한 카드와 서버가 모른다고 한 카드는 뺀다.
-function pickPollIds(cards, max = MAX_STATUS_IDS) {
-  return cards.filter((c) => !c.serverFinal && c.misses < MAX_MISSES).slice(0, max).map((c) => c.id);
+// deviceNowMs를 주면 예약 시각이 아직 오지 않은 예약 카드도 뺀다(예약 시각까지는 물어볼 것이 없다).
+function pickPollIds(cards, max = MAX_STATUS_IDS, deviceNowMs) {
+  return cards.filter((c) => !c.serverFinal && c.misses < MAX_MISSES && !waitingSchedule(c, deviceNowMs)).slice(0, max).map((c) => c.id);
 }
 
-const VALID_STATUS = new Set(Object.values(STATUS));
-const RANK = { [STATUS.ACCEPTED]: 0, [STATUS.BOARD_RECEIVED]: 1, [STATUS.DISPLAY_ATTEMPTED]: 2, [STATUS.EXPIRED]: 2 };
+function waitingSchedule(card, deviceNowMs) {
+  return card.status === SCHEDULE_STATUS.SCHEDULED && Number.isFinite(deviceNowMs) && toMs(card.createdAt) > deviceNowMs + (Number.isFinite(card.offsetMs) ? card.offsetMs : 0);
+}
+
+// 예약 시각이 아직 오지 않은 예약 카드 중 가장 이른 것까지 남은 ms (없으면 null). 그때 상태 조회를 다시 시작한다.
+function nextScheduleDelayMs(cards, deviceNowMs) {
+  let best = null;
+  for (const c of cards) {
+    if (!waitingSchedule(c, deviceNowMs) || c.misses >= MAX_MISSES) continue;
+    const ms = toMs(c.createdAt) - (deviceNowMs + (Number.isFinite(c.offsetMs) ? c.offsetMs : 0));
+    if (best === null || ms < best) best = ms;
+  }
+  return best;
+}
+
+const VALID_STATUS = new Set([...Object.values(STATUS), ...Object.values(SCHEDULE_STATUS)]);
+// 예약은 가장 낮고, 예약 취소는 확정(더 바뀌지 않는다)
+const RANK = { [SCHEDULE_STATUS.SCHEDULED]: -1, [STATUS.ACCEPTED]: 0, [STATUS.BOARD_RECEIVED]: 1, [STATUS.DISPLAY_ATTEMPTED]: 2, [STATUS.EXPIRED]: 2, [SCHEDULE_STATUS.CANCELED]: 2 };
 
 // getCallStatuses 응답을 카드에 반영한다. requestedIds는 그때 물어본 ID.
 // - 응답에 있는 카드: 상태·보드 마지막 신호를 갱신한다. 뒤로 가지 않는다(표시 시도·만료는 그대로, 접수가 수신보다 뒤에 오지 않는다).
@@ -4726,19 +4983,24 @@ function applyStatuses(cards, response, requestedIds) {
       status,
       ...stageFields(status, got, card),
       boardSeen: typeof seen === 'string' && seen !== '' ? seen : null,
-      serverFinal: status === STATUS.DISPLAY_ATTEMPTED || status === STATUS.EXPIRED,
+      serverFinal: isFinalStatus(status),
       misses: 0,
     };
   });
 }
 
-// 카드 한 장을 화면에 그릴 값으로: { title, time, chip }
+const isFinalStatus = (status) => status === STATUS.DISPLAY_ATTEMPTED || status === STATUS.EXPIRED || status === SCHEDULE_STATUS.CANCELED;
+
+// 카드 한 장을 화면에 그릴 값으로: { title, time, timeText, chip }
 //   title: '1학년 2반 12번 가명열둘' / '1학년 2반 전체'    time: 'HH:MM:SS'(기기의 시간대, 서버가 호출을 만든 시각)
+//   timeText: 'HH:MM:SS 보냄' 또는 예약·예약 취소 카드면 'HH:MM 예약'
 function cardView(card, deviceNowMs, config) {
   const where = className(card.grade, card.class);
   const title = card.type === 'STUDENT' ? `${where} ${card.number}번 ${card.name}` : `${where} 전체`;
   const chip = deriveTeacherStatus(card, card.boardSeen, deviceToServerNow(deviceNowMs, card.offsetMs), config);
-  return { title, time: formatClock(toMs(card.createdAt)), chip };
+  const time = formatClock(toMs(card.createdAt));
+  const scheduled = card.status === SCHEDULE_STATUS.SCHEDULED || card.status === SCHEDULE_STATUS.CANCELED;
+  return { title, time, timeText: scheduled ? `${time.slice(0, 5)} 예약` : `${time} 보냄`, chip };
 }
 
 function formatClock(ms) {
@@ -4798,14 +5060,14 @@ function parseCards(text) {
       status,
       ...stages,
       boardSeen: typeof c.boardSeen === 'string' && c.boardSeen !== '' ? c.boardSeen : null,
-      serverFinal: status === STATUS.DISPLAY_ATTEMPTED || status === STATUS.EXPIRED,
+      serverFinal: isFinalStatus(status),
       misses: Number.isInteger(c.misses) && c.misses >= 0 ? c.misses : 0,
     });
   }
   return out.slice(0, MAX_CARDS);
 }
 
-return { CHIP, DISPLAY_ATTEMPTED_NOTE, deriveTeacherStatus, deviceToServerNow, buildSendRequest, describeLocalSendError, describeSendError, SEND_NETWORK_TEXT, STATUS_NETWORK_TEXT, STATUS_FAIL_TEXT, parseSendResult, MAX_CARDS, MAX_MISSES, makeCard, addCard, pickPollIds, applyStatuses, cardView, formatClock, serializeCards, parseCards };
+return { CHIP, DISPLAY_ATTEMPTED_NOTE, deriveTeacherStatus, deviceToServerNow, buildSendRequest, describeLocalSendError, describeSendError, SEND_NETWORK_TEXT, STATUS_NETWORK_TEXT, STATUS_FAIL_TEXT, parseSendResult, MAX_CARDS, MAX_MISSES, makeCard, addCard, pickPollIds, nextScheduleDelayMs, applyStatuses, cardView, formatClock, serializeCards, parseCards };
 })();
 
 const teacherDetail_ = (() => {
@@ -4815,6 +5077,7 @@ const teacherDetail_ = (() => {
 // 어떤 문구도 서버가 알려 준 단계보다 앞서 "보드에 닿았다·학생이 봤다"고 말하지 않는다.
 const { CHIP, cardView, buildSendRequest, formatClock, STATUS_NETWORK_TEXT, STATUS_FAIL_TEXT, SEND_NETWORK_TEXT, describeSendError } = teacherView_;
 const { STATUS } = state_;
+const { SCHEDULE_STATUS } = schedule_;
 
 // ---------- 안내 문구 ----------
 
@@ -4834,6 +5097,8 @@ const GUIDANCE = Object.freeze({
   [CHIP.DISPLAY_ATTEMPTED]: '보드에 띄웠습니다. 학생이 봤는지는 알 수 없습니다. 꼭 알아야 하면 교실에 전화하세요. 같은 호출을 다시 보낼 필요는 없습니다.',
   [CHIP.NO_RESPONSE]: '보드가 호출을 받았다는 신호가 아직 없습니다. 보드가 켜져 있고 연결됐는지 보세요. 급하면 [다시 호출]하거나 교실에 전화하세요. 먼저 보낸 호출이 늦게 도착하면 같은 호출이 두 번 보일 수 있습니다.',
   [CHIP.EXPIRED]: '보드에 띄우기 전에 시간이 지났습니다. 필요하면 [다시 호출]하거나 교실에 전화하세요.',
+  [CHIP.SCHEDULED]: '예약한 시각이 되면 학교 서버가 칠판으로 보냅니다. 이 창을 닫아도 됩니다. 취소하려면 아래 [예약 목록]에서 [취소]를 누르세요.',
+  [CHIP.CANCELED]: '예약을 취소해서 보내지 않았습니다.',
 });
 
 function guidanceFor(kind) {
@@ -4853,6 +5118,10 @@ const clock = (iso) => formatClock(Date.parse(iso));
 // 단계별 시각 줄. 서버가 알려 준 단계만 시각을 보이고, 아직 없는 단계는 "아직 없음"이라고 쓴다.
 // 낮은 상태의 카드에 높은 단계의 시각이 남아 있어도 보이지 않는다(거짓 도달 방지).
 function stageLines(card) {
+  if (card.status === SCHEDULE_STATUS.SCHEDULED) {
+    return [{ key: 'scheduled', text: `예약 ${clock(card.createdAt).slice(0, 5)}에 보낼 예정 (아직 보내지 않음)` }];
+  }
+  if (card.status === SCHEDULE_STATUS.CANCELED) return [{ key: 'canceled', text: '예약 취소 (보내지 않음)' }];
   const lines = [{ key: 'sent', text: `보냄 ${clock(card.createdAt)}` }];
   const reached = card.status === STATUS.BOARD_RECEIVED || card.status === STATUS.DISPLAY_ATTEMPTED;
   if (hasTime(card.receivedAt) && card.status !== STATUS.ACCEPTED) lines.push({ key: 'received', text: `보드 수신 ${clock(card.receivedAt)}` });
