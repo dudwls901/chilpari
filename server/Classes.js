@@ -22,20 +22,60 @@ function listClasses(key) {
   }
 }
 
-function listStudents(key, grade, klass) {
+// 자리 반영(2026-12-27 결정, docs/design-seat-layout.md): 응답에 그 학급의 자리표(seats, 없으면 null)를 함께 준다. 학생 번호만 든다.
+// 넷째 인자 change가 있으면 자리표를 바꾼 뒤 같은 모양으로 답한다: { seats: { rows, cols, cells } } 저장, { seats: null } 지우기.
+// 공개 함수를 늘리지 않으려고 목록 함수가 저장도 맡는다(같은 학급의 학생과 자리표를 늘 함께 돌려주는 함수라서).
+// 저장 오류: bad_request | bad_seats | dup_seat | too_big | busy (학급 검사는 저장 전에 한다: bad_class)
+function listStudents(key, grade, klass, change) {
   try {
     const auth = checkTeacherKey_(key);
     if (!auth.ok) return auth;
     const args = classList_.validateClassArgs(grade, klass);
     if (!args.ok) return { ok: false, error: args.error };
+    let seatChange = null;
+    if (change !== undefined && change !== null) {
+      seatChange = seatLayout_.validateSeatChange(change);
+      if (!seatChange.ok) return { ok: false, error: seatChange.error };
+    }
     const rows = studentRows_();
     if (rows === null) return { ok: false, error: 'not_ready' };
     const students = classList_.buildStudentList(rows, args.grade, args.class);
     if (students === null) return { ok: false, error: 'bad_class' };
-    return { ok: true, students: students, ...apiVersionField_() };
+    if (seatChange !== null) {
+      const saved = saveSeats_(args.grade, args.class, seatChange.seats);
+      if (!saved.ok) return saved;
+    }
+    return { ok: true, students: students, seats: readSeats_(args.grade, args.class), ...apiVersionField_() };
   } catch (e) {
     console.error('listStudents 실패: ' + (e && e.message ? e.message : e));
     return { ok: false, error: 'server_error' };
+  }
+}
+
+// 학급의 자리표 (없거나 깨졌으면 null). 잠금 없이 키 하나를 읽기만 한다.
+function readSeats_(grade, klass) {
+  return seatLayout_.parseStoredLayout(PropertiesService.getScriptProperties().getProperty(seatLayout_.seatKey(grade, klass)));
+}
+
+// 자리표 저장(layout) 또는 지우기(null). 스크립트 잠금 안에서 쓴다. 두 선생님이 동시에 저장하면 나중 것이 남는다.
+// 응답: { ok: true } 또는 { ok: false, error: too_big | busy }
+function saveSeats_(grade, klass, layout) {
+  const text = layout === null ? null : seatLayout_.serializeLayout(layout, Date.parse(nowIso_()));
+  if (layout !== null && text === null) return { ok: false, error: 'too_big' };
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(LOCK_WAIT_MS);
+  } catch (e) {
+    return { ok: false, error: 'busy' };
+  }
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const name = seatLayout_.seatKey(grade, klass);
+    if (text === null) props.deleteProperty(name);
+    else props.setProperty(name, text);
+    return { ok: true };
+  } finally {
+    lock.releaseLock();
   }
 }
 
