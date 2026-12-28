@@ -20,7 +20,8 @@ test('빌드: update/에 페이지·설정·공개키·core 복사본이 생긴�
   for (const f of ['index.html', 'update.css', 'app.js', 'config.js', 'key.js', 'core/update-page.js', 'core/server-update.js', 'core/screen-update.js']) assert.equal(typeof FILES[`update/${f}`], 'string', f);
   assert.equal(FILES['update/key.js'].match(/PUBLIC_KEY = '([^']+)'/)[1], readPublicKey(readRepo().screenUpdateJs), '공개키는 server/ScreenUpdate.js에서 읽는다');
   for (const name of ['update-page', 'server-update', 'screen-update']) assert.equal(FILES[`update/core/${name}.js`], readFileSync(new URL(`../core/${name}.js`, import.meta.url), 'utf8'), name);
-  assert.equal(readClientId(PUB.update['config.js']), '', '지금은 자리표시자');
+  const liveId = readClientId(PUB.update['config.js']); // 모양이 틀리면 여기서 던진다
+  assert.ok(liveId === '' || liveId.endsWith('.apps.googleusercontent.com'), '비어 있거나 웹 클라이언트 ID 모양');
   assert.throws(() => readClientId("export const OAUTH_CLIENT_ID = 'nope';\n"), /모양이 틀립니다/);
   assert.equal(readClientId(`export const OAUTH_CLIENT_ID = '${CLIENT}';\n`), CLIENT);
   assert.throws(() => coreClosure({ a: "import x from 'y';\n" }, ['a']), /import/);
