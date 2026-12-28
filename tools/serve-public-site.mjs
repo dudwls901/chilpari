@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { buildSite, mergeSite, publicKeyOf, readRepo } from './build-screen-site.mjs';
 import { buildPublicPages, readPublicSources } from './build-public-pages.mjs';
 
-const TYPES = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', json: 'application/json; charset=utf-8', sig: 'text/plain; charset=utf-8', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', svg: 'image/svg+xml' };
+const TYPES = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', json: 'application/json; charset=utf-8', sig: 'text/plain; charset=utf-8', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', svg: 'image/svg+xml', ico: 'image/x-icon' };
 
 // { testKey, envKey } → 사이트 파일 { 경로: 글 또는 Buffer }
 export function buildLocalSite({ testKey = false, envKey = '' } = {}) {
