@@ -156,3 +156,16 @@ test('소개 페이지: 가명만, 시범 단계 표시, 시작하기·교사 �
 test('docs: 설치 안내와 선생님 안내가 저장소에 있고 # 제목이 있다', () => {
   for (const g of GUIDES) assert.match(readFileSync(new URL(`../docs/${g.md}`, import.meta.url), 'utf8'), /^# /m, g.md);
 });
+
+// 칠팔이 아이콘(2026-12-28, docs/design-teacher-shortcut.md): 공개 페이지 /icon/에 그대로 올라가고, 저장소 파일은 만드는 스크립트의 결과와 같다
+test('아이콘: /icon/에 PNG 192·512와 ICO가 있고, public-site/icon/은 tools/make-app-icons.mjs의 결과와 같다', async () => {
+  const { buildIcons } = await import('./make-app-icons.mjs');
+  const files = buildPublicPages(PUB);
+  const want = buildIcons();
+  for (const [name, buf] of Object.entries(want)) {
+    assert.ok(Buffer.isBuffer(files[`icon/${name}`]), name);
+    assert.ok(files[`icon/${name}`].equals(buf), `${name}가 스크립트 결과와 다르다 (node tools/make-app-icons.mjs)`);
+  }
+  assert.equal(files['icon/chilpari-192.png'].readUInt32BE(16), 192);
+  assert.equal(files['icon/chilpari.ico'].readUInt16LE(4), 4, 'ICO 안 그림 4개(16·32·48·256)');
+});

@@ -40,11 +40,11 @@ const PAGE_SCRIPT = scripts.at(-1);
 
 // 교사용 링크 열쇠(2026-12-21): 서버(doGet)가 주소의 열쇠와 '서버에 열쇠가 있나'를 화면에 끼워 준다. 경우마다 한 번만 만든다.
 const scriptCache = new Map();
-function pageScripts({ urlKey, required }) {
-  const id = JSON.stringify([urlKey, required]);
+function pageScripts({ urlKey, required, props }) {
+  const id = JSON.stringify([urlKey, required, props ?? null]);
   if (!scriptCache.has(id)) {
     const parameter = urlKey === null ? { page: 'teacher' } : { page: 'teacher', k: urlKey };
-    const html = setup({ teacherKey: required ? TK : null }).run(`doGet(${JSON.stringify({ parameter })})`).content;
+    const html = setup({ teacherKey: required ? TK : null, props: { ...(props ?? {}) } }).run(`doGet(${JSON.stringify({ parameter })})`).content;
     scriptCache.set(id, screenScripts(html));
   }
   return scriptCache.get(id);
@@ -108,7 +108,8 @@ const T0 = Date.parse('2026-03-02T01:00:00.000Z');
 
 // 기본은 열쇠가 있는 서버를 교사용 링크(&k=TK)로 연 경우다(urlKey: null은 주소에 k가 없는 경우, required: false는 열쇠가 없는 이행 중 서버). 모든 서버 호출은 첫 인자로 열쇠(expectKey)를 보내야 하고,
 // 아니면 가짜 google.script.run이 던진다(시험이 실패한다). 기록(pending)의 args에는 열쇠를 뺀 나머지만 남긴다.
-function openPage({ stored = null, storageFails = false, setItemFails = false, session = null, sessionFails = false, urlKey = TK, required = true, storedKey = null, expectKey, extraStorage = {}, visible = false, camera = null, guideLine } = {}) {
+function openPage({ stored = null, storageFails = false, setItemFails = false, session = null, sessionFails = false, urlKey = TK, required = true, storedKey = null, expectKey, extraStorage = {}, visible = false, camera = null, guideLine, ua = null, touch = 0, displayMode = null, props = undefined } = {}) {
+  // ua: 브라우저 User-Agent 흉내(바로가기 만들기). displayMode: matchMedia가 맞다고 답할 display-mode(바로가기로 열린 창 흉내). props: 서버 Script Properties 더하기
   // guideLine: 서버가 끼워 준 교사 안내 주소 줄을 바꿀 때(옛 서버 흉내). undefined면 그대로
   // visible: 화면이 보이는가(document.hidden의 반대). 기본은 가려 둬서 칠판 연결 목록 묻기(5초)가 다른 시험의 타이머에 끼지 않게 한다.
   // camera: null이면 카메라·BarcodeDetector가 없는 브라우저, 객체면 { getUserMedia, BarcodeDetector }
@@ -117,7 +118,7 @@ function openPage({ stored = null, storageFails = false, setItemFails = false, s
   if (stored !== null) storage[KEY] = stored;
   if (storedKey !== null) storage[KEY_STORE] = storedKey;
   const wantKey = expectKey ?? (/^[A-Za-z0-9_-]{43}$/.test(urlKey ?? '') ? urlKey : /^[A-Za-z0-9_-]{43}$/.test(storedKey ?? '') ? storedKey : '');
-  const [coreScript, pageScript] = (() => { const sc = pageScripts({ urlKey, required }); return [sc[0], guideLine === undefined ? sc.at(-1) : sc.at(-1).replace(/^  var TEACHER_GUIDE_URL = .*$/m, guideLine)]; })();
+  const [coreScript, pageScript] = (() => { const sc = pageScripts({ urlKey, required, props }); return [sc[0], guideLine === undefined ? sc.at(-1) : sc.at(-1).replace(/^  var TEACHER_GUIDE_URL = .*$/m, guideLine)]; })();
   const sessionStore = {};
   if (session !== null) sessionStore[RECENT_KEY] = session;
   const pending = []; // { name, args, ok(result), fail() } 서버 호출 기록
@@ -171,6 +172,8 @@ function openPage({ stored = null, storageFails = false, setItemFails = false, s
     sandbox.navigator = { mediaDevices: { getUserMedia: camera.getUserMedia } };
     sandbox.BarcodeDetector = camera.BarcodeDetector;
   }
+  if (ua !== null) sandbox.navigator = { ...(sandbox.navigator ?? {}), userAgent: ua, maxTouchPoints: touch };
+  if (displayMode !== null) sandbox.window = { matchMedia: (q) => ({ matches: q === `(display-mode: ${displayMode})` }) };
   vm.createContext(sandbox);
   vm.runInContext(coreScript, sandbox);
   vm.runInContext(pageScript, sandbox);
@@ -2640,4 +2643,145 @@ test('예약 목록: 이미 보낸 예약을 취소하면 안내하고 목록을
   p.last('sendCall').ok({ ok: false, error: 'already_sent' });
   assert.match(p.els['sched-msg'].textContent, /이미 보낸 호출/);
   assert.equal(p.all('getCallStatuses').length, 2, '목록을 다시 받는다');
+});
+
+// ---------- 바로가기 만들기 (2026-12-28, docs/design-teacher-shortcut.md) ----------
+const SHORTCUT_UA = {
+  win: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  mac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15',
+  android: 'Mozilla/5.0 (Linux; Android 14; SM-S921N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+  iosKakao: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 KAKAOTALK 10.8.0',
+  andBand: 'Mozilla/5.0 (Linux; Android 14; SM-S921N Build/UP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36 BAND/14.1.0',
+};
+const SERVER_URL = 'https://script.google.com/macros/s/EXAMPLE/exec';
+const TEACHER_LINK = `${SERVER_URL}?page=teacher&k=${TK}`;
+const SCREEN_BASE = setup().run('SCREEN_PAGE_URL');
+const stepTexts = (p) => p.els['shortcut-steps'].children.map((c) => c.textContent);
+
+// 내려받기 흉내: Blob·URL·a.click을 기록한다
+function captureDownloads(p) {
+  const got = [];
+  p.sandbox.Blob = class { constructor(parts, opts) { this.text = parts.join(''); this.type = opts.type; } };
+  p.sandbox.URL = { createObjectURL: (b) => { got.push({ blob: b }); return 'blob:x'; }, revokeObjectURL: () => {} };
+  const make = p.sandbox.document.createElement;
+  p.sandbox.document.createElement = (tag) => { const el = make(tag); el.click = () => { got.at(-1).name = el.download; got.at(-1).href = el.href; }; return el; };
+  p.sandbox.document.body = { appendChild() {}, removeChild() {} };
+  return got;
+}
+
+test('바로가기: doGet이 탭 아이콘(png)과 바로가기 파일 아이콘(ico)을 공개 페이지 주소에서 만들어 끼운다. 자동 업데이트를 끄면 둘 다 없다', () => {
+  for (const page of ['teacher', 'board', 'approve']) {
+    assert.equal(setup().run(`doGet({ parameter: { page: '${page}' } })`).favicon, SCREEN_BASE + 'icon/chilpari-192.png', page);
+    assert.equal(setup({ props: { SCREEN_UPDATE: 'off' } }).run(`doGet({ parameter: { page: '${page}' } })`).favicon, '', page + ' 꺼짐');
+  }
+  assert.ok(EXPANDED.includes(`var APP_ICON_URL = '${SCREEN_BASE}icon/chilpari.ico';`));
+  assert.ok(setup({ props: { SCREEN_UPDATE: 'off' } }).run("doGet({ parameter: { page: 'teacher' } })").content.includes("var APP_ICON_URL = '';"));
+  assert.ok(!PAGE.includes('icon/chilpari'), '화면 파일에는 아이콘 주소를 쓰지 않는다(서버가 SCREEN_PAGE_URL에서 만든다)');
+});
+
+test('바로가기: 머리줄 단추가 보이고, 윈도우 PC에서는 파일 받기와 크롬 메뉴 순서를 보인다. 파일에는 열쇠가 든 교사용 링크와 아이콘', () => {
+  const p = openPage({ stored: saved(), ua: SHORTCUT_UA.win });
+  assert.equal(p.els['shortcut-btn'].hidden, false);
+  assert.equal(p.els['shortcut-foot'].hidden, true);
+  assert.equal(p.els['shortcut-box'].hidden, true, '저절로 열리지 않는다');
+  p.els['shortcut-btn'].fire('click');
+  assert.equal(p.els['shortcut-box'].hidden, false);
+  assert.equal(p.els['shortcut-title'].textContent, '바탕화면에 아이콘 두기');
+  assert.equal(p.els['shortcut-file-row'].hidden, false);
+  assert.equal(p.els['shortcut-open-row'].hidden, true);
+  assert.equal(p.els['shortcut-reopen-row'].hidden, true);
+  assert.equal(p.els['shortcut-copy-btn'].hidden, false);
+  assert.match(stepTexts(p).join(' '), /전송, 저장 및 공유/);
+  const got = captureDownloads(p);
+  p.els['shortcut-file-btn'].fire('click');
+  assert.equal(got.length, 1);
+  assert.equal(got[0].name, '칠팔이 호출.url');
+  assert.equal(got[0].blob.text, `[InternetShortcut]\r\nURL=${TEACHER_LINK}\r\nIconFile=${SCREEN_BASE}icon/chilpari.ico\r\nIconIndex=0\r\n`);
+  assert.match(p.els['shortcut-msg'].textContent, /바탕화면으로 끌어다 놓으세요/);
+  assert.equal(p.all('sendCall').length, 0, '서버로 아무것도 보내지 않는다');
+  p.els['shortcut-btn'].fire('click');
+  assert.equal(p.els['shortcut-box'].hidden, true, '한 번 더 누르면 닫힌다');
+});
+
+test('바로가기: 맥은 .webloc, 열쇠를 기억에서 꺼낸 창(주소에 열쇠 없음)도 파일에는 열쇠가 든다', () => {
+  const p = openPage({ stored: saved(), ua: SHORTCUT_UA.mac, urlKey: null, storedKey: TK });
+  p.els['shortcut-btn'].fire('click');
+  const got = captureDownloads(p);
+  p.els['shortcut-file-btn'].fire('click');
+  assert.equal(got[0].name, '칠팔이 호출.webloc');
+  assert.ok(got[0].blob.text.includes(`<string>${TEACHER_LINK.replace('&', '&amp;')}</string>`));
+});
+
+test('바로가기: 안드로이드는 홈 화면에 추가 순서. 주소에 열쇠가 없으면 교사용 링크로 새로 열기를 먼저 보인다', () => {
+  let p = openPage({ stored: saved(), ua: SHORTCUT_UA.android, touch: 5 });
+  p.els['shortcut-btn'].fire('click');
+  assert.equal(p.els['shortcut-title'].textContent, '홈 화면에 아이콘 두기');
+  assert.equal(p.els['shortcut-file-row'].hidden, true);
+  assert.equal(p.els['shortcut-reopen-row'].hidden, true);
+  assert.match(stepTexts(p).join(' '), /홈 화면에 추가/);
+  p = openPage({ stored: saved(), ua: SHORTCUT_UA.android, touch: 5, urlKey: null, storedKey: TK });
+  p.els['shortcut-btn'].fire('click');
+  assert.equal(p.els['shortcut-reopen-row'].hidden, false);
+  assert.equal(p.els['shortcut-reopen'].href, TEACHER_LINK, '학교 서버의 교사용 링크를 곧바로 연다');
+});
+
+test('바로가기: 카카오톡 안 브라우저는 카드를 먼저 한 번 열고, 바깥 브라우저 단추는 kakaotalk:// 주소다(탭마다 한 번)', () => {
+  const p = openPage({ stored: saved(), ua: SHORTCUT_UA.iosKakao, touch: 5 });
+  assert.equal(p.els['shortcut-box'].hidden, false, '저절로 열린다');
+  assert.equal(p.els['shortcut-box'].className, 'inapp');
+  assert.match(p.els['shortcut-title'].textContent, /카카오톡에서는 바로가기를 만들 수 없어요/);
+  assert.equal(p.els['shortcut-open-row'].hidden, false);
+  assert.equal(p.els['shortcut-open'].textContent, '사파리로 열기');
+  assert.equal(p.els['shortcut-open'].href, 'kakaotalk://web/openExternal?url=' + encodeURIComponent(TEACHER_LINK));
+  assert.equal(p.sessionStore['chilpari.shortcutInappSeen'], '1', '이 탭에서는 다시 저절로 열지 않게 적어 둔다');
+});
+
+test('바로가기: 안드로이드 밴드 안 브라우저는 intent://로 크롬을 연다', () => {
+  const p = openPage({ stored: saved(), ua: SHORTCUT_UA.andBand, touch: 5 });
+  assert.equal(p.els['shortcut-open'].href, 'intent://' + TEACHER_LINK.slice(8) + '#Intent;scheme=https;package=com.android.chrome;end');
+  assert.equal(p.els['shortcut-open'].textContent, '크롬으로 열기');
+});
+
+test('바로가기: 다 만들었어요 → 머리줄 단추를 숨기고 맨 아래 작은 단추만 남긴다. 바로가기로 열린 창에서는 둘 다 숨긴다', () => {
+  const p = openPage({ stored: saved(), ua: SHORTCUT_UA.win });
+  p.els['shortcut-btn'].fire('click');
+  p.els['shortcut-done-btn'].fire('click');
+  assert.equal(p.storage['chilpari.shortcutHidden'], '1');
+  assert.equal(p.els['shortcut-box'].hidden, true);
+  assert.equal(p.els['shortcut-btn'].hidden, true);
+  assert.equal(p.els['shortcut-foot'].hidden, false);
+  p.els['shortcut-foot-btn'].fire('click');
+  assert.equal(p.els['shortcut-box'].hidden, false, '맨 아래 단추로 다시 연다');
+  const app = openPage({ stored: saved(), ua: SHORTCUT_UA.win, displayMode: 'standalone' });
+  assert.equal(app.els['shortcut-btn'].hidden, true);
+  assert.equal(app.els['shortcut-foot'].hidden, true);
+  const kakaoApp = openPage({ stored: saved(), ua: SHORTCUT_UA.iosKakao, touch: 5, extraStorage: { 'chilpari.shortcutHidden': '1' } });
+  assert.equal(kakaoApp.els['shortcut-box'].hidden, true, '숨기기를 고른 선생님에게는 앱 안에서도 저절로 열지 않는다');
+});
+
+test('바로가기: 열쇠가 없는 이행 중 서버는 링크를 만들 수 없어 파일·복사·바깥 브라우저 단추를 숨기고 메뉴 순서만 보인다', () => {
+  const p = openPage({ stored: saved(), ua: SHORTCUT_UA.win, required: false, urlKey: null });
+  p.els['shortcut-btn'].fire('click');
+  assert.equal(p.els['shortcut-file-row'].hidden, true);
+  assert.equal(p.els['shortcut-copy-btn'].hidden, true);
+  assert.ok(stepTexts(p).length > 0);
+});
+
+test('바로가기: 링크 복사는 클립보드가 없으면 링크 칸을 보이고 골라 둔다', () => {
+  const p = openPage({ stored: saved(), ua: SHORTCUT_UA.win });
+  p.sandbox.document.execCommand = () => false;
+  p.els['shortcut-link-text'].select = () => {};
+  p.els['shortcut-link-text'].focus = () => {};
+  p.els['shortcut-btn'].fire('click');
+  p.els['shortcut-copy-btn'].fire('click');
+  assert.equal(p.els['shortcut-link-text'].hidden, false);
+  assert.equal(p.els['shortcut-link-text'].value, TEACHER_LINK);
+  assert.match(p.els['shortcut-msg'].textContent, /자동으로 복사하지 못했습니다/);
+});
+
+test('바로가기: 화면의 링크는 새 탭·opener 없음·referrer 없음', () => {
+  for (const id of ['shortcut-open', 'shortcut-reopen']) {
+    const tag = (PAGE.match(new RegExp(`<a [^>]*id="${id}"[^>]*>`)) || [''])[0];
+    for (const want of ['target="_blank"', 'rel="noopener noreferrer"', 'referrerpolicy="no-referrer"']) assert.ok(tag.includes(want), `${id} ${want}`);
+  }
 });

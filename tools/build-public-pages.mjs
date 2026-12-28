@@ -4,6 +4,7 @@
 //   /guide/          설치 안내(관리자용)    ← docs/install-guide.md를 변환
 //   /guide/teacher/  선생님 안내            ← docs/teacher-guide.md를 변환
 //   /guide/images/   설치 안내 그림         ← docs/images/install/에서 안내가 쓰는 것만 복사
+//   /icon/           칠팔이 아이콘(교사용 웹·보드 탭 아이콘, 바로가기 아이콘) ← public-site/icon/ 그대로(tools/make-app-icons.mjs가 만듦)
 //   /update/         서버 업데이트 페이지   ← public-site/update/ 그대로 + key.js(공개키, server/ScreenUpdate.js에서) + core/(core/update-page.js와 그 import)
 // 화면 코드 묶음(/api<N>/)은 tools/build-screen-site.mjs가 만들고, 이 파일은 그 옆에 페이지만 더한다(묶음은 건드리지 않는다).
 //
@@ -32,6 +33,9 @@ export const GUIDES = Object.freeze([
 ]);
 const IMAGE_SRC_DIR = 'images/install/'; // docs/ 기준
 const IMAGE_OUT_DIR = 'guide/images/';
+// 아이콘: 학교 서버가 SCREEN_PAGE_URL + 'icon/…'로 가리킨다(server/ScreenUpdate.js appIconUrls_). 이름을 바꾸면 그쪽도 함께
+export const ICON_OUT_DIR = 'icon/';
+export const ICON_FILES = Object.freeze(['chilpari-192.png', 'chilpari-512.png', 'chilpari.ico']);
 
 // server/README.md의 `- 템플릿 사본 만들기: <주소> <!-- gitleaks:allow ... -->` 한 줄에서 주소를 읽는다
 export function readTemplateUrl(serverReadme) {
@@ -185,9 +189,13 @@ export function buildUpdatePage({ update, coreSources, publicKey }) {
 
 // 저장소 원본 → { '사이트 경로': 글 또는 Buffer }
 // updatePublicKey: 업데이트 페이지에 넣을 공개키(없으면 screenUpdateJs의 SCREEN_PUBLIC_KEY). 로컬 시험 서버가 일회용 키를 넣을 때만 준다
-export function buildPublicPages({ landing, css, guides, images, serverReadme, update, coreSources, screenUpdateJs, updatePublicKey = null }) {
+export function buildPublicPages({ landing, css, guides, images, icons, serverReadme, update, coreSources, screenUpdateJs, updatePublicKey = null }) {
   const templateUrl = readTemplateUrl(serverReadme);
   const files = { 'index.html': landing, 'site.css': css };
+  for (const name of ICON_FILES) {
+    if (!icons || !Buffer.isBuffer(icons[name])) throw new Error(`public-site/icon/${name}가 없습니다 (node tools/make-app-icons.mjs)`);
+    files[ICON_OUT_DIR + name] = icons[name];
+  }
   const used = new Set();
   for (const g of GUIDES) {
     const md = guides[g.md];
@@ -221,12 +229,15 @@ export function readPublicSources(root = ROOT) {
       }
     },
   });
+  const icons = {};
+  for (const name of ICON_FILES) icons[name] = readFileSync(join(root, 'public-site', 'icon', name));
   const update = {};
   for (const name of UPDATE_FILES) update[name] = readFileSync(join(root, 'public-site', 'update', name), 'utf8');
   const coreSources = {};
   for (const n of readdirSync(join(root, 'core'))) if (n.endsWith('.js') && !n.endsWith('.test.js')) coreSources[n.slice(0, -3)] = readFileSync(join(root, 'core', n), 'utf8');
   return {
     update,
+    icons,
     coreSources,
     screenUpdateJs: readFileSync(join(root, 'server', 'ScreenUpdate.js'), 'utf8'),
     landing: readFileSync(join(root, 'public-site', 'index.html'), 'utf8'),
