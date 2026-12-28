@@ -20,8 +20,7 @@ function doGet(e) {
     tpl.previewLay = preview.lay;
     tpl.previewMode = preview.mode;
     screenShellFields_(tpl); // 화면 코드 업데이트 껍데기 설정 (server/ScreenUpdate.js)
-    return tpl
-      .evaluate()
+    return withAppIcon_(tpl.evaluate())
       .setTitle('칠팔이 보드')
       .addMetaTag('viewport', 'width=device-width, initial-scale=1');
   }
@@ -33,9 +32,9 @@ function doGet(e) {
     tpl.keyRequired = keyInfo.required ? 'yes' : 'no';
     tpl.approveBase = keyInfo.required ? webAppUrl_() : ''; // 승인 화면 주소. 옛 화면 코드(`이어서 승인` 카드)와의 약속이라 남긴다 (열쇠가 없는 서버는 승인이 없다)
     tpl.teacherGuide = guideUrls_().teacher; // 머리줄 `사용법` 링크(교사 안내, 공개 값. server/ScreenUpdate.js)
+    tpl.appIcon = appIconUrls_().ico; // `바로가기 만들기`의 윈도우 바로가기 파일 아이콘(공개 값, 자동 업데이트를 껐으면 ''). 2026-12-28
     screenShellFields_(tpl);
-    return tpl
-      .evaluate()
+    return withAppIcon_(tpl.evaluate()) // 탭·바로가기·홈 화면 아이콘 (docs/design-teacher-shortcut.md)
       .setTitle('칠팔이 호출')
       .addMetaTag('viewport', 'width=device-width, initial-scale=1');
   }
@@ -45,8 +44,7 @@ function doGet(e) {
     const r = e.parameter && typeof e.parameter.r === 'string' && pairing_.isRequestId(e.parameter.r) ? e.parameter.r : '';
     const tpl = HtmlService.createTemplateFromFile('ApprovePage');
     tpl.requestId = r;
-    return tpl
-      .evaluate()
+    return withAppIcon_(tpl.evaluate())
       .setTitle('칠팔이 칠판 연결')
       .addMetaTag('viewport', 'width=device-width, initial-scale=1');
   }

@@ -23,6 +23,21 @@ function guideUrls_() {
   return { install: SCREEN_PAGE_URL + 'guide/', teacher: SCREEN_PAGE_URL + 'guide/teacher/', update: SCREEN_PAGE_URL + 'update/' };
 }
 
+// 칠팔이 아이콘 주소(2026-12-28, docs/design-teacher-shortcut.md): 같은 공개 페이지의 정적 그림(/icon/, tools/make-app-icons.mjs).
+// png는 탭·바로가기·홈 화면 아이콘(HtmlOutput.setFaviconUrl), ico는 교사용 웹이 만드는 윈도우 바로가기 파일(.url)의 아이콘.
+// 화면 자동 업데이트를 끈 학교는 공개 페이지에 아무것도 묻지 않기로 했으므로 아이콘도 쓰지 않는다(빈 값, 브라우저 기본 아이콘).
+// 아이콘 요청에는 학교 정보가 없다: 탭 아이콘은 바깥 페이지(script.google.com)가 받고 브라우저 기본 정책상 Referer는 많아야 출처뿐이다(열쇠가 든 주소 전체는 가지 않는다).
+function appIconUrls_() {
+  if (!screenUpdateEnabled_()) return { png: '', ico: '' };
+  return { png: SCREEN_PAGE_URL + 'icon/chilpari-192.png', ico: SCREEN_PAGE_URL + 'icon/chilpari.ico' };
+}
+
+// HtmlOutput에 탭 아이콘을 붙인다(자동 업데이트를 껐으면 그대로)
+function withAppIcon_(output) {
+  const png = appIconUrls_().png;
+  return png ? output.setFaviconUrl(png) : output;
+}
+
 // 자동 업데이트가 켜져 있나. 값이 없거나 'off'가 아니면 켜짐(기본)
 function screenUpdateEnabled_() {
   try {

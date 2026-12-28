@@ -9,7 +9,7 @@ const SERVER_DIR = new URL('../server/', import.meta.url);
 
 // vm 안에서 만든 배열은 이 파일의 배열과 종류가 달라서, 값만 비교할 때 쓴다
 function htmlOutput(content) {
-  const out = { content, title: '', meta: {}, width: null, height: null, getContent: () => out.content, setTitle(t) { out.title = t; return out; }, addMetaTag(k, v) { out.meta[k] = v; return out; }, setWidth(w) { out.width = w; return out; }, setHeight(h) { out.height = h; return out; } };
+  const out = { content, title: '', meta: {}, favicon: '', width: null, height: null, getContent: () => out.content, setTitle(t) { out.title = t; return out; }, setFaviconUrl(u) { out.favicon = u; return out; }, addMetaTag(k, v) { out.meta[k] = v; return out; }, setWidth(w) { out.width = w; return out; }, setHeight(h) { out.height = h; return out; } };
   return out;
 }
 
