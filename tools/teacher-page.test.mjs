@@ -194,7 +194,8 @@ function openPage({ stored = null, storageFails = false, setItemFails = false, s
     timers.shift().fn();
     return true;
   };
-  return { els, storage, sessionStore, pending, sandbox, sel, last, all, clock, timers, fire, runTimer, setVisible };
+  const fireDoc = (type, ev) => (docListeners[type] ?? []).forEach((fn) => fn(ev));
+  return { els, storage, sessionStore, pending, sandbox, sel, last, all, clock, timers, fire, runTimer, setVisible, fireDoc };
 }
 
 const saved = (o = {}) => JSON.stringify({ v: 1, name: '가명교사', ...o });
@@ -2255,4 +2256,388 @@ test('수업 링크: 지우기, 오류 문구, 틀린 주소는 서버를 부르
   p.els['link-save-btn'].fire('click');
   p.last('saveNotices').ok({ ok: false, error: 'busy' });
   assert.match(p.els['link-msg'].textContent, /다른 요청을 처리 중/);
+});
+
+// ---------- 자리 반영 (2026-12-27 결정, 3판: 끌어 놓기. docs/design-seat-layout.md) ----------
+const SEAT_PREFS = 'chilpari.seatView';
+const LAYOUT_1_1 = { rows: 2, cols: 2, cells: [12, 0, 1, 7], savedAt: '2026-03-02T01:00:00.000Z' }; // 7번은 명단에 없다, 2번은 자리 없음
+const withSeats = (seats) => ({ ...STUDENTS_1_1, seats, seatsVersion: 2 });
+const G_ = -1;
+// 자리 격자의 칸 글자: 학생 자리는 '번호 이름', 빈 자리·빈 공간은 ''. 교탁 표시 위치와 뒤집기 단추도 돌려준다
+function seatCells(container) {
+  const wrap = container.children[0];
+  const gridIdx = wrap.children.findIndex((c) => c.className === 'seat-grid');
+  const frontEl = wrap.children.find((c) => c.className === 'seat-front');
+  const front = wrap.children.indexOf(frontEl) < gridIdx ? 'top' : 'bottom';
+  const cells = wrap.children[gridIdx].children.map((b) => (b.children.length === 2 ? `${b.children[0].textContent} ${b.children[1].textContent}` : b.textContent));
+  return { front, cells, buttons: wrap.children[gridIdx].children, flip: frontEl.children[1] };
+}
+const trayEl = (p) => p.els['seat-view'].children[2];
+const trayLabels = (el) => el.children.filter((b) => b.children.length === 2).map((b) => `${b.children[0].textContent} ${b.children[1].textContent}`);
+function openSeats(seats, opts = {}) {
+  const p = openPage({ stored: saved({ grade: 1, class: 1 }), ...opts });
+  p.last('listClasses').ok(CLASSES);
+  p.last('listStudents').ok(seats === undefined ? STUDENTS_1_1 : withSeats(seats));
+  return p;
+}
+// 끌어 놓기 흉내: 포인터 이벤트는 문서가 받고, 손가락 아래 칸은 elementFromPoint가 준다
+function pointer(p, type, x, y, extra = {}) {
+  p.fireDoc(type, { pointerId: 1, clientX: x, clientY: y, preventDefault() { this.prevented = true; }, ...extra });
+}
+function mouseDrag(p, from, to) {
+  from.fire('pointerdown', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 0, clientY: 0 });
+  p.sandbox.document.elementFromPoint = () => to;
+  pointer(p, 'pointermove', 30, 0);
+  pointer(p, 'pointerup', 30, 0);
+}
+const runMs = (p, ms) => { const i = p.timers.findIndex((t) => t.ms === ms); assert.ok(i >= 0, `${ms}ms 타이머`); p.timers.splice(i, 1)[0].fn(); };
+const hasMs = (p, ms) => p.timers.some((t) => t.ms === ms);
+const seatSaves = (p) => p.all('listStudents').filter((c) => c.args.length === 3);
+
+test('자리: 옛 서버(seats 칸 없음)는 번호순으로만 보인다', () => {
+  const p = openSeats(undefined);
+  assert.equal(p.els['seat-view'].hidden, true);
+  assert.equal(p.els.students.hidden, false);
+  assert.equal(p.els['seat-saved'].textContent, '');
+  assert.deepEqual(studentLabels(p), ['1 가명일', '2 가명 이', '12 테스트열둘']);
+});
+
+test('자리: 자리표가 없으면 기본(짝 3분단, 번호순)이 곧 학생 칸이다. 누르면 고른다', () => {
+  const p = openSeats(null);
+  assert.equal(p.els.students.hidden, true, '번호순 칸은 없다');
+  assert.equal(p.els['seat-view'].hidden, false);
+  const g = seatCells(p.els['seat-view']);
+  assert.equal(g.front, 'top');
+  assert.deepEqual(g.cells, ['1번 가명일', '2번 가명 이', '', '12번 테스트열둘', '', '', '', '']);
+  assert.equal(g.buttons[2].className, 'seat gap');
+  assert.equal(g.buttons[4].className, 'seat empty');
+  assert.match(p.els['seat-saved'].textContent, /기본 자리/);
+  assert.match(p.els['seat-saved'].textContent, /끌어 다른 자리에/);
+  g.buttons[1].fire('click');
+  assert.deepEqual(p.sel().student, { number: 2, name: '가명 이' });
+  assert.equal(seatSaves(p).length, 0, '보기만 해서는 저장하지 않는다');
+  assert.equal(p.els['seat-toast'].hidden, true);
+});
+
+test('자리: 저장된 자리표는 교탁이 위인 모양, 명단에 없는 번호는 빈 자리, 자리 없는 학생은 자리 없음, 검색은 흐리게', () => {
+  const p = openSeats(LAYOUT_1_1);
+  assert.equal(p.els.students.hidden, true);
+  const g = seatCells(p.els['seat-view']);
+  assert.equal(g.front, 'top');
+  assert.deepEqual(g.cells, ['12번 테스트열둘', '', '1번 가명일', '']);
+  assert.deepEqual(trayLabels(trayEl(p)), ['2번 가명 이']);
+  assert.match(p.els['seat-saved'].textContent, /3월 2일 저장/);
+  g.buttons[2].fire('click');
+  assert.deepEqual(p.sel().student, { number: 1, name: '가명일' });
+  assert.match(seatCells(p.els['seat-view']).buttons[2].className, /selected/);
+  p.els.search.value = '12';
+  p.els.search.fire('input');
+  const dim = seatCells(p.els['seat-view']).buttons.map((b) => /dim/.test(b.className));
+  assert.deepEqual(dim, [false, false, true, false]);
+  assert.match(trayEl(p).children[0].className, /dim/);
+});
+
+test('자리: 교탁 뒤집기는 작은 단추로, 이 기기에만 { flip }만 기억한다', () => {
+  const p = openSeats(LAYOUT_1_1);
+  seatCells(p.els['seat-view']).flip.fire('click');
+  const g = seatCells(p.els['seat-view']);
+  assert.equal(g.front, 'bottom');
+  assert.deepEqual(g.cells, ['', '1번 가명일', '', '12번 테스트열둘']);
+  assert.equal(g.flip.title, '교탁을 위로 (이 기기에만)');
+  assert.deepEqual(JSON.parse(p.storage[SEAT_PREFS]), { flip: true });
+  const again = openSeats(LAYOUT_1_1, { extraStorage: { [SEAT_PREFS]: '{"view":"list","flip":true}' } });
+  assert.equal(again.els['seat-view'].hidden, false, '옛 번호순 보기 설정은 무시한다');
+  assert.equal(seatCells(again.els['seat-view']).front, 'bottom');
+});
+
+test('자리: PC 마우스로 끌어 맞바꾸면 바로 보이고 1초 뒤 저장, 끈 뒤의 click은 고르기가 아니다', () => {
+  const p = openSeats(null);
+  const g = seatCells(p.els['seat-view']);
+  // 8px 안의 움직임은 끌기가 아니다
+  g.buttons[0].fire('pointerdown', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 0, clientY: 0 });
+  pointer(p, 'pointermove', 5, 5);
+  assert.doesNotMatch(g.buttons[0].className, /lift/);
+  pointer(p, 'pointerup', 5, 5);
+  // 1번을 12번 자리로
+  const target = g.buttons[3];
+  g.buttons[0].fire('pointerdown', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 0, clientY: 0 });
+  p.sandbox.document.elementFromPoint = () => target;
+  pointer(p, 'pointermove', 40, 0);
+  assert.match(g.buttons[0].className, /lift/);
+  assert.match(target.className, /over/);
+  pointer(p, 'pointerup', 40, 0);
+  g.buttons[0].fire('click');
+  assert.equal(p.sel().student, null, '끌기 끝의 click은 고르지 않는다');
+  assert.deepEqual(seatCells(p.els['seat-view']).cells.slice(0, 4), ['12번 테스트열둘', '2번 가명 이', '', '1번 가명일']);
+  assert.equal(p.els['seat-toast'].hidden, false);
+  assert.match(p.els['seat-toast-text'].textContent, /자리를 바꿨습니다/);
+  assert.equal(p.els['seat-undo-btn'].hidden, false);
+  assert.equal(seatSaves(p).length, 0, '바로 보내지 않는다');
+  runMs(p, 1000);
+  const call = p.last('listStudents');
+  assert.deepEqual(plain(call.args), [1, 1, { seats: { rows: 1, cols: 8, cells: [12, 2, G_, 1, 0, G_, 0, 0] } }]);
+  call.ok(withSeats({ rows: 1, cols: 8, cells: [12, 2, G_, 1, 0, G_, 0, 0], names: ['테스트열둘', '가명 이', '', '가명일', '', '', '', ''], savedAt: '2026-03-02T01:00:00.000Z' }));
+  assert.match(p.els['seat-saved'].textContent, /3월 2일 저장/);
+  // 그다음 짧은 누르기는 다시 고르기
+  seatCells(p.els['seat-view']).buttons[1].fire('pointerdown', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 0, clientY: 0 });
+  pointer(p, 'pointerup', 0, 0);
+  seatCells(p.els['seat-view']).buttons[1].fire('click');
+  assert.deepEqual(p.sel().student, { number: 2, name: '가명 이' });
+});
+
+test('자리: 터치는 길게 누른 뒤 끈다. 그전에 움직이면 화면 밀기, 끄는 동안만 밀림을 막는다', () => {
+  const p = openSeats(null);
+  let g = seatCells(p.els['seat-view']);
+  const touch = { pointerId: 1, pointerType: 'touch', clientX: 0, clientY: 0 };
+  // 길게 누르기 전에 움직였다: 끌기가 아니다
+  g.buttons[1].fire('pointerdown', touch);
+  assert.ok(hasMs(p, 400));
+  pointer(p, 'pointermove', 0, 30);
+  assert.ok(!hasMs(p, 400), '길게 누르기를 취소한다');
+  const scroll = { cancelable: true, preventDefault() { this.prevented = true; } };
+  p.fireDoc('touchmove', scroll);
+  assert.equal(scroll.prevented, undefined, '끌기 전에는 화면이 밀린다');
+  // 길게 눌렀다가 빈 자리로
+  g.buttons[1].fire('pointerdown', touch);
+  runMs(p, 400);
+  assert.match(g.buttons[1].className, /lift/);
+  const drag = { cancelable: true, preventDefault() { this.prevented = true; } };
+  p.fireDoc('touchmove', drag);
+  assert.equal(drag.prevented, true, '끄는 동안은 화면이 밀리지 않는다');
+  p.sandbox.document.elementFromPoint = () => g.buttons[7];
+  pointer(p, 'pointermove', 200, 0);
+  pointer(p, 'pointerup', 200, 0);
+  g = seatCells(p.els['seat-view']);
+  assert.deepEqual(g.cells, ['1번 가명일', '', '', '12번 테스트열둘', '', '', '', '2번 가명 이']);
+  // 짧게 누르면 고르기 (길게 누르기 타이머는 손을 떼면 사라진다)
+  g.buttons[0].fire('pointerdown', touch);
+  pointer(p, 'pointerup', 0, 0);
+  assert.ok(!hasMs(p, 400));
+  g.buttons[0].fire('click');
+  assert.deepEqual(p.sel().student, { number: 1, name: '가명일' });
+  // 브라우저가 끌기를 가져가면(pointercancel) 그대로 둔다
+  g.buttons[0].fire('pointerdown', touch);
+  runMs(p, 400);
+  pointer(p, 'pointercancel', 0, 0);
+  assert.deepEqual(seatCells(p.els['seat-view']).cells[0], '1번 가명일');
+});
+
+test('자리: 되돌리기는 보내기 전이면 저장을 버리고, 저장한 뒤면 바꾸기 전으로 다시 저장한다(기본이었으면 지운다)', () => {
+  const p = openSeats(null);
+  let g = seatCells(p.els['seat-view']);
+  mouseDrag(p, g.buttons[0], g.buttons[1]);
+  assert.deepEqual(seatCells(p.els['seat-view']).cells.slice(0, 2), ['2번 가명 이', '1번 가명일']);
+  p.els['seat-undo-btn'].fire('click');
+  assert.deepEqual(seatCells(p.els['seat-view']).cells.slice(0, 2), ['1번 가명일', '2번 가명 이']);
+  assert.ok(!hasMs(p, 1000), '보낼 저장이 없다');
+  assert.equal(seatSaves(p).length, 0);
+  assert.match(p.els['seat-toast-text'].textContent, /되돌렸습니다/);
+  assert.equal(p.els['seat-undo-btn'].hidden, true);
+  // 저장한 뒤 되돌리기
+  g = seatCells(p.els['seat-view']);
+  mouseDrag(p, g.buttons[0], g.buttons[1]);
+  runMs(p, 1000);
+  p.last('listStudents').ok(withSeats({ rows: 1, cols: 8, cells: [2, 1, G_, 12, 0, G_, 0, 0], names: ['가명 이', '가명일', '', '테스트열둘', '', '', '', ''], savedAt: '2026-03-02T01:00:00.000Z' }));
+  p.els['seat-undo-btn'].fire('click');
+  assert.deepEqual(seatCells(p.els['seat-view']).cells.slice(0, 2), ['1번 가명일', '2번 가명 이']);
+  runMs(p, 1000);
+  assert.deepEqual(plain(p.last('listStudents').args), [1, 1, { seats: null }]);
+});
+
+test('자리: 1초 안에 여러 번 옮기면 마지막 것 하나만 보내고, 실패하면 서버에 있던 자리로 되돌린다', () => {
+  const p = openSeats(LAYOUT_1_1);
+  let g = seatCells(p.els['seat-view']);
+  mouseDrag(p, g.buttons[0], g.buttons[1]); // 12번 → 빈 자리
+  g = seatCells(p.els['seat-view']);
+  mouseDrag(p, trayEl(p).children[0], g.buttons[0]); // 자리 없음의 2번 → 빈 자리
+  assert.deepEqual(seatCells(p.els['seat-view']).cells, ['2번 가명 이', '12번 테스트열둘', '1번 가명일', '']);
+  assert.equal(p.els['seat-view'].children.length, 1, '자리 없음 줄이 사라진다');
+  assert.equal(p.timers.filter((t) => t.ms === 1000).length, 1);
+  runMs(p, 1000);
+  assert.equal(seatSaves(p).length, 1);
+  assert.deepEqual(plain(p.last('listStudents').args[2]), { seats: { rows: 2, cols: 2, cells: [2, 12, 1, 0] } }, '명단에 없는 7번은 빈 자리로');
+  p.last('listStudents').ok({ ok: false, error: 'busy' });
+  assert.deepEqual(seatCells(p.els['seat-view']).cells, ['12번 테스트열둘', '', '1번 가명일', '']);
+  assert.match(p.els['seat-toast'].className, /bad/);
+  assert.match(p.els['seat-toast-text'].textContent, /다른 선생님이 저장하는 중/);
+  assert.equal(p.els['seat-undo-btn'].hidden, true);
+  // 네트워크 실패도 같다
+  g = seatCells(p.els['seat-view']);
+  mouseDrag(p, g.buttons[0], g.buttons[2]);
+  runMs(p, 1000);
+  p.last('listStudents').fail(new Error('net'));
+  assert.deepEqual(seatCells(p.els['seat-view']).cells, ['12번 테스트열둘', '', '1번 가명일', '']);
+});
+
+test('자리: 학급을 바꾸면 기다리던 저장을 바로 보낸다', () => {
+  const p = openSeats(null);
+  const g = seatCells(p.els['seat-view']);
+  mouseDrag(p, g.buttons[0], g.buttons[1]);
+  chip(p, '1학년 2반').fire('click');
+  const save = seatSaves(p).at(-1);
+  assert.deepEqual(plain(save.args), [1, 1, { seats: { rows: 1, cols: 8, cells: [2, 1, G_, 12, 0, G_, 0, 0] } }]);
+  assert.equal(p.els['seat-toast'].hidden, true);
+  p.last('listStudents').ok({ ...STUDENTS_1_2, seats: null, seatsVersion: 2 });
+  assert.deepEqual(seatCells(p.els['seat-view']).cells.slice(0, 2), ['1번 샘플하나', '2번 샘플둘']);
+  // 앞 반 저장의 응답은 지금 화면을 바꾸지 않고, 실패만 알린다
+  save.ok({ ok: false, error: 'busy' });
+  assert.deepEqual(seatCells(p.els['seat-view']).cells.slice(0, 2), ['1번 샘플하나', '2번 샘플둘']);
+  assert.match(p.els['seat-toast-text'].textContent, /1학년 1반 자리를 저장하지 못했습니다/);
+});
+
+test('자리: 1판 서버(seatsVersion 없음)는 자리 모양만 보이고 끌기는 서버 업데이트를 안내한다', () => {
+  const q = openPage({ stored: saved({ grade: 1, class: 1 }) });
+  q.last('listClasses').ok(CLASSES);
+  q.last('listStudents').ok({ ...STUDENTS_1_1, seats: { rows: 1, cols: 2, cells: [1, 2], savedAt: '2026-03-02T01:00:00.000Z' } });
+  assert.equal(q.els['seat-view'].hidden, false);
+  assert.match(q.els['seat-saved'].textContent, /서버를 새 버전으로/);
+  const g = seatCells(q.els['seat-view']);
+  assert.equal((g.buttons[0].listeners.pointerdown ?? []).length, 0, '끌 수 없다');
+  g.buttons[0].fire('click');
+  assert.deepEqual(q.sel().student, { number: 1, name: '가명일' });
+});
+
+test('자리: 이름 사본과 다른 학생이 그 번호에 오면 확인 필요, 맞는 학생을 끌어 놓으면 정리해 저장한다', () => {
+  // 저장할 때 1번 자리는 '가명옛날', 2번 자리는 '가명일'이었다(번호가 바뀜): 지금 1번은 가명일
+  const p = openSeats({ rows: 1, cols: 3, cells: [1, 2, -1], names: ['가명옛날', '가명일', ''], savedAt: '2026-03-02T01:00:00.000Z' });
+  const g = seatCells(p.els['seat-view']);
+  assert.deepEqual(g.cells.slice(0, 3), ['확인 필요 가명옛날', '확인 필요 가명일', '']);
+  assert.equal(g.cells.length, 9, '자리 없는 학생 3명을 놓을 뒷줄을 더해 보인다');
+  assert.match(p.els['seat-saved'].textContent, /확인할 자리가 2곳/);
+  assert.deepEqual(trayLabels(trayEl(p)), ['1번 가명일', '2번 가명 이', '12번 테스트열둘']);
+  // 자리 없음의 2번을 첫 자리(확인 필요)로
+  mouseDrag(p, trayEl(p).children[1], g.buttons[0]);
+  assert.match(p.els['seat-toast-text'].textContent, /명단이 바뀐 자리 2곳도 정리/);
+  assert.deepEqual(seatCells(p.els['seat-view']).cells.slice(0, 3), ['2번 가명 이', '1번 가명일', ''], '가명일은 이름을 따라 1번으로 앉는다');
+  runMs(p, 1000);
+  assert.deepEqual(plain(p.last('listStudents').args[2]), { seats: { rows: 3, cols: 3, cells: [2, 1, G_, 0, 0, G_, 0, 0, G_] } });
+});
+
+// ---------- 예약 호출 (2026-12-27) ----------
+// T0 = 한국 시간 10:00. 종 시간: 1교시 09:00 … 3교시 10:50, 4교시 11:45, 5교시 13:30
+const BELLS_ANSWER = { ...CLASSES, schedule: true, bells: { periods: [{ start: '09:00', end: '09:45' }, { start: '09:55', end: '10:40' }, { start: '10:50', end: '11:35' }, { start: '11:45', end: '12:30' }, { start: '13:30', end: '14:15' }] } };
+const AT_3 = T0 + 50 * 60_000; // 10:50
+const schedResult = (n, at, label) => ({ ok: true, call: { id: hexId(n), status: 'SCHEDULED', at: iso(at), label, createdAt: iso(at), expiresAt: iso(at + 600_000) }, scheduled: [], apiVersion: 1 });
+function readyWithBells() {
+  const p = openPage({ stored: saved() });
+  p.last('listClasses').ok(BELLS_ANSWER);
+  chip(p, '1학년 1반').fire('click');
+  p.last('listStudents').ok(STUDENTS_1_1);
+  student(p, '2 가명 이').fire('click');
+  return p;
+}
+const periodLabels = (p) => p.els['period-chips'].children.map((c) => c.textContent);
+
+test('예약: [예약]을 누르면 남은 교시 단추와 시각 칸이 나오고, 교시로 예약하면 sendCall에 at을 붙인다', () => {
+  const p = readyWithBells();
+  assert.equal(p.els['when-box'].hidden, true, '처음은 지금 보내기');
+  assert.equal(p.els['call-btn'].textContent, '호출하기');
+  p.els['when-later-btn'].fire('click');
+  assert.equal(p.els['when-box'].hidden, false);
+  assert.deepEqual(periodLabels(p), ['3교시 시작 10:50', '4교시 시작 11:45', '5교시 시작 13:30'], '이미 시작한 교시는 없다');
+  assert.equal(p.els['call-btn'].textContent, '예약하기');
+  assert.equal(p.els['class-call-btn'].textContent, '반 전체 예약');
+  p.els['period-chips'].children[0].fire('click');
+  p.els['call-btn'].fire('click');
+  const call = p.last('sendCall');
+  assert.deepEqual(plain(call.args[0].at), { period: 3 });
+  call.ok(schedResult(1, AT_3, '3교시 시작(10:50)'));
+  assert.match(p.els['call-msg'].textContent, /예약했습니다 \(3교시 시작\(10:50\)\)/);
+  assert.deepEqual(chips(p), ['예약']);
+  assert.equal(cardInfo(cardEls(p)[0]).time, hhmmss(AT_3).slice(0, 5) + ' 예약');
+  assert.equal(p.els['when-box'].hidden, true, '예약한 뒤에는 지금 보내기로 돌아간다');
+  assert.equal(p.els['call-btn'].textContent, '호출하기');
+  // 예약 시각까지는 묻지 않는다: 타이머는 예약 시각 + 1초 하나
+  assert.deepEqual(p.timers.map((t) => t.due), [AT_3 + 1000]);
+  p.fire();
+  assert.deepEqual(plain(p.last('getCallStatuses').args), [[hexId(1)]]);
+  p.last('getCallStatuses').ok({ ok: true, calls: [{ id: hexId(1), status: 'ACCEPTED', receivedAt: '', displayedAt: '', displayState: '' }], boards: { '1-1': null }, scheduled: [] });
+  assert.deepEqual(chips(p), ['접수'], '서버가 풀어 주면 보통 호출처럼 이어진다');
+});
+
+test('예약: 시각으로 예약, 고르지 않았거나 지난 시각이면 보내지 않는다', () => {
+  const p = readyWithBells();
+  p.els['when-later-btn'].fire('click');
+  p.els['call-btn'].fire('click');
+  assert.equal(p.all('sendCall').length, 0);
+  assert.match(p.els['call-msg'].textContent, /교시를 누르거나 시각/);
+  p.els['when-time'].value = '09:30';
+  p.els['call-btn'].fire('click');
+  assert.equal(p.all('sendCall').length, 0);
+  assert.match(p.els['call-msg'].textContent, /지난 시각/);
+  p.els['when-time'].value = '14:30';
+  p.els['call-btn'].fire('click');
+  assert.deepEqual(plain(p.last('sendCall').args[0].at), { time: '14:30' });
+});
+
+test('예약: 옛 서버(schedule 표시 없음)에서는 보낼 때 칸이 숨고 at을 보내지 않는다', () => {
+  const p = ready();
+  assert.equal(p.els['when-row'].hidden, true);
+  p.els['when-later-btn'].fire('click');
+  assert.equal(p.els['when-box'].hidden, true);
+  p.els['call-btn'].fire('click');
+  assert.equal(p.last('sendCall').args[0].at, undefined);
+});
+
+test('예약: 종 시간이 없으면 교시 단추 없이 시각 칸만, 반 전체 예약은 확인 문구에 시각이 나온다', () => {
+  const p = openPage({ stored: saved() });
+  p.last('listClasses').ok({ ...CLASSES, schedule: true });
+  chip(p, '1학년 1반').fire('click');
+  p.last('listStudents').ok(STUDENTS_1_1);
+  assert.equal(p.els['when-row'].hidden, false);
+  p.els['when-later-btn'].fire('click');
+  assert.deepEqual(periodLabels(p), []);
+  assert.equal(p.els['period-chips'].hidden, true);
+  p.els['when-time'].value = '14:30';
+  p.els['class-call-btn'].fire('click');
+  assert.match(p.els['confirm-text'].textContent, /1학년 1반 전체에 14:30에 호출을 예약할까요/);
+  assert.equal(p.els['confirm-yes-btn'].textContent, '예약하기');
+  p.els['confirm-yes-btn'].fire('click');
+  assert.equal(p.last('sendCall').args[0].type, 'CLASS');
+  assert.deepEqual(plain(p.last('sendCall').args[0].at), { time: '14:30' });
+});
+
+test('예약 목록: 열면 getCallStatuses(열쇠, [])로 받고, 보낸 사람이 보이며, [취소]는 내 예약에만 있고 sendCall cancel(이름 포함)이며 내 카드는 예약 취소가 된다', () => {
+  const p = readyWithBells();
+  p.els['when-later-btn'].fire('click');
+  p.els['period-chips'].children[0].fire('click');
+  p.els['call-btn'].fire('click');
+  p.last('sendCall').ok(schedResult(1, AT_3, '3교시 시작(10:50)'));
+  p.els['sched-open-btn'].fire('click');
+  assert.deepEqual(plain(p.last('getCallStatuses').args), [[]]);
+  const item = { id: hexId(1), at: iso(AT_3), label: '3교시 시작(10:50)', sender: '가명교사', grade: 1, class: 1, type: 'STUDENT', number: 2, name: '가명 이' };
+  const other = { ...item, id: hexId(2), sender: '다른교사' };
+  p.last('getCallStatuses').ok({ ok: true, calls: [], boards: {}, scheduled: [item, other] });
+  const rows = p.els['sched-list'].children;
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].children[0].textContent, '3교시 시작(10:50) · 1학년 1반 2번 가명 이');
+  assert.equal(rows[0].children[1].textContent, '가명교사 선생님 예약');
+  assert.equal(rows[1].children[1].textContent, '다른교사 선생님 예약');
+  assert.equal(rows[1].children.length, 2, '다른 선생님의 예약에는 [취소]가 없다');
+  rows[0].children[2].fire('click');
+  assert.deepEqual(plain(p.last('sendCall').args), [{ action: 'cancel', id: hexId(1), sender: '가명교사' }]);
+  p.last('sendCall').ok({ ok: true, canceled: hexId(1), scheduled: [other] });
+  assert.equal(p.els['sched-list'].children.length, 1);
+  assert.match(p.els['sched-msg'].textContent, /취소했습니다/);
+  assert.deepEqual(chips(p), ['예약 취소']);
+});
+
+test('예약 목록: 서버가 not_owner로 거절하면 안내하고 목록을 다시 받는다', () => {
+  const p = readyWithBells();
+  p.els['sched-open-btn'].fire('click');
+  p.last('getCallStatuses').ok({ ok: true, calls: [], boards: {}, scheduled: [{ id: hexId(6), at: iso(AT_3), label: '10:50', sender: '가명교사', grade: 1, class: 1, type: 'CLASS', number: null, name: '' }] });
+  p.els['sched-list'].children[0].children[2].fire('click');
+  p.last('sendCall').ok({ ok: false, error: 'not_owner' });
+  assert.match(p.els['sched-msg'].textContent, /예약한 선생님만 취소할 수 있습니다/);
+  assert.equal(p.all('getCallStatuses').length, 2);
+});
+
+test('예약 목록: 이미 보낸 예약을 취소하면 안내하고 목록을 다시 받는다', () => {
+  const p = readyWithBells();
+  p.els['sched-open-btn'].fire('click');
+  p.last('getCallStatuses').ok({ ok: true, calls: [], boards: {}, scheduled: [{ id: hexId(5), at: iso(AT_3), label: '10:50', sender: '가명교사', grade: 1, class: 1, type: 'CLASS', number: null, name: '' }] });
+  p.els['sched-list'].children[0].children[2].fire('click');
+  p.last('sendCall').ok({ ok: false, error: 'already_sent' });
+  assert.match(p.els['sched-msg'].textContent, /이미 보낸 호출/);
+  assert.equal(p.all('getCallStatuses').length, 2, '목록을 다시 받는다');
 });

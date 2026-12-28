@@ -6,6 +6,8 @@ import { STATUS } from './state.js';
 import { BODY_COLUMNS, bodyColumnRuns, consecutiveRuns, planCleanup } from './cleanup.js';
 
 const H = 3600 * 1000;
+const D = 24 * H;
+const R = 30 * D; // 본문 보존 기간 30일 (BODY_RETENTION_SEC, 2026-12-27 사용자 결정)
 const T0 = Date.parse('2026-12-10T09:00:00.000Z');
 const at = (ms) => new Date(T0 + ms).toISOString();
 
@@ -39,10 +41,11 @@ for (const [name, status, nowMs, expected] of EXPIRE_TABLE) {
 
 // [이름, 지금(생성시각 기준 ms), 본문을 비우나]
 const CLEAR_TABLE = [
-  ['23시간 59분 59초', 24 * H - 1000, false],
-  ['정확히 24시간은 아직 아니다', 24 * H, false],
-  ['24시간 1ms 지남', 24 * H + 1, true],
-  ['사흘 뒤', 72 * H, true],
+  ['하루 뒤는 남긴다', 24 * H + 1, false],
+  ['29일 23시간 59분 59초', R - 1000, false],
+  ['정확히 30일은 아직 아니다', R, false],
+  ['30일 1ms 지남', R + 1, true],
+  ['40일 뒤', 40 * D, true],
 ];
 for (const [name, nowMs, expected] of CLEAR_TABLE) {
   test(`본문 삭제: ${name}`, () => {
@@ -53,26 +56,26 @@ for (const [name, nowMs, expected] of CLEAR_TABLE) {
 
 test('본문 삭제는 상태와 상관없이 생성시각만 본다 (표시 시도 호출도 지운다)', () => {
   for (const status of Object.values(STATUS)) {
-    assert.deepEqual(planCleanup([row({ 상태: status })], at(25 * H), CONFIG).clear, [0], status);
+    assert.deepEqual(planCleanup([row({ 상태: status })], at(R + H), CONFIG).clear, [0], status);
   }
 });
 
 test('본문이 이미 비어 있으면 다시 쓰지 않는다 (일부만 남았으면 지운다)', () => {
   const empty = row({ 보낸사람: '', 이름: '', 메시지: '', 장소: '' });
-  assert.deepEqual(planCleanup([empty], at(48 * H), CONFIG).clear, []);
+  assert.deepEqual(planCleanup([empty], at(R + D), CONFIG).clear, []);
   for (const col of BODY_COLUMNS) {
-    assert.deepEqual(planCleanup([row({ 보낸사람: '', 이름: '', 메시지: '', 장소: '', [col]: '남음' })], at(48 * H), CONFIG).clear, [0], col);
+    assert.deepEqual(planCleanup([row({ 보낸사람: '', 이름: '', 메시지: '', 장소: '', [col]: '남음' })], at(R + D), CONFIG).clear, [0], col);
   }
 });
 
 test('반 전체 호출(이름 빈칸)도 보낸사람이 있으면 지운다', () => {
-  assert.deepEqual(planCleanup([row({ 유형: 'CLASS', 번호: '', 이름: '' })], at(25 * H), CONFIG).clear, [0]);
+  assert.deepEqual(planCleanup([row({ 유형: 'CLASS', 번호: '', 이름: '' })], at(R + H), CONFIG).clear, [0]);
 });
 
 test('여러 줄: 위치를 오름차순으로 고른다, 만료와 삭제는 따로 센다', () => {
   const rows = [
-    row({ 순번: 1, 생성시각: at(-30 * H), 만료시각: at(-30 * H + 600 * 1000), 상태: STATUS.EXPIRED }), // 삭제만
-    row({ 순번: 2, 생성시각: at(-26 * H), 만료시각: at(-26 * H + 600 * 1000), 상태: STATUS.ACCEPTED }), // 만료+삭제
+    row({ 순번: 1, 생성시각: at(-(R + 6 * H)), 만료시각: at(-(R + 6 * H) + 600 * 1000), 상태: STATUS.EXPIRED }), // 삭제만
+    row({ 순번: 2, 생성시각: at(-(R + 2 * H)), 만료시각: at(-(R + 2 * H) + 600 * 1000), 상태: STATUS.ACCEPTED }), // 만료+삭제
     row({ 순번: 3, 생성시각: at(-1 * H), 만료시각: at(-1 * H + 600 * 1000), 상태: STATUS.BOARD_RECEIVED }), // 만료만
     row({ 순번: 4, 생성시각: at(0), 만료시각: at(600 * 1000), 상태: STATUS.ACCEPTED }), // 둘 다 아님
   ];
@@ -91,12 +94,12 @@ test('읽을 수 없는 줄은 안전하게 넘어간다', () => {
     row({ 순번: 3, 만료시각: '', 생성시각: '' }),
     row({ 순번: 4 }).slice(0, 3), // 짧은 줄 (본문·상태 열이 없다)
   ];
-  assert.deepEqual(planCleanup(rows, at(48 * H), CONFIG), { expire: [], clear: [] });
+  assert.deepEqual(planCleanup(rows, at(R + D), CONFIG), { expire: [], clear: [] });
 });
 
 test('시트가 날짜로 바꾼 시각(Date)과 글자로 온 순번도 읽는다', () => {
   const r = row({ 순번: '7', 생성시각: new Date(T0), 만료시각: new Date(T0 + 600 * 1000) });
-  assert.deepEqual(planCleanup([r], at(25 * H), CONFIG), { expire: [0], clear: [0] });
+  assert.deepEqual(planCleanup([r], at(R + H), CONFIG), { expire: [0], clear: [0] });
 });
 
 test('지금 시각을 읽을 수 없거나 rows가 배열이 아니면 아무것도 하지 않는다', () => {
@@ -108,8 +111,12 @@ test('지금 시각을 읽을 수 없거나 rows가 배열이 아니면 아무�
 test('입력 행을 바꾸지 않는다', () => {
   const rows = [row({ 순번: 1 })];
   const before = JSON.stringify(rows);
-  planCleanup(rows, at(48 * H), CONFIG);
+  planCleanup(rows, at(R + D), CONFIG);
   assert.equal(JSON.stringify(rows), before);
+});
+
+test('보존 기간은 30일이다 (2026-12-27 사용자 결정, 관리자 선택 없음)', () => {
+  assert.equal(CONFIG.BODY_RETENTION_SEC, 30 * 24 * 3600);
 });
 
 test('보존 시간은 설정값을 따른다', () => {

@@ -234,3 +234,18 @@ test('배너 문구에는 서버가 준 글자가 들어가지 않는다', () =>
   }
   assert.equal(describeBanner({ poll: null, send: { network: true } }, L)[0].text, SEND_NETWORK_TEXT);
 });
+
+test('예약 카드 상세: 보낼 예정 시각만 말하고, 수신·표시를 말하지 않고, 다시 호출이 없다', () => {
+  const at = '2026-03-02T02:00:00.000Z';
+  const card = { id: 'ab'.repeat(16), type: 'CLASS', grade: 1, class: 2, number: null, name: '', createdAt: at, expiresAt: '2026-03-02T02:10:00.000Z', offsetMs: 0, status: 'SCHEDULED', receivedAt: '', displayedAt: '', displayState: '', boardSeen: null, serverFinal: false, misses: 0 };
+  const d = detailView(card, Date.parse('2026-03-02T01:00:00.000Z'), CONFIG);
+  assert.equal(d.kind, CHIP.SCHEDULED);
+  assert.equal(d.canRecall, false);
+  assert.deepEqual(d.stages.map((s) => s.key), ['scheduled']);
+  assert.match(d.stages[0].text, /아직 보내지 않음/);
+  assert.ok(!FORBIDDEN_CLAIM.test(d.guidance));
+  const canceled = detailView({ ...card, status: 'CANCELED', serverFinal: true }, Date.parse('2026-03-02T01:00:00.000Z'), CONFIG);
+  assert.equal(canceled.kind, CHIP.CANCELED);
+  assert.deepEqual(canceled.stages.map((s) => s.key), ['canceled']);
+  assert.equal(canceled.canRecall, false);
+});

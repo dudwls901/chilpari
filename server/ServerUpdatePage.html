@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<!--
+  U1 서버 업데이트 창 (이슈 #180, docs/design-server-update.md, 2026-12-27 결정). 시트 메뉴 `칠팔이 > 서버 업데이트`가 연다 (server/ServerUpdate.js).
+  규칙
+  - 이 창은 서버를 부르지 않는다. 서버가 끼운 값(지금 버전, 최신 버전, 업데이트 페이지 주소)만 보인다.
+  - 업데이트는 개발자 공개 페이지의 업데이트 페이지(/update/)가 한다. 그 주소의 조각(#)에 스크립트 ID·웹앱 배포 ID·지금 버전만 들어 있다.
+    조각은 브라우저가 GitHub Pages로 보내지 않는다. 새 탭으로 열고 referrer·opener를 넘기지 않는다.
+  - 링크는 서버가 SCREEN_PAGE_URL로 만든 https 주소이고 '/update/#s='가 들어 있을 때만 건다. 글자는 textContent로만 넣는다.
+-->
+<style>
+  :root {
+    color-scheme: light dark;
+    --font: -apple-system, "SF Pro Display", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", system-ui, sans-serif;
+    --base: #FAF3EE; --g: rgba(255,255,255,.55); --gl: rgba(255,255,255,.8); --line: rgba(30,30,40,.14);
+    --ink: #1D1D1F; --ink2: rgba(29,29,31,.78); --ink3: rgba(29,29,31,.62);
+    --acc: #F2531F; --acc-rgb: 242,83,31; --acc-btn: #DE4616; --acc-ink: #fff; --acc-text: #B93508; --okc: #0B7A3A; --badc: #C4271C;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --base: #0C0D11; --g: rgba(255,255,255,.075); --gl: rgba(255,255,255,.16); --line: rgba(255,255,255,.14);
+      --ink: #F5F5F7; --ink2: rgba(245,245,247,.78); --ink3: rgba(245,245,247,.6);
+      --acc: #FF7A45; --acc-rgb: 255,122,69; --acc-btn: #FF7A45; --acc-ink: #1C0B02; --acc-text: #FF9C73; --okc: #62E39C; --badc: #FF8A80;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font-family: var(--font); font-size: 15px; line-height: 1.5; color: var(--ink); padding: 16px 18px; -webkit-font-smoothing: antialiased;
+    background: radial-gradient(520px 360px at 0% -10%, rgba(var(--acc-rgb), .14) 0, transparent 62%), var(--base); min-height: 100vh; }
+  [hidden] { display: none !important; }
+  p { margin: 0 0 8px; color: var(--ink2); }
+  .card { background: var(--g); border: 1px solid var(--gl); border-radius: 20px; padding: 14px; box-shadow: 0 10px 34px rgba(60,40,30,.10); margin-bottom: 12px; }
+  .card h2 { font-size: 16px; margin: 0 0 6px; }
+  .ver { font-size: 14px; color: var(--ink3); }
+  .ver strong { color: var(--ink); }
+  .row { display: flex; gap: 8px; margin-top: 10px; align-items: center; flex-wrap: wrap; }
+  button { font: inherit; font-weight: 600; min-height: 40px; padding: 7px 18px; border-radius: 999px; border: 1px solid transparent; background: var(--acc-btn); color: var(--acc-ink); cursor: pointer;
+    box-shadow: 0 6px 18px rgba(var(--acc-rgb), .28); }
+  button.secondary { background: var(--g); color: var(--ink); border-color: var(--line); box-shadow: none; }
+  button:disabled { opacity: .45; cursor: default; }
+  button:focus-visible, a:focus-visible { outline: 3px solid rgba(var(--acc-rgb), .45); outline-offset: 2px; }
+  a.btn.primary { background: var(--acc-btn); color: var(--acc-ink); border-color: transparent; box-shadow: 0 6px 18px rgba(var(--acc-rgb), .28); }
+  a.btn { display: inline-flex; align-items: center; min-height: 40px; padding: 7px 18px; border-radius: 999px; border: 1px solid var(--line); background: var(--g); color: var(--acc-text); font-weight: 600; text-decoration: none; }
+  .note { font-size: 13px; color: var(--ink3); }
+  .guide { color: var(--acc-text); font-weight: 600; text-decoration: none; }
+</style>
+</head>
+<body>
+<div id="data" hidden data-current="<?= current ?>" data-latest="<?= latest ?>" data-newer="<?= newer ?>" data-href="<?= pageUrl ?>" data-deploy="<?= deployKnown ?>"></div>
+<p class="ver">지금 이 학교 서버: <strong id="current"></strong> · 공개된 최신 버전: <strong id="latest"></strong></p>
+
+<div class="card">
+  <h2 id="headline"></h2>
+  <p>업데이트는 칠팔이 공개 페이지의 <strong>업데이트 페이지</strong>에서 합니다. 아래 단추를 누르면 새 탭이 열리고, 바뀐 것을 확인한 뒤 [업데이트]를 누르면 됩니다.</p>
+  <p class="note">그 페이지에서 이 시트를 만든 구글 계정으로 로그인하고 권한 두 개를 허용합니다(업데이트할 때마다 묻고, 끝나면 돌려줍니다). 처음 한 번은 Apps Script API 설정을 켜야 하는데, 페이지가 안내합니다. 웹앱 주소는 그대로라 칠판·교사용 링크를 다시 보내지 않아도 됩니다.</p>
+  <p class="note" id="deploy-note" hidden>이 시트가 지금 웹앱 주소를 확인하지 못했습니다. 웹앱 배포가 여럿이면 업데이트 페이지가 멈출 수 있으니, 먼저 칠팔이 &gt; 교사용 링크 복사를 한 번 눌러 주세요.</p>
+  <div class="row">
+    <a class="btn primary" id="go" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>업데이트 페이지 열기</a>
+  </div>
+  <p class="note" id="no-link" hidden>업데이트 페이지 주소를 만들지 못했습니다. 잠시 뒤 다시 열어 주세요.</p>
+</div>
+
+<p class="note">막히면 <a class="guide" href="<?= installGuide ?>" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">그림으로 된 설치 안내</a>의 서버 업데이트를 보세요.</p>
+<div class="row" style="justify-content:flex-end"><button type="button" class="secondary" id="close-btn">닫기</button></div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var d = $('data').dataset;
+  $('current').textContent = d.current || '';
+  $('latest').textContent = d.latest || '확인하지 못함';
+  $('headline').textContent = d.newer === 'true' ? '새 버전 ' + d.latest + '이 있습니다' : (d.latest ? '최신 버전입니다' : '서버 업데이트');
+  var href = d.href || '';
+  if (/^https:\/\/[a-z0-9.-]+\/[A-Za-z0-9._\/-]*update\/#s=[A-Za-z0-9_&=.-]+$/.test(href)) {
+    $('go').href = href;
+    $('go').hidden = false;
+  } else {
+    $('no-link').hidden = false;
+  }
+  $('deploy-note').hidden = d.deploy === 'true';
+  $('close-btn').addEventListener('click', function () { google.script.host.close(); });
+})();
+</script>
+</body>
+</html>

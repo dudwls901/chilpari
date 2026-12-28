@@ -3,7 +3,7 @@
 //
 // 1. 만료 처리: 저장된 상태가 ACCEPTED/BOARD_RECEIVED이고 만료 시각이 지났으면 EXPIRED로 저장한다.
 //    만료 시각 정각은 아직 만료가 아니다. DISPLAY_ATTEMPTED(띄운 사실)와 이미 EXPIRED인 행은 건드리지 않는다.
-// 2. 본문 삭제: 생성시각으로부터 BODY_RETENTION_SEC(24시간)가 지난 행의 본문(보낸사람, 이름, 메시지, 장소)을 비운다.
+// 2. 본문 삭제: 생성시각으로부터 BODY_RETENTION_SEC(30일)가 지난 행의 본문(보낸사람, 이름, 메시지, 장소)을 비운다.
 //    순번·상태·시각은 남긴다. 본문이 이미 비어 있으면 다시 쓰지 않는다.
 //
 // 읽을 수 없는 행(순번이 없거나 시각을 읽을 수 없음)은 건드리지 않고 넘어간다. 오류를 던지지 않는다.
@@ -11,7 +11,7 @@ import { CALL_COLUMNS } from './schema.js';
 import { rowToRecord } from './call-record.js';
 import { STATUS, isPastExpiry } from './state.js';
 
-// 24시간이 지나면 비우는 열
+// 보존 기간(30일)이 지나면 비우는 열
 export const BODY_COLUMNS = Object.freeze(['보낸사람', '이름', '메시지', '장소']);
 
 const validMs = (iso) => Number.isFinite(Date.parse(iso));

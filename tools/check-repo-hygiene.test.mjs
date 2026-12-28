@@ -99,3 +99,20 @@ test('시트 주소: README의 템플릿 사본 만들기 한 줄(/copy)만 통�
   ];
   for (const [path, text, want] of rows) assert.equal(findContentViolations([{ path, text }]).length, want, `${path}: ${text.slice(0, 60)}`);
 });
+
+// ---- 업데이트 페이지 OAuth 클라이언트 ID: public-site/update/config.js의 한 줄만 허용 (2026-12-27 결정) ----
+test('OAuth 클라이언트 ID: config.js의 OAUTH_CLIENT_ID 한 줄만 통과하고, 보안 비밀은 어디서든 막는다', async () => {
+  const { findContentViolations } = await import('./check-repo-hygiene.mjs');
+  const id = ['123456789012-' + 'a'.repeat(32), 'apps', 'googleusercontent', 'com'].join('.'); // 조각으로 만든 가짜 값
+  const line = `export const OAUTH_CLIENT_ID = '${id}';`;
+  const rows = [
+    [{ path: 'public-site/update/config.js', text: `// 설명\n${line}\n` }, 0],
+    [{ path: 'public-site/update/config.js', text: `${line} // gitleaks:allow (공개 값)\n` }, 0],
+    [{ path: 'public-site/update/config.js', text: "export const OAUTH_CLIENT_ID = '';\n" }, 0],
+    [{ path: 'public-site/update/config.js', text: `${line}\nconst B = '${id}';\n` }, 1], // 같은 파일의 다른 줄
+    [{ path: 'docs/update-oauth-setup.md', text: `ID: ${id}\n` }, 1],
+    [{ path: 'docs/update-oauth-setup.md', text: '`<숫자>-<글자>.apps.googleusercontent.com` 모양\n' }, 0],
+    [{ path: 'public-site/update/config.js', text: `${line}\nconst S = '${'GOCSPX'}-${'x'.repeat(28)}';\n` }, 1],
+  ];
+  for (const [file, want] of rows) assert.equal(findContentViolations([file]).length, want, file.text.slice(0, 80));
+});

@@ -49,7 +49,8 @@ function siteFetcher(files, base = CONST.url) {
 test('묶음: 서명해서 만들면 학교 껍데기의 확인(WebCrypto)을 통과하고, 내용은 내장본과 같은 원본이다', async () => {
   const files = buildSite({ ...withKey(REPO, PUB), privateKeyPem: KEY });
   const dir = `api${API_VERSION}/`;
-  assert.deepEqual(Object.keys(files).sort(), ['.nojekyll', `${dir}board.json`, `${dir}manifest.json`, `${dir}manifest.sig`, `${dir}teacher.json`, 'index.html']);
+  // server1/: 서버 코드 묶음(이슈 #180, tools/server-update.test.mjs)
+  assert.deepEqual(Object.keys(files).sort(), ['.nojekyll', `${dir}board.json`, `${dir}manifest.json`, `${dir}manifest.sig`, `${dir}teacher.json`, 'index.html', 'server1/files.json', 'server1/manifest.json', 'server1/manifest.sig']);
   const manifest = JSON.parse(files[`${dir}manifest.json`]);
   assert.equal(manifest.api, API_VERSION);
   assert.equal(manifest.version, SERVER_VERSION);

@@ -16,10 +16,11 @@ const SCREEN_PAGE_URL = 'https://dudwls901.github.io/chilpari/';
 const SCREEN_PUBLIC_KEY = 'BJtVaL4i4xyjKMejiMPnKU8C6eEA7KyVLHfnS/j57FCZ5ojr3nX/GQNkJoX0UkX3bJADXDxxNOVYAKaLaLwV74Q=';
 
 // 그림 안내 주소(2026-12-26): 같은 개발자 공개 페이지의 정적 안내(설치 안내 guide/, 교사 안내 guide/teacher/).
+// 서버 업데이트 페이지(update/, 2026-12-27 결정)도 같은 페이지 안에 있다. 메뉴 `서버 업데이트` 창만 연다(server/ServerUpdate.js).
 // 새 주소를 따로 쓰지 않고 SCREEN_PAGE_URL에서 만든다(절대 규칙 4). 공개 값이라 창·교사용 화면에 끼워도 된다.
 // 안내 페이지는 읽기만 하는 정적 페이지다. 링크는 새 탭으로 열고 referrer를 보내지 않는다(교사용 웹 주소의 열쇠가 새지 않게).
 function guideUrls_() {
-  return { install: SCREEN_PAGE_URL + 'guide/', teacher: SCREEN_PAGE_URL + 'guide/teacher/' };
+  return { install: SCREEN_PAGE_URL + 'guide/', teacher: SCREEN_PAGE_URL + 'guide/teacher/', update: SCREEN_PAGE_URL + 'update/' };
 }
 
 // 자동 업데이트가 켜져 있나. 값이 없거나 'off'가 아니면 켜짐(기본)

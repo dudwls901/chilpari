@@ -3,7 +3,7 @@
 학교 관리자의 구글 계정에서 도는 Apps Script 웹앱과 구글 시트(학생, 호출 두 탭). 학생 정보는 여기에만 있다.
 
 - 화면에서 부를 수 있는 함수 13개: `listClasses`, `listStudents`, `sendCall`, `getCallStatuses`, `boardPoll`, `boardReport`, 보드용 `boardInfo`(이슈 #92·#93), 교사용 공지 `listNotices`·`saveNotices`(이슈 #139, 수업 링크도 같은 두 함수가 맡는다: `docs/design-class-link.md`), 칠판 QR 연결 `pairStart`·`pairClaim`·`pairInfo`·`pairDecide`(`docs/spec-board-pairing.md`) (docs/decisions.md). 교사용 6개(`listClasses`·`listStudents`·`sendCall`·`getCallStatuses`·`listNotices`·`saveNotices`)는 첫 인자로 **교사용 링크 열쇠**를 받는다(2026-12-21 결정, `docs/spec-board-pairing.md` 9장)
-- 메뉴(관리자 흐름 순서, 2026-12-23 이슈 #187): **처음 설정**, 도움말 (설치 안내) / 명단 등록 창(붙여넣기, xlsx/csv 올리기), 가명 명단 만들기, 학교 등록, 교사용 링크 복사, 교시 시간 설정, NEIS 인증키 넣기 (선택, 시간표용) / 칠판 연결 기록 보기, NEIS 상태 확인, 화면 자동 업데이트 켜기·끄기 / 예비·되돌리기 어려운 메뉴: 초기화, 연결 코드 보기 (예비), NEIS 설정 지우기, 학교 등록 해제, 교사용 열쇠 새로 만들기, 칠판 토큰 새로 만들기
+- 메뉴(관리자 흐름 순서, 2026-12-23 이슈 #187): **처음 설정**, 도움말 (설치 안내) / 명단 등록 창(붙여넣기, xlsx/csv 올리기), 가명 명단 만들기, 학교 등록, 교사용 링크 복사, 교시 시간 설정, NEIS 인증키 넣기 (선택, 시간표용) / 칠판 연결 기록 보기, NEIS 상태 확인, 화면 자동 업데이트 켜기·끄기, 서버 업데이트 / 예비·되돌리기 어려운 메뉴: 초기화, 연결 코드 보기 (예비), NEIS 설정 지우기, 학교 등록 해제, 교사용 열쇠 새로 만들기, 칠판 토큰 새로 만들기
 - 처음 설치는 메뉴 `칠팔이 > 처음 설정` 하나로 한다(`docs/design-admin-setup.md`). 창이 체크리스트와 다음 할 일 단추를 보이고, 시트·정리 작업은 알아서 준비한다. NEIS 인증키는 선택이다(없어도 급식·학사일정은 나오고 주간 시간표만 숨긴다)
 - 막히면 메뉴 `칠팔이 > 도움말 (설치 안내)`(`처음 설정` 바로 아래)에서 그림으로 된 설치 안내·교사 안내를 연다. 교사는 교사용 웹 머리줄의 `사용법`으로 연다
 - 배포: `clasp push` (사용자 Mac에서, 테스트 계정으로). `.clasp.json`은 커밋하지 않고 `.clasp.json.example`만 둔다
@@ -21,7 +21,7 @@
 
 그림이 든 단계별 안내(구글 경고 화면 넘기기, 칠판 설치·연결 포함)는 [`docs/install-guide.md`](../docs/install-guide.md).
 
-이 링크는 저장소에서 이 한 줄에만 둔다(학교 시트 주소는 저장소에 쓰지 않는다. `npm run hygiene`이 다른 곳의 시트 주소를 막는다). 템플릿의 서버 코드는 개발자가 서버 릴리스마다 새로 넣는다. 화면 코드는 자동 업데이트로 바뀌므로 템플릿을 고칠 필요가 없다. 이미 설치한 학교의 서버 코드 업데이트는 지금처럼 관리자가 받는다(이슈 #180).
+이 링크는 저장소에서 이 한 줄에만 둔다(학교 시트 주소는 저장소에 쓰지 않는다. `npm run hygiene`이 다른 곳의 시트 주소를 막는다). 템플릿의 서버 코드는 개발자가 서버 릴리스마다 새로 넣는다. 화면 코드는 자동 업데이트로 바뀌므로 템플릿을 고칠 필요가 없다. 이미 설치한 학교의 서버 코드 업데이트는 시트 메뉴 `서버 업데이트`가 여는 공개 업데이트 페이지로 한다(2026-12-27, `docs/design-server-update.md`. 그 메뉴가 든 버전으로는 한 번 사본으로 옮긴다).
 
 ## 설치 뒤 교사용 링크 보내기
 
@@ -46,7 +46,9 @@
 
 | 파일 | 내용 |
 |---|---|
-| `appsscript.json` | Apps Script 설정 (시간대 Asia/Seoul, V8) |
+| `appsscript.json` | Apps Script 설정 (시간대 Asia/Seoul, V8, 웹앱: 나로 실행·모든 사용자). 권한 목록(`oauthScopes`)을 명시한다: 지금 쓰는 권한 다섯(`docs/design-server-update.md` 6장). Apps Script API 권한은 두지 않는다(업데이트 페이지가 그때마다 받는다). 권한을 더하면 이 목록에 적고, 그 버전은 업데이트 페이지가 "권한이 하나 더 필요"로 다룬다 |
+| `ServerUpdate.js` | 메뉴 `서버 업데이트`(`menuServerUpdate`, 편집자만). 지금 버전·최신 버전(`release/latest.json`, `fetchLatestRelease_`)과 업데이트 페이지 링크(`SCREEN_PAGE_URL + 'update/'` + 조각 `#s=스크립트 ID&d=웹앱 배포 ID&v=버전`, 배포 ID는 `?page=listcheck`로 점검한 주소에서)를 창에 넘긴다. Apps Script API는 부르지 않는다(`docs/design-server-update.md`) |
+| `ServerUpdatePage.html` | 서버 업데이트 창. 지금·최신 버전과 [업데이트 페이지 열기](새 탭, referrer·opener 없음). 서버를 부르지 않고 글자는 textContent로만 |
 | `Code.js` | 웹앱 진입점. `doGet`(화면·상태 글자, `?page=approve` 승인 화면), `doPost`(화면 없는 보드용 JSON 진입점: `boardPoll`·`boardReport`와 칠판 연결 `pairClasses`·`pairStart`·`pairClaim`만 열고 같은 함수를 부른다, 명세 5-3b) |
 | `Pairing.js` | 칠판 QR 연결: `pairStart`(요청, 캐시 10분, 10분 30건), `pairClaim`(S 확인, 승인되면 토큰), `pairInfo`·`pairDecide`(교사용 웹·승인 화면, 교사 열쇠 필수. `pairInfo(열쇠)`는 요청번호 없이 부르면 기다리는 요청 목록, 캐시 `PAIR_INDEX`), `doPost` 전용 `pairClassesPost_`(학년·반 번호 쌍), 연결 기록 `PAIR_LOG`와 메뉴 `칠판 연결 기록 보기`. 시트를 건드리지 않는다 |
 | `ApprovePage.html` | 칠판 연결 승인 화면(폰 기본 카메라로 QR을 찍었을 때의 지름길). 열쇠는 이 기기 저장소에서만 꺼내고, 없으면 `교사용 웹에서 승인하세요` 안내만(서버를 부르지 않고 아무것도 기억하지 않는다). 부르는 서버 함수는 `pairInfo`, `pairDecide` 둘뿐 |
@@ -59,7 +61,7 @@
 | `Info.js` | 보드용 `boardInfo`(오늘 급식·학사일정, NEIS. 인증키는 선택: 없으면 키 없이 급식·학사일정을 가져오고 주간 시간표는 `no_key`, 등록 기록만 있는 서버는 학교 코드로 교육청 코드를 한 번 채운다)와 학교 찾기(`neisFindSchools_`, 학교 서버가 NEIS를 직접 부른다), 메뉴 `NEIS 인증키 넣기 (선택, 시간표용)`(함수 `menuNeisSetup`. 학교가 없을 때만 학교 이름 → 후보 번호)·`NEIS 상태 확인`(설정 저장 여부와 NEIS 응답 종류를 고정 문구로 보여 줌, 키·코드 값은 보이지 않음)·`NEIS 설정 지우기`. 키·학교 코드는 Script Properties에만 둔다 |
 | `Directory.js` | 관리 메뉴 `학교 등록`·`학교 등록 해제`(공개 학교 목록, `docs/spec-board-pairing.md` 8장)와 `doGet ?page=listcheck`(목록 서비스의 등록 확인에 캐시의 1회용 확인값으로만 답함). 목록 서비스 주소 `DIRECTORY_URL`은 **저장소에서 웹앱 주소를 쓸 수 있는 유일한 한 줄**(8-2a, 위생 검사)이고 비어 있으면 메뉴가 `목록 서비스 준비 중`을 보인다. 등록 비밀은 Script Properties `DIRECTORY_SECRET`·`DIRECTORY_CODE`에만. 등록에 싣는 웹앱 주소는 `webAppUrlForMenu_`(TeacherKey.js)가 `?page=listcheck` 점검을 통과시킨 것만 쓴다(옛 코드·없어진 배포면 붙여 넣게 하고, 그것도 안 되면 배포 관리 안내로 멈춘다). QR 연결 준비(`pairReadiness_`: 교사 열쇠·토큰 평문·웹앱 주소) 중 빠진 열쇠·토큰은 마지막 확인 뒤에 만든다(해시만 있는 이전 서버는 먼저 묻는다). 웹앱 주소를 모르면 안내하고 멈춘다 |
 | `TeacherKey.js` | 교사용 링크 열쇠: 교사 함수 6개가 맨 먼저 부르는 `checkTeacherKey_`(상수 시간 비교, 틀리면 `bad_key`, 열쇠가 없는 서버는 이행 규칙으로 통과), `doGet`이 교사 화면에 끼우는 값, 메뉴 `교사용 링크 복사`·`교사용 열쇠 새로 만들기`(편집자만). 열쇠는 Script Properties `TEACHER_KEY`에만. 메뉴가 쓰는 웹앱 주소(`webAppUrlForMenu_`)는 저장한 주소 → `getUrl()` 순으로 `webAppSelfCheck_`(`?page=listcheck`를 불러 `ok`/`old`/`unreachable`, 주소는 로그에 남기지 않음)를 통과한 것만 쓰고 `WEB_APP_URL`에 저장한다(`getUrl()`이 없어진 배포 주소를 줄 수 있다, 2026-12-22 실제 시트). QR 승인 주소(`webAppUrl_`, Pairing.js)도 저장한 주소가 먼저 |
-| `TeacherLinkPage.html` | 교사용 링크 창. [복사]는 창 안에서만 클립보드에 넣는다. 링크 QR(관리자 폰으로 찍어 열기)을 화면용 core의 `qr_`로 창 안 캔버스에 그린다. 서버 함수를 부르지 않는다 |
+| `TeacherLinkPage.html` | 교사용 링크 창. [복사]는 창 안에서만 클립보드에 넣는다. 링크 QR(관리자 폰으로 찍어 열기)을 화면용 core의 `qr_`로 창 안 캔버스에 그린다. 교사 안내 링크(`guideUrls_`가 끼움, 새 탭·referrer 없이, 열쇠 없음)를 함께 보인다. 서버 함수를 부르지 않는다 |
 | `Token.js` | 관리 메뉴 `연결 코드 보기 (예비)`(`menuConnectionCode`: 저장된 토큰으로 코드를 보여 줄 뿐 새로 만들지 않음, 없으면 만들지 묻는다)·`칠판 토큰 새로 만들기`(`menuBoardTokenRenew`, 두 번 확인)와 보드 요청의 토큰 검사 `checkBoardToken_`. 토큰은 `makeBoardToken_`이 해시(검사용)와 평문(QR 연결용 `BOARD_TOKEN`)으로 Script Properties에 함께 저장. 코드는 `ConnectionCodePage.html` 창에만 끼워 보여 준다 |
 | `ConnectionCodePage.html` | 연결 코드 창. `파일로 받기`는 창 안(브라우저)에서 Blob으로 `chilpari-code.txt`(코드 한 줄)를 만들어 내려받게 한다. 서버 함수를 부르지 않는다(공개 함수 9개 그대로). 키보드로 치기 어려운 칠판용(앱의 `파일에서 가져오기`, 이슈 #81). 실제 구글 창에서 내려받아지는지는 사람이 확인한다 |
 | `BoardPage.html` | 웹 보드 화면(B1 연결 설정, B2 대기, B3 호출). `Code.js`의 `doGet`이 `?page=board`로 내려 준다. 처음 열면 칠판 QR 연결(학년·반 숫자 단추 → QR·확인 숫자 → 교사 폰 승인, `pairStart`·`pairClaim`)을 보이고 연결 코드 입력은 예비 단추로 둔다(`docs/spec-board-pairing.md` 11장). 승인되면 연결 코드와 같은 `localStorage`(`chilpari.board`)에 같은 모양으로 저장한다. 수업 링크: 그 학급에 링크가 있으면 대기 화면 아래 `공유 링크 보기` 단추, 누르면 큰 QR 카드를 켜고 끈다(`docs/design-class-link.md`) |
@@ -75,7 +77,7 @@
 | `Roster.js` | 관리 메뉴 `칠팔이 > 가명 명단 만들기`: 시험용 가명 학생 명단을 학생 시트에 채운다. 편집자만 실행 |
 | `RosterDialog.js` | 관리 메뉴 `칠팔이 > 명단 등록`과 창이 부르는 `rosterPreview`(미리보기), `rosterRegister`(등록). 편집자만. 창(`RosterDialogPage.html`)은 화면용 core 묶음을 끼워 넣어 파일(xlsx/csv)을 브라우저 안에서만 읽는다(서버 함수는 그대로 둘). 잠금 안에서 위치를 정해 `setValues`로 쓰고 flush한 뒤 푼다 (명세 5-5) |
 | `RosterDialogPage.html` | 명단 등록 창 화면(붙여넣기 탭). `google.script.run`으로 위 두 함수만 부른다 |
-| `Cleanup.js` | 정리 작업 `cleanupCalls`(시간 트리거가 1시간마다 부른다): 만료된 호출을 `EXPIRED`로 저장하고 24시간 지난 본문을 비운다. 잠금 안에서 읽고 필요한 칸만 쓰고 flush한 뒤 푼다. `초기화` 메뉴가 트리거를 켠다(중복 없이). 끝에 `refreshLatestRelease_`(Version.js)도 부른다 |
+| `Cleanup.js` | 정리 작업 `cleanupCalls`(시간 트리거가 1시간마다 부른다): 만료된 호출을 `EXPIRED`로 저장하고 30일 지난 본문을 비운다. 잠금 안에서 읽고 필요한 칸만 쓰고 flush한 뒤 푼다. `초기화` 메뉴가 트리거를 켠다(중복 없이). 끝에 `refreshLatestRelease_`(Version.js)도 부른다 |
 | `Version.js` | 버전 확인 0단계(`docs/design-auto-update.md` 6장·7장). 상수 `SERVER_VERSION`(릴리스 번호)·`API_VERSION`(정수)과 비교 규칙은 `core/version.js`. ① `apiVersionField_`: 공개 함수 8개(`boardPoll`·`boardInfo`·교사 함수 6개)의 성공 응답에 `apiVersion`을 붙인다. ② `refreshLatestRelease_`: 정리 작업 트리거가 12시간에 한 번 개발자의 공개 파일 `release/latest.json`(기본 브랜치 `main`, 주소 `RELEASE_LATEST_URL`은 저장소에서 이 한 줄뿐)을 주소만 있는 GET으로 읽어 번호만 Script Properties `RELEASE_LATEST`에 둔다(물은 시각 `RELEASE_CHECKED_AT`). 학교를 알아볼 값은 보내지 않는다. ③ `releaseNoticeOnOpen_`: `onOpen`(단순 트리거라 외부 요청을 못 한다)이 저장된 번호만 보고 더 새 버전이면 시트 오른쪽 아래 알림(toast)을 띄운다. 관리자 메뉴·할 일은 늘지 않는다 |
 | `core_generated.js` | **자동 생성. 직접 고치지 않는다.** `core/`의 순수 로직을 한 파일로 묶은 것 |
 

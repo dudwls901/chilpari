@@ -1,6 +1,6 @@
 // U1 정리 작업 (이슈 #15). 시간 기반 트리거가 정해진 간격으로 부른다.
 //   1. 만료 시각이 지난 ACCEPTED/BOARD_RECEIVED 호출을 EXPIRED로 저장한다 (DISPLAY_ATTEMPTED는 그대로).
-//   2. 생성 후 24시간이 지난 호출의 본문(보낸사람, 이름, 메시지, 장소)을 비운다. 순번·상태·시각은 남긴다.
+//   2. 생성 후 30일(BODY_RETENTION_SEC)이 지난 호출의 본문(보낸사람, 이름, 메시지, 장소)을 비운다. 순번·상태·시각은 남긴다.
 // 어느 행을 바꿀지는 core/cleanup.js(cleanup_)가 정한다. 여기서는 시트를 읽고 쓰고 잠그기만 한다.
 //
 // 규칙
@@ -16,6 +16,7 @@ const CLEANUP_INTERVAL_HOURS = 1;
 
 // 트리거가 부르는 진입점
 function cleanupCalls() {
+  releaseScheduleForCleanup_(); // 보드도 교사 화면도 없어 남은 예약 호출을 풀어 준다 (server/Schedule.js)
   cleanupCalls_();
   purgeNotices_(); // 만료된 공지도 함께 지운다 (이슈 #139)
   purgeClassLinks_(); // 끝난 수업 링크 키도 지운다 (server/ClassLink.js)

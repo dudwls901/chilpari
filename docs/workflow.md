@@ -74,3 +74,7 @@ Claude의 대화 기록은 세션마다 따로입니다. 그래서 **기억은 �
 - 이슈·PR: 진행 중인 작업과 리뷰 기록
 
 새 세션에서는 "CLAUDE.md와 docs/decisions.md를 읽고 현재 상태를 요약해 줘"로 시작하면 됩니다. 큰 결정이 나거나 단계가 바뀔 때 두 문서를 갱신합니다.
+
+## 화면을 바꿨는데 학교 서버에서 안 보일 때
+
+칠판·교사용 웹 화면은 공개 페이지(`main`에서 만든 서명된 묶음)의 버전이 학교 서버의 `SERVER_VERSION`보다 오래되지 않으면 공개 페이지 것을 쓴다(`docs/design-auto-update.md`). 그래서 develop에서 화면을 바꾸고 버전을 그대로 두면, 테스트 서버에 올려도 옛 공개 화면이 뜬다(2026-12-27 자리 편집·예약이 안 보였던 일). 화면이나 서버 동작을 바꾸는 묶음을 시험하기 전에 `core/version.js`의 `SERVER_VERSION`, `release/latest.json`, `release/server-changes.md`의 절을 함께 올린다.
