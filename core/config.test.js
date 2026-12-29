@@ -14,7 +14,7 @@ test('기본값이 명세와 같다', () => {
   assert.equal(CONFIG.MESSAGE_MAX_LEN, 40);
   assert.equal(CONFIG.PLACE_MAX_LEN, 20);
   assert.equal(CONFIG.RATE_LIMIT_PER_MIN, 30);
-  assert.equal(CONFIG.TTS_INCLUDE_MESSAGE, false);
+  assert.equal('TTS_INCLUDE_MESSAGE' in CONFIG, false); // 음성은 메시지를 늘 읽는다(2026-12-30 사용자 결정)
 });
 
 test('설정 객체는 바꿀 수 없다', () => {
@@ -32,7 +32,6 @@ const BAD = [
   ['장소 상한 0', { PLACE_MAX_LEN: 0 }, 'PLACE_MAX_LEN'],
   ['한도 0', { RATE_LIMIT_PER_MIN: 0 }, 'RATE_LIMIT_PER_MIN'],
   ['한도가 문자열', { RATE_LIMIT_PER_MIN: '60' }, 'RATE_LIMIT_PER_MIN'],
-  ['음성에 메시지 포함 값이 불리언이 아님', { TTS_INCLUDE_MESSAGE: 'no' }, 'TTS_INCLUDE_MESSAGE'],
   ['학교명이 비어 있음', { SCHOOL_NAME: '  ' }, 'SCHOOL_NAME'],
 ];
 

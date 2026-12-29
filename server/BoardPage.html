@@ -1719,14 +1719,14 @@
       // 소리는 서비스가 낸다 (알림음 한 번 뒤 문장을 repeat번). 화면은 문장을 한 번 만들어 건넬 뿐이다.
       speechCallId = call.id;
       speaking = true; speakStartedAt = Date.now();
-      bridgeCall('speak', call.id, ttsText_.buildSpeech(call, settings.grade, settings.class, config_.CONFIG), config_.CONFIG.ALERT_REPEAT);
+      bridgeCall('speak', call.id, ttsText_.buildSpeech(call, settings.grade, settings.class), config_.CONFIG.ALERT_REPEAT);
       return;
     }
     if (!soundOn) return;
     stopSpeech();
     var run = speechRun;
     var s = synth();
-    var text = ttsText_.buildSpeech(call, settings.grade, settings.class, config_.CONFIG);
+    var text = ttsText_.buildSpeech(call, settings.grade, settings.class);
     var repeat = config_.CONFIG.ALERT_REPEAT;
     var canSpeak = !!(s && voice);
     if (canSpeak) { speaking = true; speakStartedAt = Date.now(); }
