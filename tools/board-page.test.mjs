@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { setup, screenScripts } from './fake-apps-script.mjs';
+import { EVENT_MAX } from '../core/board-view.js';
 
 const PAGE = readFileSync(new URL('../server/BoardPage.html', import.meta.url), 'utf8');
 const U1 = '3f2b8c1e-9a4d-4e6f-8b7a-0c1d2e3f4a5b';
@@ -1364,7 +1365,7 @@ const INFO_OK = {
 };
 // 급식·학사일정 칸의 현재 모습 (칸은 항상 보이고, 내용이 없으면 안내 글이 나온다)
 const mealState = (p) => ({ shown: p.els['meal-list'].hidden === false, tag: p.els['meal-tag'].hidden ? '' : p.els['meal-tag'].textContent, kcal: p.els['meal-kcal'].textContent, dishes: p.els['meal-list'].children.map((li) => [li.textContent, li.children[0] ? li.children[0].textContent : '']), msg: p.els['meal-msg'].hidden ? '' : p.els['meal-msg'].textContent });
-const evState = (p) => ({ shown: p.els['ev-list'].hidden === false, items: p.els['ev-list'].children.map((r) => [r.children[0].textContent, r.children[1].textContent, r.children[1].children[0] ? r.children[1].children[0].textContent : '', r.className]), msg: p.els['ev-msg'].hidden ? '' : p.els['ev-msg'].textContent });
+const evState = (p) => ({ shown: p.els['ev-list'].hidden === false, items: p.els['ev-list'].children.map((r) => [r.children[0].textContent, r.children[1].textContent, r.children[2].textContent, r.className]), msg: p.els['ev-msg'].hidden ? '' : p.els['ev-msg'].textContent });
 const MEAL_NONE = '급식 정보가 없습니다';
 const EV_NONE = '예정된 학사일정이 없습니다';
 // 급식·일정이 둘 다 비어 있고 안내 글만 보이는 상태
@@ -1537,7 +1538,7 @@ const TT_NEXT = { status: 'ok', weekStartYmd: '20261214', weekOffset: 1, updated
   day('20261214', [1, '다음음악']), day('20261215'), day('20261216', [2, '다음미술']), day('20261217'), day('20261218', [1, '다음체육']),
 ] };
 const diagReportOf = (p) => { openDiag(p); return p.els['diag-report'].value; };
-const ttGrid = (p) => { const t = p.els['tt-table'].children[0]; return t ? t.children.map((tr) => tr.children.map((c) => ({ text: c.textContent, cls: c.className.split(' ')[0], full: c.className, kids: c.children.map((k) => k.textContent) }))) : null; };
+const ttGrid = (p) => { const t = p.els['tt-table'].children[0]; return t ? t.children.map((tr) => tr.children.map((c) => ({ text: c.tag === 'td' && / s( |$)/.test(c.className) ? c.children.map((k) => k.textContent).join('') : c.textContent, cls: c.className.split(' ')[0], full: c.className, kids: c.tag === 'td' ? [] : c.children.map((k) => k.textContent) }))) : null; };
 const ttCells = (p) => ttGrid(p).slice(1).map((row) => row.slice(1).map((c) => c.text));
 const ttMarks = (p) => ttGrid(p)[0].slice(1).map((c) => c.cls);
 const tickNow = (p) => p.timers.find((t) => t.kind === 'interval' && t.ms === 1000).fn();
@@ -1595,7 +1596,58 @@ test('레이아웃: 터치 단추는 64px 이상이고, 글꼴은 시스템 글�
   assert.match(css, /--font: -apple-system[^;]*system-ui, sans-serif;/);
   assert.match(css, /html\[data-lay="a"\] #clock \{ font-size: 190px; \}/);
   assert.match(ruleOf(css, '#call-title'), /font-size: 280px/);
-  for (const sel of ['#tt-table td, #tt-table th.period', '#meal-list li', '.ei .w', '#notices li', '.p .s']) assert.ok(/font-size: (\d+)px/.test(ruleOf(css, sel)) && Number(ruleOf(css, sel).match(/font-size: (\d+)px/)[1]) >= 22, `${sel} 글자 22px 이상`);
+  for (const sel of ['#meal-list li', '#notices li', '.p .s']) assert.ok(/font-size: (\d+)px/.test(ruleOf(css, sel)) && Number(ruleOf(css, sel).match(/font-size: (\d+)px/)[1]) >= 22, `${sel} 글자 22px 이상`);
+});
+
+// 배치마다 #canvas 규칙의 변수(px)와 그리드 행 높이를 읽어, 시간표·학사일정 카드에 들어갈 높이를 더해 본다 (2026-12-30 현장 확인: 7교시 표 아래가 잘리고 학사일정이 2개만 보였다)
+const layoutOf = (css, lay) => {
+  const rule = css.match(new RegExp(`html\\[data-lay="${lay}"\\] #canvas \\{([^}]*)\\}`))[1];
+  const v = Object.fromEntries([...rule.matchAll(/--([\w-]+): (\d+)px;/g)].map((m) => [m[1], Number(m[2])]));
+  const areas = rule.match(/grid-template-areas: ([^;]*);/)[1].match(/"[^"]*"/g).map((r) => r.slice(1, -1).trim().split(/\s+/));
+  const sizes = rule.match(/grid-template-rows: ([^;]*);/)[1].trim().split(/\s+/);
+  const base = ruleOf(css, '#canvas');
+  const gap = Number(base.match(/gap: (\d+)px/)[1]);
+  const [pt, , pb] = base.match(/padding: (\d+)px (\d+)px (\d+)px/).slice(1).map(Number);
+  const fixed = sizes.filter((x) => x !== '1fr').reduce((a, x) => a + parseInt(x, 10), 0);
+  const fr = 1080 - pt - pb - gap * (sizes.length - 1) - fixed;
+  const rowPx = sizes.map((x) => (x === '1fr' ? fr : parseInt(x, 10)));
+  const areaHeight = (name) => { const rows = areas.map((r, i) => (r.includes(name) ? i : -1)).filter((i) => i >= 0); return rows.reduce((a, i) => a + rowPx[i], 0) + gap * (rows.length - 1); };
+  return { v, areaHeight };
+};
+
+test('레이아웃: 시간표는 7교시·8교시·12교시까지, 학사일정은 5줄이 카드 안에 다 들어간다 (3배치)', () => {
+  const css = cssOf();
+  assert.match(ruleOf(css, '.g'), /border: 1px solid/);
+  const CARD_BORDER = 2; // 유리 카드 위아래 테두리 1px씩 (box-sizing: border-box)
+  assert.match(ruleOf(css, '#timetable'), /padding: var\(--tt-pt\) 26px var\(--tt-pb\)/);
+  assert.match(ruleOf(css, '#tt-head'), /height: var\(--tt-head\)/);
+  assert.match(ruleOf(css, '#tt-table th'), /height: var\(--tt-th\)/);
+  assert.match(ruleOf(css, '#tt-table td, #tt-table th.period'), /font-size: var\(--fs\); line-height: var\(--lh\)/, '교시 줄 높이는 px 변수 (기기 글꼴의 줄 높이에 흔들리지 않게)');
+  assert.match(ruleOf(css, '#tt-table'), /--fs: var\(--tt-fs7\); --lh: var\(--tt-lh7\)/);
+  assert.match(ruleOf(css, '#tt-table.r8'), /--fs: var\(--tt-fs8\); --lh: var\(--tt-lh8\)/);
+  assert.match(ruleOf(css, '#tt-table.r9'), /--fs: var\(--tt-fs12\); --lh: var\(--tt-lh12\)/);
+  assert.match(ruleOf(css, '#tt-table td.s span'), /-webkit-line-clamp: 2/, '긴 과목은 두 줄까지');
+  assert.match(ruleOf(css, '#ev'), /padding: var\(--ev-pt\) var\(--ev-px\) var\(--ev-pb\)/);
+  assert.match(ruleOf(css, '#ev .hd'), /height: var\(--ev-hd\); margin: 0/);
+  assert.match(ruleOf(css, '.ei'), /height: var\(--ev-row\)/);
+  assert.match(ruleOf(css, '#ev-list'), /gap: var\(--ev-gap\)/);
+  assert.ok(!/\.ei:nth-child/.test(css), '학사일정 줄을 CSS로 숨기지 않는다 (개수는 eventItems가 정한다)');
+  for (const lay of ['a', 'b', 'c']) {
+    const { v, areaHeight } = layoutOf(css, lay);
+    for (const k of ['tt-pt', 'tt-pb', 'tt-head', 'tt-th', 'tt-lh7', 'tt-fs7', 'tt-lh8', 'tt-fs8', 'tt-lh12', 'tt-fs12', 'ev-pt', 'ev-pb', 'ev-px', 'ev-hd', 'ev-row', 'ev-gap', 'ev-fs']) assert.ok(Number.isInteger(v[k]), `${lay}: --${k}`);
+    const week = areaHeight('week');
+    for (const [rows, lh, fs] of [[7, v['tt-lh7'], v['tt-fs7']], [8, v['tt-lh8'], v['tt-fs8']], [12, v['tt-lh12'], v['tt-fs12']]]) {
+      const need = CARD_BORDER + v['tt-pt'] + v['tt-head'] + v['tt-th'] + rows * (lh + 1) + v['tt-pb']; // 줄마다 윗선 1px
+      assert.ok(need <= week, `${lay}: ${rows}교시 표 ${need}px <= 카드 ${week}px`);
+      assert.ok(fs <= lh, `${lay}: ${rows}교시 글자 ${fs}px가 줄 ${lh}px 안`);
+    }
+    assert.ok(v['tt-fs7'] >= 26, `${lay}: 7교시까지는 글자 26px 이상`);
+    const ev = areaHeight('ev');
+    const needEv = CARD_BORDER + v['ev-pt'] + v['ev-hd'] + EVENT_MAX * v['ev-row'] + (EVENT_MAX - 1) * v['ev-gap'] + v['ev-pb'];
+    assert.ok(needEv <= ev, `${lay}: 학사일정 ${EVENT_MAX}줄 ${needEv}px <= 카드 ${ev}px`);
+    assert.ok(v['ev-fs'] >= 24 && v['ev-fs'] * 1.2 <= v['ev-row'], `${lay}: 학사일정 글자 ${v['ev-fs']}px`);
+    assert.ok(v['tt-head'] >= (lay === 'c' ? 56 : 64), `${lay}: 주 이동 단추 높이`);
+  }
 });
 
 test('레이아웃: 캔버스를 창 크기에 맞춰 줄이고 늘리며 16:9가 아니면 가운데 레터박스로 둔다', () => {

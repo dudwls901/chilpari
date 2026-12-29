@@ -152,8 +152,11 @@
   .p.lunch .s { font-size: 36px; color: var(--ink2); }
 
   /* 주간 시간표 */
-  #timetable { grid-area: week; padding: 20px 26px 18px; display: flex; flex-direction: column; touch-action: pan-y; }
-  #tt-head { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+  /* 시간표 칸 높이는 배치마다 #canvas의 변수로 정한다(--tt-pt·--tt-pb 위아래 여백, --tt-head 머리줄, --tt-th 요일 줄, --tt-lh7·8·12 교시 줄 높이, --tt-fs7·8·12 글자).
+     7교시까지·8교시·9교시 이상(최대 12) 표가 카드 안에 다 들어가게 tools/board-page.test.mjs가 높이를 더해 본다. 줄 높이를 px로 박아 기기 글꼴(보드의 한글 글꼴은 줄이 더 높다)에 흔들리지 않게 한다 */
+  #timetable { grid-area: week; padding: var(--tt-pt) 26px var(--tt-pb); display: flex; flex-direction: column; touch-action: pan-y; }
+  #tt-head { display: flex; align-items: center; gap: 12px; height: var(--tt-head); flex: none; }
+  #tt-head .ttl h2 { line-height: 1.15; }
   #tt-head .ttl { margin-right: auto; min-width: 0; }
   #tt-week { font-size: 30px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   #tt-note { font-size: 18px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 700px; }
@@ -162,16 +165,21 @@
   #tt-head button#tt-this { background: var(--acc); color: var(--acc-ink); border-color: transparent; font-size: 24px; min-width: 120px; }
   #tt-head button:disabled { opacity: .35; }
   #tt-head button#tt-this:disabled { background: var(--g2); color: var(--ink3); border-color: var(--line); opacity: .8; }
-  #tt-table { flex: 1; min-height: 0; }
+  #tt-table { flex: 1; min-height: 0; --fs: var(--tt-fs7); --lh: var(--tt-lh7); }
+  #tt-table.r8 { --fs: var(--tt-fs8); --lh: var(--tt-lh8); }
+  #tt-table.r9 { --fs: var(--tt-fs12); --lh: var(--tt-lh12); }
   #tt-table.loading { opacity: .45; }
   #tt-table:empty { display: none; }
   #tt-table table { width: 100%; height: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-variant-numeric: tabular-nums; }
-  #tt-table th { font-size: 24px; font-weight: 600; color: var(--ink3); padding: 6px 0 4px; height: 1px; text-align: center; }
+  #tt-table th { font-size: 24px; font-weight: 600; color: var(--ink3); padding: 0; height: var(--tt-th); line-height: 1.1; text-align: center; }
   #tt-table th.period { width: 44px; }
   #tt-table .tt-dow { display: inline; } #tt-table .tt-md { display: inline; font-size: 22px; font-weight: 500; margin-left: 5px; }
-  #tt-table td, #tt-table th.period { text-align: center; font-size: 30px; font-weight: 600; color: var(--ink2); border-top: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; }
-  #tt-table th.period { font-size: 22px; color: var(--ink3); font-weight: 500; }
-  #tt-table td.m { font-size: 24px; } #tt-table td.s { font-size: 19px; white-space: normal; line-height: 1.1; }
+  #tt-table td, #tt-table th.period { text-align: center; font-size: var(--fs); line-height: var(--lh); height: auto; font-weight: 600; color: var(--ink2); border-top: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; }
+  #tt-table th.period { font-size: calc(var(--fs) * .75); color: var(--ink3); font-weight: 500; }
+  #tt-table td.m { font-size: calc(var(--fs) * .8); }
+  /* 긴 과목(6자 이상)은 두 줄까지: 두 줄 합이 한 줄 높이(--lh)와 같다 */
+  #tt-table td.s { font-size: calc(var(--lh) * .48); white-space: normal; line-height: calc(var(--lh) / 2); }
+  #tt-table td.s span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-height: var(--lh); }
   #tt-table .past { color: var(--ink3); }
   #tt-table th.future, #tt-table td.future { color: var(--ink); }
   #tt-table th.today, #tt-table td.today { background: rgba(var(--acc-rgb), .16); }
@@ -179,8 +187,6 @@
   #tt-table td.today { color: var(--ink); font-weight: 700; }
   #tt-table tr:last-child td.today { border-radius: 0 0 18px 18px; }
   #tt-table td.cur { background: var(--acc); color: var(--acc-ink); border-radius: 14px; border-top-color: transparent; }
-  #tt-table.r8 td { font-size: 26px; } #tt-table.r8 td.m { font-size: 21px; } #tt-table.r8 td.s { font-size: 17px; }
-  #tt-table.r9 td { font-size: 22px; } #tt-table.r9 td.m { font-size: 19px; } #tt-table.r9 td.s { font-size: 16px; }
   #tt-msg { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 30px; font-weight: 600; color: var(--ink3); padding: 0 24px; }
   #tt-msg[hidden] { display: none; }
 
@@ -188,6 +194,9 @@
   #meal { grid-area: meal; } #ev { grid-area: ev; }
   #meal, #ev { padding: 22px 26px; display: flex; flex-direction: column; }
   #meal .hd, #ev .hd { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+  /* 학사일정: D-7까지 많아야 5개(core/board-view.js eventItems)를 한 줄씩. 줄 높이·여백은 배치마다 #canvas 변수(--ev-pt·--ev-pb·--ev-hd·--ev-row·--ev-gap·--ev-fs)이고 5줄이 카드 안에 들어가는지 시험이 더해 본다 */
+  #ev { padding: var(--ev-pt) var(--ev-px) var(--ev-pb); }
+  #ev .hd { height: var(--ev-hd); margin: 0; align-items: center; flex: none; }
   #meal .hd em { font-style: normal; margin-left: auto; font-size: 24px; color: var(--ink3); font-variant-numeric: tabular-nums; }
   #meal-list { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow: hidden; }
   #meal-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 32px; font-weight: 600; line-height: 1.28; color: var(--ink); break-inside: avoid; }
@@ -195,15 +204,15 @@
   #meal-list.n7 li { font-size: 27px; } #meal-list.n9 li { font-size: 23px; }
   #meal .tag { font-size: 20px; font-weight: 700; padding: 3px 12px; border-radius: 14px; background: var(--g2); border: 1px solid var(--line); color: var(--ink2); }
   #meal .empty, #ev .empty { margin: auto; text-align: center; }
-  #ev-list { display: flex; flex-direction: column; gap: 9px; flex: 1; min-height: 0; overflow: hidden; }
-  .ei { display: grid; grid-template-columns: 86px 1fr; align-items: center; gap: 12px; padding: 8px 14px; border-radius: 22px; background: var(--g2); border: 1px solid var(--line); }
-  .ei .d { font-size: 32px; font-weight: 700; color: var(--ink3); font-variant-numeric: tabular-nums; }
-  .ei .w { font-size: 30px; font-weight: 600; line-height: 1.15; min-width: 0; overflow-wrap: anywhere; }
-  .ei .w small { display: block; font-size: 21px; font-weight: 500; color: var(--ink3); }
-  .ei.today { background: var(--acc); border-color: rgba(255,255,255,.3); color: var(--acc-ink); padding: 14px 16px; box-shadow: 0 10px 30px rgba(var(--acc-rgb),.34); }
-  .ei.today .d { color: var(--acc-ink); font-size: 36px; }
-  .ei.today .w { font-size: 38px; font-weight: 700; }
-  .ei.today .w small { color: var(--acc-ink); opacity: .8; }
+  #ev-list { display: flex; flex-direction: column; gap: var(--ev-gap); flex: 1; min-height: 0; }
+  .ei { flex: none; display: grid; grid-template-columns: calc(var(--ev-fs) * 3.3) minmax(0, 1fr) auto; align-items: center; gap: 12px; height: var(--ev-row); padding: 0 18px; border-radius: calc(var(--ev-row) / 2); background: var(--g2); border: 1px solid var(--line); line-height: 1.2; white-space: nowrap; }
+  .ei .d { font-size: var(--ev-fs); font-weight: 700; color: var(--ink3); font-variant-numeric: tabular-nums; }
+  .ei .w { font-size: var(--ev-fs); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .ei .s { font-size: calc(var(--ev-fs) * .78); font-weight: 600; color: var(--ink3); font-variant-numeric: tabular-nums; }
+  .ei .s:empty { display: none; }
+  .ei.today { background: var(--acc); border-color: rgba(255,255,255,.3); color: var(--acc-ink); box-shadow: 0 8px 24px rgba(var(--acc-rgb),.30); }
+  .ei.today .d { color: var(--acc-ink); }
+  .ei.today .w { font-weight: 800; }
   #notice-card { grid-area: notice; padding: 16px 28px; display: flex; gap: 22px; align-items: center; }
   #notice-card .tag { flex: none; font-size: 26px; font-weight: 700; padding: 8px 20px; border-radius: 22px; background: var(--acc); color: var(--acc-ink); }
   #notices { list-style: none; margin: 0; padding: 0; flex: 1; min-width: 0; }
@@ -225,7 +234,9 @@
   #bottom button#link-btn { flex: none; background: rgba(var(--acc-rgb), .16); color: var(--acc-text); border: 2px solid var(--acc); font-weight: 700; }
 
   /* ===== 배치 A: 히어로 ===== */
-  html[data-lay="a"] #canvas { grid-template-columns: 640px 1fr 1fr; grid-template-rows: 232px 1fr 256px 64px; grid-template-areas: "clk strip strip" "now week week" "notice meal ev" "foot foot foot"; }
+  html[data-lay="a"] #canvas { grid-template-columns: 640px 1fr 1fr; grid-template-rows: 232px 1fr 300px 64px; grid-template-areas: "clk strip strip" "now week week" "notice meal ev" "foot foot foot";
+    --tt-pt: 14px; --tt-pb: 12px; --tt-head: 64px; --tt-th: 30px; --tt-lh7: 39px; --tt-fs7: 30px; --tt-lh8: 34px; --tt-fs8: 27px; --tt-lh12: 22px; --tt-fs12: 19px;
+    --ev-pt: 18px; --ev-pb: 14px; --ev-px: 26px; --ev-hd: 42px; --ev-row: 40px; --ev-gap: 6px; --ev-fs: 27px; }
   html[data-lay="a"] #clock { font-size: 190px; }
   html[data-lay="a"] #tl { display: none; }
   html[data-lay="a"] #notice-card { flex-direction: column; align-items: flex-start; gap: 8px; justify-content: center; }
@@ -236,7 +247,6 @@
   html[data-lay="a"] #meal-list { columns: 2; column-gap: 28px; }
   html[data-lay="a"] #meal-list li { font-size: 29px; } html[data-lay="a"] #meal-list li small { display: none; }
   html[data-lay="a"] #meal-list.n7 li { font-size: 25px; } html[data-lay="a"] #meal-list.n9 li { font-size: 21px; }
-  html[data-lay="a"] .ei:nth-child(n+3) { display: none; }
   /* ===== 배치 B: 타임라인 ===== */
   #tl { grid-area: tl; display: flex; flex-direction: column; gap: 10px; padding: 20px 22px; }
   .tr { flex: 1; min-height: 0; display: grid; grid-template-columns: 74px 1fr auto; align-items: center; gap: 6px; padding: 0 24px; border-radius: 26px; border: 1px solid transparent; }
@@ -254,7 +264,9 @@
   .tr.lunch { flex: .7; background: var(--g2); border: 1px dashed var(--line); }
   .tr.lunch .s { font-size: 30px; color: var(--ink2); }
   .tr.lunch.on { border: 3px solid var(--acc); }
-  html[data-lay="b"] #canvas { grid-template-columns: 600px 1fr 640px; grid-template-rows: 236px 1fr 270px 96px 64px; grid-template-areas: "clk tl week" "now tl week" "meal tl ev" "notice notice notice" "foot foot foot"; }
+  html[data-lay="b"] #canvas { grid-template-columns: 600px 1fr 640px; grid-template-rows: 236px 1fr 300px 96px 64px; grid-template-areas: "clk tl week" "now tl week" "meal tl ev" "notice notice notice" "foot foot foot";
+    --tt-pt: 18px; --tt-pb: 14px; --tt-head: 64px; --tt-th: 30px; --tt-lh7: 44px; --tt-fs7: 26px; --tt-lh8: 42px; --tt-fs8: 25px; --tt-lh12: 33px; --tt-fs12: 22px;
+    --ev-pt: 18px; --ev-pb: 14px; --ev-px: 22px; --ev-hd: 42px; --ev-row: 40px; --ev-gap: 6px; --ev-fs: 26px; }
   html[data-lay="b"] #clock { font-size: 184px; }
   html[data-lay="b"] #dateline { font-size: 36px; }
   html[data-lay="b"] #strip { display: none; }
@@ -262,20 +274,18 @@
   html[data-lay="b"] #now .sub { font-size: 80px; } html[data-lay="b"] #now .sub.xl { font-size: 96px; } html[data-lay="b"] #now .sub.m { font-size: 62px; } html[data-lay="b"] #now .sub.s { font-size: 46px; }
   html[data-lay="b"] #now .rem { font-size: 32px; }
   html[data-lay="b"] #tt-note { display: none; }
-  html[data-lay="b"] #timetable { padding: 18px 22px 16px; }
+  html[data-lay="b"] #timetable { padding-left: 22px; padding-right: 22px; }
   html[data-lay="b"] #tt-week { font-size: 28px; }
   html[data-lay="b"] #tt-head button { min-width: 64px; padding: 0 14px; } html[data-lay="b"] #tt-head button#tt-this { min-width: 96px; font-size: 22px; }
-  html[data-lay="b"] #tt-table td { font-size: 26px; } html[data-lay="b"] #tt-table td.m { font-size: 21px; } html[data-lay="b"] #tt-table td.s { font-size: 17px; }
-  html[data-lay="b"] #tt-table.r8 td { font-size: 24px; }
   html[data-lay="b"] #tt-table th { font-size: 22px; } html[data-lay="b"] #tt-table .tt-md { display: none; }
-  html[data-lay="b"] #meal, html[data-lay="b"] #ev { padding: 18px 22px; }
+  html[data-lay="b"] #meal { padding: 18px 22px; }
   html[data-lay="b"] #meal-list li { font-size: 24px; line-height: 1.25; } html[data-lay="b"] #meal-list.n7 li { font-size: 21px; } html[data-lay="b"] #meal-list.n9 li { font-size: 19px; }
   html[data-lay="b"] #meal-list.n7, html[data-lay="b"] #meal-list.n9 { columns: 2; column-gap: 20px; }
-  html[data-lay="b"] .ei:nth-child(n+3) { display: none; }
-  html[data-lay="b"] .ei .w { font-size: 26px; } html[data-lay="b"] .ei.today .w { font-size: 32px; }
   html[data-lay="b"] #notices li { font-size: 30px; } html[data-lay="b"] #notices li:nth-child(n+3) { display: none; }
   /* ===== 배치 C: 센터 ===== */
-  html[data-lay="c"] #canvas { grid-template-columns: 740px 1fr 1fr; grid-template-rows: 200px 64px 160px 1fr 96px 64px; grid-template-areas: "clk clk clk" "now now now" "strip strip strip" "week meal ev" "notice notice notice" "foot foot foot"; }
+  html[data-lay="c"] #canvas { grid-template-columns: 740px 1fr 1fr; grid-template-rows: 200px 64px 160px 1fr 96px 64px; grid-template-areas: "clk clk clk" "now now now" "strip strip strip" "week meal ev" "notice notice notice" "foot foot foot";
+    --tt-pt: 14px; --tt-pb: 12px; --tt-head: 56px; --tt-th: 28px; --tt-lh7: 38px; --tt-fs7: 26px; --tt-lh8: 33px; --tt-fs8: 24px; --tt-lh12: 22px; --tt-fs12: 19px;
+    --ev-pt: 18px; --ev-pb: 16px; --ev-px: 22px; --ev-hd: 42px; --ev-row: 54px; --ev-gap: 8px; --ev-fs: 27px; }
   html[data-lay="c"] #tl { display: none; }
   html[data-lay="c"] #top { align-items: center; text-align: center; padding: 0; }
   html[data-lay="c"] #clock { font-size: 164px; }
@@ -286,19 +296,12 @@
   html[data-lay="c"] #now .sub.xl, html[data-lay="c"] #now .sub.m, html[data-lay="c"] #now .sub.s { font-size: 48px; }
   html[data-lay="c"] #now .rem { font-size: 32px; }
   html[data-lay="c"] #now .bot { display: flex; align-items: center; } html[data-lay="c"] #now .bar { display: none; }
-  html[data-lay="c"] #timetable { padding: 14px 22px 12px; }
-  html[data-lay="c"] #tt-head { margin-bottom: 0; }
+  html[data-lay="c"] #timetable { padding-left: 22px; padding-right: 22px; }
   html[data-lay="c"] #tt-note { display: none; }
   html[data-lay="c"] #tt-head button { min-height: 56px; min-width: 64px; padding: 0 14px; } html[data-lay="c"] #tt-head button#tt-this { min-width: 100px; font-size: 22px; }
-  html[data-lay="c"] #tt-table td { font-size: 26px; } html[data-lay="c"] #tt-table td.m { font-size: 20px; } html[data-lay="c"] #tt-table td.s { font-size: 16px; }
-  html[data-lay="c"] #tt-table.r8 td { font-size: 23px; } html[data-lay="c"] #tt-table.r9 td { font-size: 20px; }
-  html[data-lay="c"] #tt-table th { padding: 2px 0; font-size: 22px; } html[data-lay="c"] #tt-table .tt-md { font-size: 19px; }
-  html[data-lay="c"] #meal, html[data-lay="c"] #ev { padding: 18px 22px; }
+  html[data-lay="c"] #tt-table th { font-size: 22px; } html[data-lay="c"] #tt-table .tt-md { font-size: 19px; }
+  html[data-lay="c"] #meal { padding: 18px 22px; }
   html[data-lay="c"] #meal-list li { font-size: 28px; } html[data-lay="c"] #meal-list.n7 li { font-size: 25px; } html[data-lay="c"] #meal-list.n9 li { font-size: 22px; }
-  html[data-lay="c"] .ei { padding: 5px 12px; }
-  html[data-lay="c"] .ei .w { font-size: 25px; } html[data-lay="c"] .ei .w small { font-size: 19px; } html[data-lay="c"] .ei .d { font-size: 26px; }
-  html[data-lay="c"] .ei.today .w { font-size: 30px; }
-  html[data-lay="c"] .ei:nth-child(n+4) { display: none; }
   html[data-lay="c"] #notices li { font-size: 28px; } html[data-lay="c"] #notices li:nth-child(n+3) { display: none; }
   html[data-lay="c"] .p .s { font-size: 44px; } html[data-lay="c"] .p .s.m { font-size: 33px; } html[data-lay="c"] .p .s.s { font-size: 25px; }
   html[data-lay="c"] .p.now .s { font-size: 64px; } html[data-lay="c"] .p.now .s.m { font-size: 48px; } html[data-lay="c"] .p.now .s.s { font-size: 36px; }
@@ -1084,9 +1087,8 @@
     items.forEach(function (it) {
       var row = el('div', it.today ? 'ei today' : 'ei');
       row.appendChild(el('div', 'd', it.d));
-      var w = el('div', 'w', it.title);
-      if (it.sub) w.appendChild(el('small', '', it.sub));
-      row.appendChild(w);
+      row.appendChild(el('div', 'w', it.title));
+      row.appendChild(el('div', 's', it.sub));
       list.appendChild(row);
     });
   }
@@ -1192,7 +1194,10 @@
           tr.appendChild(el('th', 'period', String(r.period)));
           r.cells.forEach(function (c, i) {
             var sz = boardView_.sizeClass(c);
-            tr.appendChild(el('td', grid.days[i].mark + (sz ? ' ' + sz : '') + (curRow === r.period - 1 && grid.days[i].mark === 'today' && c !== '' ? ' cur' : ''), c));
+            var cls = grid.days[i].mark + (sz ? ' ' + sz : '') + (curRow === r.period - 1 && grid.days[i].mark === 'today' && c !== '' ? ' cur' : '');
+            var td;
+            if (sz === 's') { td = el('td', cls); td.appendChild(el('span', '', c)); } else td = el('td', cls, c); // 긴 과목은 두 줄까지만(넘치면 줄 높이가 늘어 표가 카드 밖으로 나가지 않게)
+            tr.appendChild(td);
           });
           table.appendChild(tr);
         });
