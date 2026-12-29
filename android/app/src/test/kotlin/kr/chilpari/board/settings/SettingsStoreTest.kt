@@ -39,7 +39,7 @@ class SettingsStoreTest {
         s.save(TEST_CODE, 3, 2)
         assertEquals(ScreenSettings(3, 2, 0), s.readForScreen())
         val fields = ScreenSettings::class.java.declaredFields.map { it.name }.toSet()
-        assertEquals(setOf("grade", "klass", "shownSeq"), fields)
+        assertEquals(setOf("grade", "klass", "shownSeq", "schoolName"), fields) // 학교 이름은 표시용(QR 연결 때 고른 것). 토큰·주소 필드는 없다
         assertFalse(ScreenSettings(3, 2, 0).toString().contains(TEST_TOKEN))
     }
 

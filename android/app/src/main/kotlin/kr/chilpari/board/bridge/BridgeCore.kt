@@ -35,11 +35,15 @@ class BridgeCore(
 
     // ---- 화면이 부르는 함수 ----
 
-    /** `{"grade":..,"class":..}`(순번이 0보다 크면 `shownSeq`도) 또는 설정이 없으면 null. 토큰은 없다. */
+    /**
+     * `{"grade":..,"class":..}`(순번이 0보다 크면 `shownSeq`도, QR로 고른 학교 이름이 있으면 `schoolName`도) 또는 설정이 없으면 null.
+     * 토큰·주소는 없다. 학교 이름은 머리줄 표시용이고 [plainSchoolName]으로 다듬은 글자만 싣는다.
+     */
     fun getSettings(): String? {
         val s = guarded("getSettings") { settings.read() } ?: return null
         val o = JSONObject().put("grade", s.grade).put("class", s.klass)
         if (s.shownSeq > 0) o.put("shownSeq", s.shownSeq)
+        plainSchoolName(s.schoolName)?.let { o.put("schoolName", it) }
         return o.toString()
     }
 
@@ -203,6 +207,19 @@ class BridgeCore(
         private val VOLUME_RE = Regex("^[0-9]{1,3}/[0-9]{1,3}$") // 음량 n/max
 
         fun validId(id: String): Boolean = ID_RE.matches(id)
+
+        /** 학교 이름의 최대 글자 수(화면도 같은 길이로 자른다). */
+        const val SCHOOL_NAME_MAX = 20
+
+        /** 제어 문자·줄바꿈을 빼고 앞뒤 공백을 걷어 [SCHOOL_NAME_MAX]자로 자른다. 남는 글자가 없으면 null(싣지 않는다). */
+        fun plainSchoolName(raw: String?): String? {
+            if (raw == null) return null
+            val clean = raw.replace(Regex("\\s+"), " ") // 줄바꿈·탭은 빈칸 하나로
+                .filterNot { Character.isISOControl(it) || Character.getType(it) == Character.FORMAT.toInt() }
+                .replace(Regex(" {2,}"), " ").trim()
+            val cut = clean.take(SCHOOL_NAME_MAX).let { if (it.isNotEmpty() && it.last().isHighSurrogate()) it.dropLast(1) else it }
+            return cut.trim().takeIf { it.isNotEmpty() }
+        }
 
         private fun validSeq(seq: Long) = seq in 0..MAX_SEQ
 

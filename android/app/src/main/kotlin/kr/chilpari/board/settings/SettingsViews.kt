@@ -17,8 +17,8 @@ class PollerSettings(
 /** QR로 다시 연결할 곳(spec-board-pairing 2-4). 토큰 필드가 없다. [schoolName]은 표시용이고 연결 코드로 연결했으면 비어 있다. */
 data class PairingTarget(val serverUrl: String, val schoolName: String, val grade: Long, val klass: Long)
 
-/** 화면(WebView)용 설정. 토큰·주소 필드가 타입에 없다. */
-data class ScreenSettings(val grade: Long, val klass: Long, val shownSeq: Long)
+/** 화면(WebView)용 설정. 토큰·주소 필드가 타입에 없다. [schoolName]은 QR 연결 때 고른 학교 이름(표시용, 연결 코드로 연결했으면 빈 글자). */
+data class ScreenSettings(val grade: Long, val klass: Long, val shownSeq: Long, val schoolName: String = "")
 
 /** 설정을 읽은 결과. 비밀을 풀지 못한 것(키 사라짐·변조·Keystore 불가)과 아직 없는 것을 가른다. */
 sealed interface PollerSettingsResult {

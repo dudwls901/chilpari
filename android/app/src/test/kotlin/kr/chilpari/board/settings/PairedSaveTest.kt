@@ -43,6 +43,16 @@ class PairedSaveTest {
         assertEquals("샘플중학교", s.readPairingTarget()!!.schoolName)
         s.save(TEST_CODE, 2, 1) // 연결 코드로 다시 연결하면 지운다
         assertEquals(PairingTarget(TEST_URL, "", 2, 1), s.readPairingTarget())
+        assertEquals("", s.readForScreen()!!.schoolName)
+    }
+
+    @Test fun screenSettingsCarrySchoolNameButNoSecret() {
+        val s = store()
+        s.savePaired(TEST_URL, TEST_TOKEN, 1, 3, "샘플중학교")
+        val screen = s.readForScreen()!!
+        assertEquals("샘플중학교", screen.schoolName)
+        assertFalse(screen.toString().contains(TEST_TOKEN))
+        assertFalse(screen.toString().contains(TEST_URL))
     }
 
     @Test fun noTargetWithoutStoredConnection() {
