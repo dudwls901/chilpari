@@ -826,7 +826,7 @@ test('키 없음: 학사일정이 5행에서 잘리면 마지막 날짜부터 �
   const b = keyed.info();
   assert.equal(keyed.fetched.filter((u) => u.includes('SchoolSchedule')).length, 1, '키가 있으면 한 번');
   assert.deepEqual(a.info.events, b.info.events);
-  assert.equal(a.info.events.upcoming.length, 3);
+  assert.equal(a.info.events.upcoming.length, 5, '다가오는 일정은 5개까지(MAX_UPCOMING)');
 });
 
 test('키 없음: 첫 학사일정 요청이 실패하면 지금처럼 error, 5분 쉬고 마지막 성공값을 쓴다', () => {

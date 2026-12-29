@@ -1359,7 +1359,7 @@ const INFO_OK = {
   info: {
     ymd: '20261210',
     meals: { status: 'ok', items: [{ type: '중식', kcal: 640, dishes: [{ name: '쌀밥', allergens: [] }, { name: '된장국', allergens: [5, 6] }] }] },
-    events: { status: 'ok', today: ['가명 행사'], upcoming: [{ title: '가명 방학식', dday: 12 }] },
+    events: { status: 'ok', today: ['가명 행사'], upcoming: [{ title: '가명 소풍', dday: 5 }, { title: '가명 방학식', dday: 12 }] }, // D-12는 D-7 밖이라 보이지 않는다
   },
 };
 // 급식·학사일정 칸의 현재 모습 (칸은 항상 보이고, 내용이 없으면 안내 글이 나온다)
@@ -1370,7 +1370,7 @@ const EV_NONE = '예정된 학사일정이 없습니다';
 // 급식·일정이 둘 다 비어 있고 안내 글만 보이는 상태
 const infoEmpty = (p, mealMsg = MEAL_NONE) => { assert.deepEqual(mealState(p), { shown: false, tag: '', kcal: '', dishes: [], msg: mealMsg }); assert.deepEqual(evState(p), { shown: false, items: [], msg: EV_NONE }); };
 const INFO_OK_MEAL = { shown: true, tag: '중식', kcal: '640 kcal', dishes: [['쌀밥', ''], ['된장국', '5.6']], msg: '' };
-const INFO_OK_EV = [['오늘', '가명 행사', '', 'ei today'], ['D-12', '가명 방학식', '12/22 화', 'ei']];
+const INFO_OK_EV = [['오늘', '가명 행사', '', 'ei today'], ['D-5', '가명 소풍', '12/15 화', 'ei']];
 
 test('대기 화면이 열리면 토큰으로 boardInfo를 부르고, 받은 급식·일정을 보인다', () => {
   const p = openPage({ stored: saved(2, 5) });
