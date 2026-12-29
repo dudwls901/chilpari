@@ -272,7 +272,11 @@ export const SCENARIO_13 = {
         const notice = await importNotice(ui);
         t.check('(c) 확인하면 입력칸에 넣었다는 안내가 나온다', /입력칸에 넣었습니다/.test(notice ?? ''), notice ?? '');
         const after = ui.dump();
-        t.check('(c) 확인 창이 닫히고 저장된 코드는 아직 없다(저장은 연결 테스트 뒤)', !findText(after, '이 서버에 연결할까요?') && !!findText(after, '저장된 연결 코드가 없습니다.'));
+        // 안내 글로 화면이 내려가 작은 화면(Pixel 4 등)에서는 맨 위의 '저장된 연결 코드' 줄이 화면 밖이라 덤프에 없다.
+        // 화면을 올려 보면 코드가 든 입력칸이 화면 밖이 되어 uiautomator가 그 글자를 logcat에 남기므로 올리지 않고, 저장 파일이 없는지를 본다(debug 빌드 run-as).
+        const savedFile = ctx.adb.sh('run-as', PKG, 'sh', '-c', 'test -e files/settings/connection.bin && echo saved || echo none').stdout.trim();
+        const storedLine = after.find((n) => n.text.startsWith('저장된 연결 코드'));
+        t.check('(c) 확인 창이 닫히고 저장된 코드는 아직 없다(저장은 연결 테스트 뒤)', !findText(after, '이 서버에 연결할까요?') && savedFile === 'none' && (!storedLine || storedLine.text === '저장된 연결 코드가 없습니다.'), `저장 파일 ${savedFile || '(읽지 못함)'}, 화면 줄 ${storedLine ? storedLine.text : '(화면 밖)'}`);
         t.check("(c) 입력칸의 안내 글(힌트)이 사라졌다 = 칸이 채워졌다", !findText(after, '관리자에게 받은 코드를 붙여넣으세요'));
         // 학년·반을 넣고 연결 테스트: 입력칸 코드로 서버에 가려 한다(가짜 주소라 닿지 않는다는 안내가 나와야 한다. '코드를 입력하세요'면 안 채워진 것)
         const edits = after.filter((n) => n.cls === 'android.widget.EditText');
@@ -384,8 +388,11 @@ export const SCENARIO_14 = {
       await shot(ctx, '5-connected');
       const polled = await until(async () => (await ctx.pollCount()) > 0, 30000, 500);
       t.check('받은 토큰으로 서비스가 폴링을 시작한다', !!polled);
-      const board = await until(() => /MainActivity/.test(ctx.focusLine()), 15000, 500);
-      t.check('3초 뒤 대기 화면(MainActivity)으로 돌아간다', !!board, ctx.focusLine().replace(/^.*\{/, '{').slice(0, 120));
+      // 빠진 권한이 있으면(에뮬레이터에 따라 배터리 최적화 제외 등) 연결 뒤 권한 화면을 거쳐 온다(#202). [나중에]로 넘긴다.
+      const next = await until(() => /MainActivity|PermissionSetupActivity/.test(ctx.focusLine()), 15000, 500);
+      if (next) await dismissPermissionScreen(ctx, t, '연결 뒤');
+      const board = await until(() => /MainActivity/.test(ctx.focusLine()), 8000, 500);
+      t.check('3초 뒤 대기 화면(MainActivity)으로 돌아간다(빠진 권한이 있으면 권한 화면을 거쳐)', !!board, ctx.focusLine().replace(/^.*\{/, '{').slice(0, 120));
       const call = await ctx.seed(2, 'pair', { grade: cls.grade, class: cls.class });
       await expectFullDisplay(ctx, t, call, '연결 뒤 호출');
       await shot(ctx, '6-board');
