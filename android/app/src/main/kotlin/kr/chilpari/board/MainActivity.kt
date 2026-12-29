@@ -13,8 +13,9 @@ import kr.chilpari.board.ui.PermissionSetupActivity
 import kr.chilpari.board.update.AndroidUpdater
 
 /**
- * 앱 화면. 오버레이 권한이 없을 때, 이 화면이 앞에 있는 동안만 서비스가 쥔 보드 화면(WebView)을 이 틀에 붙여
- * 호출을 띄운다(spec-poc2 3-4). 권한이 있으면 틀은 비어 있다(호출은 오버레이 창에 뜬다).
+ * 앱 화면. 이 화면이 앞에 있는 동안은 오버레이 권한과 상관없이 서비스가 쥔 보드 화면(WebView)을 이 틀에 붙여
+ * 대기 화면과 호출을 띄운다(spec-poc2 3-4). 뒤로 가면 권한이 있을 때 오버레이 창이 이어받는다.
+ * 테마는 제목 막대 없는 전체 화면(`Theme.Chilpari.Board`).
  * 연결 설정이 없거나 읽을 수 없으면 칠판 QR 연결 화면(학교 고르기부터)을 연다. 연결 코드는 그 화면의 예비 길이다.
  */
 class MainActivity : Activity() {
