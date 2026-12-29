@@ -2686,7 +2686,7 @@ test('바로가기: 머리줄 단추가 보이고, 윈도우 PC에서는 파일 
   assert.equal(p.els['shortcut-box'].hidden, true, '저절로 열리지 않는다');
   p.els['shortcut-btn'].fire('click');
   assert.equal(p.els['shortcut-box'].hidden, false);
-  assert.equal(p.els['shortcut-title'].textContent, '바탕화면에 아이콘 두기');
+  assert.equal(p.els['shortcut-title'].textContent, '바탕화면에 아이콘 만들기');
   assert.equal(p.els['shortcut-file-row'].hidden, false);
   assert.equal(p.els['shortcut-open-row'].hidden, true);
   assert.equal(p.els['shortcut-reopen-row'].hidden, true);
@@ -2715,7 +2715,7 @@ test('바로가기: 맥은 .webloc, 열쇠를 기억에서 꺼낸 창(주소에 
 test('바로가기: 안드로이드는 홈 화면에 추가 순서. 주소에 열쇠가 없으면 교사용 링크로 새로 열기를 먼저 보인다', () => {
   let p = openPage({ stored: saved(), ua: SHORTCUT_UA.android, touch: 5 });
   p.els['shortcut-btn'].fire('click');
-  assert.equal(p.els['shortcut-title'].textContent, '홈 화면에 아이콘 두기');
+  assert.equal(p.els['shortcut-title'].textContent, '홈 화면에 아이콘 만들기');
   assert.equal(p.els['shortcut-file-row'].hidden, true);
   assert.equal(p.els['shortcut-reopen-row'].hidden, true);
   assert.match(stepTexts(p).join(' '), /홈 화면에 추가/);
@@ -2729,7 +2729,7 @@ test('바로가기: 카카오톡 안 브라우저는 카드를 먼저 한 번 �
   const p = openPage({ stored: saved(), ua: SHORTCUT_UA.iosKakao, touch: 5 });
   assert.equal(p.els['shortcut-box'].hidden, false, '저절로 열린다');
   assert.equal(p.els['shortcut-box'].className, 'inapp');
-  assert.match(p.els['shortcut-title'].textContent, /카카오톡에서는 바로가기를 만들 수 없어요/);
+  assert.match(p.els['shortcut-title'].textContent, /카카오톡에서는 아이콘을 만들 수 없어요/);
   assert.equal(p.els['shortcut-open-row'].hidden, false);
   assert.equal(p.els['shortcut-open'].textContent, '사파리로 열기');
   assert.equal(p.els['shortcut-open'].href, 'kakaotalk://web/openExternal?url=' + encodeURIComponent(TEACHER_LINK));
