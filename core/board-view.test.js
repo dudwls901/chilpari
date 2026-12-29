@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseBells, lunchAfter, currentPeriod, todaySubjects, todayPlan, dateParts, nowCard, periodCards, sizeClass, mealView, eventItems, callSize, nowSizeClass } from './board-view.js';
+import { parseBells, lunchAfter, currentPeriod, todaySubjects, todayPlan, dateParts, nowCard, periodCards, sizeClass, mealView, eventItems, EVENT_DAYS, EVENT_MAX, callSize, nowSizeClass } from './board-view.js';
 
 // 가명 시안과 같은 종: 45분 수업, 10분 쉬는 시간, 4교시 뒤 점심 60분
 const BELLS = { periods: [['09:00', '09:45'], ['09:55', '10:40'], ['10:50', '11:35'], ['11:45', '12:30'], ['13:30', '14:15'], ['14:25', '15:10'], ['15:20', '16:05']].map(([start, end]) => ({ start, end })), lunch: { start: '12:30', end: '13:30' } };
@@ -173,17 +173,40 @@ const MEAL_STATE = [
 for (const [name, info, want] of MEAL_STATE) test(`급식 상태: ${name}`, () => assert.equal(mealView(info).state, want));
 
 test('학사일정: 오늘 것이 먼저, D-n과 날짜·요일', () => {
-  const info = { events: { status: 'ok', today: ['학교 축제'], upcoming: [{ title: '학급 단합 행사', dday: 1 }, { title: '성탄절', dday: 8 }] } };
+  const info = { events: { status: 'ok', today: ['학교 축제'], upcoming: [{ title: '학급 단합 행사', dday: 1 }, { title: '가짜 행사', dday: 7 }] } };
   assert.deepEqual(eventItems(info, '20261217'), [
     { d: '오늘', title: '학교 축제', sub: '', today: true },
     { d: 'D-1', title: '학급 단합 행사', sub: '12/18 금', today: false },
-    { d: 'D-8', title: '성탄절', sub: '12/25 금', today: false },
+    { d: 'D-7', title: '가짜 행사', sub: '12/24 목', today: false },
   ]);
   assert.equal(eventItems(info, '')[1].sub, '', '오늘 날짜를 모르면 날짜 글은 비운다');
   assert.deepEqual(eventItems({ events: { status: 'error', today: ['x'], upcoming: [] } }, '20261217'), []);
   assert.deepEqual(eventItems({ events: { status: 'ok', today: 'x', upcoming: [{ title: 't' }, null, { title: 'u', dday: 'x' }] } }, '20261217'), []);
   assert.deepEqual(eventItems(null, '20261217'), []);
-  assert.equal(eventItems({ events: { status: 'ok', today: [], upcoming: [{ title: '당일', dday: 0 }] } }, '20261217')[0].d, 'D-day');
+});
+
+// 고르는 규칙 표: [이름, today, upcoming([제목, dday]), 기대([표시, 제목, 오늘?])]
+const ev = (title, dday) => ({ title, dday });
+const EVENT_RULES = [
+  ['아무것도 없음', [], [], []],
+  ['D-7까지는 보이고 D-8부터는 뺀다', [], [ev('가', 7), ev('나', 8), ev('다', 30)], [['D-7', '가', false]]],
+  ['많아야 5개, 가까운 날부터', [], [ev('a', 1), ev('b', 2), ev('c', 3), ev('d', 4), ev('e', 5), ev('f', 6)], [['D-1', 'a', false], ['D-2', 'b', false], ['D-3', 'c', false], ['D-4', 'd', false], ['D-5', 'e', false]]],
+  ['오늘 일정도 5개에 든다', ['오늘1', '오늘2'], [ev('a', 1), ev('b', 2), ev('c', 3), ev('d', 4)], [['오늘', '오늘1', true], ['오늘', '오늘2', true], ['D-1', 'a', false], ['D-2', 'b', false], ['D-3', 'c', false]]],
+  ['오늘 일정이 6개면 5개만', ['1', '2', '3', '4', '5', '6'], [ev('a', 1)], [['오늘', '1', true], ['오늘', '2', true], ['오늘', '3', true], ['오늘', '4', true], ['오늘', '5', true]]],
+  ['순서가 뒤섞여 와도 날짜순, 같은 날은 받은 순서', [], [ev('늦음', 6), ev('첫째', 2), ev('둘째', 2)], [['D-2', '첫째', false], ['D-2', '둘째', false], ['D-6', '늦음', false]]],
+  ['upcoming의 dday 0은 오늘로 표시', [], [ev('당일', 0), ev('내일', 1)], [['오늘', '당일', true], ['D-1', '내일', false]]],
+  ['지난 날(음수)·정수 아님·빈 제목은 건너뜀', [''], [ev('지남', -1), ev('반', 1.5), ev('', 2), ev('좋음', 3)], [['D-3', '좋음', false]]],
+];
+for (const [name, today, upcoming, want] of EVENT_RULES) {
+  test(`학사일정 고르기: ${name}`, () => {
+    const got = eventItems({ events: { status: 'ok', today, upcoming } }, '20261230').map((it) => [it.d, it.title, it.today]);
+    assert.deepEqual(got, want);
+    assert.ok(got.length <= EVENT_MAX);
+  });
+}
+test('학사일정 범위 상수', () => {
+  assert.equal(EVENT_DAYS, 7);
+  assert.equal(EVENT_MAX, 5);
 });
 
 test('호출 화면 이름 크기 단계', () => {

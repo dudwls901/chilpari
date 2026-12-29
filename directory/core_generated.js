@@ -230,7 +230,7 @@ const WEEK_DAYS = 5; // 월~금
 const MAX_GRADE = 6;
 const MAX_CLASS = 99;
 const TIMETABLE_ENDPOINTS = Object.freeze({ 초등학교: 'elsTimetable', 중학교: 'misTimetable', 고등학교: 'hisTimetable', 특수학교: 'spsTimetable' });
-const MAX_UPCOMING = 3;
+const MAX_UPCOMING = 5; // 보드는 이 가운데 D-7까지 많아야 5개를 보인다(board-view.js EVENT_DAYS·EVENT_MAX)
 
 const ALLERGENS = Object.freeze({
   1: '난류', 2: '우유', 3: '메밀', 4: '땅콩', 5: '대두', 6: '밀', 7: '고등어', 8: '게', 9: '새우', 10: '돼지고기',

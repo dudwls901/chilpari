@@ -21,6 +21,13 @@ export function className(grade, klass) {
   return `${grade}학년 ${klass}반`;
 }
 
+// 머리줄 학급 표 앞에 붙일 학교 이름. 글자가 아니거나 비었으면 ''. 제어 문자는 지우고 앞뒤 공백을 자르며 SCHOOL_LABEL_MAX자까지.
+export const SCHOOL_LABEL_MAX = 20;
+export function schoolLabel(name) {
+  if (typeof name !== 'string') return '';
+  return [...name.replace(/[\u0000-\u001f\u007f]/g, '').trim()].slice(0, SCHOOL_LABEL_MAX).join('').trim();
+}
+
 const toInt = (v) => {
   if (typeof v === 'number') return Number.isInteger(v) ? v : null;
   if (typeof v === 'string' && /^\d+$/.test(v.trim())) return Number(v.trim());
