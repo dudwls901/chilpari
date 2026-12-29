@@ -15,7 +15,9 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const ICON_DIR = join(ROOT, 'public-site', 'icon');
 export const PNG_SIZES = [192, 512];
 export const ICO_SIZES = [16, 32, 48, 256];
-const ORANGE = [242, 83, 31];
+export const ORANGE = [242, 83, 31];
+// 그림의 비율(한 변 = 1). 앱 아이콘(android/.../ic_launcher_foreground.xml)도 같은 값을 쓴다(시험이 맞춰 본다).
+export const SHAPE = Object.freeze({ dot: 0.115, ring1: 0.235, ring1Half: 0.035, ring1Alpha: 0.9, ring2: 0.345, ring2Half: 0.03, ring2Alpha: 0.55 });
 const WHITE = [255, 255, 255];
 
 function clamp01(v) {
@@ -37,9 +39,9 @@ function shade(x, y, n) {
   if (bgA === 0) return [0, 0, 0, 0];
   const d = Math.hypot(u, v);
   const cover = (dist) => clamp01(0.5 - dist / px); // dist < 0 이면 안
-  const dot = cover(d - 0.115);
-  const ring1 = cover(Math.abs(d - 0.235) - 0.035) * 0.9;
-  const ring2 = cover(Math.abs(d - 0.345) - 0.03) * 0.55;
+  const dot = cover(d - SHAPE.dot);
+  const ring1 = cover(Math.abs(d - SHAPE.ring1) - SHAPE.ring1Half) * SHAPE.ring1Alpha;
+  const ring2 = cover(Math.abs(d - SHAPE.ring2) - SHAPE.ring2Half) * SHAPE.ring2Alpha;
   const w = Math.max(dot, ring1, ring2);
   const rgb = ORANGE.map((o, i) => Math.round(o + (WHITE[i] - o) * w));
   return [rgb[0], rgb[1], rgb[2], Math.round(bgA * 255)];
