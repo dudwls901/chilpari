@@ -53,6 +53,12 @@ export function detectDevice(ua, maxTouchPoints) {
   return { os, browser, inApp };
 }
 
+// 교사가 보는 단추 이름(2026-12-28 사용자 의견: "바로가기 만들기"는 무슨 기능인지 모른다. 결과로 말한다)
+export function entryLabel(device) {
+  const d = device || {};
+  return d.inApp || d.os === 'android' || d.os === 'ios' ? '홈 화면에 아이콘 만들기' : '바탕화면에 아이콘 만들기';
+}
+
 const IN_APP_NAMES = { kakaotalk: '카카오톡', naver: '네이버 앱', band: '밴드', line: '라인', instagram: '인스타그램', facebook: '페이스북', daum: '다음 앱', webview: '앱' };
 
 // 지금 화면이 이미 바로가기(앱 창, 홈 화면 아이콘)로 열렸나. displayMode: matchMedia로 찾은 display-mode 값, iosStandalone: navigator.standalone
@@ -67,7 +73,7 @@ export function shortcutPlan(device, hasLink) {
   const link = hasLink === true;
   if (d.inApp) {
     const app = IN_APP_NAMES[d.inApp] || '앱';
-    const plan = { kind: 'inapp', title: `${app}에서는 바로가기를 만들 수 없어요`, file: null, fileHint: '', open: null, openLabel: '', steps: [], note: '' };
+    const plan = { kind: 'inapp', title: `${app}에서는 아이콘을 만들 수 없어요`, file: null, fileHint: '', open: null, openLabel: '', steps: [], note: '' };
     if (link && d.inApp === 'kakaotalk') {
       plan.open = 'kakaotalk';
       plan.openLabel = d.os === 'ios' ? '사파리로 열기' : '크롬(기본 브라우저)으로 열기';
@@ -76,18 +82,18 @@ export function shortcutPlan(device, hasLink) {
       plan.openLabel = '크롬으로 열기';
     }
     plan.steps = plan.open
-      ? [`[${plan.openLabel}]를 누릅니다.`, '열린 브라우저에서 [바로가기 만들기]를 다시 누릅니다.']
+      ? [`[${plan.openLabel}]를 누릅니다.`, `열린 브라우저에서 [${entryLabel(d)}]를 다시 누릅니다.`]
       : [
           `${app} 오른쪽 위(또는 아래) 메뉴에서 "다른 브라우저로 열기"(또는 "기본 브라우저로 열기")를 누릅니다.`,
           link ? '메뉴가 없으면 [링크 복사]를 누르고 ' + (d.os === 'ios' ? '사파리' : '크롬') + ' 주소창에 붙여 넣습니다.' : '메뉴가 없으면 처음 받은 교사용 링크를 ' + (d.os === 'ios' ? '사파리' : '크롬') + '에서 엽니다.',
-          '열린 브라우저에서 [바로가기 만들기]를 다시 누릅니다.',
+          `열린 브라우저에서 [${entryLabel(d)}]를 다시 누릅니다.`,
         ];
     return plan;
   }
   if (d.os === 'android') {
     const samsung = d.browser === 'samsung';
     return {
-      kind: 'mobile', title: '홈 화면에 아이콘 두기', file: null, fileHint: '', open: null, openLabel: '',
+      kind: 'mobile', title: '홈 화면에 아이콘 만들기', file: null, fileHint: '', open: null, openLabel: '',
       steps: samsung
         ? ['아래쪽 메뉴(줄 세 개 ≡)를 누릅니다.', '"현재 페이지 추가" → "홈 화면"을 누릅니다.', '"추가"를 누릅니다.']
         : ['오른쪽 위 점 세 개(⋮)를 누릅니다.', '"홈 화면에 추가"를 누릅니다.', '"설치"(또는 "바로가기 만들기") → "추가"를 누릅니다.'],
@@ -97,7 +103,7 @@ export function shortcutPlan(device, hasLink) {
   if (d.os === 'ios') {
     const chrome = d.browser === 'chrome';
     return {
-      kind: 'mobile', title: '홈 화면에 아이콘 두기', file: null, fileHint: '', open: null, openLabel: '',
+      kind: 'mobile', title: '홈 화면에 아이콘 만들기', file: null, fileHint: '', open: null, openLabel: '',
       steps: chrome
         ? ['주소창 오른쪽 공유 단추(□↑)를 누릅니다.', '"홈 화면에 추가"를 누릅니다.', '오른쪽 위 "추가"를 누릅니다.']
         : ['아래(또는 주소창 옆) 공유 단추(□↑)를 누릅니다. 안 보이면 "⋯"을 먼저 누릅니다.', '목록을 올려 "홈 화면에 추가"를 누릅니다.', '오른쪽 위 "추가"를 누릅니다.'],
@@ -113,13 +119,13 @@ export function shortcutPlan(device, hasLink) {
   else steps = ['주소창 왼쪽 자물쇠(사이트 정보) 그림을 바탕화면으로 끌어다 놓습니다.'];
   return {
     kind: 'pc',
-    title: '바탕화면에 아이콘 두기',
+    title: '바탕화면에 아이콘 만들기',
     file,
-    fileHint: file === 'url' ? '받은 파일을 바탕화면으로 끌어다 놓으세요. "위험할 수 있음" 안내가 뜨면 "유지"를 누릅니다.' : file === 'webloc' ? '받은 파일을 바탕화면이나 Dock으로 끌어다 놓으세요.' : '',
+    fileHint: file === 'url' ? '받은 "칠팔이 호출" 파일을 바탕화면으로 끌어다 놓으세요. "위험할 수 있음" 안내가 뜨면 "유지"를 누릅니다.' : file === 'webloc' ? '받은 파일을 바탕화면이나 Dock으로 끌어다 놓으세요.' : '',
     open: null,
     openLabel: '',
     steps,
-    note: '',
+    note: '바탕화면의 칠팔이 아이콘을 두 번 누르면 이 화면이 바로 열립니다.',
   };
 }
 

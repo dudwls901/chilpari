@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  entryLabel,
   SHORTCUT_NAME, isShortcutLink, detectDevice, isInstalledMode, shortcutPlan, shortcutFileName, buildUrlFile, buildWeblocFile, externalOpenUrl,
 } from './shortcut.js';
 
@@ -119,7 +120,7 @@ test('shortcutPlan: 메뉴 이름 (브라우저별 핵심 단어)', () => {
   assert.match(plan(UA.iosKakao, 5), /사파리로 열기/);
   assert.match(plan(UA.andKakao, 5), /크롬/);
   assert.match(plan(UA.iosNaver, 5), /다른 브라우저로 열기/);
-  assert.match(shortcutPlan(detectDevice(UA.iosNaver, 5), true).title, /네이버 앱에서는 바로가기를 만들 수 없어요/);
+  assert.match(shortcutPlan(detectDevice(UA.iosNaver, 5), true).title, /네이버 앱에서는 아이콘을 만들 수 없어요/);
   assert.match(shortcutPlan(null, true).title, /바탕화면/);
 });
 
@@ -165,4 +166,16 @@ test('externalOpenUrl: 앱 주소 형식으로만 넘긴다 (표)', () => {
   assert.equal(externalOpenUrl('intent', LINK), 'intent://' + LINK.slice(8) + '#Intent;scheme=https;package=com.android.chrome;end');
   assert.equal(externalOpenUrl('other', LINK), '');
   assert.equal(externalOpenUrl('kakaotalk', 'https://example.org/'), '', '학교 서버 주소가 아니면 만들지 않는다');
+});
+
+test('단추 이름: PC는 바탕화면, 폰·앱 안 브라우저는 홈 화면 (2026-12-28 사용자 의견)', () => {
+  const cases = [
+    [{ os: 'windows', browser: 'chrome', inApp: null }, '바탕화면에 아이콘 만들기'],
+    [{ os: 'mac', browser: 'safari', inApp: null }, '바탕화면에 아이콘 만들기'],
+    [{ os: 'android', browser: 'chrome', inApp: null }, '홈 화면에 아이콘 만들기'],
+    [{ os: 'ios', browser: 'safari', inApp: null }, '홈 화면에 아이콘 만들기'],
+    [{ os: 'ios', browser: 'safari', inApp: 'kakaotalk' }, '홈 화면에 아이콘 만들기'],
+    [null, '바탕화면에 아이콘 만들기'],
+  ];
+  for (const [d, want] of cases) assert.equal(entryLabel(d), want, JSON.stringify(d));
 });

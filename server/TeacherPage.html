@@ -294,7 +294,7 @@
     <button id="rename-btn" type="button" class="secondary">이름 바꾸기</button>
   </div>
   <button id="pair-scan-btn" type="button" class="secondary" hidden>칠판 QR 찍기</button>
-  <button id="shortcut-btn" type="button" class="secondary" aria-controls="shortcut-box" hidden>바로가기 만들기</button>
+  <button id="shortcut-btn" type="button" class="secondary" aria-controls="shortcut-box" hidden>바탕화면에 아이콘 만들기</button>
   <a id="guide-link" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>사용법</a>
   <span id="conn" role="status"></span>
 </header>
@@ -320,11 +320,11 @@
   </section>
 
   <section id="shortcut-box" aria-labelledby="shortcut-title" hidden>
-    <h2 id="shortcut-title">바탕화면에 아이콘 두기</h2>
+    <h2 id="shortcut-title">바탕화면에 아이콘 만들기</h2>
     <p id="shortcut-reopen-text" hidden>이 창 주소에는 교사용 링크 열쇠가 없어요. 아래 [교사용 링크로 새로 열기]로 연 창에서 따라 하세요.</p>
     <div class="shortcut-main" id="shortcut-reopen-row" hidden><a id="shortcut-reopen" class="btn" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">교사용 링크로 새로 열기</a></div>
     <div class="shortcut-main" id="shortcut-file-row" hidden>
-      <button id="shortcut-file-btn" type="button">바로가기 파일 받기</button>
+      <button id="shortcut-file-btn" type="button">아이콘 파일 받기</button>
       <p id="shortcut-file-hint"></p>
     </div>
     <div class="shortcut-main" id="shortcut-open-row" hidden><a id="shortcut-open" class="btn" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"></a></div>
@@ -486,7 +486,7 @@
     </div>
   </div>
 </main>
-<p id="shortcut-foot" hidden><button id="shortcut-foot-btn" type="button">바탕화면·홈 화면에 바로가기 만들기</button></p>
+<p id="shortcut-foot" hidden><button id="shortcut-foot-btn" type="button">바탕화면에 아이콘 만들기</button></p>
 
 <template id="chilpari-screen-end"></template>
 <script>
@@ -2331,6 +2331,9 @@
   }
   function showShortcutEntry() {
     if (shortcutInstalled()) { $('shortcut-btn').hidden = true; $('shortcut-foot').hidden = true; return; }
+    var label = shortcut_.entryLabel(shortcutDevice());
+    $('shortcut-btn').textContent = label;
+    $('shortcut-foot-btn').textContent = label;
     var hide = shortcutHidden();
     $('shortcut-btn').hidden = hide;
     $('shortcut-foot').hidden = !hide;
@@ -2389,7 +2392,7 @@
       setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
       shortcutSay('"' + shortcut_.shortcutFileName(plan.file) + '" 파일을 받았습니다. 다운로드 폴더에서 바탕화면으로 끌어다 놓으세요.', false);
     } catch (e) {
-      shortcutSay('파일을 만들지 못했습니다. 아래 브라우저 메뉴 순서로 만들거나 [링크 복사]를 쓰세요.', true);
+      shortcutSay('파일을 만들지 못했습니다. 아래 브라우저 메뉴 순서로 하거나 [링크 복사]를 쓰세요.', true);
     }
   }
   function copyShortcutLink() {
