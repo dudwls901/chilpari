@@ -213,9 +213,12 @@ export const SCENARIO_13 = {
       writeFileSync(join(local, IMPORT_FILES.two), `${FILE_CODE}\n${FILE_CODE_2}\n`);
       writeFileSync(join(local, IMPORT_FILES.none), '이 파일에는 연결 코드가 없습니다.\n');
       writeFileSync(join(local, IMPORT_FILES.big), `${FILE_CODE}\n${'x'.repeat(9000)}\n`);
+      // 에뮬레이터를 막 켠 뒤 이 시나리오가 처음이면 공유 저장소가 아직 붙지 않아 push가 실패할 수 있다. Download 폴더가 보일 때까지 기다린다.
+      await until(() => ctx.adb.sh('ls', IMPORT_REMOTE_DIR).code === 0, 60000, 1000);
       for (const f of Object.values(IMPORT_FILES)) {
-        const r = ctx.adb.run(['push', join(local, f), remote(f)]);
-        t.check(`가짜 코드 파일 ${f}를 기기 Download 폴더에 넣었다`, r.code === 0, r.stderr.slice(0, 80));
+        let r = ctx.adb.run(['push', join(local, f), remote(f)]);
+        for (let i = 0; i < 5 && r.code !== 0; i++) { await sleep(2000); r = ctx.adb.run(['push', join(local, f), remote(f)]); }
+        t.check(`가짜 코드 파일 ${f}를 기기 Download 폴더에 넣었다`, r.code === 0, `${r.stderr}${r.stdout}`.trim().slice(0, 120));
       }
       // 연결 설정 화면: 저장된 코드가 없으면 첫 실행이 QR 연결 화면을 열고, 그 화면의 '연결 코드로 연결'(예비)이 설정 화면을 연다
       await ctx.setup({ connect: false });
