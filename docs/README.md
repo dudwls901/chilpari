@@ -19,6 +19,7 @@
 | [update-oauth-setup.md](update-oauth-setup.md) | 업데이트 페이지용 구글 Cloud 프로젝트·OAuth 웹 클라이언트 만들기(개발자, 처음 한 번)와 로컬 시험 |
 | [design-class-link.md](design-class-link.md) | 수업 링크 [결정 2026-12-24]: 교사용 웹에 링크를 넣어 두면 그 학급 칠판에 `공유 링크 보기` 단추, 눌러서 큰 QR + 다듬은 주소를 켜고 끔. 그 교시 뒤 쉬는 시간 끝에 사라짐. 간편주소 선택지, 공지 함수 재사용 |
 | [design-scheduled-call.md](design-scheduled-call.md) | 예약 호출 [결정 2026-12-27]: 오늘 안 교시 시작·시각으로 예약, 서버가 그 시각에 보냄(브라우저를 닫아도), 예약 목록·취소. Script Properties 저장, 풀 때 순번, 공개 함수 13개 그대로 |
+| [design-handover.md](design-handover.md) | 데이터 이전 [제안 2026-12-29, 설계 초안]: 학교 서버를 다른 구글 계정으로. 담당자 바꾸기(소유권 이전·같은 배포 다시 배포) → 다른 계정으로 옮기기/쓰던 칠팔이 가져오기(이전 코드, 옛 서버가 새 주소 알림) → 백업 파일(암호화, 공개 학교 목록으로 칠판이 다시 찾기). 위협 모델, 단계, 확인할 것 |
 | [spike-sheet-text-write.md](spike-sheet-text-write.md) | 실험 결과: 스크립트로 쓴 글이 시트에 어떻게 저장되나 (수식·날짜·숫자 변환) |
 | [spike-webview-background.md](spike-webview-background.md) | 스파이크 #84: 서비스가 쥔 WebView가 앱이 뒤에 있어도 사는가 (측정 전, 절차와 표) |
 | [research-offline-tts.md](research-offline-tts.md) | 조사 #75 [제안]: 오프라인 한국어 음성 엔진 후보의 크기·구조·라이선스 비교, 보드 점검 순서 |
