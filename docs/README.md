@@ -22,6 +22,7 @@
 | [design-handover.md](design-handover.md) | 데이터 이전 [제안 2026-12-29, 설계 초안]: 학교 서버를 다른 구글 계정으로. 담당자 바꾸기(소유권 이전·같은 배포 다시 배포) → 다른 계정으로 옮기기/쓰던 칠팔이 가져오기(이전 코드, 옛 서버가 새 주소 알림) → 백업 파일(암호화, 공개 학교 목록으로 칠판이 다시 찾기). 위협 모델, 단계, 확인할 것 |
 | [spike-sheet-text-write.md](spike-sheet-text-write.md) | 실험 결과: 스크립트로 쓴 글이 시트에 어떻게 저장되나 (수식·날짜·숫자 변환) |
 | [spike-webview-background.md](spike-webview-background.md) | 스파이크 #84: 서비스가 쥔 WebView가 앱이 뒤에 있어도 사는가 (측정 전, 절차와 표) |
+| [play-protect.md](play-protect.md) | 칠판 앱 설치 때 Play 프로텍트 경고 [조사 2026-12-30]: 왜 뜨나, 권한 줄이기 제안, 이의 제기, 개발자 인증(2027년 1월 세계 시작, 2027-03-01 목표, 25달러), 관리자 안내 |
 | [research-offline-tts.md](research-offline-tts.md) | 조사 #75 [제안]: 오프라인 한국어 음성 엔진 후보의 크기·구조·라이선스 비교, 보드 점검 순서 |
 
 앞으로 추가할 문서: 아키텍처, 그 밖의 실험 결과(spike).
