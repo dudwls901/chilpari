@@ -226,6 +226,8 @@ class OverlayWebViewHost(
 
             override fun onPageFinished(view: WebView, url: String?) {
                 // 오류 페이지도 onPageFinished가 오므로 성공 판정은 onReceivedError가 없을 때만이다.
+                // 학교 서버의 보드 화면이면 위쪽 구글 안내 줄의 닫기(X)를 대신 누른다(BannerDismiss, spec-poc2 3-2a).
+                if (BannerDismiss.appliesTo(url, boardUrl)) dismissBanner(view) else bannerRun += 1
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -243,6 +245,34 @@ class OverlayWebViewHost(
         webView = wv
         wv.loadUrl(boardUrl)
         return wv
+    }
+
+    /** 안내 줄 닫기 시도의 차례. 새 페이지를 읽거나 WebView가 바뀌면 올려 앞선 시도를 버린다. */
+    private var bannerRun = 0L
+
+    /** [BannerDismiss.ATTEMPTS_MS] 간격으로 닫기 단추를 찾아 누른다. 누르거나 이미 접혔으면 멈춘다. 결과 코드만 로그에 남긴다. */
+    private fun dismissBanner(view: WebView) {
+        val run = ++bannerRun
+        val script = BannerDismiss.script()
+        val start = System.currentTimeMillis()
+        fun attempt(i: Int) {
+            if (run != bannerRun || view !== webView) return
+            try {
+                view.evaluateJavascript(script) { raw ->
+                    val code = BannerDismiss.outcome(raw)
+                    val last = i == BannerDismiss.ATTEMPTS_MS.lastIndex
+                    if (BannerDismiss.done(code) || last) {
+                        if (run == bannerRun) log.log("banner dismiss result=$code try=${i + 1} ms=${System.currentTimeMillis() - start}")
+                        return@evaluateJavascript
+                    }
+                    val wait = BannerDismiss.ATTEMPTS_MS[i + 1] - BannerDismiss.ATTEMPTS_MS[i]
+                    scheduler.postDelayed(wait) { attempt(i + 1) }
+                }
+            } catch (e: Exception) {
+                log.log("banner dismiss result=error kind=${e.javaClass.simpleName}")
+            }
+        }
+        attempt(0)
     }
 
     private fun blocked() = WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), "".byteInputStream())
