@@ -29,4 +29,9 @@
     <string name="update_problem_conflict">지금 앱과 서명이 달라 덮어 설치할 수 없습니다. 앱을 지우고 새로 설치해야 합니다(칠판 연결도 다시 합니다).</string>
     <string name="update_problem_blocked">이 칠판의 설정이 설치를 막았습니다. 칠판을 관리하는 분께 문의해 주세요.</string>
     <string name="update_problem_failed">설치하지 못했습니다. 다시 눌러 주세요. 계속 안 되면 개발자에게 알려 주세요.</string>
+
+    <!-- 업데이트 뒤 칠판 화면 위에 몇 초 뜨는 확인 문구(2026-12-30 현장). '버전'이 받침으로 끝나 '으로'가 늘 맞다. -->
+    <string name="update_done_notice">새 버전으로 업데이트했습니다 (%1$s)</string>
+    <!-- 업데이트 카드가 아래에 있을 때 화면 위쪽에서 그 카드로 내려가는 짧은 단추 -->
+    <string name="update_jump">앱 업데이트 ↓</string>
 </resources>

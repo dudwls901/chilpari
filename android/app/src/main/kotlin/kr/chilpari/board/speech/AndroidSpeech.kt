@@ -103,8 +103,7 @@ class AndroidTtsEngine(
 }
 
 /** 알림음. 합성한 PCM을 미디어 용도 `AudioTrack`으로 한 번 재생한다(외부 음원·네트워크 없음). */
-class AudioTrackTone : ToneOutput {
-    private val pcm = ToneSynth.pcm()
+class AudioTrackTone(private val pcm: ShortArray = ToneSynth.pcm()) : ToneOutput {
     private var track: AudioTrack? = null
 
     @Synchronized
