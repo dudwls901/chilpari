@@ -5,7 +5,7 @@ import kr.chilpari.board.bridge.HostPort
 import kr.chilpari.board.net.BoardLog
 
 /** 호스트 상태(시험·로그용, 호출 내용 없음). */
-enum class HostState { NO_PERMISSION, DETACHED, ATTACH_FAILED, SMALL, FULL }
+enum class HostState { ACTIVITY, NO_PERMISSION, DETACHED, ATTACH_FAILED, SMALL, FULL }
 
 /**
  * 호출 화면을 띄우는 호스트의 결정(Android 클래스 없음, spec-poc2 3-2, 3-4, 3-9). 모든 함수는 메인 스레드에서 부른다
@@ -15,10 +15,12 @@ enum class HostState { NO_PERMISSION, DETACHED, ATTACH_FAILED, SMALL, FULL }
  * - [confirmDrawn]은 창이 붙어 있고 전체 크기이며 화면이 켜져 있을 때만 `postVisualStateCallback`을 요청한다.
  *   콜백이 오면 **그 순간에도** 같은 조건이 맞고 요청 뒤 창이 바뀌지 않았을 때만 참을 준다. 시간 안에 안 오면 거짓.
  *   오래된 콜백(줄였거나, 다시 만들었거나, 시간이 지난 것)은 무시한다(거짓 도달 금지, 절대 규칙 8).
- * - 오버레이 권한이 없으면 창을 시도하지 않는다. 앱 화면(Activity)이 앞에 있고 화면이 켜져 있으면 같은 WebView를
- *   그 화면의 틀에 붙여 거기에 띄운다([ActivityPort]). 앱이 앞에 있지 않으면 호출은 [onCallArrived]에서 소리·알림만 낸다
- *   (서버에는 `보드 수신`까지만 남는다. 절대 규칙 8).
- * - 두 방식은 겹치지 않는다: 권한이 있으면 오버레이만, 없으면 앱 화면만 쓴다. 권한이 바뀐 것은 [refresh]가 맞춘다.
+ * - 앱 화면(MainActivity)이 앞에 있으면 권한과 상관없이 같은 WebView를 그 화면의 틀에 붙여 대기 화면과 호출을 거기에
+ *   띄운다([ActivityPort]). 오버레이 창이 붙어 있었으면 창만 떼고(WebView는 살린다) 옮긴다. 권한이 있을 때 오버레이만 쓰면
+ *   평소 창이 1x1이라 앱 화면이 비어 보인다(2026-12-30 A13 칠판).
+ * - 앱이 앞에 있지 않으면: 권한이 있으면 오버레이 창(평소 1x1, 호출 중이면 전체)으로 옮기고, 없으면 창을 시도하지 않고
+ *   호출은 [onCallArrived]에서 소리·알림만 낸다(서버에는 `보드 수신`까지만 남는다. 절대 규칙 8).
+ * - 두 곳은 겹치지 않는다(WebView는 하나). 앞/뒤와 권한이 바뀐 것은 [refresh]가 맞추고, 옮길 때마다 epoch를 올린다.
  * - 앱 화면 방식의 [confirmDrawn]은 앱 화면이 지금 앞에서 보이고, 화면이 켜져 있고, 호출 화면이 떠 있을 때만 참이다.
  * - 화면이 죽으면([onRendererGone]) WebView를 다시 만들고 작은 창으로 돌아간다. 폴러는 영향이 없다.
  */
@@ -45,6 +47,7 @@ class HostController(
     private var epoch = 0L
 
     fun state(): HostState = when {
+        activityShown -> HostState.ACTIVITY
         !permission.granted() -> HostState.NO_PERMISSION
         attachFailed -> HostState.ATTACH_FAILED
         !attached -> HostState.DETACHED
@@ -52,10 +55,11 @@ class HostController(
         else -> HostState.SMALL
     }
 
-    /** 지금 호출을 띄울 수 있는 곳(B4 '표시 방식'). 오버레이 권한이 있으면 오버레이만, 없으면 앱 화면만 본다. */
+    /** 지금 호출을 띄울 수 있는 곳(B4 '표시 방식'). 앱 화면이 앞이면 앱 화면, 아니면 권한이 있을 때 오버레이. */
     fun mode(): HostMode = when {
-        permission.granted() -> if (attached && !attachFailed) HostMode.OVERLAY else HostMode.NONE
-        else -> if (activityShown && activity.inFront()) HostMode.ACTIVITY else HostMode.NONE
+        activityShown -> if (activity.inFront()) HostMode.ACTIVITY else HostMode.NONE
+        permission.granted() && attached && !attachFailed -> HostMode.OVERLAY
+        else -> HostMode.NONE
     }
 
     /** 서비스가 시작될 때와 권한을 받은 뒤에 부른다. 작은 창을 붙인다(권한이 없으면 앱 화면 방식을 살핀다). */
@@ -71,7 +75,7 @@ class HostController(
     fun stop() {
         epoch += 1
         if (activityShown) activity.detach()
-        if (attached || attachFailed || activityShown) window.detach()
+        window.detach() // 어디에도 붙지 않은 WebView가 남아 있을 수 있다(권한이 거둬진 뒤 등). 없으면 아무것도 하지 않는다
         attached = false
         attachFailed = false
         activityShown = false
@@ -129,12 +133,12 @@ class HostController(
                 }
             }
         }
-        if (permission.granted()) window.requestVisualState(drawn) else activity.requestVisualState(drawn)
+        if (activityShown) activity.requestVisualState(drawn) else window.requestVisualState(drawn)
     }
 
     /**
      * 새 호출이 왔을 때(만료 안 된 것). 화면에 띄울 수 없으면 소리·알림만 한 건 낸다. 앱 화면 방식이면 화면이 띄우므로
-     * 알리지 않지만, 확인되기 전에 앱이 앞을 벗어나면 그때 알린다.
+     * 알리지 않지만, 확인되기 전에 앱이 앞을 벗어나 오버레이로도 띄울 수 없으면(권한 없음·창 실패) 그때 알린다.
      */
     fun onCallArrived() {
         when (mode()) {
@@ -158,42 +162,58 @@ class HostController(
 
     private fun canShowNow(): Boolean {
         if (!screen.isOn() || size != WindowSize.FULL) return false
-        return if (permission.granted()) attached && !attachFailed else activityShown && activity.inFront()
+        if (activityShown) return activity.inFront()
+        return permission.granted() && attached && !attachFailed
     }
 
-    /** 권한과 앱 화면의 상태에 맞춰 호출 화면을 올릴 곳을 맞춘다. 올릴 곳이 바뀌면 낡은 확인을 버린다(epoch). */
+    /**
+     * 앱 화면의 앞/뒤와 권한에 맞춰 WebView를 둘 곳을 맞춘다. 앱 화면이 앞이면 앱 화면(권한과 상관없이), 아니면 권한이
+     * 있을 때 오버레이 창, 둘 다 아니면 어디에도 붙이지 않는다. 올릴 곳이 바뀌면 낡은 확인을 버린다(epoch).
+     */
     private fun reconcile() {
-        if (permission.granted()) {
-            if (activityShown) leaveActivity()
-            if (!attached) tryAttach()
-            return
-        }
-        if (attached || attachFailed) { // 권한이 거둬졌다
-            window.detach()
+        val granted = permission.granted()
+        if (!granted && (attached || attachFailed)) { // 권한이 거둬졌다: 창만 뗀다(WebView는 앱 화면에서 다시 쓸 수 있다)
+            if (attached) window.removeWindow()
             attached = false
             attachFailed = false
             epoch += 1
         }
         if (activity.inFront()) {
+            if (attached) { // 오버레이에서 앱 화면으로 옮긴다
+                window.removeWindow()
+                attached = false
+            }
+            attachFailed = false
             epoch += 1
             val ok = try { activity.attach() } catch (e: Exception) { false }
             activityShown = ok
-            if (!ok) note("activity_attach_failed")
+            if (ok) return
+            note("activity_attach_failed")
+            if (granted) tryAttach() // 앱 화면에 못 붙이면 오버레이로라도 띄운다
+            return
+        }
+        if (activityShown) leaveActivity()
+        if (granted) {
+            if (!attached) tryAttach() // 호출 중이었으면 전체 크기로 붙는다(size를 그대로 쓴다)
         } else {
-            if (activityShown) leaveActivity()
             note("no_overlay_permission")
         }
+        alertIfUnshown()
     }
 
     private fun leaveActivity() {
         activity.detach()
         activityShown = false
         epoch += 1
-        if (unconfirmedInActivity) {
-            unconfirmedInActivity = false
-            note("fallback_alert")
-            fallback.alertSoundOnly()
-        }
+    }
+
+    /** 앱 화면에서 확인되기 전에 앞을 벗어난 호출이 있는데 오버레이로도 띄우지 못하면 소리·알림 한 건. */
+    private fun alertIfUnshown() {
+        if (!unconfirmedInActivity) return
+        unconfirmedInActivity = false
+        if (mode() == HostMode.OVERLAY) return // 오버레이가 이어받아 띄운다. 옮기기 전의 확인은 낡아 거짓이다(덜 보고)
+        note("fallback_alert")
+        fallback.alertSoundOnly()
     }
 
     private fun tryAttach() {

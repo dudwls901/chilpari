@@ -51,7 +51,7 @@ class OverlayWebViewHost(
     private var webView: WebView? = null
     private var attached = false
 
-    /** 오버레이 권한이 없을 때 WebView를 붙여 둔 앱 화면의 틀(없으면 null). 오버레이와 겹치지 않는다. */
+    /** 앱 화면이 앞에 있을 때 WebView를 붙여 둔 그 화면의 틀(없으면 null). 오버레이와 겹치지 않는다. */
     private var hosting: ViewGroup? = null
     private var vsId = 0L
 
@@ -63,6 +63,7 @@ class OverlayWebViewHost(
 
     override fun attach(spec: WindowSpec): Boolean {
         val wv = webView ?: createWebView()
+        if (!attached) removeFromContainer(wv) // 앱 화면의 틀에 남아 있으면 먼저 뗀다(부모가 있으면 addView가 실패한다)
         return try {
             if (attached) wm.updateViewLayout(wv, params(spec)) else wm.addView(wv, params(spec))
             attached = true
@@ -95,6 +96,13 @@ class OverlayWebViewHost(
         retry.onLoaded()
         wv.destroy()
         webView = null
+    }
+
+    override fun removeWindow() {
+        val wv = webView ?: return
+        if (!attached) return
+        try { wm.removeView(wv) } catch (_: Exception) {}
+        attached = false
     }
 
     override fun rebuildWebView() {
