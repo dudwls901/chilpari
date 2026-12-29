@@ -152,6 +152,11 @@
   #call-target { padding: 12px 16px; border-radius: 18px; background: var(--g2); border: 1px solid var(--line); font-weight: 600; margin-bottom: 4px; }
   #call-btn { flex: 1 1 200px; min-height: 56px; font-size: 19px; font-weight: 700; }
   #class-call-btn { flex: 1 1 140px; min-height: 56px; }
+  /* 장소 칸 안의 지우기 단추: 기억한 장소가 채워져 있는 것이 눈에 띄고 한 번에 지울 수 있게 */
+  .clearable { position: relative; }
+  .clearable input { padding-right: 104px; }
+  .field-clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); min-height: 36px; padding: 4px 12px; font-size: 14px; }
+  .field-clear:active:not(:disabled) { transform: translateY(-50%) scale(.98); }
   #confirm-box { margin-top: 14px; padding: 14px 16px; border: 1px solid rgba(var(--acc-rgb), .55); border-radius: 20px; background: rgba(var(--acc-rgb), .09); }
   #confirm-text { font-weight: 700; margin-bottom: 4px; }
   #classes-retry-btn, #students-retry-btn { margin-top: 6px; }
@@ -384,7 +389,11 @@
       <label for="message">메시지 (선택, 40자까지)</label>
       <input id="message" type="text" autocomplete="off" placeholder="예: 교무실로 오세요">
       <label for="place">장소 (선택, 20자까지. 마지막에 쓴 장소를 기억합니다)</label>
-      <input id="place" type="text" autocomplete="off" placeholder="예: 과학실">
+      <div class="clearable">
+        <input id="place" type="text" autocomplete="off" placeholder="예: 과학실">
+        <button id="place-clear" type="button" class="secondary field-clear" aria-label="장소 지우기" hidden>지우기 ×</button>
+      </div>
+      <p id="place-note" class="hint" hidden>지난번에 쓴 장소입니다. 이번 호출에 필요 없으면 [지우기]를 누르세요.</p>
       <div id="when-row" hidden>
       <label>보낼 때</label>
       <div id="when-chips" class="chips">
@@ -809,6 +818,21 @@
   }
 
   $('search').addEventListener('input', renderStudents);
+
+  // 장소 칸: 기억한 장소가 채워져 있으면 [지우기]와 안내를 보여 준다(2026-12-30, 지난 장소가 모르게 읽히지 않게)
+  function renderPlaceClear() {
+    var v = $('place').value;
+    $('place-clear').hidden = v === '';
+    $('place-note').hidden = v === '' || rememberedPlace === '' || v.trim() !== rememberedPlace;
+  }
+  $('place').addEventListener('input', renderPlaceClear);
+  $('place-clear').addEventListener('click', function () {
+    $('place').value = '';
+    rememberedPlace = ''; // 지우면 기억도 지운다. 저장하지 못해도 이 탭에서는 비운다
+    storeTeacher();
+    renderPlaceClear();
+    try { $('place').focus(); } catch (e) { /* 그대로 */ }
+  });
 
   // ---- 자리 반영 (2026-12-27 결정, 3판: docs/design-seat-layout.md) ----
   // 학생 칸이 곧 자리표다. 편집 화면 없이 끌어 놓으면 1초 뒤 저장한다.
@@ -1315,6 +1339,7 @@
     } else {
       rememberedPlace = built.req.place;
       storeTeacher(); // 마지막에 쓴 장소를 기억한다. 저장하지 못해도 호출은 보낸다
+      renderPlaceClear();
       var sel = getSelection();
       target = { type: type, grade: sel.grade, class: sel.class, number: type === 'STUDENT' ? sel.student.number : null, name: type === 'STUDENT' ? sel.student.name : '' };
     }
@@ -2465,6 +2490,7 @@
       teacher = { name: stored.name };
       rememberedGrade = stored.grade; rememberedClass = stored.class; rememberedPlace = stored.place;
       $('place').value = rememberedPlace;
+      renderPlaceClear();
       showWork();
       loadClasses();
     } else {

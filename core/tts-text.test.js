@@ -1,40 +1,56 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildSpeech, pickKoreanVoice } from './tts-text.js';
+import { CONFIG } from './config.js';
 
-const OFF = { TTS_INCLUDE_MESSAGE: false };
-const ON = { TTS_INCLUDE_MESSAGE: true };
 const S = (o) => ({ type: 'STUDENT', number: 3, name: '봄지아', message: '', place: '', ...o });
 const C = (o) => ({ type: 'CLASS', number: null, name: '', message: '', place: '', ...o });
 
 const SPEECH = [
-  ['학생, 장소 있음(받침 없음)', S({ place: '과학실' }), OFF, '봄지아 학생, 과학실로 오세요.'],
-  ['학생, 장소 있음(받침 있음)', S({ place: '상담실' }), OFF, '봄지아 학생, 상담실로 오세요.'],
-  ['학생, 장소 끝이 받침 ㄱ', S({ place: '체육관' }), OFF, '봄지아 학생, 체육관으로 오세요.'],
-  ['학생, 장소 없음', S(), OFF, '봄지아 학생.'],
-  ['반 전체, 장소 있음', C({ place: '체육관' }), OFF, '1학년 2반, 체육관으로 오세요.'],
-  ['반 전체, 장소 없음', C(), OFF, '1학년 2반.'],
-  ['장소가 공백뿐이면 없음', S({ place: '   ' }), OFF, '봄지아 학생.'],
-  ['장소 앞뒤 공백 정리', S({ place: '  교무실 ' }), OFF, '봄지아 학생, 교무실로 오세요.'],
-  ['이름 안의 연속 공백은 하나로', S({ name: '봄  지아' }), OFF, '봄 지아 학생.'],
-  ['이름 앞뒤 공백 정리', S({ name: ' 봄지아 ' }), OFF, '봄지아 학생.'],
-  ['이름이 비면 번호로', S({ name: '' }), OFF, '3번 학생.'],
-  ['이름·번호 모두 없으면', S({ name: '', number: null }), OFF, '학생.'],
-  ['메시지는 옵션이 꺼져 있으면 읽지 않는다', S({ place: '과학실', message: '준비물' }), OFF, '봄지아 학생, 과학실로 오세요.'],
-  ['옵션이 켜져 있으면 끝에 붙인다', S({ place: '과학실', message: '준비물 챙겨 오세요' }), ON, '봄지아 학생, 과학실로 오세요. 준비물 챙겨 오세요'],
-  ['옵션이 켜져도 메시지가 공백뿐이면 붙이지 않는다', S({ message: '  ' }), ON, '봄지아 학생.'],
-  ['반 전체 + 메시지', C({ message: '조용히' }), ON, '1학년 2반. 조용히'],
-  ['장소 끝이 숫자면 (으)로', S({ place: '3반' }), OFF, '봄지아 학생, 3반으로 오세요.'],
-  ['장소 끝이 영문이면 (으)로', S({ place: 'Lab' }), OFF, '봄지아 학생, Lab(으)로 오세요.'],
-  ['장소 끝이 ㄹ 받침이면 로', S({ place: '도서실' }), OFF, '봄지아 학생, 도서실로 오세요.'],
-  ['장소 끝이 ㄹ 받침 (앞길)', S({ place: '앞길' }), OFF, '봄지아 학생, 앞길로 오세요.'],
+  ['학생, 장소 있음(받침 없음)', S({ place: '과학실' }), '봄지아 학생, 과학실로 오세요.'],
+  ['학생, 장소 있음(받침 있음)', S({ place: '상담실' }), '봄지아 학생, 상담실로 오세요.'],
+  ['학생, 장소 끝이 받침 ㄱ', S({ place: '체육관' }), '봄지아 학생, 체육관으로 오세요.'],
+  ['학생, 장소 없음', S(), '봄지아 학생.'],
+  ['반 전체, 장소 있음', C({ place: '체육관' }), '1학년 2반, 체육관으로 오세요.'],
+  ['반 전체, 장소 없음', C(), '1학년 2반.'],
+  ['장소가 공백뿐이면 없음', S({ place: '   ' }), '봄지아 학생.'],
+  ['장소 앞뒤 공백 정리', S({ place: '  교무실 ' }), '봄지아 학생, 교무실로 오세요.'],
+  ['이름 안의 연속 공백은 하나로', S({ name: '봄  지아' }), '봄 지아 학생.'],
+  ['이름 앞뒤 공백 정리', S({ name: ' 봄지아 ' }), '봄지아 학생.'],
+  ['이름이 비면 번호로', S({ name: '' }), '3번 학생.'],
+  ['이름·번호 모두 없으면', S({ name: '', number: null }), '학생.'],
+  // 메시지는 입력한 그대로 끝에 읽는다(2026-12-30 사용자 결정)
+  ['학생 + 장소 + 메시지', S({ place: '과학실', message: '준비물 챙겨 오세요' }), '봄지아 학생, 과학실로 오세요. 준비물 챙겨 오세요'],
+  ['학생 + 메시지(장소 없음)', S({ message: '준비물' }), '봄지아 학생. 준비물'],
+  ['반 전체 + 장소 + 메시지', C({ place: '과학실', message: '실험복 입고 오세요' }), '1학년 2반, 과학실로 오세요. 실험복 입고 오세요'],
+  ['반 전체 + 메시지(장소 없음)', C({ message: '조용히 기다리세요' }), '1학년 2반. 조용히 기다리세요'],
+  ['메시지가 공백뿐이면 붙이지 않는다', S({ message: '  ' }), '봄지아 학생.'],
+  ['메시지 앞뒤 공백 정리, 안의 줄바꿈·연속 공백은 하나로', C({ message: ' 가방\n  챙겨서 ' }), '1학년 2반. 가방 챙겨서'],
+  ['메시지 끝 문장 부호는 그대로', C({ message: '지금 바로!' }), '1학년 2반. 지금 바로!'],
+  ['메시지가 없으면 예전과 같다', C({ place: '과학실', message: '' }), '1학년 2반, 과학실로 오세요.'],
+  ['장소 끝이 숫자면 (으)로', S({ place: '3반' }), '봄지아 학생, 3반으로 오세요.'],
+  ['장소 끝이 영문이면 (으)로', S({ place: 'Lab' }), '봄지아 학생, Lab(으)로 오세요.'],
+  ['장소 끝이 ㄹ 받침이면 로', S({ place: '도서실' }), '봄지아 학생, 도서실로 오세요.'],
+  ['장소 끝이 ㄹ 받침 (앞길)', S({ place: '앞길' }), '봄지아 학생, 앞길로 오세요.'],
 ];
-for (const [name, call, config, expected] of SPEECH) {
-  test(`문장: ${name}`, () => assert.equal(buildSpeech(call, 1, 2, config), expected));
+for (const [name, call, expected] of SPEECH) {
+  test(`문장: ${name}`, () => assert.equal(buildSpeech(call, 1, 2), expected));
 }
 
-test('config가 없으면 메시지를 읽지 않는다', () => {
-  assert.equal(buildSpeech(S({ message: '준비물' }), 1, 2, undefined), '봄지아 학생.');
+test('예전처럼 넷째 인자로 설정을 넘겨도 메시지를 읽는다', () => {
+  assert.equal(buildSpeech(S({ message: '준비물' }), 1, 2, { TTS_INCLUDE_MESSAGE: false }), '봄지아 학생. 준비물');
+});
+
+// 안드로이드 다리(BridgeCore.TEXT_MAX = 300)는 더 긴 문장을 거절한다. 상한을 꽉 채운 호출도 들어가야 한다.
+const BRIDGE_TEXT_MAX = 300;
+test('메시지·장소 상한을 채운 문장도 안드로이드 다리 상한 안에 든다', () => {
+  const longest = buildSpeech(
+    S({ name: '가'.repeat(20), place: '각'.repeat(CONFIG.PLACE_MAX_LEN), message: '나'.repeat(CONFIG.MESSAGE_MAX_LEN) }),
+    6,
+    20,
+  );
+  assert.ok(longest.length <= BRIDGE_TEXT_MAX, `${longest.length}자`);
+  assert.ok(longest.endsWith('나'.repeat(CONFIG.MESSAGE_MAX_LEN)), '메시지가 잘리지 않는다');
 });
 
 const v = (lang, localService, name = lang) => ({ lang, localService, name });

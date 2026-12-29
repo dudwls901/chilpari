@@ -594,7 +594,7 @@ test('호출이 뜨면 알림음 뒤에 기기의 한국어 음성으로 문장�
   assert.equal(p.speech.spoken.length, spokenBefore, '알림음이 끝나기 전에는 읽지 않는다');
   finishBeep(p);
   const first = p.speech.spoken.at(-1);
-  assert.equal(first.text, '별하율 학생, 과학실로 오세요.');
+  assert.equal(first.text, '별하율 학생, 과학실로 오세요. 준비물');
   assert.equal(first.lang, 'ko-KR');
   assert.equal(first.voice.name, 'ko-local', '네트워크 음성이 아니라 기기 음성');
   first.onend();
@@ -605,12 +605,12 @@ test('호출이 뜨면 알림음 뒤에 기기의 한국어 음성으로 문장�
   assert.equal(p.speech.spoken.length, spokenBefore + 2, '두 번만 읽는다');
 });
 
-test('메시지는 기본 설정에서 읽지 않는다', () => {
+test('교사가 입력한 메시지를 그대로 읽는다(2026-12-30 사용자 결정)', () => {
   const p = openPage({ stored: saved(1, 2) });
   startSound(p);
-  answer(p, [callOf(1, { message: '비밀스러운 준비물', place: '' })]);
+  answer(p, [callOf(1, { type: 'CLASS', number: null, name: '', message: '실험복 입고 오세요', place: '' })]);
   finishBeep(p);
-  assert.equal(p.speech.spoken.at(-1).text, '별하율 학생.');
+  assert.equal(p.speech.spoken.at(-1).text, '1학년 2반. 실험복 입고 오세요');
 });
 
 test('음성이 나오는 동안에는 자동 닫힘 시간이 지나도 닫지 않고, 끝나면 닫는다', () => {
@@ -1021,11 +1021,11 @@ test('앱 모드: 소리는 서비스가 낸다. speak는 호출당 한 번(문�
   deliver(p, pollEv([callOf(1, { place: '과학실' })])); // 같은 호출 다시
   const speak = p.bridge.of('speak');
   assert.equal(speak.length, 1);
-  assert.deepEqual(speak[0].args, [callOf(1).id, '별하율 학생, 과학실로 오세요.', 2]);
+  assert.deepEqual(speak[0].args, [callOf(1).id, '별하율 학생, 과학실로 오세요. 준비물', 2]);
   deliver(p, pollEv([callOf(2, { name: '새솔이' })]));
   p.els.call.fire('click');
   assert.equal(p.bridge.of('speak').length, 2, '호출 한 건에 한 번');
-  assert.equal(p.bridge.of('speak')[1].args[1], '새솔이 학생, 과학실로 오세요.');
+  assert.equal(p.bridge.of('speak')[1].args[1], '새솔이 학생, 과학실로 오세요. 준비물');
   assert.equal(p.audio.oscillators.length, 0);
   assert.equal(p.audio.resumed, 0);
   assert.equal(p.speech.spoken.length, 0);

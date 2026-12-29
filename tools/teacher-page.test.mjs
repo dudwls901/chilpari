@@ -814,6 +814,32 @@ test('예전에 저장된 값(장소 없음)도 읽는다. 장소 저장에 실�
   assert.equal(cardEls(p).length, 1);
 });
 
+test('기억한 장소가 채워져 있으면 [지우기]와 안내가 보이고, 누르면 칸과 기억을 함께 비운다', () => {
+  const p = ready({ stored: saved({ place: '과학실' }) });
+  assert.equal(p.els['place-clear'].hidden, false);
+  assert.equal(p.els['place-note'].hidden, false, '지난번 장소라는 안내');
+  p.els['place-clear'].fire('click');
+  assert.equal(p.els.place.value, '');
+  assert.equal(p.els['place-clear'].hidden, true);
+  assert.equal(p.els['place-note'].hidden, true);
+  assert.equal(JSON.parse(p.storage[KEY]).place, undefined, '기억도 지운다');
+  p.els.message.value = '모두 모이세요';
+  p.els['class-call-btn'].fire('click');
+  p.els['confirm-yes-btn'].fire('click');
+  assert.equal(plain(p.last('sendCall').args)[0].place, '');
+});
+
+test('장소를 새로 쓰면 [지우기]만 보이고 지난번 안내는 없다. 보낸 뒤에는 안내가 보인다', () => {
+  const p = ready();
+  assert.equal(p.els['place-clear'].hidden, true, '빈 칸에는 단추가 없다');
+  p.els.place.value = '도서관';
+  p.els.place.fire('input');
+  assert.equal(p.els['place-clear'].hidden, false);
+  assert.equal(p.els['place-note'].hidden, true);
+  send(p, 1);
+  assert.equal(p.els['place-note'].hidden, false, '다음 호출에도 남는 장소라는 안내');
+});
+
 test('검사에 걸려 보내지 못한 장소는 기억하지 않는다', () => {
   const p = ready({ stored: saved({ place: '과학실' }) });
   p.els.place.value = '나'.repeat(21);

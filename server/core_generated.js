@@ -3291,7 +3291,6 @@ const CONFIG = Object.freeze({
   POLL_INTERVAL_SEC: 3,
   NO_RESPONSE_SEC: 20, // 접수 후 보드 수신이 없으면 "응답 없음"으로 보는 시간
   ALERT_REPEAT: 2, // 알림음 뒤 음성 반복 횟수
-  TTS_INCLUDE_MESSAGE: false, // 음성에 메시지 본문을 넣을지
   RATE_LIMIT_PER_MIN: 30, // 학교 전체 분당 호출 한도(2026-12-24 사용자 결정, 부하 실측 #79 뒤 장난 호출 방지용). null이면 검사하지 않음
   SENDER_MAX_LEN: 20,
   MESSAGE_MAX_LEN: 40,
@@ -3323,7 +3322,6 @@ function validateConfig(config) {
   if (config.RATE_LIMIT_PER_MIN !== null && (!Number.isInteger(config.RATE_LIMIT_PER_MIN) || config.RATE_LIMIT_PER_MIN <= 0)) {
     errors.push('RATE_LIMIT_PER_MIN은 null(검사 안 함) 또는 1 이상의 정수여야 합니다');
   }
-  if (typeof config.TTS_INCLUDE_MESSAGE !== 'boolean') errors.push('TTS_INCLUDE_MESSAGE는 true/false여야 합니다');
   if (typeof config.SCHOOL_NAME !== 'string' || config.SCHOOL_NAME.trim() === '') errors.push('SCHOOL_NAME이 비어 있습니다');
   return errors;
 }
@@ -7201,6 +7199,7 @@ const ttsText_ = (() => {
 // - 이름이 든 문장은 기기 안에서만 읽는다(절대 규칙 2). 그래서 음성은 기기에 설치된 한국어 음성(localService)만 고른다.
 //   네트워크 음성은 문장을 외부로 보내므로 한국어여도 고르지 않는다. 고를 음성이 없으면 null을 돌려주고 화면이 소리 없이 간다.
 // - 글자 앞뒤 공백은 정리하고, 안의 연속 공백은 하나로 줄인다. 정리 뒤 비어 있으면 "없음"으로 본다.
+// - 교사가 입력한 메시지는 문장 끝에 그대로 읽는다(2026-12-30 사용자 결정). 길이는 서버가 MESSAGE_MAX_LEN(40자)으로 막는다.
 
 const clean = (text) => (typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '');
 
@@ -7214,8 +7213,8 @@ function toPlace(place) {
   return `${place}(으)로`; // 한글이 아닌 끝글자(숫자·영문)는 어느 쪽이 맞는지 알 수 없다
 }
 
-// call: { type, number, name, message, place }, grade·klass: 이 보드의 학년·반, config: TTS_INCLUDE_MESSAGE
-function buildSpeech(call, grade, klass, config) {
+// call: { type, number, name, message, place }, grade·klass: 이 보드의 학년·반
+function buildSpeech(call, grade, klass) {
   const place = clean(call.place);
   const message = clean(call.message);
   let who;
@@ -7226,7 +7225,7 @@ function buildSpeech(call, grade, klass, config) {
     who = name ? `${name} 학생` : Number.isInteger(call.number) ? `${call.number}번 학생` : '학생';
   }
   let text = place ? `${who}, ${toPlace(place)} 오세요.` : `${who}.`;
-  if (config && config.TTS_INCLUDE_MESSAGE === true && message) text += ` ${message}`;
+  if (message) text += ` ${message}`;
   return text;
 }
 
