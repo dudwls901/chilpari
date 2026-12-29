@@ -1,4 +1,4 @@
-// 기기 시나리오 14개 (이슈 #69, docs/spec-poc2.md 5-2·5-3). 각 시나리오는 (ctx, t)를 받아 `t.check(이름, 통과 여부, 설명)`로 확인을 쌓는다.
+// 기기 시나리오 15개 (이슈 #69, docs/spec-poc2.md 5-2·5-3). 각 시나리오는 (ctx, t)를 받아 `t.check(이름, 통과 여부, 설명)`로 확인을 쌓는다.
 // 합격은 가짜 서버의 보고 기록과 화면(WebView 글자) 관찰로 `judge.mjs`가 정한다.
 // 에뮬레이터는 소리가 안 나므로(-no-audio) 소리는 가짜 TTS 엔진이 받은 문장 횟수로만 본다. 실제 소리·HDMI·보드 펌웨어는 보드에서 사람이 본다.
 import { CONFIG } from '../../../core/config.js';
@@ -389,6 +389,45 @@ export const SCENARIO_14 = {
       ctx.adb.sh('am', 'broadcast', '-n', `${PKG}/.debug.DebugDirectoryReceiver`, '-a', 'kr.chilpari.board.debug.SET_DIRECTORY', '--es', 'url', '');
       ui.cleanup();
     }
+  },
+};
+
+// 시나리오 15 (이슈 #123): 앱 화면이 뒤에 있고 서비스만 돌 때 프로세스가 죽었는데 시스템의 서비스 재시작이 없는 경우.
+// 실제로는 API 31+에서 재시작 예약이 'Stopping service due to app idle'로 취소될 때 생긴다(간헐이라 일부러 만들기 어렵다).
+// 같은 끝 상태(프로세스 없음, 재시작 예약 없음, 앱 화면도 다시 안 뜸)를 만들려고, debug 빌드에서만 adb에 열린 서비스를
+// `am stopservice`로 먼저 내리고(재시작 예약이 생기지 않는다) 프로세스를 죽인다. 오버레이 권한은 끈다(이 권한이 있으면
+// 백그라운드 서비스 시작이 따로 허락돼 감시 알람의 예외를 시험하지 못한다).
+// 감시 알람(ServiceWatchdog, 1분)이 서비스를 다시 띄우는지, 되살아난 뒤 새 호출을 받는지 본다.
+const WATCHDOG_WAIT_MS = 150000; // 감시 주기 60초 + 에뮬레이터 여유
+const SCENARIO_15 = {
+  id: 15,
+  name: '앱이 뒤에 있을 때 프로세스가 죽고 시스템 재시작이 없어도 감시 알람이 서비스를 되살림',
+  async run(ctx, t) {
+    await ctx.setup({ overlay: 'deny' });
+    ctx.foreignAppFront();
+    await sleep(2500);
+    t.check('다른 앱이 앞에 있다(우리 앱 화면은 뒤)', !ctx.appInFront());
+    t.check('죽이기 전 서비스가 포그라운드다', ctx.serviceForeground());
+    ctx.adb.sh('am', 'stopservice', '-n', `${PKG}/.BoardService`);
+    const stopped = await until(() => !ctx.serviceRunning(), 10000, 300);
+    t.check('서비스를 밖에서 내렸다(재시작 예약 없음)', !!stopped);
+    const pid0 = ctx.pidOf();
+    ctx.adb.sh('am', 'broadcast', '-n', `${PKG}/.debug.DebugKillReceiver`, '-a', 'kr.chilpari.board.debug.KILL_PROCESS');
+    const gone = await until(() => ctx.pidOf() !== pid0, 15000, 200);
+    t.check('앱 프로세스를 죽였다(debug 입구로 종료)', !!gone);
+    const t0 = Date.now();
+    const back = await until(() => ctx.serviceForeground(), WATCHDOG_WAIT_MS, 1000);
+    t.check('감시 알람이 서비스를 되살려 포그라운드가 된다', !!back, back ? `${Math.round((Date.now() - t0) / 1000)}초 뒤` : `${WATCHDOG_WAIT_MS / 1000}초 안에 되살아나지 않음`);
+    t.check('되살린 길이 감시 알람이다(로그 watchdog started service)', ctx.logLines(/watchdog started service/).length >= 1);
+    t.check('우리 앱 화면은 여전히 뒤에 있다(화면 되살림이 아니다)', !ctx.appInFront());
+    if (!back) return;
+    const pc = await ctx.pollCount();
+    t.check('되살아난 뒤 폴링이 이어진다', !!(await until(async () => (await ctx.pollCount()) > pc + 1, 30000, 500)));
+    const b = await ctx.seed(3, 'after-watchdog');
+    b.expect = 'received_only'; // 오버레이 권한이 없고 다른 앱이 앞이라 화면에는 못 띄운다(시나리오 2(b)와 같다)
+    t.check('되살아난 뒤 새 호출을 받는다(RECEIVED 보고)', !!(await ctx.waitStage(b, 'RECEIVED', DISPLAY_WAIT_MS)));
+    await ctx.watchVisible(b, 3000);
+    await t.judge();
   },
 };
 
@@ -863,4 +902,5 @@ export const SCENARIOS = [
   },
   SCENARIO_13,
   SCENARIO_14,
+  SCENARIO_15,
 ];

@@ -50,6 +50,13 @@ class PlatformPolicyTest {
     }
 
     @Test
+    fun exactAlarmPermissionIsCheckedFromAndroid12() {
+        assertFalse(PlatformPolicy(30).exactAlarmNeedsCheck())
+        assertTrue(PlatformPolicy(31).exactAlarmNeedsCheck())
+        assertTrue(PlatformPolicy(33).exactAlarmNeedsCheck())
+    }
+
+    @Test
     fun versionBranchingExistsInOnePlaceOnly() {
         // 서비스·화면 코드에 SDK_INT 비교를 흩어 두지 않는다(접착 코드는 PlatformPolicy를 거친다).
         val root = java.io.File("src/main/kotlin")

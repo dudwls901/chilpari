@@ -12,6 +12,8 @@ import android.os.Looper
 import android.util.Log
 import kr.chilpari.board.appinfo.AndroidAppFacts
 import kr.chilpari.board.appinfo.AppInfoAssembler
+import kr.chilpari.board.boot.AndroidWatchdogAlarm
+import kr.chilpari.board.boot.ServiceWatchdog
 import kr.chilpari.board.bridge.BoardBridge
 import kr.chilpari.board.bridge.BridgeCore
 import kr.chilpari.board.bridge.DisplayGate
@@ -47,6 +49,7 @@ import kr.chilpari.board.service.DefaultPollerFactory
 import kr.chilpari.board.service.MonitorWaiter
 import kr.chilpari.board.service.PollLoop
 import kr.chilpari.board.service.PollWorker
+import kr.chilpari.board.service.HostState
 import kr.chilpari.board.service.PollerHostHolder
 import kr.chilpari.board.service.PollerSettingsSource
 import kr.chilpari.board.service.ServiceController
@@ -71,6 +74,7 @@ class BoardService : Service() {
     private var watchers: SystemSignalWatchers? = null
     private var host: MainThreadHost? = null
     private var speech: AndroidSpeech? = null
+    private var watchdog: AndroidWatchdogAlarm? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -81,6 +85,7 @@ class BoardService : Service() {
         val store = SettingsStores.create(applicationContext)
         val main = Handler(Looper.getMainLooper())
         val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        val alarm = AndroidWatchdogAlarm(this, log).also { watchdog = it }
         val signals = SignalHub.sink(this)
         signals.record(SignalEvent.ServiceStart)
         watchers = SystemSignalWatchers(this, signals, SignalHub.gate(this), foregroundAllowed = debuggable).also { it.start() }
@@ -105,7 +110,11 @@ class BoardService : Service() {
                 PollWorker(PollLoop(poller, waiter, log), waiter, onEnded)
             },
             log = log,
-            onStopped = { reason -> if (reason == StopReason.BAD_TOKEN) main.post { openReconnect(log) } },
+            onStopped = { reason ->
+                // 사람이 고쳐야 하는 까닭이면 감시 알람(#123)도 푼다. 그 밖(밖에서 내려짐 등)은 알람이 다시 시작해 본다.
+                if (!ServiceWatchdog.keepsArmedAfter(reason)) alarm.disarm()
+                if (reason == StopReason.BAD_TOKEN) main.post { openReconnect(log) }
+            },
         )
     }
 
@@ -176,6 +185,8 @@ class BoardService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // intent가 null이면 시스템이 죽은 서비스를 되살린 것이다(START_STICKY).
         controller?.onStartCommand(restart = intent == null)
+        // 도는 동안 감시 알람(#123)을 걸어 둔다. 프로세스가 죽고 시스템의 재시작 예약이 취소돼도 알람이 다시 시작한다.
+        if (PollerHostHolder.host.state() == HostState.RUNNING) watchdog?.arm()
         return START_STICKY
     }
 

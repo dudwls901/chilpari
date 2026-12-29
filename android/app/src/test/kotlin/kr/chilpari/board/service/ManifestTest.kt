@@ -42,7 +42,7 @@ class ManifestTest {
 
     @Test
     fun declaresOnlyTheRequiredPermissions() {
-        val perms = Regex("""<uses-permission android:name="([^"]+)"""").findAll(main).map { it.groupValues[1] }.toSet()
+        val perms = Regex("""<uses-permission\s+android:name="([^"]+)"""").findAll(main).map { it.groupValues[1] }.toSet()
         assertEquals(
             setOf(
                 "android.permission.INTERNET",
@@ -55,6 +55,8 @@ class ManifestTest {
                 "android.permission.ACCESS_NETWORK_STATE", // 신호 기록기(#71)
                 "android.permission.SYSTEM_ALERT_WINDOW", // 오버레이 호스트(#66)
                 "android.permission.REQUEST_INSTALL_PACKAGES", // 설정 화면의 [새 버전 설치](2026-12-26)
+                "android.permission.SCHEDULE_EXACT_ALARM", // 서비스 감시 알람(#123), API 32까지
+                "android.permission.USE_EXACT_ALARM", // 서비스 감시 알람(#123), API 33+
             ),
             perms,
         )
@@ -89,7 +91,7 @@ class ManifestTest {
         assertFalse(r.contains("LOCKED_BOOT_COMPLETED"))
         val actions = Regex("""<action android:name="([^"]+)"""").findAll(r).map { it.groupValues[1] }.toSet()
         assertEquals(setOf("android.intent.action.BOOT_COMPLETED", "android.intent.action.MY_PACKAGE_REPLACED"), actions)
-        assertEquals(2, Regex("<receiver").findAll(main).count()) // 부팅 수신기와 설치 결과 수신기
+        assertEquals(3, Regex("<receiver").findAll(main).count()) // 부팅 수신기, 감시 알람 수신기, 설치 결과 수신기
     }
 
     @Test
@@ -99,5 +101,17 @@ class ManifestTest {
         val block = main.substring(main.lastIndexOf("<receiver", at), main.indexOf("/>", at))
         assertTrue(block.contains("""android:exported="false""""))
         assertFalse(block.contains("intent-filter"))
+    }
+
+    @Test
+    fun watchdogReceiverIsPrivateWithoutFiltersAndExactAlarmPermissionIsBounded() {
+        val at = main.indexOf("""android:name=".boot.WatchdogReceiver"""")
+        assertTrue("감시 알람 수신기 선언 없음", at >= 0)
+        val block = main.substring(main.lastIndexOf("<receiver", at), main.indexOf("/>", at))
+        assertTrue(block.contains("""android:exported="false""""))
+        assertFalse(block.contains("intent-filter"))
+        // SCHEDULE_EXACT_ALARM은 API 33+에서 사람이 따로 허용해야 하므로 32까지만 쓴다(33+는 USE_EXACT_ALARM).
+        val sched = main.substring(main.indexOf("android.permission.SCHEDULE_EXACT_ALARM"))
+        assertTrue(sched.substring(0, sched.indexOf("/>")).contains("""android:maxSdkVersion="32""""))
     }
 }

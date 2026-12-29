@@ -47,9 +47,16 @@ class PlatformPolicy(private val sdkInt: Int) {
 
     fun foregroundType(): ForegroundType = if (sdkInt >= API_UPSIDE_DOWN_CAKE) ForegroundType.SPECIAL_USE else ForegroundType.NONE
 
+    /**
+     * 정확한 알람 권한을 확인해야 하는지(서비스 감시 알람, #123). Android 12(API 31)부터 사람이 정확한 알람을 끌 수 있고
+     * `canScheduleExactAlarms`가 생겼다. Android 11에서는 늘 걸 수 있다.
+     */
+    fun exactAlarmNeedsCheck(): Boolean = sdkInt >= API_S
+
     fun wifiLockKind(): WifiLockKind = if (sdkInt >= API_TIRAMISU) WifiLockKind.LOW_LATENCY else WifiLockKind.HIGH_PERF
 
     companion object {
+        const val API_S = 31
         const val API_TIRAMISU = 33
         const val API_UPSIDE_DOWN_CAKE = 34
     }

@@ -37,8 +37,9 @@ class SettingsManifestTest {
 
     @Test
     fun mainManifestHasOnlyTheBootReceiverAndNoDebugEntry() {
-        // 부팅 수신기(#64)와 설치 결과 수신기(새 버전 설치)만 허용한다. 디버그 입구 수신기가 main에 들어오면 실패한다
-        assertEquals(2, Regex("<receiver").findAll(main).count())
+        // 부팅 수신기(#64), 감시 알람 수신기(#123), 설치 결과 수신기(새 버전 설치)만 허용한다. 디버그 입구 수신기가 main에 들어오면 실패한다
+        assertEquals(3, Regex("<receiver").findAll(main).count())
+        assertTrue(main.contains("WatchdogReceiver"))
         assertTrue(main.contains("InstallResultReceiver"))
         assertTrue(main.contains("BootReceiver"))
         assertFalse(main.contains("SET_CONNECTION"))
