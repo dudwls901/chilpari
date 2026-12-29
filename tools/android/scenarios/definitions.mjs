@@ -13,6 +13,25 @@ const DISPLAY_WAIT_MS = 20000;
 const AUTO_CLOSE_MS = CONFIG.AUTO_CLOSE_SEC * 1000;
 const speakLines = (ctx) => ctx.logLines(/ChilpariFakeTts: speak n=/);
 
+// 연결돼 있는데 빠진 권한이 있으면 앱 화면(MainActivity)이 뜰 때 권한 화면을 한 번 덮는다(#202, PermissionSetupFlow).
+// 관리자가 [나중에]를 누른 뒤의 상태(앱 화면이 앞)를 만들려고, 권한 화면이 떠 있으면 [나중에]를 누른다.
+// 권한 화면은 우리 앱 화면이라 폰에서도 덤프해도 된다. 앞에 없으면 아무것도 하지 않는다.
+async function dismissPermissionScreen(ctx, t, label) {
+  const front = await until(() => /PermissionSetupActivity/.test(ctx.focusLine()), 4000, 400);
+  if (!front) return;
+  const ui = createUi({ adb: ctx.adb, sleep, until });
+  try {
+    const nodes = await ui.waitFor((n) => !!findText(n, '나중에'), 8000);
+    t.check(`${label}: 빠진 권한이 있어 권한 화면이 먼저 떴고 [나중에]가 있다`, !!nodes);
+    if (nodes) ui.tap(findText(nodes, '나중에'));
+    const gone = await until(() => /MainActivity/.test(ctx.focusLine()), 8000, 400);
+    t.check(`${label}: [나중에]를 누르면 앱 화면(MainActivity)이 앞에 온다`, !!gone, ctx.focusLine().replace(/.*Window\{\S+ \S+ /, '').slice(0, 60));
+    await sleep(1500);
+  } finally {
+    ui.cleanup();
+  }
+}
+
 // 보고 두 개(RECEIVED, DISPLAYED)가 성공으로 기록되고 화면에 글자가 보이는 데까지를 확인한다.
 async function expectFullDisplay(ctx, t, call, label) {
   const received = await ctx.waitStage(call, 'RECEIVED', DISPLAY_WAIT_MS);
@@ -217,7 +236,9 @@ export const SCENARIO_13 = {
         t.check('(a) 서버 주소 앞부분(도메인·경로 앞쪽)만 보인다', !!server && !server.text.includes('#') && !server.text.includes('https://'), server ? server.text : '');
         t.check('(a) 확인 창에 토큰이 없다', !!shown && !shown.some((n) => n.text.includes(FAKE_TOKEN.slice(0, 8)) || n.desc.includes(FAKE_TOKEN.slice(0, 8))));
         t.check('(a) 확인 전에는 입력칸이 비어 있다(안내 글이 그대로)', !!shown && !!findText(shown, '관리자에게 받은 코드를 붙여넣으세요'));
-        t.check('(a) 예·취소 단추가 큰 터치 영역이다(72dp 이상)', !!shown && ['예, 가져오기', '취소'].every((tx) => shown.filter((n) => n.text === tx).some((n) => (n.bounds[3] - n.bounds[1]) >= 140)));
+        const minPx = Math.round(72 * (ctx.adb.shout('wm', 'density').match(/(\d+)\s*$/)?.[1] ?? 160) / 160) - 2; // 72dp를 이 기기의 화소로(위 버튼 높이 확인과 같은 계산)
+        const heights = ['예, 가져오기', '취소'].map((tx) => Math.max(0, ...(shown || []).filter((n) => n.text === tx).map((n) => n.bounds[3] - n.bounds[1])));
+        t.check('(a) 예·취소 단추가 큰 터치 영역이다(72dp 이상)', !!shown && heights.every((h) => h >= minPx), `${heights.join('·')}px, 기준 ${minPx}px`);
         t.check('(a) 서버에 아무 요청도 가지 않았다', (await ctx.pollCount()) === 0 && (await ctx.reports()).length === 0);
         await expectNoFileTokenAnywhere(ctx, ui, t, '(a) 확인 단계');
 
@@ -370,10 +391,11 @@ export const SCENARIO_14 = {
       await shot(ctx, '6-board');
 
       // (e) bad_token: 토큰이 틀어진 칠판은 학교 고르기 없이 바로 QR(저장된 학년·반)
+      // debug 입구로 코드를 다시 저장하면 학교 이름은 지워져 제목 앞이 '이 학교'가 된다(실제 bad_token에서는 저장된 학교 이름). 그래서 학년·반 뒤만 본다.
       const wrong = ctx.adb.sh('am', 'broadcast', '-n', `${PKG}/.debug.DebugConnectionReceiver`, '-a', 'kr.chilpari.board.debug.SET_CONNECTION', '--es', 'code', ctx.code('a'.repeat(64)), '--ei', 'grade', String(cls.grade), '--ei', 'class', String(cls.class)).stdout;
       t.check('(e) 틀린 토큰의 코드를 저장했다', /data="Saved"/.test(wrong));
-      const repair = await ui.waitFor((n) => !!findText(n, '확인 숫자') && n.some((x) => x.text.includes(`${cls.grade}학년 ${cls.class}반 · 선생님 폰으로`)) && !!findText(n, '연결이 끊어졌습니다. 선생님 폰으로 다시 승인하면 이어집니다.'), 45000);
-      t.check('(e) bad_token이면 학교 고르기 없이 저장된 학년·반으로 바로 QR 화면이 뜬다', !!repair);
+      const repair = await ui.waitFor((n) => !!findText(n, '확인 숫자') && n.some((x) => x.text.endsWith(`${cls.grade}학년 ${cls.class}반 · 선생님 폰의 교사용 웹에서 승인하세요`)) && !!findText(n, '연결이 끊어졌습니다. 선생님 폰으로 다시 승인하면 이어집니다.'), 45000);
+      t.check('(e) bad_token이면 학교 고르기 없이 저장된 학년·반으로 바로 QR 화면이 뜬다', !!repair, repair ? '' : `앞: ${ctx.focusLine().replace(/.*Window\{\S+ \S+ /, '').slice(0, 60)}, 글자: ${ui.dump().map((x) => x.text).filter(Boolean).join(' | ').slice(0, 200)}`);
       await shot(ctx, '7-repair');
       const again = await ctx.admin('POST', '/admin/approve', {});
       t.check('(e) 다시 승인했다', again.ok === true);
@@ -487,7 +509,8 @@ export const SCENARIOS = [
       await ctx.setup({ overlay: 'deny' });
       ctx.adb.sh('am', 'start', '-f', '0x04000000', '-n', `${PKG}/.MainActivity`); // CLEAR_TOP: 연결 전에 떠 있던 설정 화면을 걷고 보드 화면을 앞에 둔다
       await sleep(3000);
-      t.check('우리 앱 화면이 앞에 있다', ctx.appInFront(), ctx.focusLine().replace(/.*Window\{\S+ \S+ /, '').slice(0, 60));
+      await dismissPermissionScreen(ctx, t, '앱 화면');
+      t.check('우리 앱 화면(MainActivity)이 앞에 있다', /MainActivity/.test(ctx.focusLine()), ctx.focusLine().replace(/.*Window\{\S+ \S+ /, '').slice(0, 60));
       const c = await ctx.seed(4, 'activity');
       await expectFullDisplay(ctx, t, c, '권한 없음·앱 화면');
       await t.judge('앱 화면 구간');
@@ -495,11 +518,12 @@ export const SCENARIOS = [
       await ctx.setup({ overlay: 'deny' });
       ctx.adb.sh('am', 'start', '-f', '0x04000000', '-n', `${PKG}/.MainActivity`); // CLEAR_TOP: 연결 전에 떠 있던 설정 화면을 걷고 보드 화면을 앞에 둔다
       await sleep(2500);
+      await dismissPermissionScreen(ctx, t, '(재개) 앱 화면');
       ctx.adb.sh('input', 'keyevent', 'KEYCODE_HOME');
       await sleep(1500);
       ctx.adb.sh('am', 'start', '-n', `${PKG}/.MainActivity`); // 일부러 CLEAR_TOP 없이: 멈춰 있던 화면을 다시 앞으로(resume)
       await sleep(3000);
-      t.check('(재개) 우리 앱 화면이 다시 앞에 있다', ctx.appInFront());
+      t.check('(재개) 우리 앱 화면(MainActivity)이 다시 앞에 있다', /MainActivity/.test(ctx.focusLine()), ctx.focusLine().replace(/.*Window\{\S+ \S+ /, '').slice(0, 60));
       const d = await ctx.seed(1, 'activity-resumed');
       await expectFullDisplay(ctx, t, d, '권한 없음·앱 화면(홈에 갔다 돌아온 뒤)');
       await t.judge('앱 화면(재개) 구간');
