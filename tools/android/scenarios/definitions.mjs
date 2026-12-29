@@ -62,6 +62,53 @@ async function expectNoTokenAnywhere(ctx, t, label, { extra = [], noun = '토큰
   t.check(`${label}: ${noun} 가짜 서버 로그에 없다`, !has(ctx.serverLog.join('\n')));
 }
 
+// 보드 화면(WebView)의 크기와 대기 화면이 보이는지. 1x1 오버레이 창에 있으면 폭이 1 안팎이다.
+const SIZE_PROBE = `(() => {
+  const e = document.getElementById('standby');
+  const shown = !!e && !e.closest('[hidden]') && e.getClientRects().length > 0;
+  return JSON.stringify({ w: Math.max(innerWidth, document.documentElement.clientWidth), h: Math.max(innerHeight, document.documentElement.clientHeight), standby: shown });
+})()`;
+
+// 시나리오 2 (e) (2026-12-30 A13 칠판, release v0.2.0): 오버레이 권한이 있고 우리 앱 화면이 앞이면 앱 화면에 대기 화면이 가득 보인다
+// (예전에는 WebView가 1x1 오버레이 창에만 있어 앱 화면이 제목 막대만 있는 빈 화면이었다). 호출도 앱 화면에 뜨고,
+// 호출이 떠 있는 동안 홈으로 가면 오버레이 창이 전체 크기로 이어받는다. 다시 앱 화면으로 오면 대기 화면이 보인다.
+async function frontWithOverlay(ctx, t) {
+  const L = '(e) 권한 있음·앱 화면';
+  const sizeOk = (p) => !!p && p.w > ctx.screen.w / 4 && p.h > ctx.screen.h / 4;
+  await ctx.setup({ overlay: 'allow' });
+  ctx.adb.sh('am', 'start', '-f', '0x04000000', '-n', `${PKG}/.MainActivity`); // CLEAR_TOP: 연결 전에 떠 있던 설정 화면을 걷고 보드 화면을 앞에 둔다
+  await sleep(3000);
+  await dismissPermissionScreen(ctx, t, L);
+  t.check(`${L}: 우리 앱 화면(MainActivity)이 앞에 있다`, /MainActivity/.test(ctx.focusLine()), ctx.focusLine().replace(/.*Window\{\S+ \S+ /, '').slice(0, 60));
+  const standby = await ctx.until(async () => { const p = await ctx.probe(SIZE_PROBE); return sizeOk(p) && p.standby ? p : null; }, 30000, 700);
+  const last = standby ?? (await ctx.probe(SIZE_PROBE));
+  t.check(`${L}: 대기 화면이 앱 화면을 채운다(1x1 창이 아니다)`, !!standby, last ? `WebView ${last.w}x${last.h}, 대기 화면 ${last.standby ? '보임' : '안 보임'}` : '화면 점검 실패');
+  const ui = createUi({ adb: ctx.adb, sleep, until });
+  try {
+    const nodes = ui.dump();
+    t.check(`${L}: 제목 막대가 없다`, nodes.length > 0 && !nodes.some((n) => n.id === 'android:id/action_bar' || n.id === 'android:id/action_bar_container'), nodes.length ? '' : '화면 덤프 실패');
+  } finally {
+    ui.cleanup();
+  }
+  await shot(ctx, '2e-front-standby');
+  const e = await ctx.seed(2, 'front-overlay'); // 가짜 명단은 반마다 1~4번
+  await expectFullDisplay(ctx, t, e, `${L}: 호출`);
+  ctx.adb.sh('input', 'keyevent', 'KEYCODE_HOME');
+  await sleep(2500);
+  t.check(`${L}: 홈으로 가면 우리 앱 화면은 뒤에 있다`, !/MainActivity/.test(ctx.focusLine()), ctx.focusLine().replace(/.*Window\{\S+ \S+ /, '').slice(0, 60));
+  const over = await ctx.until(async () => { const { pr, visible } = await ctx.observe(e); const p = await ctx.probe(SIZE_PROBE); return visible && sizeOk(p) ? { pr, p } : null; }, 8000, 500);
+  t.check(`${L}: 호출 중에 홈으로 가면 오버레이 창이 전체 크기로 이어받아 호출이 계속 보인다`, !!over, over ? `WebView ${over.p.w}x${over.p.h}` : '');
+  t.check(`${L}: 권한이 있으니 홈으로 가도 소리·알림 대체 경로로 가지 않는다`, ctx.logLines(/host fallback_alert/).length === 0);
+  e.closedAtMs = Date.now();
+  ctx.tapCenter(); // 전체 크기 오버레이를 눌러 닫는다
+  await sleep(1500);
+  ctx.adb.sh('am', 'start', '-n', `${PKG}/.MainActivity`);
+  await sleep(3000);
+  const back = await ctx.until(async () => { const p = await ctx.probe(SIZE_PROBE); return sizeOk(p) && p.standby ? p : null; }, 15000, 700);
+  t.check(`${L}: 앱 화면으로 돌아오면 대기 화면이 다시 보인다`, !!back && /MainActivity/.test(ctx.focusLine()));
+  await t.judge('권한 있음·앱 화면 구간');
+}
+
 // ---- 시나리오 12: 한 화면 대기 화면 (이슈 #138, #139) ----
 // 한국 시간 날짜 계산은 core를 쓰지 않고 여기서 따로 한다(화면이 쓰는 계산과 같은 값을 우연히 맞추지 않게).
 const kstYmdOf = (iso) => new Date(Date.parse(iso) + 9 * 3600 * 1000).toISOString().slice(0, 10).replaceAll('-', '');
@@ -491,7 +538,7 @@ export const SCENARIOS = [
   },
   {
     id: 2,
-    name: '다른 앱이 앞에 있을 때 (오버레이 권한 있음/없음, 앱 화면이 앞이면 앱 화면)',
+    name: '다른 앱이 앞에 있을 때 (오버레이 권한 있음/없음, 앱 화면이 앞이면 권한과 상관없이 앱 화면)',
     async run(ctx, t) {
       // (a) 권한 있음: 다른 앱이 앞에 있어도 오버레이로 뜨고 보고된다
       await ctx.setup({ overlay: 'allow' });
@@ -537,6 +584,7 @@ export const SCENARIOS = [
       const d = await ctx.seed(1, 'activity-resumed');
       await expectFullDisplay(ctx, t, d, '권한 없음·앱 화면(홈에 갔다 돌아온 뒤)');
       await t.judge('앱 화면(재개) 구간');
+      await frontWithOverlay(ctx, t);
     },
   },
   {
