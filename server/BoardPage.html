@@ -108,8 +108,12 @@
   #top { display: flex; flex-direction: column; justify-content: center; padding-left: 6px; grid-area: clk; }
   #clock { font-weight: 700; line-height: .86; letter-spacing: -.045em; font-variant-numeric: tabular-nums; white-space: nowrap; }
   #clock i { font-style: normal; color: var(--acc-text); }
-  #dateline { margin-top: 12px; font-size: 42px; font-weight: 600; letter-spacing: -.5px; white-space: nowrap; }
-  #class-name { font-weight: 600; color: var(--acc-text); margin-left: 16px; }
+  /* 날짜 옆 학급 표(2026-12-30 현장 확인: 작은 글자는 멀리서 안 보인다): 포인트 색 알약에 굵게. 학교 이름은 알 때만(앱이 알려 줄 때) 앞에 붙고, 자리가 모자라면 학교 이름만 줄인다 */
+  #dateline { margin-top: 10px; display: flex; align-items: center; gap: 18px; height: 56px; min-width: 0; font-size: 40px; font-weight: 600; letter-spacing: -.5px; white-space: nowrap; }
+  #date { flex: none; }
+  #class-badge { display: inline-flex; align-items: center; gap: 12px; min-width: 0; height: 56px; padding: 0 24px; border-radius: 28px; background: var(--acc); color: var(--acc-ink); box-shadow: 0 8px 24px rgba(var(--acc-rgb),.30); }
+  #class-name { flex: none; font-size: 42px; font-weight: 800; letter-spacing: -.5px; line-height: 1; }
+  #school-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 30px; font-weight: 700; line-height: 1; opacity: .88; }
 
   /* 지금 카드 */
   #now { grid-area: now; display: flex; flex-direction: column; justify-content: space-between; padding: 28px 34px; }
@@ -288,8 +292,8 @@
     --ev-pt: 18px; --ev-pb: 16px; --ev-px: 22px; --ev-hd: 42px; --ev-row: 54px; --ev-gap: 8px; --ev-fs: 27px; }
   html[data-lay="c"] #tl { display: none; }
   html[data-lay="c"] #top { align-items: center; text-align: center; padding: 0; }
-  html[data-lay="c"] #clock { font-size: 164px; }
-  html[data-lay="c"] #dateline { margin-top: 6px; font-size: 36px; }
+  html[data-lay="c"] #clock { font-size: 156px; }
+  html[data-lay="c"] #dateline { margin-top: 6px; font-size: 36px; justify-content: center; }
   html[data-lay="c"] #now { flex-direction: row; align-items: center; justify-content: center; gap: 28px; padding: 0 40px; border-radius: 32px; }
   html[data-lay="c"] #now .lab { font-size: 30px; }
   html[data-lay="c"] #now .sub { font-size: 48px; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 900px; } html[data-lay="c"] #now .mid { min-width: 0; }
@@ -426,7 +430,7 @@
   <div id="canvas" class="canvas">
     <div id="top">
       <div id="clock">--:--</div>
-      <div id="dateline"><span id="date"></span><b id="class-name"></b></div>
+      <div id="dateline"><span id="date"></span><span id="class-badge"><span id="school-name" hidden></span><b id="class-name"></b></span></div>
     </div>
     <section id="now" class="g neutral">
       <div id="now-lab" class="lab"></div>
@@ -1535,6 +1539,8 @@
   function startStandby() {
     showScreen('standby');
     $('class-name').textContent = boardUi_.className(settings.grade, settings.class);
+    $('school-name').textContent = settings.schoolName || '';
+    $('school-name').hidden = !settings.schoolName;
     // 지난번에 띄운 순번부터 이어 받는다 (껐다 켜도 같은 호출을 또 띄우지 않는다. 아직 못 띄운 호출은 다시 받는다)
     queue = boardQueue_.createQueue(loadShownSeq());
     cursor = queue.lastShownSeq;
@@ -1641,10 +1647,11 @@
   }
 
   // 학년·반(과 이어 받을 순번)만 받는다. 연결 코드는 오지 않고, 왔더라도 쓰지 않는다.
+  // 학교 이름(schoolName)은 앱이 QR 연결 때 고른 학교 이름을 실어 줄 때만 머리줄 학급 표 앞에 보인다(표시용, 서버로 보내지 않는다). 없으면 학년·반만.
   function readAppSettings() {
     var v = bridgeJson(bridgeCall('getSettings'));
     if (!v || typeof v !== 'object' || !Number.isInteger(v.grade) || v.grade < 1 || !Number.isInteger(v.class) || v.class < 1) return null;
-    return { token: '', grade: v.grade, class: v.class, shownSeq: Number.isInteger(v.shownSeq) && v.shownSeq > 0 ? v.shownSeq : 0 };
+    return { token: '', grade: v.grade, class: v.class, shownSeq: Number.isInteger(v.shownSeq) && v.shownSeq > 0 ? v.shownSeq : 0, schoolName: boardUi_.schoolLabel(v.schoolName) };
   }
 
   // ---- B3 호출 화면 ----

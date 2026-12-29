@@ -909,6 +909,23 @@ test('앱 모드: 다리 예시 파일은 3-3의 함수 12개와 사건을 담�
   assert.ok(PAGE_SCRIPT.includes('ChilpariBoardBridge'));
 });
 
+test('머리줄 학급 표: 학년·반은 늘 보이고, 학교 이름은 앱이 실어 줄 때만 앞에 붙는다 (웹 보드는 학교 이름이 없다)', () => {
+  const web = openPage({ stored: saved() });
+  assert.equal(web.els['class-name'].textContent, '2학년 5반');
+  assert.equal(web.els['school-name'].hidden, true);
+  const old = openApp({ settings: FIX.settings.configured });
+  assert.equal(old.els['school-name'].hidden, true, '학교 이름을 싣지 않는 앱');
+  assert.equal(old.els['school-name'].textContent, '');
+  const named = openApp({ settings: JSON.stringify({ grade: 2, class: 5, schoolName: ' 샘플중학교 ' }) });
+  assert.equal(named.els['class-name'].textContent, '2학년 5반');
+  assert.equal(named.els['school-name'].hidden, false);
+  assert.equal(named.els['school-name'].textContent, '샘플중학교');
+  for (const bad of [42, '', '   ', null]) {
+    const p = openApp({ settings: JSON.stringify({ grade: 2, class: 5, schoolName: bad }) });
+    assert.equal(p.els['school-name'].hidden, true, String(bad));
+  }
+});
+
 test('앱 모드: 시작하면 학년·반을 받아 대기 화면을 띄우고 pageReady(순번)을 한 번 부른다. B1 폼·localStorage·폴링은 쓰지 않는다', () => {
   const p = openApp({ settings: FIX.settings.configuredWithShownSeq });
   assert.equal(p.els.standby.hidden, false);
