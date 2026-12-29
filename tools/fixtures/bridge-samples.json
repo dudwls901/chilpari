@@ -11,7 +11,7 @@
       "speak": { "인자": ["callId", "text(읽을 문장)", "repeat(정수)"], "돌려줌": "없음. 읽던 것이 있으면 멈추고 새로 시작한다" },
       "stopSpeech": { "인자": [], "돌려줌": "없음" },
       "setCallVisible": { "인자": ["visible(불리언)"], "돌려줌": "없음" },
-      "getAppInfo": { "인자": [], "돌려줌": "JSON 문자열(없는 항목은 생략)" },
+      "getAppInfo": { "인자": [], "돌려줌": "JSON 문자열(없는 항목은 생략). appUpdate(참/거짓)는 앱이 하루 한 번 조용히 본 새 앱 판이 있는가(바닥 줄 연결 설정 단추의 새 버전 표시)" },
       "getInfoToken": { "인자": [], "돌려줌": "급식·학사일정(boardInfo)을 부를 토큰 글자 또는 null(연결 코드 없음). 화면은 메모리에만 두고 한 번 쓴 뒤 버리며, 다른 응답·로그·진단에는 없다. 이 예시 파일에는 토큰 값을 쓰지 않는다" },
       "openSettings": { "인자": [], "돌려줌": "없음" }
     }
@@ -28,6 +28,8 @@
     "volume": "{\"appVersion\":\"0.1.0\",\"voiceState\":\"ok\",\"mediaVolume\":\"7/15\",\"notificationVolume\":\"0/7\"}",
     "volumeMuted": "{\"appVersion\":\"0.1.0\",\"voiceState\":\"ok\",\"mediaVolume\":\"0/15\",\"notificationVolume\":\"5/7\"}",
     "partial": "{\"appVersion\":\"0.1.0\"}",
+    "updateAvailable": "{\"appVersion\":\"0.1.0\",\"appUpdate\":true}",
+    "updateNone": "{\"appVersion\":\"0.1.0\",\"appUpdate\":false}",
     "empty": "{}"
   },
   "events": {

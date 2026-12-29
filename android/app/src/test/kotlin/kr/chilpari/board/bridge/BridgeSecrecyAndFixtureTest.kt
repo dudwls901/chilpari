@@ -89,6 +89,10 @@ class BridgeSecrecyAndFixtureTest {
         assertTrue(JSONObject(t.bridge.getAppInfo()).similar(JSONObject(a.getString("volumeMuted"))))
         t.info = AppInfo(appVersion = "0.1.0")
         assertTrue(JSONObject(t.bridge.getAppInfo()).similar(JSONObject(a.getString("partial"))))
+        t.info = AppInfo(appVersion = "0.1.0", appUpdate = true)
+        assertTrue(JSONObject(t.bridge.getAppInfo()).similar(JSONObject(a.getString("updateAvailable"))))
+        t.info = AppInfo(appVersion = "0.1.0", appUpdate = false)
+        assertTrue(JSONObject(t.bridge.getAppInfo()).similar(JSONObject(a.getString("updateNone"))))
         t.info = AppInfo()
         assertEquals(a.getString("empty"), t.bridge.getAppInfo())
     }
