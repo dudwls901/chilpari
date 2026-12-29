@@ -62,19 +62,24 @@ async function expectNoTokenAnywhere(ctx, t, label, { extra = [], noun = '토큰
   t.check(`${label}: ${noun} 가짜 서버 로그에 없다`, !has(ctx.serverLog.join('\n')));
 }
 
-// 보드 화면(WebView)의 크기와 대기 화면이 보이는지. 1x1 오버레이 창에 있으면 폭이 1 안팎이다.
+// 보드 화면(WebView)의 크기·배율과 대기 화면이 보이는지. 1x1 오버레이 창에 있으면 폭이 1 안팎이다.
+// 2026-12-30 A13 칠판: 1x1 창에서 처음 그린 페이지가 전체 크기로 키운 뒤에도 크게 확대돼 보였다. 그래서 CSS 폭 x 기기 배율이
+// 화면 폭과 맞는지(확대되면 CSS 폭이 줄어든다)와 확대 배율(visualViewport.scale)이 1인지 본다.
 const SIZE_PROBE = `(() => {
   const e = document.getElementById('standby');
   const shown = !!e && !e.closest('[hidden]') && e.getClientRects().length > 0;
-  return JSON.stringify({ w: Math.max(innerWidth, document.documentElement.clientWidth), h: Math.max(innerHeight, document.documentElement.clientHeight), standby: shown });
+  return JSON.stringify({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio, scale: window.visualViewport ? visualViewport.scale : 1, standby: shown });
 })()`;
+// 화면 폭(세로면 짧은 쪽, 가로면 긴 쪽)과 페이지 폭 x 배율이 15% 안에서 맞고, 확대 배율이 1 근처다
+const fillsScreen = (ctx, p) => !!p && [ctx.screen.w, ctx.screen.h].some((sw) => Math.abs(p.w * p.dpr - sw) < sw * 0.15) && Math.abs(p.scale - 1) < 0.1;
+const sizeText = (p) => (p ? `페이지 ${p.w}x${p.h} CSS px, 배율 ${p.dpr}, 확대 ${p.scale}` : '화면 점검 실패');
 
 // 시나리오 2 (e) (2026-12-30 A13 칠판, release v0.2.0): 오버레이 권한이 있고 우리 앱 화면이 앞이면 앱 화면에 대기 화면이 가득 보인다
 // (예전에는 WebView가 1x1 오버레이 창에만 있어 앱 화면이 제목 막대만 있는 빈 화면이었다). 호출도 앱 화면에 뜨고,
 // 호출이 떠 있는 동안 홈으로 가면 오버레이 창이 전체 크기로 이어받는다. 다시 앱 화면으로 오면 대기 화면이 보인다.
 async function frontWithOverlay(ctx, t) {
   const L = '(e) 권한 있음·앱 화면';
-  const sizeOk = (p) => !!p && p.w > ctx.screen.w / 4 && p.h > ctx.screen.h / 4;
+  const sizeOk = (p) => fillsScreen(ctx, p);
   await ctx.setup({ overlay: 'allow' });
   ctx.adb.sh('am', 'start', '-f', '0x04000000', '-n', `${PKG}/.MainActivity`); // CLEAR_TOP: 연결 전에 떠 있던 설정 화면을 걷고 보드 화면을 앞에 둔다
   await sleep(3000);
@@ -82,7 +87,7 @@ async function frontWithOverlay(ctx, t) {
   t.check(`${L}: 우리 앱 화면(MainActivity)이 앞에 있다`, /MainActivity/.test(ctx.focusLine()), ctx.focusLine().replace(/.*Window\{\S+ \S+ /, '').slice(0, 60));
   const standby = await ctx.until(async () => { const p = await ctx.probe(SIZE_PROBE); return sizeOk(p) && p.standby ? p : null; }, 30000, 700);
   const last = standby ?? (await ctx.probe(SIZE_PROBE));
-  t.check(`${L}: 대기 화면이 앱 화면을 채운다(1x1 창이 아니다)`, !!standby, last ? `WebView ${last.w}x${last.h}, 대기 화면 ${last.standby ? '보임' : '안 보임'}` : '화면 점검 실패');
+  t.check(`${L}: 대기 화면이 앱 화면을 채운다(1x1 창이 아니다)`, !!standby, last ? `${sizeText(last)}, 대기 화면 ${last.standby ? '보임' : '안 보임'}` : '화면 점검 실패');
   const ui = createUi({ adb: ctx.adb, sleep, until });
   try {
     const nodes = ui.dump();
@@ -97,7 +102,8 @@ async function frontWithOverlay(ctx, t) {
   await sleep(2500);
   t.check(`${L}: 홈으로 가면 우리 앱 화면은 뒤에 있다`, !/MainActivity/.test(ctx.focusLine()), ctx.focusLine().replace(/.*Window\{\S+ \S+ /, '').slice(0, 60));
   const over = await ctx.until(async () => { const { pr, visible } = await ctx.observe(e); const p = await ctx.probe(SIZE_PROBE); return visible && sizeOk(p) ? { pr, p } : null; }, 8000, 500);
-  t.check(`${L}: 호출 중에 홈으로 가면 오버레이 창이 전체 크기로 이어받아 호출이 계속 보인다`, !!over, over ? `WebView ${over.p.w}x${over.p.h}` : '');
+  t.check(`${L}: 호출 중에 홈으로 가면 오버레이 창이 전체 크기로 이어받아 호출이 계속 보인다`, !!over, over ? sizeText(over.p) : sizeText(await ctx.probe(SIZE_PROBE)));
+  await shot(ctx, '2e-overlay-call');
   t.check(`${L}: 권한이 있으니 홈으로 가도 소리·알림 대체 경로로 가지 않는다`, ctx.logLines(/host fallback_alert/).length === 0);
   e.closedAtMs = Date.now();
   ctx.tapCenter(); // 전체 크기 오버레이를 눌러 닫는다
@@ -545,8 +551,15 @@ export const SCENARIOS = [
       ctx.foreignAppFront();
       await sleep(2500);
       t.check('다른 앱이 앞에 있다(우리 앱이 아니다)', !ctx.appInFront(), ctx.kind === 'phone' ? '(폰: 홈 화면)' : ctx.focusLine().replace(/.*Window\{\S+ \S+ /, '').slice(0, 60));
+      // 대기 중 오버레이 창은 1x1이지만 그 안의 페이지는 화면 폭으로 배치돼 있어야 한다(1px 폭으로 배치되면 키운 뒤 확대돼 보였다)
+      const idle = await ctx.until(async () => { const p = await ctx.probe(SIZE_PROBE); return fillsScreen(ctx, p) ? p : null; }, 10000, 700);
+      t.check('권한 있음: 대기 중(1x1 창)에도 페이지는 화면 폭으로 배치돼 있다', !!idle, sizeText(idle ?? (await ctx.probe(SIZE_PROBE))));
       const a = await ctx.seed(2, 'allow');
       await expectFullDisplay(ctx, t, a, '권한 있음');
+      // 1x1 창에서 기다리다 전체 크기로 키운 오버레이가 확대되지 않고 화면 폭에 맞게 그려진다(2026-12-30 A13 칠판 확대 화면)
+      const big = await ctx.probe(SIZE_PROBE);
+      t.check('권한 있음: 오버레이의 호출 화면이 확대되지 않고 화면 폭에 맞는다', fillsScreen(ctx, big), `${sizeText(big)}, 화면 ${ctx.screen.w}x${ctx.screen.h}`);
+      await shot(ctx, '2a-overlay-call');
       a.closedAtMs = Date.now();
       ctx.tapCenter();
       await sleep(1500);
