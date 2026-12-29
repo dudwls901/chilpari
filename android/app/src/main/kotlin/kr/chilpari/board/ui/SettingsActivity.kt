@@ -47,7 +47,6 @@ import kr.chilpari.board.update.FetchResult
 import kr.chilpari.board.update.InstallEvents
 import kr.chilpari.board.update.InstallOutcome
 import kr.chilpari.board.update.Problem
-import kr.chilpari.board.update.ReleaseHttp
 import kr.chilpari.board.update.Step
 import kr.chilpari.board.update.UpdateEffect
 import kr.chilpari.board.update.UpdateMachine
@@ -200,7 +199,7 @@ class SettingsActivity : Activity(), SettingsView {
         when (val e = step.effect) {
             UpdateEffect.None -> Unit
             UpdateEffect.FetchInfo -> updateWorker.run({
-                ReleaseHttp().fetchInfo().also { r ->
+                AndroidUpdater.http().fetchInfo().also { r ->
                     if (r is FetchResult.Ok) AndroidUpdater.writeMemo(app, UpdateMemo(System.currentTimeMillis(), r.info))
                 }
             }) { r -> if (!isDestroyed) updateStep(updates.onFetched(r)) }
