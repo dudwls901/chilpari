@@ -9,4 +9,11 @@
         <item name="android:colorAccent">@color/cp_acc</item>
         <item name="android:textColorHint">@color/cp_ink3</item>
     </style>
+
+    <!-- 보드 화면(MainActivity) 테마: 제목 막대·상태 표시줄 없이 보드 화면(WebView)이 화면을 가득 채운다(2026-12-30 A13 칠판).
+         바탕색은 WebView가 뜨기 전 잠깐 보이는 색(기기 밝기 설정을 따른다). -->
+    <style name="Theme.Chilpari.Board" parent="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@color/cp_base</item>
+        <item name="android:navigationBarColor">@color/cp_base</item>
+    </style>
 </resources>

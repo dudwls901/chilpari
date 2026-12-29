@@ -22,7 +22,11 @@ interface WindowPort {
 
     fun resize(spec: WindowSpec)
 
+    /** 창을 떼고 WebView를 없앤다(서비스가 끝날 때). */
     fun detach()
+
+    /** 창만 떼고 WebView는 살려 둔다(앱 화면으로 옮길 때, 권한이 거둬졌을 때). 붙어 있지 않으면 아무것도 하지 않는다. */
+    fun removeWindow()
 
     /** WebView를 새로 만들어 보드 화면을 다시 로드한다(렌더러 종료 뒤). */
     fun rebuildWebView()
@@ -55,8 +59,8 @@ fun interface FallbackNotifier {
 }
 
 /**
- * 오버레이 권한이 없을 때 앱 화면(Activity)에 같은 WebView를 붙이는 쪽(spec-poc2 3-4). 모든 함수는 메인 스레드에서 부른다.
- * 앱이 앞에 있고 화면이 켜져 있을 때만 붙고, 앞을 벗어나면 떼어 낸다(WebView 자체는 서비스가 쥔 채로 산다).
+ * 앱 화면(Activity)이 앞에 있을 때 같은 WebView를 그 화면에 붙이는 쪽(spec-poc2 3-4, 오버레이 권한과 상관없이).
+ * 모든 함수는 메인 스레드에서 부른다. 앱이 앞에 있을 때만 붙고, 앞을 벗어나면 떼어 낸다(WebView 자체는 서비스가 쥔 채로 산다).
  */
 interface ActivityPort {
     /** 앱 화면이 지금 앞에서 보이는가(재개됐고 창이 보임). 거짓이면 [attach]는 하지 않는다. */

@@ -29,6 +29,11 @@ class FakeWindow : WindowPort {
         journal.add("rebuild")
     }
 
+    override fun removeWindow() {
+        journal.add("remove")
+        attached = false
+    }
+
     override fun requestVisualState(onDrawn: () -> Unit) {
         journal.add("vsc")
         visualCallbacks.add(onDrawn)

@@ -24,8 +24,9 @@ class HostActivityFallbackTest {
         )
         listOf(
             Case("권한 있음, 창 붙음", true, true, false, true, HostMode.OVERLAY),
-            Case("권한 있음, 앱이 앞이어도 오버레이만 쓴다", true, true, true, true, HostMode.OVERLAY),
-            Case("권한 있음, 창 못 붙임, 앱이 앞이어도 앱 화면은 쓰지 않는다", true, false, true, true, HostMode.NONE),
+            Case("권한 있음, 앱이 앞: 앱 화면에 띄운다(2026-12-30 빈 화면 수정)", true, true, true, true, HostMode.ACTIVITY),
+            Case("권한 있음, 앱이 앞인데 틀에 못 붙임: 오버레이로", true, true, true, false, HostMode.OVERLAY),
+            Case("권한 있음, 창 못 붙임, 앱이 뒤", true, false, false, true, HostMode.NONE),
             Case("권한 없음, 앱이 앞", false, true, true, true, HostMode.ACTIVITY),
             Case("권한 없음, 앱이 뒤", false, true, false, true, HostMode.NONE),
             Case("권한 없음, 앱이 앞인데 틀에 못 붙임", false, true, true, false, HostMode.NONE),
@@ -37,7 +38,8 @@ class HostActivityFallbackTest {
             r.host.start()
             assertEquals(c.title, c.expected, r.host.mode())
             if (!c.permission) assertFalse("권한 없으면 오버레이 창을 시도하지 않는다: ${c.title}", r.window.journal.any { it.startsWith("attach") })
-            if (c.permission) assertTrue("권한 있으면 앱 화면 틀에 붙이지 않는다: ${c.title}", r.activity.journal.isEmpty())
+            if (!c.front) assertTrue("앱이 뒤면 앱 화면 틀에 붙이지 않는다: ${c.title}", r.activity.journal.isEmpty())
+            if (c.front && c.activityOk) assertFalse("앱 화면에 붙으면 오버레이 창을 붙이지 않는다: ${c.title}", r.window.journal.any { it.startsWith("attach") })
         }
     }
 
@@ -136,13 +138,24 @@ class HostActivityFallbackTest {
     }
 
     @Test
-    fun grantedPermissionNeverUsesTheActivityGate() {
-        // 권한이 있고 앱이 앞에 있어도 확인은 오버레이 창에 대해서만 한다.
+    fun grantedOverlayAppInBackgroundUsesTheWindowGate() {
+        // 권한이 있고 앱이 뒤에 있으면 확인은 오버레이 창에 대해서만 한다. 앞에 왔는지는 refresh가 알린다.
         val r = HostRig(permission = true).shown()
-        r.activity.front = true
         val out = r.confirm()
         assertTrue(r.activity.visualCallbacks.isEmpty())
         r.drawCallback()
+        assertEquals(listOf(true), out)
+    }
+
+    @Test
+    fun grantedAndInFrontUsesTheActivityGate() {
+        val r = HostRig(permission = true)
+        r.activity.front = true
+        r.host.start()
+        r.host.setCallVisible(true)
+        val out = r.confirm()
+        assertTrue("오버레이 창에는 요청하지 않는다", r.window.visualCallbacks.isEmpty())
+        r.activityDrawCallback()
         assertEquals(listOf(true), out)
     }
 
@@ -153,6 +166,7 @@ class HostActivityFallbackTest {
         data class Case(val title: String, val permission: Boolean, val front: Boolean, val alerts: Int)
         listOf(
             Case("오버레이 있음", true, false, 0),
+            Case("권한 있음, 앱이 앞: 화면이 띄운다", true, true, 0),
             Case("권한 없음, 앱이 앞: 화면이 띄운다", false, true, 0),
             Case("권한 없음, 앱이 뒤: 소리·알림 한 건", false, false, 1),
         ).forEach { c ->
@@ -227,13 +241,23 @@ class HostActivityFallbackTest {
     }
 
     @Test
-    fun grantedWhileInActivityMovesToOverlay() {
+    fun grantedWhileInActivityStaysInActivity() {
         val r = HostRig().shownInActivity()
         r.permission = true
-        r.host.refresh() // 설정 화면에서 허용하고 돌아왔다
+        r.host.refresh() // 설정 화면에서 허용하고 돌아왔다. 앱 화면이 앞이므로 그대로 앱 화면에 띄운다
+        assertEquals(HostMode.ACTIVITY, r.host.mode())
+        assertTrue("오버레이 창은 붙이지 않는다", r.window.journal.isEmpty())
+    }
+
+    @Test
+    fun grantedThenLeavingFrontMovesToOverlayFull() {
+        val r = HostRig().shownInActivity()
+        r.permission = true
+        r.host.refresh()
+        r.activity.front = false
+        r.host.refresh()
         assertEquals(HostMode.OVERLAY, r.host.mode())
         assertEquals("앱 화면의 틀에서 먼저 뗀다", "detach", r.activity.journal.last())
-        assertTrue(r.window.attached)
         assertEquals("호출이 아직 떠 있으므로 전체 크기로 붙는다", HostState.FULL, r.host.state())
         assertEquals("attach -1x-1 touch=true", r.window.journal.last())
     }
@@ -244,7 +268,7 @@ class HostActivityFallbackTest {
         r.permission = false
         r.activity.front = true
         r.host.refresh()
-        assertEquals("detach", r.window.journal.last())
+        assertEquals("창만 떼고 WebView는 살린다", "remove", r.window.journal.last())
         assertEquals(HostMode.ACTIVITY, r.host.mode())
     }
 

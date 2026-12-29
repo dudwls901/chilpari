@@ -22,6 +22,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import kr.chilpari.board.bridge.BoardBridge
 import kr.chilpari.board.net.BoardLog
 
@@ -49,9 +50,16 @@ class OverlayWebViewHost(
     private val gate = RequestGate(NavigationPolicy(boardUrl, allowLocalCleartext), ScreenResourcePolicy(screenPageUrl))
     private val retry = LoadRetry(scheduler) { webView?.loadUrl(boardUrl) }
     private var webView: WebView? = null
+
+    /**
+     * 오버레이 창의 뿌리(틀). WebView는 이 틀 안에 둔다. 창이 1x1이어도 WebView는 화면 크기로 둬서([webViewParams])
+     * 페이지가 1px 폭으로 배치되지 않게 한다(2026-12-30 A13 칠판: 1x1에서 처음 그린 페이지가 전체 크기로 키운 뒤에도 크게 확대돼 보였다).
+     * 앱 화면으로 옮길 때는 이 틀에서 WebView만 곧바로 뺀다(창을 떼는 일은 늦게 끝날 수 있어 WebView를 창의 뿌리로 쓰지 않는다).
+     */
+    private var box: FrameLayout? = null
     private var attached = false
 
-    /** 오버레이 권한이 없을 때 WebView를 붙여 둔 앱 화면의 틀(없으면 null). 오버레이와 겹치지 않는다. */
+    /** 앱 화면이 앞에 있을 때 WebView를 붙여 둔 그 화면의 틀(없으면 null). 오버레이와 겹치지 않는다. */
     private var hosting: ViewGroup? = null
     private var vsId = 0L
 
@@ -63,8 +71,15 @@ class OverlayWebViewHost(
 
     override fun attach(spec: WindowSpec): Boolean {
         val wv = webView ?: createWebView()
+        val b = box ?: FrameLayout(context).also { box = it }
         return try {
-            if (attached) wm.updateViewLayout(wv, params(spec)) else wm.addView(wv, params(spec))
+            if (wv.parent !== b) {
+                unparent(wv) // 앱 화면의 틀에 남아 있으면 먼저 뗀다(부모가 있으면 addView가 실패한다)
+                b.addView(wv, webViewParams(spec))
+            } else {
+                wv.layoutParams = webViewParams(spec)
+            }
+            if (attached) wm.updateViewLayout(b, params(spec)) else wm.addView(b, params(spec))
             attached = true
             true
         } catch (e: Exception) {
@@ -77,24 +92,31 @@ class OverlayWebViewHost(
 
     override fun resize(spec: WindowSpec) {
         val wv = webView ?: return
+        val b = box ?: return
         if (!attached) return
         try {
-            wm.updateViewLayout(wv, params(spec))
+            if (wv.parent === b) wv.layoutParams = webViewParams(spec)
+            wm.updateViewLayout(b, params(spec))
         } catch (e: Exception) {
             log.log("overlay resize failed kind=${e.javaClass.simpleName}")
         }
     }
 
     override fun detach() {
+        removeWindow()
         val wv = webView ?: return
-        if (attached) {
-            try { wm.removeView(wv) } catch (_: Exception) {}
-            attached = false
-        }
-        removeFromContainer(wv)
+        unparent(wv)
         retry.onLoaded()
         wv.destroy()
         webView = null
+    }
+
+    override fun removeWindow() {
+        if (!attached) return
+        val b = box ?: return
+        webView?.let { if (it.parent === b) b.removeView(it) }
+        try { wm.removeViewImmediate(b) } catch (_: Exception) {}
+        attached = false
     }
 
     override fun rebuildWebView() {
@@ -102,9 +124,8 @@ class OverlayWebViewHost(
         val container = hosting
         val old = webView
         if (old != null) {
-            if (wasAttached) try { wm.removeView(old) } catch (_: Exception) {}
-            removeFromContainer(old)
-            attached = false
+            removeWindow()
+            unparent(old)
             old.destroy()
         }
         webView = null
@@ -118,11 +139,11 @@ class OverlayWebViewHost(
         if (attached) return false
         return try {
             val wv = webView ?: createWebView()
-            if (hosting !== container) {
-                removeFromContainer(wv)
+            if (wv.parent !== container) {
+                unparent(wv)
                 container.addView(wv, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                hosting = container
             }
+            hosting = container
             true
         } catch (e: Exception) {
             log.log("activity attach failed kind=${e.javaClass.simpleName}")
@@ -133,7 +154,10 @@ class OverlayWebViewHost(
 
     /** 앱 화면에서 WebView를 뗀다(WebView는 살려 둔다). */
     fun detachFromContainer() {
-        webView?.let { removeFromContainer(it) }
+        val wv = webView
+        val c = hosting
+        if (wv != null && c != null && wv.parent === c) c.removeView(wv)
+        hosting = null
     }
 
     /** 앱 화면에 붙은 WebView에 그려짐 확인을 요청한다. 붙어 있지 않으면 부르지 않는다. */
@@ -146,18 +170,37 @@ class OverlayWebViewHost(
         })
     }
 
-    private fun removeFromContainer(wv: WebView) {
-        (wv.parent as? ViewGroup)?.let { if (it === hosting) it.removeView(wv) }
+    /** 어디에 붙어 있든(오버레이 틀, 앱 화면의 틀) 곧바로 뗀다. */
+    private fun unparent(wv: WebView) {
+        (wv.parent as? ViewGroup)?.removeView(wv)
         hosting = null
     }
 
     override fun requestVisualState(onDrawn: () -> Unit) {
         val wv = webView ?: return
-        if (!attached) return
+        if (!attached || wv.parent !== box) return
         val id = ++vsId
         wv.postVisualStateCallback(id, object : WebView.VisualStateCallback() {
             override fun onComplete(requestId: Long) = onDrawn()
         })
+    }
+
+    /**
+     * 오버레이 틀 안 WebView의 크기. 전체 창이면 창을 채우고, 1x1 창이면 화면 크기 그대로 둔다(창 밖은 잘려 보이지 않는다).
+     * 그래서 대기 중에도 페이지는 화면 폭으로 배치되고, 호출로 창을 키울 때 1px 폭에서 다시 배치되는 일이 없다.
+     */
+    private fun webViewParams(spec: WindowSpec): FrameLayout.LayoutParams {
+        if (spec.width == WindowSpec.MATCH_PARENT) {
+            return FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        val (w, h) = try {
+            val bounds = wm.maximumWindowMetrics.bounds // API 30 이상(최소 API 30). 화면 전체 크기
+            bounds.width() to bounds.height()
+        } catch (e: Exception) {
+            val dm = context.resources.displayMetrics
+            dm.widthPixels to dm.heightPixels
+        }
+        return FrameLayout.LayoutParams(w.coerceAtLeast(1), h.coerceAtLeast(1))
     }
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
