@@ -42,9 +42,10 @@ function boardPoll(token, grade, klass, cursor) {
 
 // 시트 마지막 줄의 순번. 줄이 없으면 0, 읽을 수 없으면 null (보드는 null이면 비교하지 않는다).
 // 보드가 기억한 순번보다 작으면 호출 시트가 비워진 것이라 보드가 순번을 처음부터 다시 받는다.
+// 줄이 없으면 순번 바닥(SEQ_FLOOR, 되살린 서버의 옛 마지막 순번, server/Handover.js)을 준다: 칠판이 기억한 커서와 같아 처음부터 다시 받지 않는다.
 function lastSeqOf_(sheet) {
   const last = sheet.getLastRow();
-  if (last < 2) return 0;
+  if (last < 2) return seqFloor_();
   const n = Number(sheet.getRange(last, 1).getValue());
   return Number.isInteger(n) && n >= 0 ? n : null;
 }

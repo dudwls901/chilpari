@@ -1,6 +1,6 @@
 # 데이터 이전 (학교 서버를 다른 구글 계정으로)
 
-상태: **설계 초안 [제안]** (2026-12-29). 코드는 아직 없다. 12장의 [확인필요]는 사용자가 실제 계정으로 시험한 뒤 정한다.
+상태: **설계 초안 [제안]** (2026-12-29). 2026-12-30 10장 2·3단계(묶음, 백업 파일)를 구현했다(14장). 나머지는 아직 코드가 없다. 12장의 [확인필요]는 사용자가 실제 계정으로 시험한 뒤 정한다.
 
 ## 0. 왜 필요한가
 
@@ -42,12 +42,12 @@
 | `DIRECTORY_CODE`·`DIRECTORY_NAME`·`DIRECTORY_SECRET` 공개 학교 목록 등록 | 〃 | 그대로 | 옮김(새 서버가 같은 비밀로 목록의 주소를 바꾼다, 4-4) |
 | `NEIS_SCHOOL_CODE`·`NEIS_OFFICE_CODE`·`NEIS_SCHOOL_KIND`·`NEIS_API_KEY`·`SCHOOL_INFO_OFF` | 〃 | 그대로 | 옮김 |
 | `BELL_SCHEDULE` 종 시간 | 〃 | 그대로 | 옮김 |
-| `NOTICES`·`NOTICE_REV` 공지 | 〃 | 그대로 | 옮김(번호는 새 서버에서 하나 올림, 칠판이 다시 받게) |
+| `NOTICES`·`NOTICE_REV` 공지 | 〃 | 그대로 | 옮김(번호는 새 서버에서 옛 번호·새 서버 번호·지금 시각보다 크게 올림, 칠판이 다시 받게) |
 | `CLASS_LINK_<학년>_<반>` 수업 링크 | 〃 | 그대로 | 옮김(끝난 것은 빼고) |
 | `SEAT_<학년>_<반>` 자리표 | 〃 | 그대로 | 옮김 |
 | `SCHED_<호출ID>` 예약 호출 | 〃 | 그대로 | 2만 옮김(오늘 안 예약이라 백업 파일에는 넣지 않음) |
 | `SCREEN_UPDATE` 화면 자동 업데이트 끔 | 〃 | 그대로 | 옮김 |
-| `WEB_APP_URL`, `TEACHER_LINK_SHOWN`, `RELEASE_*`, `NEIS_LAST_GOOD`·`NEIS_TT*`·`NEIS_FAIL`(캐시성), `DIR_NONCE` | 〃 | 그대로 | 옮기지 않음(새 서버가 스스로 만든다) |
+| `WEB_APP_URL`, `TEACHER_LINK_SHOWN`, `RELEASE_*`, `NEIS_LAST_GOOD`·`NEIS_LG_TT_*`(캐시성), `DIR_NONCE`, `LAST_BACKUP_AT`·`BACKUP_REMIND_AT`·`SEQ_FLOOR` | 〃 | 그대로 | 옮기지 않음(새 서버가 스스로 만든다). 덮어쓸 때 새 서버의 `NEIS_LAST_GOOD`·`NEIS_LG_TT_*`는 지운다(옛 학교 캐시가 남지 않게). `NEIS_TT2_*`·`NEIS_TTF_*`·`NEIS_FAIL`은 스크립트 캐시라 대상이 아니다. 목록에 없는 키는 모르는 값이라 넣지 않는다(허용 목록, `core/handover-bundle.js`) |
 | 스크립트 캐시(`LAST_SEQ`, `PAIR:<R>`, 상한 계수, `SCHED_NEXT`) | 캐시 | 그대로 | 옮기지 않음 |
 | 정리 작업 시간 트리거(`cleanupCalls`, 1시간) | **만든 사람 것** | 새 주인 것으로 다시 만들어야 함(3-3) | 새 서버 `처음 설정`이 만든다 |
 | 웹앱 배포(주소, "나로 실행") | **배포한 사람으로 실행** | 같은 배포를 새 주인이 새 버전으로(3-2) | 새 주소 |
@@ -412,7 +412,7 @@ https://…/exec#mv=…           [복사]
 | 보드 응답 | `boardPoll` | `moved` 필드(토큰이 맞을 때만) |
 | 공개 학교 목록 | `GET ?q=`, `POST register|unregister|neisSearch` | `GET ?code=` 하나(공개 항목 하나, 5-3). 2단계 |
 | 업데이트 페이지 | 서버 업데이트 | 조각 `m=owner`(3-2) |
-| 새 Script Properties | | `HANDOVER_CODE`, `MOVED_TO`, `SEQ_FLOOR`, `RUN_AS_PROBE`, `LAST_BACKUP_AT` |
+| 새 Script Properties | | `HANDOVER_CODE`, `MOVED_TO`, `SEQ_FLOOR`, `RUN_AS_PROBE`, `LAST_BACKUP_AT`, `BACKUP_REMIND_AT`(백업 알림을 한 달에 한 번만, 14장) |
 
 ## 9. 보안과 위협 모델
 
@@ -479,3 +479,24 @@ https://…/exec#mv=…           [복사]
 - **시트 사본 만들기(`파일 > 사본 만들기`)로 옮기기**: 사본에 Script Properties(열쇠·토큰·설정)가 따라오지 않고 학생 탭만 온다. 묶음으로 옮기는 2와 비교해 나은 점이 없다. 다만 사본은 같은 서버 코드를 갖고 오므로, 새 담당자가 템플릿 대신 사본을 쓰는 것도 허용한다(가져오기는 같다).
 - **평문 백업**: 6-1.
 - **칠판 앱이 학교 목록을 늘 다시 보기**: 목록이 털렸을 때 영향이 커지고 운영자 쪽 요청이 늘어난다. 5-3처럼 옛 서버가 없어진 것이 확실할 때만.
+
+## 14. 구현 기록 (2026-12-30, 10장 2·3단계)
+
+| 무엇 | 어디 | 설계와 다른 점 |
+|---|---|---|
+| 묶음 `{ format: 'chilpari-handover', v: 1, kind: 'backup' 또는 'handover', at, serverVersion, school, lastSeq, students, props }` | `core/handover-bundle.js` | 크기 상한 1,000,000바이트, 학생 5000줄, 속성 값 하나 9KB. 예약 호출(`SCHED_*`)은 `kind: 'handover'`일 때만 받는다. 끝난 수업 링크는 만들 때 뺀다 |
+| 되살리기 계획 `planRestore` | 〃 | 새 서버에 명단(이름 있는 줄)·교사용 열쇠·칠판 토큰·학교 등록·옮기는 이름공간의 설정 중 하나라도 있으면 덮어쓰기 확인(무엇을 덮어쓰는지 문구에 적는다). 덮어쓸 때 옮기는 이름공간의 남은 키(다른 반 자리표 등)는 지운다. `SEQ_FLOOR`는 줄지 않는다 |
+| 순번 바닥 | `server/Calls.js` `appendRecord_`, `server/Board.js` `lastSeqOf_` | 새 순번 = max(시트 마지막, 캐시, `SEQ_FLOOR`) + 1. 호출 탭이 비어 있으면 `boardPoll`의 `lastSeq`가 `SEQ_FLOOR`라 칠판 커서와 같다. 되살린 직후 캐시 `LAST_SEQ`도 바닥으로 |
+| 백업 파일 `{ format: 'chilpari-backup', v: 1, school, at, kdf: { name: 'PBKDF2', hash: 'SHA-256', iter }, salt, iv, data }` | `core/backup-crypto.js` | 학교 이름·날짜·kdf 머리는 AES-GCM의 추가 인증 데이터로 묶어 고치면 풀리지 않는다. 반복 수는 파일 머리를 따르되 100,000~5,000,000만 받는다(약한 파일·창을 멈추게 하는 파일 거절). 숫자만인 비밀번호는 막지 않고 경고만 |
+| 창 | `server/HandoverPage.html`, `server/Handover.js` `menuHandover`·`handoverRun` | 7장 문구에서 ①②는 `준비 중`과 한 줄 설명. 맨 아래 "어느 것이 맞는지 모르겠으면 ①을 먼저" 줄은 ①이 될 때까지 뺀다. `handoverRun`의 action: `state`·`backup`·`backupDone`·`webapp`·`restore`·`reregister`·`link` |
+| 6-3 안내 | 창 | 칠판(앱) 줄은 5-3이 아직 없으므로 "지금은 칠판마다 QR로 다시 연결해야 합니다. 칠판이 새 주소를 저절로 찾는 기능은 아직 없습니다"로 쓴다. 5단계가 들어오면 6-3 표대로 바꾼다 |
+| 처음 설정 첫 화면(4-8) | `server/SetupPage.html`, `setupRun`의 `handover` | 고르기 + [다음] 대신, 아직 아무것도 넣지 않은 시트(명단·학교 등록·교사용 열쇠 없음)에만 맨 위에 `쓰던 칠팔이 가져오기` 칸을 보인다. 새로 시작하는 학교는 누를 것이 늘지 않는다. 이전 코드(4단계)가 생기면 이 칸에서 고른다 |
+| 되살린 뒤 학교 목록 | `handoverRun({ action: 'reregister' })` | 가져오기가 끝나면 창이 곧바로 부른다. 같은 학교 코드·등록 비밀로 `register`(목록 서비스 변경 없음). 웹앱 배포가 먼저 끝나야 [가져오기]를 누를 수 있다(4-8) |
+| 백업 알림(6-4) | `server/Handover.js` `backupNoticeOnOpen_` | 알림 순서: 처음 설정 안내 → 새 버전 → 백업. 마지막으로 알린 때를 `BACKUP_REMIND_AT`에 둔다(8장 표에 더함). 명단 등록 끝 화면의 `백업 파일도 받아 두세요` 한 줄은 아직 없다 |
+
+### 14-1. 실제 계정으로 해 본 것과 못 한 것 (2026-12-30)
+
+- 테스트 계정에 둘째 시트 `칠팔이 이전 시험`을 새로 만들고(저장소 밖, `clasp create`) 이 브랜치의 서버 코드를 `clasp push`했다. 구글이 코드를 받아들였다(문법 오류 없음). 시간대는 `Asia/Seoul`로 되돌렸다.
+- **끝에서 끝은 못 했다.** `clasp run`은 "Unable to run script function"으로 막혔다. 함수를 바깥에서 부르려면 스크립트를 사용자가 만든 Cloud 프로젝트와 OAuth 클라이언트에 묶고 API 실행 배포를 만들어야 하는데, 이 Mac의 clasp는 기본 클라이언트로 로그인돼 있다. 새 시트의 메뉴를 처음 누를 때 나오는 구글 권한 승인도 사용자 몫이다. 그래서 기존 테스트 서버에서 백업을 받는 것, 둘째 시트에 되살리는 것, 창에서 파일이 내려받아지고 골라지는 것은 사람이 확인한다(PR의 확인 순서).
+- 대신 Node에서 `tools/handover.test.mjs`가 가짜 Apps Script 위의 진짜 서버 코드와 진짜 창 스크립트(가짜 DOM), Node WebCrypto로 받기 → 파일 → 되살리기 → 첫 호출 순번·칠판 폴링·새 교사용 링크까지 돌린다.
+

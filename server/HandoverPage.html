@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<!--
+  U1 `데이터 이전` 창 (docs/design-handover.md 1장·6장·7장). 시트 메뉴 `칠팔이 > 데이터 이전`과 `처음 설정`의 `쓰던 칠팔이 가져오기`가 연다 (server/Handover.js).
+  규칙
+  - 서버와의 통신은 google.script.run.handoverRun({ action, ... }) 하나뿐이다. 외부 주소로 아무것도 보내지 않는다.
+  - 백업 파일의 암호화·풀기는 이 창 안에서 WebCrypto로만 한다(화면용 core의 backupCrypto_). 비밀번호는 서버로 보내지 않고 어디에도 저장하지 않는다.
+    평문 묶음은 이 창의 변수에만 있다가 파일을 만들거나 가져온 뒤 버린다.
+  - 파일은 Blob으로 이 창 안에서 만들어 내려받는다(외부 주소 없음). 고른 파일도 이 창 안에서만 읽는다(FileReader).
+  - 화면 글자는 textContent로만 넣는다. innerHTML을 쓰지 않는다. 안내창(alert·prompt)을 띄우지 않고 이 창 안에서 묻는다.
+  - 화면 문구에 "이사", "마이그레이션"을 쓰지 않는다(쓰는 말: 데이터 이전, 담당자 바꾸기, 다른 계정으로 옮기기, 쓰던 칠팔이 가져오기, 백업 파일).
+  - 지금 되는 것은 ③ 백업 파일뿐이다. ①② 단추는 `준비 중`으로 둔다(설계 10장 1·4단계).
+-->
+<style>
+  :root {
+    color-scheme: light dark;
+    --font: -apple-system, "SF Pro Display", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", system-ui, sans-serif;
+    --base: #FAF3EE; --g: rgba(255,255,255,.55); --gl: rgba(255,255,255,.8); --line: rgba(30,30,40,.14); --field: rgba(255,255,255,.75);
+    --ink: #1D1D1F; --ink2: rgba(29,29,31,.78); --ink3: rgba(29,29,31,.62);
+    --acc: #F2531F; --acc-rgb: 242,83,31; --acc-btn: #DE4616; --acc-ink: #fff; --acc-text: #B93508; --okc: #0B7A3A; --badc: #C4271C;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --base: #0C0D11; --g: rgba(255,255,255,.075); --gl: rgba(255,255,255,.16); --line: rgba(255,255,255,.14); --field: rgba(255,255,255,.07);
+      --ink: #F5F5F7; --ink2: rgba(245,245,247,.78); --ink3: rgba(245,245,247,.6);
+      --acc: #FF7A45; --acc-rgb: 255,122,69; --acc-btn: #FF7A45; --acc-ink: #1C0B02; --acc-text: #FF9C73; --okc: #62E39C; --badc: #FF8A80;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font-family: var(--font); font-size: 15px; line-height: 1.5; color: var(--ink); padding: 16px 18px; -webkit-font-smoothing: antialiased;
+    background: radial-gradient(520px 360px at 0% -10%, rgba(var(--acc-rgb), .14) 0, transparent 62%), var(--base); min-height: 100vh; }
+  [hidden] { display: none !important; }
+  p { margin: 0 0 8px; color: var(--ink2); }
+  h1 { font-size: 18px; margin: 0 0 6px; }
+  .lead { color: var(--ink3); font-size: 14px; }
+  .card { background: var(--g); border: 1px solid var(--gl); border-radius: 20px; padding: 12px 14px; box-shadow: 0 10px 34px rgba(60,40,30,.10); margin-bottom: 10px; }
+  .card h2 { font-size: 16px; margin: 0 0 4px; }
+  .card.off { box-shadow: none; }
+  .card.off h2, .card.off p { color: var(--ink3); }
+  .soon { display: inline-block; font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink3); margin-left: 6px; vertical-align: 2px; }
+  .when { font-size: 13.5px; color: var(--ink3); }
+  ol, ul { margin: 4px 0 8px; padding-left: 22px; color: var(--ink2); font-size: 14px; }
+  li { margin: 2px 0; }
+  input[type=text], input[type=password], textarea { font: inherit; width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); color: var(--ink); }
+  textarea { height: 90px; resize: none; font: 13.5px ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
+  label.f { display: block; font-size: 14px; font-weight: 600; margin: 8px 0 4px; }
+  .row { display: flex; gap: 8px; margin-top: 10px; align-items: center; flex-wrap: wrap; }
+  .row input[type=text] { flex: 1; min-width: 200px; }
+  button { font: inherit; font-weight: 600; min-height: 40px; padding: 7px 18px; border-radius: 999px; border: 1px solid transparent; background: var(--acc-btn); color: var(--acc-ink); cursor: pointer;
+    box-shadow: 0 6px 18px rgba(var(--acc-rgb), .28); }
+  button.secondary { background: var(--g); color: var(--ink); border-color: var(--line); box-shadow: none; }
+  button:disabled { opacity: .45; cursor: default; }
+  button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid rgba(var(--acc-rgb), .45); outline-offset: 2px; }
+  .note { font-size: 13.5px; color: var(--acc-text); }
+  .limits { border-left: 3px solid var(--acc); padding: 6px 0 6px 12px; margin: 8px 0; }
+  .limits h3 { font-size: 14.5px; margin: 0 0 4px; }
+  .facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 14px; margin: 6px 0; }
+  .facts dt { color: var(--ink3); }
+  .facts dd { margin: 0; font-weight: 600; }
+  #message { margin: 10px 0 0; font-weight: 600; color: var(--okc); white-space: pre-line; }
+  #message.bad { color: var(--badc); }
+  #message.warn { color: var(--acc-text); }
+  #message:empty { display: none; }
+  .foot { display: flex; justify-content: space-between; margin-top: 12px; }
+</style>
+</head>
+<body>
+<input type="hidden" id="start-mode" value="<?= startMode ?>">
+
+<!-- 첫 화면: 세 가지 (설계 7장) -->
+<section id="v-home" hidden>
+  <h1>데이터 이전</h1>
+  <p class="lead">칠팔이를 다른 선생님 계정으로 넘길 때 씁니다. 위에서부터 되는 방법을 고르세요. 위에 있을수록 쉽습니다.</p>
+
+  <div class="card off">
+    <h2>① 담당자 바꾸기 (추천)<span class="soon">준비 중</span></h2>
+    <p>이 시트의 주인을 새 담당 선생님으로 바꿉니다. 칠판, 교사용 링크, 바탕화면 아이콘이 모두 그대로입니다.</p>
+    <p class="when">이럴 때: 두 분 모두 같은 기관 계정(예: 학교 기관 계정)이거나, 두 분 모두 개인 gmail일 때.</p>
+    <p class="when">아직 이 창에서 할 수 없습니다. 다음 업데이트에서 이 창이 순서대로 안내합니다.</p>
+  </div>
+
+  <div class="card off">
+    <h2>② 다른 계정으로 옮기기<span class="soon">준비 중</span></h2>
+    <p>새 담당 선생님 계정에 칠팔이를 새로 만들고, 이 칠팔이의 내용을 그대로 옮깁니다. 칠판은 저절로 새 주소로 바뀝니다.</p>
+    <p class="when">이럴 때: 시트 주인을 바꿀 수 없을 때(서로 다른 기관이나 개인 계정 사이).</p>
+    <p class="when">아직 이 창에서 할 수 없습니다. 지금 옮겨야 하면 ③ 백업 파일을 쓰세요(칠판은 다시 연결해야 합니다).</p>
+  </div>
+
+  <div class="card">
+    <h2>③ 백업 파일</h2>
+    <p>이 칠팔이의 내용을 파일 하나로 받아 둡니다. 새 칠팔이에서 그 파일로 되살릴 수 있습니다.</p>
+    <p>이전 계정이 없어진 뒤에도 쓸 수 있지만, 교사용 링크를 다시 보내야 하고 백업한 날 뒤의 변경은 빠집니다.</p>
+    <p class="when">이럴 때: 미리 대비할 때, 또는 ①②를 할 수 없을 때.</p>
+    <p class="when" id="last-backup"></p>
+    <div class="row">
+      <button type="button" id="go-backup">백업 파일 받기</button>
+      <button type="button" id="go-restore" class="secondary">백업 파일로 되살리기</button>
+    </div>
+  </div>
+</section>
+
+<!-- 백업 파일 받기 (설계 6-1) -->
+<section id="v-backup" hidden>
+  <h1>백업 파일 받기</h1>
+  <p class="lead">학생 명단, 교사용 링크 열쇠, 칠판 연결, 공지, 자리, 종 시간, NEIS 설정이 파일 하나에 담깁니다. 최근 호출 기록은 담지 않습니다. 파일은 비밀번호로 잠급니다.</p>
+  <div class="card">
+    <label class="f" for="pw1">비밀번호 (8자 이상)</label>
+    <input type="password" id="pw1" autocomplete="new-password" maxlength="200">
+    <label class="f" for="pw2">비밀번호 한 번 더</label>
+    <input type="password" id="pw2" autocomplete="new-password" maxlength="200">
+    <p class="note" id="pw-note"></p>
+    <div class="row"><button type="button" id="backup-btn">백업 파일 받기</button></div>
+  </div>
+  <div id="backup-done" hidden>
+    <p>받은 파일은 USB나 학교 PC처럼 안전한 곳에 두세요. 파일에는 학생 명단과 교사용 링크 열쇠가 들어 있습니다. 메신저·메일로 아무에게나 보내지 마세요.</p>
+  </div>
+</section>
+
+<!-- 백업 파일로 되살리기 (설계 6-2) -->
+<section id="v-restore" hidden>
+  <h1>백업 파일로 되살리기</h1>
+  <p class="lead">다른 선생님이 쓰던 칠팔이의 백업 파일을 이 시트로 가져옵니다.</p>
+
+  <div class="card" id="r-webapp" hidden>
+    <h2>먼저 이 시트의 웹앱 배포를 마쳐야 합니다</h2>
+    <ol id="deploy-steps"></ol>
+    <div class="row">
+      <input type="text" id="webapp-url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" spellcheck="false">
+      <button type="button" id="webapp-btn">주소 확인</button>
+    </div>
+  </div>
+
+  <div class="card" id="r-file">
+    <label class="f" for="file">백업 파일 (.chilpari)</label>
+    <input type="file" id="file" accept=".chilpari,application/json">
+    <label class="f" for="rpw">비밀번호</label>
+    <input type="password" id="rpw" autocomplete="off" maxlength="200">
+    <div class="row"><button type="button" id="open-btn">파일 열기</button></div>
+  </div>
+
+  <div class="card" id="r-preview" hidden>
+    <h2 id="pv-title"></h2>
+    <dl class="facts" id="pv-facts"></dl>
+    <p>이 칠팔이를 이 계정으로 가져올까요? 수업이 없는 시간에 하는 것이 좋습니다.</p>
+    <div class="row">
+      <button type="button" id="import-btn">가져오기</button>
+      <button type="button" id="confirm-no" class="secondary" hidden>그만두기</button>
+    </div>
+  </div>
+
+  <div class="card" id="r-done" hidden>
+    <h2>가져왔습니다</h2>
+    <p id="done-dir"></p>
+    <div class="row"><button type="button" id="link-btn">새 교사용 링크 보기</button></div>
+    <textarea id="link" readonly hidden></textarea>
+    <div class="row"><button type="button" id="copy-btn" class="secondary" hidden>복사</button></div>
+  </div>
+</section>
+
+<!-- 백업 파일로 안 되는 것 (설계 6-3). 받기·되살리기 화면 모두 보인다 -->
+<div class="limits" id="limits" hidden>
+  <h3>백업 파일로 가져오면 이것만 다시 하면 됩니다</h3>
+  <ul>
+    <li>교사용 링크: 칠팔이 주소가 바뀝니다. 새 교사용 링크를 선생님들께 다시 보내 주세요. 선생님들은 바탕화면 아이콘·홈 화면 바로가기를 다시 만들고, 이름을 한 번 다시 넣습니다.</li>
+    <li>칠판(앱): 지금은 칠판마다 QR로 다시 연결해야 합니다. 칠판이 새 주소를 저절로 찾는 기능은 아직 없습니다.</li>
+    <li>웹 보드: 새 주소에서 QR로 다시 연결합니다.</li>
+    <li>백업한 날 뒤에 바뀐 것: 파일에 없습니다. 그 뒤에 바꾼 명단·자리·공지·종 시간·수업 링크는 다시 넣어 주세요. 백업 뒤에 교사용 열쇠를 새로 만들었다면 옛 링크도 열리지 않습니다.</li>
+    <li>호출 기록: 백업 파일에 넣지 않습니다.</li>
+  </ul>
+</div>
+
+<p id="message" role="status" aria-live="polite"></p>
+
+<div class="foot">
+  <button type="button" id="back-btn" class="secondary" hidden>← 처음으로</button>
+  <span></span>
+  <button type="button" id="close-btn" class="secondary">닫기</button>
+</div>
+
+<?!= include_('core_client') ?>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var NETWORK = '서버에 닿지 못했습니다. 잠시 뒤 다시 눌러 주세요.';
+  var ERRORS = {
+    forbidden: '이 시트의 편집자만 할 수 있습니다.',
+    server_error: '알 수 없는 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.',
+    bad_request: '요청이 올바르지 않습니다. 창을 닫고 다시 열어 주세요.',
+    busy: '다른 작업이 진행 중입니다. 잠시 뒤 다시 눌러 주세요.',
+    mismatch: "'학생' 탭의 머리글이 칠팔이와 다릅니다. 메뉴 칠팔이 > 처음 설정을 먼저 열어 주세요.",
+    write_failed: '이 시트에 쓰지 못해 쓰기 전으로 되돌렸습니다. 잠시 뒤 다시 시도해 주세요.',
+    bad_url: 'https://script.google.com/ 로 시작하고 /exec 로 끝나는 주소를 붙여 넣어 주세요. (/dev 로 끝나는 시험 주소는 쓸 수 없습니다)',
+    old: '이 주소는 옛 코드로 배포돼 있습니다. 배포 > 배포 관리에서 그 배포를 새 버전으로 바꾼 뒤 다시 눌러 주세요.',
+    unreachable: '이 주소에 닿지 못했습니다. 배포가 남아 있는지, 액세스가 "모든 사용자"인지 확인해 주세요.',
+    webapp: '웹앱 주소를 먼저 확인해야 합니다.',
+    directory_not_ready: '공개 학교 목록 서비스가 아직 준비되지 않았습니다.',
+    not_ready: '학교 목록 주소를 바꾸지 못했습니다. 메뉴 칠팔이 > 학교 등록을 한 번 해 주세요.',
+    register: '학교 목록 주소를 바꾸지 못했습니다. 메뉴 칠팔이 > 학교 등록을 한 번 해 주세요.'
+  };
+  var state = null;
+  var working = false;
+  var opened = null; // 푼 묶음(평문). 가져오기가 끝나거나 처음으로 돌아가면 버린다
+
+  function say(text, kind) { $('message').textContent = text || ''; $('message').className = kind || ''; }
+  function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+  function errorText(res) {
+    if (res && res.message) return res.message;
+    if (res && typeof res.error === 'string' && res.error.indexOf('bundle_') === 0) return handoverBundle_.BUNDLE_ERROR_TEXT[res.error.slice(7)] || ERRORS.server_error;
+    return (res && ERRORS[res.error]) || ERRORS.server_error;
+  }
+
+  function run(req, done) {
+    if (working) return;
+    working = true;
+    setBusy(true);
+    google.script.run
+      .withSuccessHandler(function (res) { working = false; setBusy(false); if (res && res.state) applyState(res.state); done(res || { ok: false, error: 'server_error' }); })
+      .withFailureHandler(function () { working = false; setBusy(false); say(NETWORK, 'bad'); })
+      .handoverRun(req);
+  }
+
+  function setBusy(on) {
+    ['go-backup', 'go-restore', 'backup-btn', 'webapp-btn', 'open-btn', 'import-btn', 'link-btn'].forEach(function (id) { $(id).disabled = on; });
+  }
+
+  function applyState(s) {
+    state = s;
+    $('last-backup').textContent = s.lastBackup || '';
+    $('r-webapp').hidden = s.webapp === 'ok';
+    var ol = $('deploy-steps');
+    clear(ol);
+    (s.deploySteps || []).forEach(function (line) { ol.appendChild(el('li', '', line)); });
+  }
+
+  function show(view) {
+    ['home', 'backup', 'restore'].forEach(function (v) { $('v-' + v).hidden = v !== view; });
+    $('limits').hidden = view === 'home';
+    $('back-btn').hidden = view === 'home';
+    say('', '');
+    if (view === 'home') opened = null;
+  }
+
+  // ---- 받기 ----
+  function passwordCheck() {
+    var r = backupCrypto_.checkPassword($('pw1').value, $('pw2').value);
+    $('pw-note').textContent = r.ok && r.weak ? backupCrypto_.PASSWORD_WEAK_TEXT : backupCrypto_.PASSWORD_NOTE;
+    return r;
+  }
+  $('pw1').addEventListener('input', passwordCheck);
+  $('pw2').addEventListener('input', passwordCheck);
+
+  function download(text, name) {
+    var blob = new Blob([text], { type: 'application/json;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  $('backup-btn').addEventListener('click', function () {
+    var pw = passwordCheck();
+    if (!pw.ok) { say(backupCrypto_.PASSWORD_ERROR_TEXT[pw.error], 'bad'); return; }
+    if (!window.crypto || !window.crypto.subtle) { say('이 브라우저에서는 파일을 잠글 수 없습니다. 크롬이나 엣지 최신 버전에서 열어 주세요.', 'bad'); return; }
+    say('이 칠팔이의 내용을 읽는 중입니다...', '');
+    var password = $('pw1').value;
+    run({ action: 'backup' }, function (res) {
+      if (!res.ok) { say(errorText(res), 'bad'); return; }
+      var bundle = res.bundle;
+      say('파일을 잠그는 중입니다... (몇 초 걸립니다)', '');
+      setBusy(true);
+      backupCrypto_.encryptBackup({
+        subtle: window.crypto.subtle,
+        randomBytes: function (n) { return window.crypto.getRandomValues(new Uint8Array(n)); },
+        text: JSON.stringify(bundle),
+        password: password,
+        school: bundle.school,
+        at: bundle.at
+      }).then(function (fileText) {
+        var name = backupCrypto_.backupFileName(bundle.school, bundle.at);
+        bundle = null;
+        download(fileText, name);
+        $('pw1').value = '';
+        $('pw2').value = '';
+        $('backup-done').hidden = false;
+        setBusy(false);
+        say(name + ' 파일을 받았습니다. 받은 곳(다운로드 폴더)을 확인하세요.', '');
+        run({ action: 'backupDone' }, function () {});
+      }, function () {
+        bundle = null;
+        setBusy(false);
+        say('파일을 만들지 못했습니다. 창을 닫고 다시 해 주세요.', 'bad');
+      });
+    });
+  });
+
+  // ---- 되살리기 ----
+  $('webapp-btn').addEventListener('click', function () {
+    var url = $('webapp-url').value.trim();
+    if (url === '') { say(ERRORS.bad_url, 'bad'); return; }
+    say('주소를 확인하는 중입니다...', '');
+    run({ action: 'webapp', url: url }, function (res) { say(res.ok ? '웹앱 주소를 확인했습니다.' : errorText(res), res.ok ? '' : 'bad'); });
+  });
+
+  function readFile(file, done) {
+    var reader = new FileReader();
+    reader.onload = function () { done(typeof reader.result === 'string' ? reader.result : null); };
+    reader.onerror = function () { done(null); };
+    reader.readAsText(file);
+  }
+
+  function dateLabel(iso) {
+    var d = new Date(Date.parse(iso) + 9 * 3600 * 1000);
+    return isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10) + ' ' + d.toISOString().slice(11, 16);
+  }
+
+  $('open-btn').addEventListener('click', function () {
+    var file = $('file').files && $('file').files[0];
+    if (!file) { say('백업 파일을 골라 주세요.', 'bad'); return; }
+    if (file.size > backupCrypto_.FILE_MAX_CHARS) { say(backupCrypto_.BACKUP_ERROR_TEXT.too_big, 'bad'); return; }
+    if (!window.crypto || !window.crypto.subtle) { say('이 브라우저에서는 파일을 열 수 없습니다. 크롬이나 엣지 최신 버전에서 열어 주세요.', 'bad'); return; }
+    $('r-preview').hidden = true;
+    opened = null;
+    say('파일을 여는 중입니다... (몇 초 걸립니다)', '');
+    setBusy(true);
+    readFile(file, function (text) {
+      if (text === null) { setBusy(false); say('파일을 읽지 못했습니다.', 'bad'); return; }
+      backupCrypto_.decryptBackup({ subtle: window.crypto.subtle, fileText: text, password: $('rpw').value }).then(function (r) {
+        setBusy(false);
+        if (!r.ok) { say(backupCrypto_.BACKUP_ERROR_TEXT[r.error] || ERRORS.server_error, 'bad'); return; }
+        var checked = handoverBundle_.validateBundle(r.text);
+        if (!checked.ok) { say(handoverBundle_.BUNDLE_ERROR_TEXT[checked.error] || ERRORS.server_error, 'bad'); return; }
+        $('rpw').value = '';
+        opened = checked.bundle;
+        showPreview(handoverBundle_.summarizeBundle(opened));
+      }, function () { setBusy(false); say(backupCrypto_.BACKUP_ERROR_TEXT.bad_password, 'bad'); });
+    });
+  });
+
+  function showPreview(s) {
+    $('pv-title').textContent = (s.school || '이름 없는 학교') + ' 칠팔이를 찾았습니다.';
+    var dl = $('pv-facts');
+    clear(dl);
+    [
+      ['백업한 날', dateLabel(s.at)],
+      ['학생', s.students + '명 · ' + s.classes + '개 반'],
+      ['연결 기록이 있는 칠판', s.boards + '대'],
+      ['자리표', s.seats + '개 반'],
+      ['공지', s.notices + '개'],
+      ['종 시간', s.bells ? '있음' : '없음'],
+      ['교사용 링크 열쇠', s.teacherKey ? '있음 (같은 열쇠)' : '없음']
+    ].forEach(function (p) { dl.appendChild(el('dt', '', p[0])); dl.appendChild(el('dd', '', p[1])); });
+    $('r-preview').hidden = false;
+    $('confirm-no').hidden = true;
+    $('import-btn').textContent = '가져오기';
+    say(state && state.webapp !== 'ok' ? '가져오기 전에 위의 웹앱 배포를 마쳐 주세요.' : '', 'warn');
+  }
+
+  function doImport(confirm) {
+    if (!opened) return;
+    if (state && state.webapp !== 'ok') { say('가져오기 전에 위의 웹앱 배포를 마쳐 주세요.', 'bad'); return; }
+    say('가져오는 중입니다...', '');
+    run({ action: 'restore', bundle: opened, confirm: confirm === true }, function (res) {
+      if (res.error === 'confirm_overwrite') {
+        say(res.message, 'warn');
+        $('import-btn').textContent = '덮어쓰고 가져오기';
+        $('confirm-no').hidden = false;
+        $('import-btn').dataset.confirm = '1';
+        return;
+      }
+      if (!res.ok) { say(errorText(res), 'bad'); return; }
+      opened = null;
+      $('r-preview').hidden = true;
+      $('r-file').hidden = true;
+      $('r-done').hidden = false;
+      say('가져왔습니다. 학교 목록의 주소를 이 칠팔이로 바꾸는 중입니다...', '');
+      run({ action: 'reregister' }, function (r2) {
+        if (r2.ok && r2.skipped) { $('done-dir').textContent = '학교 등록 기록이 없어 학교 목록은 바꾸지 않았습니다. 칠판 연결 전에 메뉴 칠팔이 > 처음 설정에서 학교를 등록해 주세요.'; say('', ''); return; }
+        $('done-dir').textContent = r2.ok ? '학교 목록의 이 학교 주소를 이 칠팔이로 바꿨습니다. 칠판에서 학교를 고르면 이 칠팔이로 연결됩니다.' : errorText(r2);
+        say('', '');
+      });
+    });
+  }
+  $('import-btn').addEventListener('click', function () { doImport($('import-btn').dataset.confirm === '1'); });
+  $('confirm-no').addEventListener('click', function () {
+    $('import-btn').dataset.confirm = '';
+    $('import-btn').textContent = '가져오기';
+    $('confirm-no').hidden = true;
+    say('그만두었습니다. 아무것도 바꾸지 않았습니다.', '');
+  });
+
+  $('link-btn').addEventListener('click', function () {
+    run({ action: 'link' }, function (res) {
+      if (!res.ok) { say(errorText(res), 'bad'); return; }
+      $('link').hidden = false;
+      $('link').value = res.link;
+      $('copy-btn').hidden = false;
+      say('[복사]로 링크를 복사해 선생님들께 다시 보내 주세요. 관리자 폰에서도 한 번 여세요.', '');
+    });
+  });
+
+  $('copy-btn').addEventListener('click', function () {
+    var box = $('link');
+    box.focus();
+    box.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    say(ok ? '복사했습니다. 단톡방 등에 붙여 넣으세요.' : '링크 칸이 골라져 있으니 Ctrl+C(맥은 ⌘+C)로 복사하세요.', ok ? '' : 'warn');
+  });
+
+  $('go-backup').addEventListener('click', function () { show('backup'); passwordCheck(); });
+  $('go-restore').addEventListener('click', function () { show('restore'); });
+  $('back-btn').addEventListener('click', function () { show('home'); });
+  $('close-btn').addEventListener('click', function () { opened = null; google.script.host.close(); });
+
+  show($('start-mode').value === 'restore' ? 'restore' : 'home');
+  run({ action: 'state' }, function (res) { if (!res.ok) say(errorText(res), 'bad'); });
+})();
+</script>
+</body>
+</html>

@@ -285,7 +285,7 @@ test('onOpen: 설정이 덜 됐으면 처음 설정 안내 알림을 띄우고, 
   assert.equal(fresh.fetched.length, 0);
   assert.equal(fresh.triggers.length, 0, '단순 트리거는 트리거를 만들 수 없다');
   assert.deepEqual(fresh.list.map((s) => s.getName()), ['시트1'], '단순 트리거에서 시트를 바꾸지 않는다');
-  const done = make({ sheets: 'ready', props: { TEACHER_KEY: TEST_TEACHER_KEY, DIRECTORY_CODE: '1234567' } });
+  const done = make({ sheets: 'ready', props: { TEACHER_KEY: TEST_TEACHER_KEY, DIRECTORY_CODE: '1234567', LAST_BACKUP_AT: String(Date.now()) } }); // 백업 알림은 tools/handover.test.mjs
   done.run('onOpen()');
   assert.deepEqual(done.toasts, []);
 });

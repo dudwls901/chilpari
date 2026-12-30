@@ -66,12 +66,17 @@ function fetchLatestRelease_() {
 }
 
 // onOpen(단순 트리거)이 메뉴를 만든 뒤 부른다. 외부 요청은 하지 않고 저장된 값만 본다. 실패해도 아무것도 하지 않는다.
+// 알림을 띄웠으면 true (알림은 한 번에 하나라서 onOpen이 다음 알림을 건너뛴다)
 function releaseNoticeOnOpen_() {
   try {
     const latest = PropertiesService.getScriptProperties().getProperty(RELEASE_LATEST_PROP);
     const text = version_.releaseNoticeText(version_.SERVER_VERSION, latest);
-    if (text !== null) SpreadsheetApp.getActiveSpreadsheet().toast(text, '칠팔이 업데이트', 15);
+    if (text !== null) {
+      SpreadsheetApp.getActiveSpreadsheet().toast(text, '칠팔이 업데이트', 15);
+      return true;
+    }
   } catch (e) {
     // 안내는 덤이다. 메뉴는 이미 만들었다
   }
+  return false;
 }
