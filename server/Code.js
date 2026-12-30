@@ -6,7 +6,8 @@
 //                     &o=1이면 데이터 이전 ① 담당자 바꾸기의 실행 계정 확인(Handover.js handoverProbeAnswer_): 시트 메뉴가 먼저 적어 둔 확인값이
 //                     있을 때만 웹앱 실행 계정의 해시를 Script Properties에 적는다. 응답 본문은 같다
 //   ?page=approve 칠판 연결 승인 화면(폰 기본 카메라로 QR을 찍었을 때의 지름길, 2026-12-24부터 승인의 기본은 교사용 웹 안). &r=<요청번호>. 화면은 상태를 바꾸지 않고, 승인은 화면 안 google.script.run(pairDecide)으로만 (server/Pairing.js)
-//   doPost        JSON 본문 {action, ...}. 화면이 없는 보드(안드로이드 서비스)용 (이슈 #53). 칠판 QR 연결의 pairClasses·pairStart·pairClaim도 여기로 온다
+//   doPost        JSON 본문 {action, ...}. 화면이 없는 보드(안드로이드 서비스)용 (이슈 #53). 칠판 QR 연결의 pairClasses·pairStart·pairClaim도 여기로 온다.
+//                 데이터 이전 ②의 서버 사이 가져오기 handover와 칠판의 새 서버 확인 boardKnow도 여기로 온다(server/HandoverMove.js)
 // 화면에서 부를 수 있는 함수는 13개(sendCall, boardPoll, boardReport, listNotices, pairStart, pairInfo 등)이고 각각 자기 파일에 있다.
 // 교사용 6개는 첫 인자로 교사용 링크 열쇠를 받는다(server/TeacherKey.js). 교사용 웹·승인 화면의 pairInfo·pairDecide도 같은 열쇠를 받는다.
 //
@@ -74,7 +75,8 @@ function includeBuiltin_(name) {
 }
 
 // ---- doPost: 화면 없는 보드(안드로이드 서비스)용 JSON 진입점 (이슈 #53, docs/spec-poc1.md 5-6) ----
-// - action은 boardPoll, boardReport와 칠판 QR 연결의 pairClasses, pairStart, pairClaim 다섯 가지뿐이다. sendCall·pairInfo·pairDecide 등 나머지는
+// - action은 boardPoll, boardReport와 칠판 QR 연결의 pairClasses, pairStart, pairClaim, 데이터 이전 ②의 handover, boardKnow 일곱 가지뿐이다
+//   (handover는 이전 코드의 비밀이 맞을 때만, boardKnow는 토큰을 주고받지 않는 HMAC 확인, docs/design-handover.md 8장). sendCall·pairInfo·pairDecide 등 나머지는
 //   모두 bad_request다 (호출 보내기·승인을 스크립트로 쏠 길을 만들지 않는다. 승인은 교사용 웹·승인 화면 안에서만).
 // - 토큰·S는 JSON 본문으로만 받는다. 주소(e.parameter)와 헤더는 읽지 않는다.
 // - 검사와 응답은 기존 함수(boardPoll, boardReport)가 한다. 여기서 복제하지 않는다.
@@ -99,6 +101,8 @@ function handlePost_(e) {
     if (body.action === 'pairClasses') return pairClassesPost_();
     if (body.action === 'pairStart') return pairStart(body.h, body.grade, body.class);
     if (body.action === 'pairClaim') return pairClaim(body.r, body.s);
+    if (body.action === 'handover') return handoverPost_(body);
+    if (body.action === 'boardKnow') return boardKnowPost_(body);
     return { ok: false, error: 'bad_request' };
   } catch (err) {
     console.error('doPost 실패');

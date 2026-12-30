@@ -14,11 +14,14 @@
 const TEACHER_KEY_PROP = 'TEACHER_KEY';
 const WEB_APP_URL_PROP = 'WEB_APP_URL';
 
-// 교사용 공개 함수가 맨 먼저 부른다. { ok: true } 또는 { ok: false, error: 'bad_key' }
+// 교사용 공개 함수가 맨 먼저 부른다. { ok: true } 또는 { ok: false, error: 'bad_key' }.
+// 데이터 이전 ②로 옮겨진 옛 서버면 열쇠가 맞을 때만 { ok: false, error: 'moved', movedTo }(교사 화면이 새 주소 안내로 바뀐다, server/HandoverMove.js)
 function checkTeacherKey_(key) {
   const stored = PropertiesService.getScriptProperties().getProperty(TEACHER_KEY_PROP);
   const result = teacherKey_.verifyTeacherKey(key, stored);
-  return result.ok ? { ok: true } : { ok: false, error: result.error };
+  if (!result.ok) return { ok: false, error: result.error };
+  const to = movedTo_();
+  return to === null ? { ok: true } : handoverMove_.movedError(to);
 }
 
 // 교사 화면(doGet ?page=teacher)에 끼워 줄 값: 주소의 열쇠(모양이 맞을 때만), 서버에 열쇠가 있는지

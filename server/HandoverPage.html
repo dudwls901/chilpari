@@ -13,7 +13,9 @@
   - 파일은 Blob으로 이 창 안에서 만들어 내려받는다(외부 주소 없음). 고른 파일도 이 창 안에서만 읽는다(FileReader).
   - 화면 글자는 textContent로만 넣는다. innerHTML을 쓰지 않는다. 안내창(alert·prompt)을 띄우지 않고 이 창 안에서 묻는다.
   - 화면 문구에 "이사", "마이그레이션"을 쓰지 않는다(쓰는 말: 데이터 이전, 담당자 바꾸기, 다른 계정으로 옮기기, 쓰던 칠팔이 가져오기, 백업 파일).
-  - 지금 되는 것은 ① 담당자 바꾸기와 ③ 백업 파일이다. ② 단추는 `준비 중`으로 둔다(설계 10장 4단계).
+  - 세 가지가 모두 된다. ② 다른 계정으로 옮기기(설계 4장): 옛 담당자는 [이전 코드 만들기]로 코드 한 줄을 받아 새 담당자에게 보낸다.
+    새 담당자는 `쓰던 칠팔이 가져오기`에서 [이전 코드] 또는 [백업 파일]을 고른다(설계 4-8). 이전 코드는 이 창의 변수에만 있다가 가져오기가 끝나거나
+    처음으로 돌아가면 버린다. 저장소(localStorage 등)에 두지 않는다. 서버 사이 가져오기는 서버(handoverRun moveTake)가 옛 서버에 직접 한다.
   - ① 새 주인 쪽(마무리하기)은 서버가 준 상황(situation)과 고정 문구만 보인다. 이메일·해시·웹앱 주소는 창으로 오지 않는다.
     [옮기기 페이지 열기]는 개발자 공개 페이지의 업데이트 페이지(/update/)를 새 탭으로 여는 링크이고, 넘기는 값은 조각(#)의 스크립트 ID·배포 ID·버전·m=owner뿐이다.
 -->
@@ -103,11 +105,21 @@
     </div>
   </div>
 
-  <div class="card off">
-    <h2>② 다른 계정으로 옮기기<span class="soon">준비 중</span></h2>
-    <p>새 담당 선생님 계정에 칠팔이를 새로 만들고, 이 칠팔이의 내용을 그대로 옮깁니다. 칠판은 저절로 새 주소로 바뀝니다.</p>
+  <div class="card banner" id="moved-banner" hidden>
+    <h2>새 계정으로 옮겨진 칠팔이입니다</h2>
+    <p>이 칠팔이는 새 주소로 옮겨졌습니다. 여기서 바꾼 것은 새 칠팔이에 반영되지 않습니다.</p>
+    <div class="row"><button type="button" id="go-moved">옮긴 상태 보기</button></div>
+  </div>
+
+  <div class="card">
+    <h2>② 다른 계정으로 옮기기</h2>
+    <p>새 담당 선생님 계정에 칠팔이를 새로 만들고, 이 칠팔이의 내용을 그대로 옮깁니다.</p>
+    <p>칠판은 저절로 새 주소로 바뀝니다. 선생님들의 바탕화면 아이콘은 다시 만들어야 합니다.</p>
     <p class="when">이럴 때: 시트 주인을 바꿀 수 없을 때(서로 다른 기관이나 개인 계정 사이).</p>
-    <p class="when">아직 이 창에서 할 수 없습니다. 지금 옮겨야 하면 ③ 백업 파일을 쓰세요(칠판은 다시 연결해야 합니다).</p>
+    <div class="row">
+      <button type="button" id="go-move">이 방법으로 하기</button>
+      <button type="button" id="go-import" class="secondary">새 담당자: 쓰던 칠팔이 가져오기</button>
+    </div>
   </div>
 
   <div class="card">
@@ -122,7 +134,7 @@
     </div>
   </div>
 
-  <p class="when">어느 것이 맞는지 모르겠으면: ①을 먼저 해 보세요. 구글 드라이브에서 '소유권 이전'이 보이지 않으면 지금은 ③ 백업 파일을 쓰세요.</p>
+  <p class="when">어느 것이 맞는지 모르겠으면: ①을 먼저 해 보세요. 구글 드라이브에서 '소유권 이전'이 보이지 않으면 ②로 하세요.</p>
 </section>
 
 <!-- ① 담당자 바꾸기: 이전 담당자 쪽 (설계 7장) -->
@@ -137,7 +149,7 @@
     </ol>
     <p class="note">아직 이 시트에서 빠지지 마세요. 새 선생님이 마칠 때까지 칠팔이는 선생님 계정으로 돌아갑니다.</p>
     <p class="when">공유 드라이브를 쓰는 학교: 시트를 공유 드라이브로 옮기고 새 선생님을 멤버로 넣어도 됩니다. 그다음은 4번과 같습니다.</p>
-    <p class="when">'소유권 이전'이 보이지 않으면 두 계정이 서로 다른 기관입니다. ② 다른 계정으로 옮기기는 아직 준비 중이라, 지금은 ③ 백업 파일을 쓰세요.</p>
+    <p class="when">'소유권 이전'이 보이지 않으면 두 계정이 서로 다른 기관입니다. ② 다른 계정으로 옮기기를 쓰세요.</p>
   </div>
   <p class="when">새 담당 선생님이신가요? <button type="button" id="owner-to-finish" class="secondary">마무리하기</button></p>
 </section>
@@ -162,6 +174,41 @@
   </div>
 </section>
 
+<!-- ② 다른 계정으로 옮기기: 옛 담당자 쪽 (설계 4-7) -->
+<section id="v-move" hidden>
+  <h1>다른 계정으로 옮기기</h1>
+  <p class="lead">새 담당 선생님의 구글 계정으로 칠팔이를 옮깁니다. 학생 명단, 교사용 링크, 칠판 연결, 공지, 자리, 종 시간이 모두 옮겨집니다. 최근 호출 기록은 옮겨지지 않습니다.</p>
+  <div class="card" id="move-steps">
+    <ol>
+      <li>아래 [이전 코드 만들기]를 누르세요.</li>
+      <li>나온 코드를 새 담당 선생님께 보내 주세요. 새 선생님은 칠팔이 시트를 새로 만든 뒤 '쓰던 칠팔이 가져오기'에 붙여 넣습니다.</li>
+      <li>옮기기가 끝나면 칠판은 저절로 새 주소로 바뀝니다. 이 시트와 이 계정은 2주 이상 그대로 두세요. 그동안 선생님들이 옛 주소를 열면 새 주소로 안내합니다.</li>
+    </ol>
+    <p class="note">칠판 앱이 최신 버전이어야 칠판이 저절로 옮겨 옵니다. 옮기기 전에 칠판마다 바닥 줄 연결 설정 &gt; 앱 업데이트에서 확인하세요. 수업이 없는 시간에 하는 것이 좋습니다.</p>
+    <div class="row"><button type="button" id="move-code-btn">이전 코드 만들기</button></div>
+    <div id="move-code-box" hidden>
+      <label class="f" for="move-code">이전 코드 (30분 동안, 한 번만 쓸 수 있습니다)</label>
+      <textarea id="move-code" readonly></textarea>
+      <div class="row"><button type="button" id="move-copy" class="secondary">복사</button></div>
+      <p class="note">이 코드가 있으면 학생 명단을 가져갈 수 있습니다. 새 담당 선생님께만 보내 주세요. 새로 만들면 이 코드는 바로 쓸 수 없게 됩니다.</p>
+    </div>
+    <p class="when" id="move-status"></p>
+  </div>
+  <div class="card" id="move-moved" hidden>
+    <h2>옮기기가 끝났습니다</h2>
+    <dl class="facts">
+      <dt>새 주소</dt><dd id="moved-to"></dd>
+      <dt>옮긴 때</dt><dd id="moved-at"></dd>
+    </dl>
+    <p>칠판은 1분 안에 새 주소로 바뀝니다(칠판 앱이 최신 버전일 때). 선생님들이 옛 주소를 열면 새 주소로 안내합니다.</p>
+    <p class="note">이 시트와 이 계정은 2주 이상(방학을 끼면 개학 뒤 1주까지) 그대로 두세요. 이 계정이 지워질 때 이 시트의 학생 명단도 함께 지워집니다. 미리 지우려면 2주 뒤 이 시트를 삭제하세요.</p>
+    <div id="moved-cancel-box" hidden>
+      <p class="when">잘못 옮겼다면 7일 안에 [옮기기 취소]로 이 칠팔이를 다시 쓸 수 있습니다. 새 칠팔이와 학교 목록은 그대로이니 새 담당 선생님과 맞춰 주세요. 이미 새 주소로 옮겨 간 칠판은 QR로 다시 연결해야 합니다.</p>
+      <div class="row"><button type="button" id="moved-cancel" class="secondary">옮기기 취소</button></div>
+    </div>
+  </div>
+</section>
+
 <!-- 백업 파일 받기 (설계 6-1) -->
 <section id="v-backup" hidden>
   <h1>백업 파일 받기</h1>
@@ -179,10 +226,10 @@
   </div>
 </section>
 
-<!-- 백업 파일로 되살리기 (설계 6-2) -->
+<!-- 쓰던 칠팔이 가져오기: 이전 코드(설계 4-8) 또는 백업 파일(6-2) -->
 <section id="v-restore" hidden>
-  <h1>백업 파일로 되살리기</h1>
-  <p class="lead">다른 선생님이 쓰던 칠팔이의 백업 파일을 이 시트로 가져옵니다.</p>
+  <h1>쓰던 칠팔이 가져오기</h1>
+  <p class="lead">다른 선생님이 쓰던 칠팔이를 이 계정으로 가져옵니다.</p>
 
   <div class="card" id="r-webapp" hidden>
     <h2>먼저 이 시트의 웹앱 배포를 마쳐야 합니다</h2>
@@ -193,7 +240,25 @@
     </div>
   </div>
 
-  <div class="card" id="r-file">
+  <div class="card" id="r-pick">
+    <h2>무엇을 받으셨나요?</h2>
+    <div class="row">
+      <button type="button" id="pick-code">이전 코드</button>
+      <span class="when">이전 담당 선생님 계정이 아직 있을 때. 칠판이 저절로 새 주소로 옮겨 옵니다.</span>
+    </div>
+    <div class="row">
+      <button type="button" id="pick-file" class="secondary">백업 파일</button>
+      <span class="when">이전 계정이 이미 없을 때. 교사용 링크를 다시 보내야 합니다.</span>
+    </div>
+  </div>
+
+  <div class="card" id="r-code" hidden>
+    <label class="f" for="code-input">이전 코드를 붙여 넣으세요</label>
+    <textarea id="code-input" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/.../exec#mv=..."></textarea>
+    <div class="row"><button type="button" id="code-btn">확인</button></div>
+  </div>
+
+  <div class="card" id="r-file" hidden>
     <label class="f" for="file">백업 파일 (.chilpari)</label>
     <input type="file" id="file" accept=".chilpari,application/json">
     <label class="f" for="rpw">비밀번호</label>
@@ -205,6 +270,7 @@
     <h2 id="pv-title"></h2>
     <dl class="facts" id="pv-facts"></dl>
     <p>이 칠팔이를 이 계정으로 가져올까요? 수업이 없는 시간에 하는 것이 좋습니다.</p>
+    <p class="note" id="pv-confirm" hidden></p>
     <div class="row">
       <button type="button" id="import-btn">가져오기</button>
       <button type="button" id="confirm-no" class="secondary" hidden>그만두기</button>
@@ -213,6 +279,14 @@
 
   <div class="card" id="r-done" hidden>
     <h2>가져왔습니다</h2>
+    <ul id="done-move" hidden>
+      <li>칠판: 1분 안에 저절로 새 주소로 바뀝니다(칠판 앱이 최신 버전일 때).</li>
+      <li>선생님들: 옛 주소를 열면 새 주소로 안내됩니다. 새 교사용 링크도 보내 드리면 좋습니다.</li>
+    </ul>
+    <div id="done-retry" hidden>
+      <p class="note" id="done-retry-text"></p>
+      <div class="row"><button type="button" id="done-retry-btn" class="secondary">이전 칠팔이에 다시 알리기</button></div>
+    </div>
     <p id="done-dir"></p>
     <div class="row"><button type="button" id="link-btn">새 교사용 링크 보기</button></div>
     <textarea id="link" readonly hidden></textarea>
@@ -258,11 +332,14 @@
     webapp: '웹앱 주소를 먼저 확인해야 합니다.',
     directory_not_ready: '공개 학교 목록 서비스가 아직 준비되지 않았습니다.',
     not_ready: '학교 목록 주소를 바꾸지 못했습니다. 메뉴 칠팔이 > 학교 등록을 한 번 해 주세요.',
-    register: '학교 목록 주소를 바꾸지 못했습니다. 메뉴 칠팔이 > 학교 등록을 한 번 해 주세요.'
+    register: '학교 목록 주소를 바꾸지 못했습니다. 메뉴 칠팔이 > 학교 등록을 한 번 해 주세요.',
+    moved: '이 칠팔이는 이미 새 계정으로 옮겨졌습니다. 다시 옮기려면 먼저 [옮기기 취소]를 해 주세요.',
+    too_late: '옮긴 지 7일이 지나 취소할 수 없습니다. 새 칠팔이를 쓰세요.'
   };
   var state = null;
   var working = false;
   var opened = null; // 푼 묶음(평문). 가져오기가 끝나거나 처음으로 돌아가면 버린다
+  var moveCode = null; // 붙여 넣은 이전 코드(미리보기를 지난 것). 가져오기가 끝나거나 처음으로 돌아가면 버린다
 
   function say(text, kind) { $('message').textContent = text || ''; $('message').className = kind || ''; }
   function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
@@ -284,7 +361,7 @@
   }
 
   function setBusy(on) {
-    ['go-backup', 'go-restore', 'backup-btn', 'webapp-btn', 'open-btn', 'import-btn', 'link-btn', 'go-owner', 'go-finish', 'go-finish-banner', 'owner-to-finish', 'finish-check'].forEach(function (id) { $(id).disabled = on; });
+    ['go-backup', 'go-restore', 'backup-btn', 'webapp-btn', 'open-btn', 'import-btn', 'link-btn', 'go-owner', 'go-finish', 'go-finish-banner', 'owner-to-finish', 'finish-check', 'go-move', 'go-import', 'go-moved', 'move-code-btn', 'moved-cancel', 'code-btn', 'pick-code', 'pick-file', 'done-retry-btn'].forEach(function (id) { $(id).disabled = on; });
   }
 
   function applyState(s) {
@@ -294,15 +371,147 @@
     var ol = $('deploy-steps');
     clear(ol);
     (s.deploySteps || []).forEach(function (line) { ol.appendChild(el('li', '', line)); });
+    applyMove(s.move || null);
   }
 
   function show(view) {
-    ['home', 'backup', 'restore', 'owner', 'finish'].forEach(function (v) { $('v-' + v).hidden = v !== view; });
-    $('limits').hidden = view !== 'backup' && view !== 'restore';
+    ['home', 'backup', 'restore', 'owner', 'finish', 'move'].forEach(function (v) { $('v-' + v).hidden = v !== view; });
+    $('limits').hidden = view !== 'backup';
     $('back-btn').hidden = view === 'home';
     say('', '');
-    if (view === 'home') opened = null;
+    if (view === 'home') { opened = null; moveCode = null; $('code-input').value = ''; }
   }
+
+  // ---- ② 다른 계정으로 옮기기: 옛 담당자 쪽 ----
+  function timeLabel(ms) {
+    var d = new Date(ms + 9 * 3600 * 1000);
+    return isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10) + ' ' + d.toISOString().slice(11, 16);
+  }
+  var MOVE_STATUS = {
+    none: '',
+    wait: function (c) { return '이전 코드를 기다리는 중입니다(' + c.minutesLeft + '분 남음).'; },
+    expired: '만든 이전 코드의 시간(30분)이 지났습니다. 다시 옮기려면 새 코드를 만들어 주세요.',
+    taken: function (c) { return '새 칠팔이가 가져가는 중입니다: ' + c.to; },
+    stalled: function (c) { return '가져가기가 끝나지 않았습니다(' + c.to + '). 다시 하려면 새 코드를 만들어 주세요.'; },
+    done: ''
+  };
+  function applyMove(m) {
+    if (!m) return;
+    var moved = m.moved;
+    $('moved-banner').hidden = !moved;
+    $('move-moved').hidden = !moved;
+    $('move-steps').hidden = Boolean(moved);
+    if (moved) {
+      $('moved-to').textContent = moved.to;
+      $('moved-at').textContent = timeLabel(moved.at);
+      $('moved-cancel-box').hidden = !moved.canCancel;
+    }
+    var c = m.code || { state: 'none' };
+    var text = MOVE_STATUS[c.state];
+    $('move-status').textContent = typeof text === 'function' ? text(c) : (text || '');
+  }
+  function openMove() {
+    show('move');
+    $('move-code-box').hidden = true;
+    $('move-code').value = '';
+  }
+  $('go-move').addEventListener('click', openMove);
+  $('go-moved').addEventListener('click', openMove);
+  $('move-code-btn').addEventListener('click', function () {
+    say('이전 코드를 만드는 중입니다...', '');
+    run({ action: 'moveCode' }, function (res) {
+      if (!res.ok) { say(errorText(res), 'bad'); return; }
+      if (res.move) applyMove(res.move);
+      $('move-code').value = res.code;
+      $('move-code-box').hidden = false;
+      say('[복사]로 코드를 복사해 새 담당 선생님께 보내 주세요. 30분 안에 가져가야 합니다.', '');
+    });
+  });
+  $('move-copy').addEventListener('click', function () { copyBox('move-code', '복사했습니다. 새 담당 선생님께만 보내 주세요.'); });
+  $('moved-cancel').addEventListener('click', function () {
+    run({ action: 'moveCancel' }, function (res) {
+      if (!res.ok) { say(errorText(res), 'bad'); return; }
+      if (res.move) applyMove(res.move);
+      say('옮기기를 취소했습니다. 이 칠팔이를 다시 쓸 수 있습니다. 새 담당 선생님과 학교 목록 주소를 맞춰 주세요(칠팔이 > 학교 등록).', 'warn');
+    });
+  });
+
+  // ---- 쓰던 칠팔이 가져오기: 이전 코드 / 백업 파일 고르기 ----
+  function pick(kind) {
+    $('r-code').hidden = kind !== 'code';
+    $('r-file').hidden = kind !== 'file';
+    $('limits').hidden = kind !== 'file';
+    $('r-preview').hidden = true;
+    opened = null;
+    moveCode = null;
+    say('', '');
+  }
+  $('pick-code').addEventListener('click', function () { pick('code'); });
+  $('pick-file').addEventListener('click', function () { pick('file'); });
+  $('go-import').addEventListener('click', function () { show('restore'); });
+
+  $('code-btn').addEventListener('click', function () {
+    var code = $('code-input').value.trim();
+    if (code === '') { say('이전 담당 선생님께 받은 이전 코드를 붙여 넣어 주세요.', 'bad'); return; }
+    $('r-preview').hidden = true;
+    moveCode = null;
+    opened = null;
+    say('이전 칠팔이를 찾는 중입니다...', '');
+    run({ action: 'movePeek', code: code }, function (res) {
+      if (!res.ok) { say(errorText(res), 'bad'); return; }
+      moveCode = code;
+      showMovePreview(res.preview, res.confirmText);
+    });
+  });
+
+  function showMovePreview(p, confirmText) {
+    $('pv-title').textContent = (p.school || '이름 없는 학교') + ' 칠팔이를 찾았습니다.';
+    var dl = $('pv-facts');
+    clear(dl);
+    [
+      ['학생', p.students + '명 · ' + p.classes + '개 반'],
+      ['연결된 칠판', p.boards + '대'],
+      ['이전 칠팔이 버전', p.version || '알 수 없음']
+    ].forEach(function (x) { dl.appendChild(el('dt', '', x[0])); dl.appendChild(el('dd', '', x[1])); });
+    $('pv-confirm').textContent = confirmText || '';
+    $('pv-confirm').hidden = !confirmText;
+    $('r-preview').hidden = false;
+    $('confirm-no').hidden = true;
+    $('import-btn').dataset.confirm = '';
+    $('import-btn').textContent = confirmText ? '덮어쓰고 가져오기' : '가져오기';
+    if (confirmText) $('import-btn').dataset.confirm = '1';
+    say(state && state.webapp !== 'ok' ? '가져오기 전에 위의 웹앱 배포를 마쳐 주세요.' : '', 'warn');
+  }
+
+  function afterImport(isMove, take) {
+    opened = null;
+    $('r-preview').hidden = true;
+    $('r-file').hidden = true;
+    $('r-code').hidden = true;
+    $('r-pick').hidden = true;
+    $('limits').hidden = isMove;
+    $('done-move').hidden = !isMove;
+    $('r-done').hidden = false;
+    var retry = isMove && take && take.done === false;
+    $('done-retry').hidden = !retry;
+    $('done-retry-text').textContent = retry ? '가져왔지만 이전 칠팔이에 끝났다고 알리지 못했습니다. 이전 칠팔이가 새 주소를 알려 주지 못해 칠판이 아직 옮겨 오지 않습니다. ' + (take.doneError || '') : '';
+    if (!retry) moveCode = null;
+    say('가져왔습니다. 학교 목록의 주소를 이 칠팔이로 바꾸는 중입니다...', '');
+    run({ action: 'reregister' }, function (r2) {
+      if (r2.ok && r2.skipped) { $('done-dir').textContent = '학교 등록 기록이 없어 학교 목록은 바꾸지 않았습니다. 칠판 연결 전에 메뉴 칠팔이 > 처음 설정에서 학교를 등록해 주세요.'; say('', ''); return; }
+      $('done-dir').textContent = r2.ok ? '학교 목록의 이 학교 주소를 이 칠팔이로 바꿨습니다. 칠판에서 학교를 고르면 이 칠팔이로 연결됩니다.' : errorText(r2);
+      say('', '');
+    });
+  }
+  $('done-retry-btn').addEventListener('click', function () {
+    if (!moveCode) return;
+    run({ action: 'moveDone', code: moveCode }, function (res) {
+      if (!res.ok) { say(errorText(res), 'bad'); return; }
+      moveCode = null;
+      $('done-retry').hidden = true;
+      say('이전 칠팔이에 알렸습니다. 칠판이 1분 안에 새 주소로 옮겨 옵니다.', '');
+    });
+  });
 
   // ---- 받기 ----
   function passwordCheck() {
@@ -388,6 +597,7 @@
     if (!window.crypto || !window.crypto.subtle) { say('이 브라우저에서는 파일을 열 수 없습니다. 크롬이나 엣지 최신 버전에서 열어 주세요.', 'bad'); return; }
     $('r-preview').hidden = true;
     opened = null;
+    moveCode = null;
     say('파일을 여는 중입니다... (몇 초 걸립니다)', '');
     setBusy(true);
     readFile(file, function (text) {
@@ -417,15 +627,32 @@
       ['종 시간', s.bells ? '있음' : '없음'],
       ['교사용 링크 열쇠', s.teacherKey ? '있음 (같은 열쇠)' : '없음']
     ].forEach(function (p) { dl.appendChild(el('dt', '', p[0])); dl.appendChild(el('dd', '', p[1])); });
+    $('pv-confirm').hidden = true;
     $('r-preview').hidden = false;
     $('confirm-no').hidden = true;
+    $('import-btn').dataset.confirm = '';
     $('import-btn').textContent = '가져오기';
     say(state && state.webapp !== 'ok' ? '가져오기 전에 위의 웹앱 배포를 마쳐 주세요.' : '', 'warn');
   }
 
   function doImport(confirm) {
-    if (!opened) return;
+    if (!opened && !moveCode) return;
     if (state && state.webapp !== 'ok') { say('가져오기 전에 위의 웹앱 배포를 마쳐 주세요.', 'bad'); return; }
+    if (moveCode) {
+      say('이전 칠팔이에서 가져오는 중입니다...', '');
+      run({ action: 'moveTake', code: moveCode, confirm: confirm === true }, function (res) {
+        if (res.error === 'confirm_overwrite') {
+          say(res.message, 'warn');
+          $('import-btn').textContent = '덮어쓰고 가져오기';
+          $('confirm-no').hidden = false;
+          $('import-btn').dataset.confirm = '1';
+          return;
+        }
+        if (!res.ok) { say(errorText(res), 'bad'); return; }
+        afterImport(true, res);
+      });
+      return;
+    }
     say('가져오는 중입니다...', '');
     run({ action: 'restore', bundle: opened, confirm: confirm === true }, function (res) {
       if (res.error === 'confirm_overwrite') {
@@ -436,16 +663,7 @@
         return;
       }
       if (!res.ok) { say(errorText(res), 'bad'); return; }
-      opened = null;
-      $('r-preview').hidden = true;
-      $('r-file').hidden = true;
-      $('r-done').hidden = false;
-      say('가져왔습니다. 학교 목록의 주소를 이 칠팔이로 바꾸는 중입니다...', '');
-      run({ action: 'reregister' }, function (r2) {
-        if (r2.ok && r2.skipped) { $('done-dir').textContent = '학교 등록 기록이 없어 학교 목록은 바꾸지 않았습니다. 칠판 연결 전에 메뉴 칠팔이 > 처음 설정에서 학교를 등록해 주세요.'; say('', ''); return; }
-        $('done-dir').textContent = r2.ok ? '학교 목록의 이 학교 주소를 이 칠팔이로 바꿨습니다. 칠판에서 학교를 고르면 이 칠팔이로 연결됩니다.' : errorText(r2);
-        say('', '');
-      });
+      afterImport(false, null);
     });
   }
   $('import-btn').addEventListener('click', function () { doImport($('import-btn').dataset.confirm === '1'); });
@@ -466,14 +684,15 @@
     });
   });
 
-  $('copy-btn').addEventListener('click', function () {
-    var box = $('link');
+  function copyBox(id, okText) {
+    var box = $(id);
     box.focus();
     box.select();
     var ok = false;
     try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
-    say(ok ? '복사했습니다. 단톡방 등에 붙여 넣으세요.' : '링크 칸이 골라져 있으니 Ctrl+C(맥은 ⌘+C)로 복사하세요.', ok ? '' : 'warn');
-  });
+    say(ok ? okText : '글자 칸이 골라져 있으니 Ctrl+C(맥은 ⌘+C)로 복사하세요.', ok ? '' : 'warn');
+  }
+  $('copy-btn').addEventListener('click', function () { copyBox('link', '복사했습니다. 단톡방 등에 붙여 넣으세요.'); });
 
   // ---- ① 담당자 바꾸기 ----
   var owner = null; // 서버가 준 상황(이메일·해시·주소 없음)
@@ -528,7 +747,7 @@
   $('go-backup').addEventListener('click', function () { show('backup'); passwordCheck(); });
   $('go-restore').addEventListener('click', function () { show('restore'); });
   $('back-btn').addEventListener('click', function () { show('home'); });
-  $('close-btn').addEventListener('click', function () { opened = null; google.script.host.close(); });
+  $('close-btn').addEventListener('click', function () { opened = null; moveCode = null; google.script.host.close(); });
 
   var startMode = $('start-mode').value === 'restore' ? 'restore' : 'home';
   show(startMode);

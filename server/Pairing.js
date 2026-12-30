@@ -68,7 +68,9 @@ function pairReadiness_() {
 function checkPairKey_(key) {
   const stored = PropertiesService.getScriptProperties().getProperty(TEACHER_KEY_PROP);
   const result = teacherKey_.verifyTeacherKey(key, stored);
-  return result.ok && !result.open ? { ok: true } : { ok: false, error: 'bad_key' };
+  if (!(result.ok && !result.open)) return { ok: false, error: 'bad_key' };
+  const to = movedTo_(); // 옮겨진 옛 서버: 승인은 새 주소에서(server/HandoverMove.js)
+  return to === null ? { ok: true } : handoverMove_.movedError(to);
 }
 
 function readPairEntry_(cache, r, now) {
@@ -143,6 +145,7 @@ function pairStart(h, grade, klass) {
   try {
     const args = pairing_.validateStartArgs(h, grade, klass);
     if (!args.ok) return { ok: false, error: args.error };
+    if (movedTo_() !== null) return { ok: false, error: 'moved' }; // 옮겨진 옛 서버는 새 연결을 받지 않는다(학교 목록은 새 주소를 가리킨다)
     if (!pairReadiness_().ok) return { ok: false, error: 'not_ready' };
     const url = webAppUrl_();
     const lock = LockService.getScriptLock();

@@ -210,6 +210,11 @@ function menuDirectoryRegister() {
   const ui = SpreadsheetApp.getUi();
   try {
     assertEditor_();
+    if (movedTo_() !== null) {
+      // 옮겨진 옛 서버가 다시 등록하면 목록의 주소가 옛 주소로 되돌아간다(docs/design-handover.md 4-4)
+      ui.alert('새 계정으로 옮겨진 칠팔이입니다', '이 칠팔이는 새 계정으로 옮겨졌습니다. 학교 등록은 새 칠팔이 시트에서만 합니다. 옮기기를 되돌리려면 칠팔이 > 데이터 이전에서 [옮기기 취소]를 먼저 해 주세요.', ui.ButtonSet.OK);
+      return;
+    }
     ensureSetupQuietly_(); // 시트·정리 작업이 없으면 조용히 준비한다(server/SetupWizard.js)
     if (!directoryReady_()) {
       ui.alert('목록 서비스 준비 중', '공개 학교 목록 서비스가 아직 준비되지 않았습니다. 그동안 칠판은 `연결 코드 보기 (예비)`의 연결 코드로 연결해 주세요.', ui.ButtonSet.OK);

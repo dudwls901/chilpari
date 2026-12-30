@@ -2,7 +2,7 @@
 // 진짜 Apps Script에서 도는지는 사람이 확인한다 (needs-device-test).
 // 시트에 쓴 값은 cells에 쌓이고, 호출 기록은 log에 남는다.
 import vm from 'node:vm';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 
 const SERVER_DIR = new URL('../server/', import.meta.url);
@@ -141,6 +141,8 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
       DigestAlgorithm: { SHA_256: 'SHA_256' },
       Charset: { UTF_8: 'UTF_8' },
       computeDigest: (alg, value) => [...createHash('sha256').update(Array.isArray(value) ? Buffer.from(value.map((b) => b & 255)) : value).digest()].map((b) => (b > 127 ? b - 256 : b)), // 구글처럼 부호 있는 바이트. 글자나 바이트 배열(부호 있는 값)을 받는다
+      // HMAC-SHA256(키 글자, 값 글자): 구글처럼 부호 있는 바이트 (칠판의 새 서버 확인 boardKnow, server/HandoverMove.js)
+      computeHmacSha256Signature: (value, key) => [...createHmac('sha256', Buffer.from(String(key), 'utf8')).update(String(value), 'utf8').digest()].map((b) => (b > 127 ? b - 256 : b)),
       sleep: () => {},
       getUuid: () => uuidQueue.shift() ?? `00000000-0000-4000-8000-${String(++uuidCount).padStart(12, '0')}` },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; }, deleteProperty: (k) => { delete props[k]; }, getKeys: () => Object.keys(props) }) },

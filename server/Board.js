@@ -1,5 +1,6 @@
 // U1 서버 함수: 보드 폴링 (이슈 #12). 보드(웹 보드·안드로이드)가 3초마다 부른다.
 // 응답은 { ok: true, calls, cursor, lastSeq, serverTime, noticeRev?, apiVersion } 또는 { ok: false, error }. 예외 문구는 내보내지 않는다.
+// 옮겨진 옛 서버(데이터 이전 ②)는 { ok: true, calls: [], cursor, moved: <새 주소>, serverTime, apiVersion }.
 
 const BOARD_SEEN_TTL_SEC = 21600;
 
@@ -9,6 +10,9 @@ function boardPoll(token, grade, klass, cursor) {
     if (!auth.ok) return { ok: false, error: auth.error };
     const args = poll_.validatePollArgs(grade, klass, cursor);
     if (!args.ok) return { ok: false, error: args.error };
+    // 데이터 이전 ②로 옮겨진 옛 서버: 토큰이 맞을 때만 새 주소를 알려 준다(호출은 없다). 칠판 앱은 boardKnow로 확인한 뒤 옮긴다(server/HandoverMove.js)
+    const movedTo = movedTo_();
+    if (movedTo !== null) return { ...handoverMove_.movedPollResponse(movedTo, args.cursor), serverTime: nowIso_(), ...apiVersionField_() };
 
     // 시각이 된 예약 호출을 먼저 호출 시트에 쓴다(있을 때만 잠근다, server/Schedule.js). 그래서 아래의 순번·커서 비교에 들어간다
     releaseScheduleIfDue_();
