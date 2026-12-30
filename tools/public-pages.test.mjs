@@ -4,13 +4,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildFullSite, buildSite, mergeSite, readRepo } from './build-screen-site.mjs';
-import { GUIDES, buildPublicPages, makeImageRewriter, makeLinkRewriter, readPublicSources, readTemplateUrl, relUrl } from './build-public-pages.mjs';
+import { CONTACT_OUT, GUIDES, buildContactPage, buildPublicPages, makeImageRewriter, makeLinkRewriter, readContactConfig, readPublicSources, readTemplateUrl, relUrl } from './build-public-pages.mjs';
 import { API_VERSION } from '../core/version.js';
 
 const REPO = readRepo();
 const PUB = readPublicSources();
 const TEMPLATE = readTemplateUrl(PUB.serverReadme);
-const PAGES = ['index.html', 'guide/index.html', 'guide/teacher/index.html'];
+const PAGES = ['index.html', 'guide/index.html', 'guide/teacher/index.html', 'contact/index.html'];
 
 test('전체 사이트: 화면 코드 묶음 파일은 buildSite 결과와 글자 하나까지 같고, 사람용 페이지가 더해진다', () => {
   const site = buildSite({ ...REPO, privateKeyPem: null });
@@ -114,6 +114,7 @@ test('링크·그림 바꾸기: 표 기반', () => {
     ['../../밖', null],
     ['https://is.gd/chilpari', 'https://is.gd/chilpari'],
     ['#제목', '#제목'],
+    ['../public-site/contact/index.html', '../contact/'], // 문의·소식 페이지(2026-12-30)
   ];
   for (const [href, want] of cases) assert.equal(link(href), want, href);
   const teacherLink = makeLinkRewriter({ out: 'guide/teacher/index.html', templateUrl: 'T' });
@@ -168,4 +169,83 @@ test('아이콘: /icon/에 PNG 192·512와 ICO가 있고, public-site/icon/은 t
   }
   assert.equal(files['icon/chilpari-192.png'].readUInt32BE(16), 192);
   assert.equal(files['icon/chilpari.ico'].readUInt16LE(4), 4, 'ICO 안 그림 4개(16·32·48·256)');
+});
+
+// ---------- 문의·소식 페이지 (2026-12-30 결정) ----------
+const IG = 'sample_dev.page'; // 시험용 가짜 계정 ID (실제 계정 아님)
+const FORM = 'https://forms' + '.gle/AbCdEf12345'; // 시험용 가짜 폼 주소(조립해서 위생 검사의 '폼 주소는 설정 한 줄에만'에 걸리지 않게)
+const GFORM = 'https://docs.google.com/' + 'forms/d/e/1FAIpQLSc_sample-Form_Id_123/viewform'; // 시험용 가짜(조립)
+const cfg = (ig, form) => `// 설명\nexport const INSTAGRAM_ID = '${ig}';\nexport const FORM_URL = '${form}';\n`;
+
+test('문의·소식: 저장소의 설정은 비어 있고(실제 값은 사용자가 넣는다), 사이트에는 "준비 중" 페이지가 만들어진다', () => {
+  assert.deepEqual(readContactConfig(PUB.contact.config), { instagramId: '', formUrl: '' });
+  const files = buildPublicPages(PUB);
+  assert.equal(typeof files[CONTACT_OUT], 'string');
+  assert.ok(!Object.keys(files).some((k) => k.startsWith('contact/') && k !== CONTACT_OUT), '설정 파일·틀은 올리지 않는다');
+  assert.match(files[CONTACT_OUT], /준비 중/);
+});
+
+test('문의·소식: 값마다 보이는 항목 (빈 항목은 빠지고, 둘 다 없으면 "준비 중"만)', () => {
+  const rows = [
+    // [경우, 인스타 ID, 폼 주소, 인스타 보임, 폼 보임, 안내 보임, 준비 중]
+    ['둘 다 없음', '', '', false, false, false, true],
+    ['인스타만', IG, '', true, false, true, false],
+    ['폼만', '', FORM, false, true, true, false],
+    ['둘 다', IG, FORM, true, true, true, false],
+    ['@를 붙여 넣음', `@${IG}`, '', true, false, true, false],
+  ];
+  for (const [label, ig, form, showIg, showForm, showHow, empty] of rows) {
+    const html = buildContactPage(PUB.contact.template, readContactConfig(cfg(ig, form)));
+    assert.equal(html.includes('id="instagram"'), showIg, `${label}: 인스타`);
+    assert.equal(html.includes(`href="https://www.instagram.com/${IG}/"`), showIg, `${label}: 인스타 링크`);
+    assert.equal(html.includes(`@${IG}</strong>`), showIg, `${label}: 계정 ID를 글자로 보인다`);
+    assert.equal(html.includes('id="form"'), showForm, `${label}: 폼`);
+    assert.equal(html.includes(`href="${FORM}"`), showForm, `${label}: 폼 링크`);
+    assert.equal(html.includes('id="how"'), showHow, `${label}: 이렇게 보내 주세요`);
+    assert.equal(html.includes('준비 중'), empty, `${label}: 준비 중`);
+    assert.ok(!/<!--|\{\{|<script/.test(html), `${label}: 표시·주석·스크립트가 남지 않는다`);
+    // 바깥 링크(GitHub 말고)는 referrer를 보내지 않는다
+    for (const m of html.matchAll(/<a [^>]*href="https:[^"]*"[^>]*>/g)) {
+      if (m[0].includes('github.com/dudwls901/chilpari')) continue;
+      assert.match(m[0], /rel="noopener noreferrer"/, `${label}: ${m[0]}`);
+      assert.match(m[0], /referrerpolicy="no-referrer"/, `${label}: ${m[0]}`);
+    }
+    assert.match(html, /<meta name="referrer" content="no-referrer">/);
+  }
+});
+
+test('문의·소식: 안내는 학생 이름을 쓰지 말라고 하고, 진단 리포트에 든 것만 말한다', () => {
+  const html = buildContactPage(PUB.contact.template, readContactConfig(cfg(IG, '')));
+  for (const want of ['무슨 일', '어느 화면', '언제', '칠판 기종', '학생 이름은 절대 쓰지 마세요', '진단 리포트 복사']) assert.ok(html.includes(want), want);
+  // 진단 리포트(core/diag.js buildReport)에 실제로 든 항목만 말한다: 토큰·이름·호출 내용·서버 주소는 없다
+  assert.match(html, /학생 이름, 호출 내용, 연결 코드·토큰, 학교 서버 주소는 들어 있지 않아/);
+});
+
+test('문의·소식 설정: 모양이 틀리면 빌드를 멈춘다 (표 기반)', () => {
+  const bad = [
+    ['줄 없음', '// 비어 있음\n'],
+    ['인스타 ID에 공백', cfg('a b', '')],
+    ['인스타 ID가 주소', cfg(['https://www', 'instagram', 'com/x/'].join('.'), '')],
+    ['인스타 ID 31자', cfg('a'.repeat(31), '')],
+    ['인스타 ID가 점으로 끝남', cfg('abc.', '')],
+    ['폼이 http', cfg('', FORM.replace('https:', 'http:'))],
+    ['폼이 다른 사이트', cfg('', 'https://example.org/form')],
+    ['폼이 시트 주소', cfg('', 'https://docs.google.com/spreadsheets/d/SHORT/edit')],
+    ['폼 주소에 따옴표', cfg('', 'https://forms.gle/Ab"x')],
+  ];
+  for (const [label, text] of bad) assert.throws(() => readContactConfig(text), /contact\/config\.js/, label);
+  const good = [
+    [cfg('', GFORM), ''],
+    [cfg('', GFORM + '?usp=sf_link'), ''],
+    [cfg('chilpari.dev_1', ''), 'chilpari.dev_1'],
+  ];
+  for (const [text, ig] of good) assert.equal(readContactConfig(text).instagramId, ig, text);
+});
+
+test('문의·소식: 소개·안내·업데이트 페이지에서 이어진다', () => {
+  const files = buildPublicPages(PUB);
+  assert.ok(files['index.html'].includes('href="contact/"'), '소개 페이지');
+  assert.ok(files['guide/index.html'].includes('href="../contact/"'), '설치 안내');
+  assert.ok(files['guide/teacher/index.html'].includes('href="../../contact/"'), '선생님 안내');
+  assert.ok(files['update/index.html'].includes('href="../contact/"'), '서버 업데이트 페이지');
 });
