@@ -88,8 +88,27 @@ try {
   const LABELS = ['Update', 'UPDATE', 'Install', 'INSTALL', '업데이트', '설치'];
   const dialog = await ui.waitFor((n) => n.some((x) => LABELS.includes(x.text)), 60000);
   check('시스템 설치 화면이 떴다', !!dialog);
-  if (dialog) ui.tap(dialog.find((x) => LABELS.includes(x.text)));
-  const upgraded = await until(() => versionCode() === info.versionCode, 60000, 1000);
+  // 설치 화면의 단추는 뜬 직후 잠깐 눌리지 않는다(가로채기 방지). 조금 기다렸다 누르고, 그대로면 다시 덤프해 한 번 더 누른다.
+  let upgraded = null;
+  let nodes = dialog;
+  for (let i = 0; nodes && i < 6 && !upgraded; i++) {
+    await sleep(1500);
+    // Google Play 이미지의 에뮬레이터는 설치 화면 뒤에 Play 프로텍트 검사 창이 끼어든다(칠판에서 뜨는 것은 docs/android-release.md):
+    // [More details]를 펴고 글 끝의 'Install without scanning' 링크(글 상자의 마지막 줄 가운데)를 누른다.
+    const protect = nodes.find((x) => /Install without scanning|검사하지 않고 설치/.test(x.text));
+    if (protect) {
+      const [l, , r, b] = protect.bounds;
+      adb.sh('input', 'tap', String(Math.round((l + r) / 2)), String(b - 30)); // 링크는 글 상자 마지막 줄 가운데
+      upgraded = await until(() => versionCode() === info.versionCode, 10000, 1000);
+      if (!upgraded) nodes = ui.dump();
+      continue;
+    }
+    const btn = nodes.find((x) => LABELS.includes(x.text)) ?? nodes.find((x) => x.text === 'More details' || x.text === '세부정보 더보기');
+    if (process.env.CHILPARI_E2E_DEBUG) console.log('  설치 화면 글자:', nodes.map((x) => x.text).filter(Boolean).join(' / '), '| 누름:', btn ? `${btn.text} ${btn.bounds}` : '-');
+    if (btn) ui.tap(btn);
+    upgraded = await until(() => versionCode() === info.versionCode, 10000, 1000);
+    if (!upgraded) nodes = ui.dump();
+  }
   check('새 판으로 바뀌었다', !!upgraded, `versionCode=${versionCode()}`);
   check('APK를 받았다', served.includes('/chilpari-board.apk'));
 
