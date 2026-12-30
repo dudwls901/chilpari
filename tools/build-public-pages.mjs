@@ -11,6 +11,8 @@
 //   /guide/teacher/  선생님 안내            ← docs/teacher-guide.md를 변환
 //   /guide/images/   설치 안내 그림         ← docs/images/install/에서 안내가 쓰는 것만 복사
 //   /icon/           칠팔이 아이콘(교사용 웹·보드 탭 아이콘, 바로가기 아이콘) ← public-site/icon/ 그대로(tools/make-app-icons.mjs가 만듦)
+//   /privacy/        개인정보처리방침       ← public-site/privacy/index.html 틀 (구글 OAuth 앱 확인에 내는 주소, docs/oauth-verification.md)
+//   /terms/          이용 약관              ← public-site/terms/index.html 틀 (같은 이유)
 //   /contact/        문의·소식 페이지       ← public-site/contact/index.html 틀 + public-site/contact/config.js의 값(빌드할 때 끼운다, 2026-12-30 결정)
 //   /update/         서버 업데이트 페이지   ← public-site/update/ 그대로 + key.js(공개키, server/ScreenUpdate.js에서) + core/(core/update-page.js와 그 import)
 // 화면 코드 묶음(/api<N>/)은 tools/build-screen-site.mjs가 만들고, 이 파일은 그 옆에 페이지만 더한다(묶음은 건드리지 않는다).
@@ -51,7 +53,7 @@ const IMAGE_SRC_DIR = 'images/install/'; // docs/ 기준
 const IMAGE_OUT_DIR = 'guide/images/';
 // 아이콘: 학교 서버가 SCREEN_PAGE_URL + 'icon/…'로 가리킨다(server/ScreenUpdate.js appIconUrls_). 이름을 바꾸면 그쪽도 함께
 export const ICON_OUT_DIR = 'icon/';
-export const ICON_FILES = Object.freeze(['chilpari-192.png', 'chilpari-512.png', 'chilpari.ico']);
+export const ICON_FILES = Object.freeze(['chilpari-120.png', 'chilpari-192.png', 'chilpari-512.png', 'chilpari.ico']);
 
 // server/README.md의 `- 템플릿 사본 만들기: <주소> <!-- gitleaks:allow ... -->` 한 줄에서 주소를 읽는다
 export function readTemplateUrl(serverReadme) {
@@ -113,6 +115,8 @@ export const HAND_PAGES = Object.freeze([
   { src: 'intro/index.html', nav: 'guides' },
   { src: 'faq/index.html', nav: 'faq' },
   { src: 'changes/index.html', nav: 'changes' },
+  { src: 'privacy/index.html', nav: 'legal' }, // 위 메뉴에는 없고 바닥 줄에서 잇는다(2026-12-30, docs/oauth-verification.md)
+  { src: 'terms/index.html', nav: 'legal' },
 ]);
 
 // 건너뛰기 링크와 위 메뉴. 지금 페이지는 aria-current="page", 같은 칸에 속한 하위 페이지는 aria-current="true"
@@ -136,11 +140,12 @@ export function siteHeader(out, current) {
 </header>`;
 }
 
-// 바닥 줄: 코드 공개, 문의, 만든 사람(허브 페이지)
+// 바닥 줄: 코드 공개, 문의, 개인정보처리방침·이용 약관, 만든 사람(허브 페이지)
 export function siteFooter(out) {
   const r = (to) => escapeHtml(relUrl(out, to));
   return `<footer class="foot">
   <p>칠팔이 · 학생 이름은 학교 구글 시트에만 둡니다 · 코드는 <a href="${REPO_URL}" rel="noopener">GitHub</a>에 공개 · 질문·제안은 <a href="${r('contact/index.html')}">문의·소식</a></p>
+  <p class="legal"><a href="${r('privacy/index.html')}">개인정보처리방침</a> · <a href="${r('terms/index.html')}">이용 약관</a></p>
   <p class="maker">만든 사람: 칠팔이를 만든 교사 개발자의 다른 서비스는 <a href="${escapeHtml(HUB_URL)}" rel="noopener noreferrer" referrerpolicy="no-referrer">개발자 홈</a>에 있습니다.</p>
 </footer>`;
 }

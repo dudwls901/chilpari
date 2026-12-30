@@ -15,7 +15,9 @@ const REPO = readRepo();
 const PUB = readPublicSources();
 const TEMPLATE = readTemplateUrl(PUB.serverReadme);
 // 사람용 페이지 전부(2026-12-30: 서비스 마스터 페이지). /update/는 스크립트가 있는 도구라 따로 시험한다
-const PAGES = ['index.html', 'install/index.html', 'guides/index.html', 'intro/index.html', 'faq/index.html', 'changes/index.html', 'guide/index.html', 'guide/teacher/index.html', 'guide/successor/index.html', 'contact/index.html'];
+const PAGES = ['index.html', 'install/index.html', 'guides/index.html', 'intro/index.html', 'faq/index.html', 'changes/index.html', 'guide/index.html', 'guide/teacher/index.html', 'guide/successor/index.html', 'contact/index.html', 'privacy/index.html', 'terms/index.html'];
+// 개인정보처리방침이 잇는 바깥 주소(구글 권한 거두기, 구글 API 사용자 데이터 정책). 이 두 페이지에서만 허용한다
+const LEGAL_LINKS = ['https://myaccount.google.com/permissions', 'https://developers.google.com/terms/api-services-user-data-policy'];
 
 test('전체 사이트: 화면 코드 묶음 파일은 buildSite 결과와 글자 하나까지 같고, 사람용 페이지가 더해진다', () => {
   const site = buildSite({ ...REPO, privateKeyPem: null });
@@ -59,7 +61,8 @@ test('페이지: 스크립트·외부 자원·분석 도구가 없고, CSP와 �
     for (const m of html.matchAll(/href="(https?:[^"]+)"/g)) {
       const u = m[1];
       const contact = live.instagramId && u === `https://www.instagram.com/${live.instagramId}/`;
-      assert.ok(u.startsWith('https://github.com/dudwls901/chilpari') || u === 'https://is.gd/chilpari' || u === TEMPLATE || u === HUB_URL || contact, `${p}: 바깥 링크 ${u}`);
+      const legal = p === 'privacy/index.html' && LEGAL_LINKS.includes(u);
+      assert.ok(u.startsWith('https://github.com/dudwls901/chilpari') || u === 'https://is.gd/chilpari' || u === TEMPLATE || u === HUB_URL || contact || legal, `${p}: 바깥 링크 ${u}`);
     }
     assert.ok(!/\{\{/.test(html), `${p}: 틀 표시가 남지 않는다`);
     assert.ok(!/<body>\n<!--/.test(html), `${p}: 틀 맨 앞 설명 주석은 올리지 않는다`);
@@ -196,7 +199,7 @@ test('docs: 설치 안내와 선생님 안내가 저장소에 있고 # 제목이
 });
 
 // 칠팔이 아이콘(2026-12-28, docs/design-teacher-shortcut.md): 공개 페이지 /icon/에 그대로 올라가고, 저장소 파일은 만드는 스크립트의 결과와 같다
-test('아이콘: /icon/에 PNG 192·512와 ICO가 있고, public-site/icon/은 tools/make-app-icons.mjs의 결과와 같다', async () => {
+test('아이콘: /icon/에 PNG 120(구글 OAuth 로고)·192·512와 ICO가 있고, public-site/icon/은 tools/make-app-icons.mjs의 결과와 같다', async () => {
   const { buildIcons } = await import('./make-app-icons.mjs');
   const files = buildPublicPages(PUB);
   const want = buildIcons();
@@ -205,6 +208,8 @@ test('아이콘: /icon/에 PNG 192·512와 ICO가 있고, public-site/icon/은 t
     assert.ok(files[`icon/${name}`].equals(buf), `${name}가 스크립트 결과와 다르다 (node tools/make-app-icons.mjs)`);
   }
   assert.equal(files['icon/chilpari-192.png'].readUInt32BE(16), 192);
+  assert.equal(files['icon/chilpari-120.png'].readUInt32BE(16), 120, '구글 OAuth 동의 화면 로고는 120x120');
+  assert.equal(files['icon/chilpari-120.png'].readUInt32BE(20), 120);
   assert.equal(files['icon/chilpari.ico'].readUInt16LE(4), 4, 'ICO 안 그림 4개(16·32·48·256)');
 });
 
@@ -294,6 +299,9 @@ test('마스터 페이지: 모든 사람용 페이지가 같은 위 메뉴(소�
     assert.equal((nav[1].match(/aria-current="page"/g) || []).length, own ? 1 : 0, `${p}: aria-current`);
     assert.equal((html.match(/<footer class="foot">/g) || []).length, 1, `${p}: 바닥 줄`);
     assert.ok(html.includes(`href="${HUB_URL}"`), `${p}: 만든 사람 링크`);
+    const foot = /<footer class="foot">([\s\S]*?)<\/footer>/.exec(html)[1];
+    assert.ok(foot.includes(`href="${relUrl(p, 'privacy/index.html')}">개인정보처리방침</a>`), `${p}: 바닥 줄의 개인정보처리방침`);
+    assert.ok(foot.includes(`href="${relUrl(p, 'terms/index.html')}">이용 약관</a>`), `${p}: 바닥 줄의 이용 약관`);
     assert.match(html, /만든 사람/, p);
   }
   // 하위 페이지는 속한 칸이 aria-current="true"
@@ -421,4 +429,37 @@ test('만든 사람 허브 주소: tools/build-public-pages.mjs의 HUB_URL 한 �
   }
   assert.equal(hits.length, 1, hits.join(', '));
   assert.match(hits[0], /^tools\/build-public-pages\.mjs:\d+$/);
+});
+
+// ---------- 개인정보처리방침·이용 약관 (2026-12-30, 구글 OAuth 앱 확인, docs/oauth-verification.md) ----------
+test('개인정보처리방침: 업데이트 페이지가 요청하는 범위를 빠짐없이 그대로 적고, 토큰 처리·거두기·문의·영어 요약이 있다', async () => {
+  const { UPDATE_SCOPES } = await import('../core/update-page.js');
+  const files = buildPublicPages(PUB);
+  const html = files['privacy/index.html'];
+  // 범위: 코드가 요청하는 것과 페이지에 적은 것이 같다(하나 더 늘거나 빠지면 둘 다 고친다)
+  const listed = [...new Set([...html.matchAll(/https:\/\/www\.googleapis\.com\/auth\/[a-z._]+/g)].map((m) => m[0]))].sort();
+  assert.deepEqual(listed, [...UPDATE_SCOPES].sort());
+  for (const short of UPDATE_SCOPES.map((s) => s.split('/').pop())) assert.ok(html.includes(`<code>${short}</code>`), `영어 요약의 ${short}`);
+  for (const word of ['메모리', '돌려줍니다', 'revoke', 'script.googleapis.com', '분석 도구', 'Limited Use', 'myaccount.google.com/permissions', '시행일']) assert.ok(html.includes(word), word);
+  assert.ok(html.includes('href="../contact/"'), '문의 페이지로');
+  assert.match(html, /<section lang="en" aria-labelledby="en-title">/, '영어 요약');
+  assert.ok(html.includes('href="../update/"'), '업데이트 페이지로');
+  // 업데이트 페이지의 CSP가 연결을 허용하는 곳만 적는다(구글 외 연결이 늘면 이 시험과 방침을 함께 고친다)
+  const csp = /connect-src ([^;]+);/.exec(PUB.update['index.html'])[1].split(' ');
+  assert.deepEqual(csp, ["'self'", 'https://script.googleapis.com', 'https://oauth2.googleapis.com', 'https://accounts.google.com/gsi/']);
+});
+
+test('이용 약관: 짧고, 개인정보처리방침·문의로 잇고, 영어 요약이 있다', () => {
+  const files = buildPublicPages(PUB);
+  const html = files['terms/index.html'];
+  assert.ok(html.includes('href="../privacy/"'));
+  assert.ok(html.includes('href="../contact/"'));
+  assert.match(html, /<section lang="en" aria-labelledby="en-title">/);
+  assert.ok(html.length < 12000, '짧게 둔다');
+});
+
+test('서버 업데이트 페이지: 개인정보처리방침·이용 약관으로 잇는다', () => {
+  const files = buildPublicPages(PUB);
+  assert.ok(files['update/index.html'].includes('href="../privacy/"'));
+  assert.ok(files['update/index.html'].includes('href="../terms/"'));
 });
