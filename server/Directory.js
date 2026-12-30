@@ -12,7 +12,7 @@
 
 // 공개 학교 목록 서비스 주소 (8-2a). 저장소 전체에서 웹앱 주소를 쓸 수 있는 곳은 이 한 줄뿐이다(위생 검사가 확인한다).
 // 운영자 배포 전에는 빈 값이고, 그동안 `학교 등록`은 "목록 서비스 준비 중"을 보인다.
-// 앱 빌드(Gradle)도 이 줄을 읽으므로 한 줄 형식을 바꾸지 않는다: const DIRECTORY_URL = '<주소>'; // gitleaks:allow ...
+// 앱 빌드(Gradle)와 공개 페이지 빌드(tools/build-public-pages.mjs, /board/ 웹 칠판 입구)도 이 줄을 읽으므로 한 줄 형식을 바꾸지 않는다: const DIRECTORY_URL = '<주소>'; // gitleaks:allow ...
 // 줄 끝의 gitleaks:allow는 비밀 스캔(gitleaks)의 웹앱 주소 규칙에서 이 한 줄만 빼는 표시다(공개 값).
 const DIRECTORY_URL = 'https://script.google.com/macros/s/AKfycbyfPOAKUZlD6uHYjyCErs0FMaW2DnffTg0b4BppyyQVR7jN76jPaaVjJGwgEOgHgJQt/exec'; // gitleaks:allow (공개 학교 목록 서비스 주소, 공개 값 예외 8-2a)
 
