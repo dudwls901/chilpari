@@ -59,4 +59,36 @@ class PairedSaveTest {
         assertNull(store().readPairingTarget())
         assertNull(store(BrokenCipher()).readPairingTarget())
     }
+
+    // ---- 데이터 이전 ②: 학교 코드 저장과 새 주소로 바꾸기 (design-handover 5-1, 5-3) ----
+    @Test fun schoolCodeIsKeptOnlyWhenSevenDigitsAndDroppedByConnectionCode() {
+        val s = store()
+        assertEquals(SaveResult.Saved, s.savePaired(TEST_URL, TEST_TOKEN, 1, 3, "샘플중학교", "1234567"))
+        assertEquals("1234567", s.schoolCode())
+        assertEquals(SaveResult.Saved, s.savePaired(TEST_URL, TEST_TOKEN, 1, 3, "샘플중학교", "12a"))
+        assertNull(s.schoolCode())
+        s.savePaired(TEST_URL, TEST_TOKEN, 1, 3, "샘플중학교", "1234567")
+        assertEquals(SaveResult.Saved, s.save(TEST_CODE, 1, 3))
+        assertNull(s.schoolCode())
+    }
+
+    @Test fun movedServerKeepsTokenClassAndSeq() {
+        val s = store()
+        s.savePaired(TEST_URL, TEST_TOKEN, 2, 4, "샘플중학교", "1234567")
+        s.saveShownSeq(2, 4, 57)
+        val newUrl = "https://script.google.com/macros/s/" + "N".repeat(40) + "/exec"
+        assertFalse("토큰이 다르면 바꾸지 않는다", s.saveMovedServer(newUrl, "f".repeat(64)))
+        assertFalse("주소 모양이 틀리면 바꾸지 않는다", s.saveMovedServer("http://evil.example.test/exec", TEST_TOKEN))
+        assertEquals(TEST_URL, (s.readForPoller() as PollerSettingsResult.Ok).settings.serverUrl)
+        assertEquals(true, s.saveMovedServer(newUrl, TEST_TOKEN))
+        val p = (s.readForPoller() as PollerSettingsResult.Ok).settings
+        assertEquals(newUrl, p.serverUrl)
+        assertEquals(TEST_TOKEN, p.token)
+        assertEquals(2L, p.grade)
+        assertEquals(4L, p.klass)
+        assertEquals(57L, p.shownSeq)
+        assertEquals("1234567", s.schoolCode())
+        assertEquals("샘플중학교", s.readPairingTarget()!!.schoolName)
+        assertFalse("저장된 연결이 없으면 바꾸지 않는다", SettingsStore(memoryCipher(), MemBlob(), MemBlob()).saveMovedServer(newUrl, TEST_TOKEN))
+    }
 }

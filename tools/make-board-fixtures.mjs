@@ -14,6 +14,9 @@ import { validatePollArgs } from '../core/poll.js';
 import { validNoticeRev } from '../core/notice.js';
 import { nextPollDelayMs } from '../core/board-ui.js';
 import { createQueue, receive, clockOffsetMs, reportPolicy } from '../core/board-queue.js';
+import { createHmac } from 'node:crypto';
+import { knowMessage, answerKnow, movedPollResponse } from '../core/handover-move.js';
+import { isWebAppUrl } from '../core/directory-link.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const CONTRACT_DIR = join(ROOT, 'android', 'app', 'src', 'test', 'resources', 'contract');
@@ -191,6 +194,45 @@ function noticeRev() {
   return fixture('core/notice.js', '공지 번호 검사(validNoticeRev): 영숫자 1~32자만 받는다. 번호는 공지 글자가 아니다', { cases });
 }
 
+// ---------- board-know ----------
+// 데이터 이전 ②(docs/design-handover.md 5-2): 칠판이 옮겨 갈 새 서버가 같은 토큰을 가졌는지 토큰을 보내지 않고 서로 확인한다.
+// p = HMAC-SHA256(열쇠 = 토큰 16진수 글자의 UTF-8, 'chilpari-know|board|<새 주소>|<n>'), q는 'server'. 서버의 답(answerKnow)도 같이 뽑는다.
+// 새 주소 모양: 구글 웹앱 배포 주소만(기관 계정의 /a/macros/<도메인>/ 포함). 앱은 이 모양이 아니면 따라가지 않는다
+function boardKnow() {
+  const hmacHex = (key, msg) => createHmac('sha256', Buffer.from(key, 'utf8')).update(msg, 'utf8').digest('hex');
+  const NEW_URL = ['https:/', 'script.google.com', 'macros', 's', 'EXAMPLE-NEW', 'exec'].join('/');
+  const ORG_URL = ['https:/', 'script.google.com', 'a', 'macros', 'school.example', 's', 'EXAMPLE-ORG', 'exec'].join('/');
+  const OTHER_TOKEN = 'f'.repeat(64);
+  const vectors = [
+    ['기본', FAKE_TOKEN, NEW_URL, '0123456789abcdef0123456789abcdef'],
+    ['기관 계정 주소', FAKE_TOKEN, ORG_URL, 'ffffffffffffffffffffffffffffffff'],
+    ['다른 토큰', OTHER_TOKEN, NEW_URL, '00000000000000000000000000000000'],
+  ].map(([title, token, url, n]) => {
+    const boardMessage = knowMessage('board', url, n);
+    const serverMessage = knowMessage('server', url, n);
+    const p = hmacHex(token, boardMessage);
+    const answer = answerKnow({ n, p, token, urls: [url], hmacHex });
+    return { title, token, url, n, boardMessage, p, serverMessage, q: hmacHex(token, serverMessage), answer };
+  });
+  // 서버 토큰이 다르면 bad_proof
+  const wrong = answerKnow({ n: vectors[0].n, p: vectors[0].p, token: OTHER_TOKEN, urls: [NEW_URL], hmacHex });
+  const urls = [
+    ['보통 계정', NEW_URL],
+    ['기관 계정', ORG_URL],
+    ['http는 아니다', NEW_URL.replace('https:', 'http:')],
+    ['다른 사이트', 'https://example.com/macros/s/EXAMPLE-NEW/exec'],
+    ['시험 주소(/dev)', NEW_URL.replace(/exec$/, 'dev')],
+    ['물음표가 붙으면 아니다', NEW_URL + '?page=board'],
+    ['빈 글', ''],
+  ].map(([title, url]) => ({ title, url, expectedValid: isWebAppUrl(url) }));
+  return fixture('core/handover-move.js', 'boardKnow 서로 확인(HMAC-SHA256)과 옮김 폴링 응답·새 주소 모양. 토큰은 시험용 가짜 값', {
+    vectors,
+    wrongToken: wrong,
+    movedPoll: movedPollResponse(NEW_URL, 57),
+    urls,
+  });
+}
+
 // [파일 이름, 만드는 함수]
 export const FIXTURE_FILES = [
   ['connection-code.json', connectionCode],
@@ -200,6 +242,7 @@ export const FIXTURE_FILES = [
   ['expiry.json', expiry],
   ['report-policy.json', reportPolicyFixture],
   ['notice-rev.json', noticeRev],
+  ['board-know.json', boardKnow],
 ];
 
 export function buildFixtures() {

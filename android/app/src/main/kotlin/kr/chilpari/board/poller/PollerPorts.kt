@@ -25,6 +25,9 @@ interface PollerListener {
 
     /** 지금 바로 해야 할 일이 생겼다(확인된 DISPLAYED 보고). 구동 루프가 기다리고 있으면 깨운다. */
     fun onWorkAvailable() {}
+
+    /** 데이터 이전 ②: 옛 서버가 알려 준 새 주소를 boardKnow로 확인하고 저장했다. 서비스가 새 주소로 다시 짠다. */
+    fun onMoved() {}
 }
 
 /** 폴러 상태. */

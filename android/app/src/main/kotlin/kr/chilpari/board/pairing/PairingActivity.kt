@@ -102,7 +102,7 @@ class PairingActivity : Activity() {
             newSecret = { PairingSecret.newSecret() },
             effects = object : PairingEffects {
                 override fun save(school: School, token: String, grade: Int, klass: Int): Boolean =
-                    store.savePaired(school.url, token, grade.toLong(), klass.toLong(), school.name) == SaveResult.Saved
+                    store.savePaired(school.url, token, grade.toLong(), klass.toLong(), school.name, school.code) == SaveResult.Saved
 
                 override fun connected() {
                     try {
