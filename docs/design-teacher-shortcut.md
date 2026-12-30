@@ -12,7 +12,7 @@
   - **앱 안 브라우저**(카카오톡, 네이버 앱, 밴드, 라인, 인스타그램, 페이스북, 다음 앱, 그 밖의 안드로이드 웹뷰): "○○에서는 바로가기를 만들 수 없어요"와 바깥 브라우저로 여는 단추. 카카오톡은 `kakaotalk://web/openExternal?url=…`(아이폰·안드로이드), 그 밖의 안드로이드 앱은 `intent://…#Intent;scheme=https;package=com.android.chrome;end`. 아이폰의 다른 앱은 그 앱의 `다른 브라우저로 열기` 메뉴 안내. 앱 안 브라우저면 카드를 탭마다 한 번 먼저 연다.
   - 어디서나 **`링크 복사`**(클립보드가 막히면 링크 칸을 보여 주고 골라 둔다).
 - 이미 바로가기(앱 창·홈 화면)로 열렸으면(`display-mode`가 `standalone` 등, 아이폰 `navigator.standalone`) 단추를 숨긴다. `다 만들었어요`를 누르면 머리줄 단추를 숨기고(이 기기 `localStorage chilpari.shortcutHidden`) 맨 아래에 작은 단추만 남긴다.
-- 탭·바로가기·홈 화면 아이콘: 교사용 웹·보드·승인 화면에 칠팔이 아이콘(`HtmlOutput.setFaviconUrl`)을 붙인다. 그림은 개발자 공개 페이지의 `/icon/chilpari-192.png`(원본 `public-site/icon/`, `tools/make-app-icons.mjs`가 도형으로만 그림: 주황 둥근 네모 + 흰 점 + 고리 둘).
+- 탭·바로가기·홈 화면 아이콘: 교사용 웹·보드·승인 화면에 칠팔이 아이콘(`HtmlOutput.setFaviconUrl`)을 붙인다. 그림은 개발자 공개 페이지의 `/icon/chilpari-192.png`(`public-site/icon/`, `tools/make-app-icons.mjs`가 원본 `assets/icon/chilpari.svg`에서 만듦: 주황 둥근 네모 위 흰 말풍선 칠판과 그 안의 학생·글줄, 2026-12-30에 바꿈. 앱 런처 아이콘도 같은 원본).
 - 학교 관리자 흐름은 바뀌지 않는다. 시트 메뉴도 그대로다.
 
 ## 2. 지킨 규칙과 이유

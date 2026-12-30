@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 칠팔이 앱 아이콘의 단색 층(테마 아이콘). 앞 층과 같은 모양이고 런처가 알파만 쓴다.
+     tools/make-app-icons.mjs가 assets/icon/chilpari.svg에서 만든 파일이다. 손으로 고치지 말고 SVG를 고친 뒤 다시 만든다. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M33,32 H75 A6,6 0 0,1 81,38 V62 A6,6 0 0,1 75,68 H48 L37.5,77 C36.6,77.8 35.3,77.1 35.5,75.9 L37,68 H33 A6,6 0 0,1 27,62 V38 A6,6 0 0,1 33,32 Z M37.8,45 a5.2,5.2 0 1,0 10.4,0 a5.2,5.2 0 1,0 -10.4,0 Z M33.5,62 C33.5,55.5 37.8,52.5 43,52.5 C48.2,52.5 52.5,55.5 52.5,62 Z M59.5,42 H71.5 A2.5,2.5 0 0,1 71.5,47 H59.5 A2.5,2.5 0 0,1 59.5,42 Z M59.5,52 H66.5 A2.5,2.5 0 0,1 66.5,57 H59.5 A2.5,2.5 0 0,1 59.5,52 Z" />
+</vector>
