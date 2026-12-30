@@ -9,6 +9,10 @@ class FakeWindow : WindowPort {
     var attached = false
     val visualCallbacks = mutableListOf<() -> Unit>()
 
+    /** 창이 초점을 받았는가. 기본은 받음(홈 화면 등이 앞). 거짓이면 시스템이 오버레이를 숨긴 상황(설정 앱이 앞, #245). */
+    var focused = true
+    val focusWaiters = mutableListOf<() -> Unit>()
+
     override fun attach(spec: WindowSpec): Boolean {
         journal.add("attach ${spec.width}x${spec.height} touch=${spec.touchable}")
         if (attachThrows) throw IllegalStateException("bad token")
@@ -37,6 +41,19 @@ class FakeWindow : WindowPort {
     override fun requestVisualState(onDrawn: () -> Unit) {
         journal.add("vsc")
         visualCallbacks.add(onDrawn)
+    }
+
+    override fun awaitFocus(onFocused: () -> Unit) {
+        journal.add("focus?")
+        if (focused) onFocused() else focusWaiters.add(onFocused)
+    }
+
+    /** 초점이 늦게 왔다. */
+    fun gainFocus() {
+        focused = true
+        val w = focusWaiters.toList()
+        focusWaiters.clear()
+        w.forEach { it() }
     }
 }
 

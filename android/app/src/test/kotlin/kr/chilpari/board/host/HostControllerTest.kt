@@ -10,8 +10,8 @@ class HostControllerTest {
 
     @Test
     fun windowSpecs() {
-        assertEquals(WindowSpec(1, 1, false), WindowSpec.of(WindowSize.SMALL))
-        assertEquals(WindowSpec(-1, -1, true), WindowSpec.of(WindowSize.FULL))
+        assertEquals(WindowSpec(1, 1, touchable = false, focusable = false), WindowSpec.of(WindowSize.SMALL))
+        assertEquals("호출 창만 초점을 받는다(보임 확인, #245)", WindowSpec(-1, -1, touchable = true, focusable = true), WindowSpec.of(WindowSize.FULL))
     }
 
     // ---- 붙이기 / 키우기 / 줄이기 ----
@@ -186,6 +186,77 @@ class HostControllerTest {
         r.drawCallback()
         r.drawCallback()
         assertEquals(listOf(true), out)
+    }
+
+    // ---- 시스템이 오버레이를 숨긴 경우(#245): 그려짐 콜백은 오지만 창 초점이 오지 않는다 ----
+
+    /**
+     * 에뮬레이터 API 30·33에서 잰 것: 설정 앱이 앞이면 창 보임·isShown·보이는 사각형·그려짐 콜백은 홈 화면이 앞일 때와 같고
+     * 창 초점만 오지 않았다. 표의 각 줄은 (그려짐 콜백이 오는가, 초점이 언제 오는가)에 따른 답이다.
+     */
+    @Test
+    fun overlayGateNeedsWindowFocusTable() {
+        data class Case(val title: String, val drawn: Boolean, val focus: String, val expected: List<Boolean>, val log: String?)
+        listOf(
+            Case("홈 화면이 앞: 그려지고 초점이 이미 있다", true, "now", listOf(true), null),
+            Case("홈 화면이 앞: 그려진 뒤 초점이 시간 안에 온다", true, "late", listOf(true), null),
+            Case("설정 앱이 앞(오버레이 숨김): 그려졌지만 초점이 안 온다", true, "never", listOf(false), "host confirm_no_focus"),
+            Case("초점이 시간이 지난 뒤에 온다", true, "after_timeout", listOf(false), "host confirm_no_focus"),
+            Case("그려짐 콜백이 안 온다", false, "now", listOf(false), "host confirm_timeout"),
+        ).forEach { c ->
+            val r = HostRig().shown()
+            r.window.focused = c.focus == "now"
+            val out = r.confirm()
+            if (c.drawn) r.drawCallback()
+            when (c.focus) {
+                "late" -> { r.scheduler.advance(300); r.window.gainFocus() }
+                "after_timeout" -> { r.scheduler.advance(HostController.CONFIRM_TIMEOUT_MS); r.window.gainFocus() }
+            }
+            r.scheduler.advance(HostController.CONFIRM_TIMEOUT_MS)
+            assertEquals(c.title, c.expected, out)
+            if (c.log != null) assertTrue("${c.title}: 로그 ${c.log}", r.logs.contains(c.log))
+        }
+    }
+
+    @Test
+    fun focusAfterShrinkIsStale() {
+        val r = HostRig().shown()
+        r.window.focused = false
+        val out = r.confirm()
+        r.drawCallback()
+        r.host.setCallVisible(false) // 초점을 기다리는 사이 호출이 닫혔다
+        r.window.gainFocus()
+        assertEquals(listOf(false), out)
+    }
+
+    @Test
+    fun focusAfterScreenOffIsFalse() {
+        val r = HostRig().shown()
+        r.window.focused = false
+        val out = r.confirm()
+        r.drawCallback()
+        r.screenOn = false
+        r.window.gainFocus()
+        assertEquals(listOf(false), out)
+    }
+
+    @Test
+    fun focusIsAskedOnlyAfterDrawn() {
+        val r = HostRig().shown()
+        r.confirm()
+        assertFalse("그려지기 전에는 초점을 묻지 않는다", r.window.journal.contains("focus?"))
+        r.drawCallback()
+        assertEquals("focus?", r.window.journal.last())
+    }
+
+    @Test
+    fun activityGateDoesNotWaitForOverlayFocus() {
+        val r = HostRig().shownInActivity()
+        r.window.focused = false
+        val out = r.confirm()
+        r.activityDrawCallback()
+        assertEquals("앱 화면 방식은 오버레이 초점과 상관없다", listOf(true), out)
+        assertFalse(r.window.journal.contains("focus?"))
     }
 
     @Test

@@ -15,6 +15,9 @@ enum class HostState { ACTIVITY, NO_PERMISSION, DETACHED, ATTACH_FAILED, SMALL, 
  * - [confirmDrawn]은 창이 붙어 있고 전체 크기이며 화면이 켜져 있을 때만 `postVisualStateCallback`을 요청한다.
  *   콜백이 오면 **그 순간에도** 같은 조건이 맞고 요청 뒤 창이 바뀌지 않았을 때만 참을 준다. 시간 안에 안 오면 거짓.
  *   오래된 콜백(줄였거나, 다시 만들었거나, 시간이 지난 것)은 무시한다(거짓 도달 금지, 절대 규칙 8).
+ * - 오버레이 방식은 그려짐 콜백만으로는 모자란다: 설정 앱처럼 다른 앱의 오버레이를 숨기는 화면이 앞에 있으면 창은 붙어 있고
+ *   그려짐 콜백도 오지만 화면에는 없다(#245). 그래서 그려진 뒤 전체 크기 창이 **창 초점**을 받을 때까지 같은 시간 안에서 기다린다
+ *   ([WindowPort.awaitFocus]). 시스템은 숨긴 창에 초점을 주지 않는다. 초점이 오지 않으면 거짓이고 `RECEIVED`까지만 남는다.
  * - 앱 화면(MainActivity)이 앞에 있으면 권한과 상관없이 같은 WebView를 그 화면의 틀에 붙여 대기 화면과 호출을 거기에
  *   띄운다([ActivityPort]). 오버레이 창이 붙어 있었으면 창만 떼고(WebView는 살린다) 옮긴다. 권한이 있을 때 오버레이만 쓰면
  *   평소 창이 1x1이라 앱 화면이 비어 보인다(2026-12-30 A13 칠판).
@@ -119,21 +122,34 @@ class HostController(
             if (value) unconfirmedInActivity = false
             result(value)
         }
+        var waitingFocus = false
         cancel = scheduler.postDelayed(confirmTimeoutMs) {
-            note("confirm_timeout")
+            // 그려졌는데 초점이 끝내 오지 않았다: 시스템이 오버레이를 숨긴 것으로 본다(#245)
+            note(if (waitingFocus) "confirm_no_focus" else "confirm_timeout")
             finish(false)
         }
-        val drawn = {
-            if (!done) {
-                if (epoch != mine) {
-                    note("confirm_stale")
+        fun fresh(): Boolean {
+            if (done) return false
+            if (epoch == mine) return true
+            note("confirm_stale")
+            finish(false)
+            return false
+        }
+        if (activityShown) {
+            activity.requestVisualState { if (fresh()) finish(canShowNow()) }
+            return
+        }
+        window.requestVisualState {
+            if (fresh()) {
+                if (!canShowNow()) {
                     finish(false)
                 } else {
-                    finish(canShowNow())
+                    // 그려졌어도 시스템이 창을 숨겼을 수 있다. 초점이 오면(창이 실제로 보이면) 참. 안 오면 위의 시간 초과가 거짓을 준다.
+                    waitingFocus = true
+                    window.awaitFocus { if (fresh()) finish(canShowNow()) }
                 }
             }
         }
-        if (activityShown) activity.requestVisualState(drawn) else window.requestVisualState(drawn)
     }
 
     /**

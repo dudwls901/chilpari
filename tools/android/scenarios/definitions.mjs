@@ -7,6 +7,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createUi, findText, findTextStarting, findDesc, focusedOn } from './ui.mjs';
+import { changedFraction, CALL_COVERS_FRACTION } from './screen-truth.mjs';
 import { FAKE_TOKEN, FAKE_NEIS_KEY, FAKE_PERIODS_PER_DAY, fakeSubject } from '../../fake-board-server.mjs';
 
 const DISPLAY_WAIT_MS = 20000;
@@ -593,7 +594,9 @@ export const SCENARIOS = [
     id: 2,
     name: '다른 앱이 앞에 있을 때 (오버레이 권한 있음/없음, 앱 화면이 앞이면 권한과 상관없이 앱 화면)',
     async run(ctx, t) {
-      // (a) 권한 있음: 다른 앱이 앞에 있어도 오버레이로 뜨고 보고된다
+      // (a) 권한 있음, 다른 앱이 앞에: 오버레이로 띄운다. 다만 앞의 앱이 다른 앱의 오버레이를 숨기면(에뮬레이터의 설정 앱,
+      // mForceHideNonSystemOverlayWindow) 창은 붙어 있어도 화면에 없다. 그때는 RECEIVED까지만 남아야 한다(#245, 절대 규칙 8).
+      // 화면에 정말 있는지는 WebView 글자 점검이 아니라 창 관리자 상태와 화면 캡처 픽셀로 본다(screen-truth.mjs).
       await ctx.setup({ overlay: 'allow' });
       ctx.foreignAppFront();
       await sleep(2500);
@@ -601,16 +604,55 @@ export const SCENARIOS = [
       // 대기 중 오버레이 창은 1x1이지만 그 안의 페이지는 화면 폭으로 배치돼 있어야 한다(1px 폭으로 배치되면 키운 뒤 확대돼 보였다)
       const idle = await ctx.until(async () => { const p = await ctx.probe(SIZE_PROBE); return fillsScreen(ctx, p) ? p : null; }, 10000, 700);
       t.check('권한 있음: 대기 중(1x1 창)에도 페이지는 화면 폭으로 배치돼 있다', !!idle, sizeText(idle ?? (await ctx.probe(SIZE_PROBE))));
+      const before = ctx.rawScreen();
       const a = await ctx.seed(2, 'allow');
-      await expectFullDisplay(ctx, t, a, '권한 있음');
-      // 1x1 창에서 기다리다 전체 크기로 키운 오버레이가 확대되지 않고 화면 폭에 맞게 그려진다(2026-12-30 A13 칠판 확대 화면)
-      const big = await ctx.probe(SIZE_PROBE);
-      t.check('권한 있음: 오버레이의 호출 화면이 확대되지 않고 화면 폭에 맞는다', fillsScreen(ctx, big), `${sizeText(big)}, 화면 ${ctx.screen.w}x${ctx.screen.h}`);
+      t.check('권한 있음: RECEIVED 보고', !!(await ctx.waitStage(a, 'RECEIVED', DISPLAY_WAIT_MS)));
+      const grown = await ctx.until(() => { const w = ctx.overlayWindow(); return w.full ? w : null; }, 8000, 400);
+      const win = grown ?? ctx.overlayWindow();
+      await sleep(1000); // 확인(그려짐 + 창 초점, 최대 2초)이 끝날 시간
+      const after = ctx.rawScreen();
+      const changed = changedFraction(before, after);
+      const changedText = changed === null ? '캡처 비교 없음' : `화면 ${Math.round(changed * 100)}% 바뀜`;
       await shot(ctx, '2a-overlay-call');
-      a.closedAtMs = Date.now();
-      ctx.tapCenter();
+      t.check('권한 있음: 호출로 오버레이 창이 전체 크기가 됐다', win.found && win.full, JSON.stringify(win));
+      if (win.forceHidden || !win.onScreen) {
+        // 시스템이 오버레이를 숨겼다: 표시 시도를 보고하면 거짓 도달이다
+        a.expect = 'received_only';
+        t.check('숨겨진 오버레이: 화면 캡처에도 호출이 없다', changed === null || changed < CALL_COVERS_FRACTION, changedText);
+        const shown = await ctx.waitStage(a, 'DISPLAYED', 4000);
+        t.check('숨겨진 오버레이: DISPLAYED가 없다(초점이 오지 않아 확인이 거짓)', !shown);
+        t.check('숨겨진 오버레이: 앱이 초점을 못 받아 확인을 거짓으로 끝냈다(host confirm_no_focus)', ctx.logLines(/host confirm_no_focus/).length >= 1);
+        // 숨겨진 창은 터치를 받지 못하므로 누르지 않는다(누르면 앞의 설정 앱이 받는다). 다음 구간의 setup이 앱을 지운다
+      } else {
+        await expectFullDisplay(ctx, t, a, '권한 있음');
+        t.check('권한 있음: 창 관리자 기준 오버레이가 화면에 있다', win.onScreen, JSON.stringify(win));
+        t.check('권한 있음: 화면 캡처에서 호출 화면이 화면을 덮었다', changed === null || changed >= CALL_COVERS_FRACTION, changedText);
+        // 1x1 창에서 기다리다 전체 크기로 키운 오버레이가 확대되지 않고 화면 폭에 맞게 그려진다(2026-12-30 A13 칠판 확대 화면)
+        const big = await ctx.probe(SIZE_PROBE);
+        t.check('권한 있음: 오버레이의 호출 화면이 확대되지 않고 화면 폭에 맞는다', fillsScreen(ctx, big), `${sizeText(big)}, 화면 ${ctx.screen.w}x${ctx.screen.h}`);
+        a.closedAtMs = Date.now();
+        ctx.tapCenter();
+      }
       await sleep(1500);
       await t.judge('권한 있음 구간');
+      // (a2) 에뮬레이터: 홈 화면이 앞이면(오버레이를 숨기지 않음) 같은 오버레이가 보이고 표시 시도를 보고한다. 폰은 (a)가 이미 홈 화면이다.
+      if (ctx.kind !== 'phone') {
+        await ctx.setup({ overlay: 'allow' });
+        ctx.adb.sh('input', 'keyevent', 'KEYCODE_HOME');
+        await sleep(2500);
+        const homeBefore = ctx.rawScreen();
+        const h = await ctx.seed(1, 'allow-home'); // 가짜 명단은 반마다 1~4번
+        await expectFullDisplay(ctx, t, h, '권한 있음·홈 화면');
+        const hw = ctx.overlayWindow();
+        const hc = changedFraction(homeBefore, ctx.rawScreen());
+        t.check('권한 있음·홈 화면: 창 관리자 기준 오버레이가 화면에 있다', hw.found && hw.onScreen && !hw.forceHidden, JSON.stringify(hw));
+        t.check('권한 있음·홈 화면: 화면 캡처에서 호출 화면이 화면을 덮었다', hc === null || hc >= CALL_COVERS_FRACTION, hc === null ? '캡처 비교 없음' : `화면 ${Math.round(hc * 100)}% 바뀜`);
+        await shot(ctx, '2a-home-overlay-call');
+        h.closedAtMs = Date.now();
+        ctx.tapCenter();
+        await sleep(1500);
+        await t.judge('권한 있음·홈 화면 구간');
+      }
       // (b) 권한 없음, 다른 앱이 앞에: 화면에 못 띄우므로 수신까지만 보고한다(표시 시도 없음)
       await ctx.setup({ overlay: 'deny' });
       ctx.foreignAppFront();

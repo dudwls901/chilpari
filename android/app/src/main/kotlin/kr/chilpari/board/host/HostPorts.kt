@@ -1,16 +1,20 @@
 package kr.chilpari.board.host
 
-/** 창 크기. 평소는 1x1(터치 없음), 호출이 뜨면 전체 화면(터치 받음). */
+/** 창 크기. 평소는 1x1(터치·초점 없음), 호출이 뜨면 전체 화면(터치·초점 받음). */
 enum class WindowSize { SMALL, FULL }
 
-/** 창 파라미터를 Android 상수 없이 표현한 값. 글루가 `WindowManager.LayoutParams`로 옮긴다. */
-data class WindowSpec(val width: Int, val height: Int, val touchable: Boolean) {
+/**
+ * 창 파라미터를 Android 상수 없이 표현한 값. 글루가 `WindowManager.LayoutParams`로 옮긴다.
+ * [focusable]: 전체 화면일 때만 창 초점을 받는다. 초점은 시스템이 그 창을 실제로 화면에 보일 때만 주므로, 호출이 정말 보이는지
+ * 확인하는 신호로 쓴다([WindowPort.awaitFocus], #245). 평소 1x1 창은 다른 앱의 키 입력을 빼앗지 않게 초점을 받지 않는다.
+ */
+data class WindowSpec(val width: Int, val height: Int, val touchable: Boolean, val focusable: Boolean) {
     companion object {
         const val MATCH_PARENT = -1
 
         fun of(size: WindowSize): WindowSpec = when (size) {
-            WindowSize.SMALL -> WindowSpec(1, 1, touchable = false)
-            WindowSize.FULL -> WindowSpec(MATCH_PARENT, MATCH_PARENT, touchable = true)
+            WindowSize.SMALL -> WindowSpec(1, 1, touchable = false, focusable = false)
+            WindowSize.FULL -> WindowSpec(MATCH_PARENT, MATCH_PARENT, touchable = true, focusable = true)
         }
     }
 }
@@ -36,6 +40,13 @@ interface WindowPort {
      * 붙어 있지 않은 WebView는 콜백이 오지 않으므로(스파이크 #84) 부르지 않는다.
      */
     fun requestVisualState(onDrawn: () -> Unit)
+
+    /**
+     * 붙은 오버레이 창이 창 초점을 받으면(이미 받았으면 곧바로) [onFocused]를 한 번 부른다. 초점을 받지 못하면 부르지 않는다.
+     * 시스템이 다른 앱의 오버레이를 숨기는 동안(설정 앱 등이 앞에 있을 때, `mForceHideNonSystemOverlayWindow`) 창의 보임·그려짐
+     * 콜백은 그대로 오지만 초점은 오지 않는다(#245, 에뮬레이터 API 30·33에서 잼). 창을 떼면 기다리던 것은 버린다.
+     */
+    fun awaitFocus(onFocused: () -> Unit)
 }
 
 fun interface OverlayPermission {
