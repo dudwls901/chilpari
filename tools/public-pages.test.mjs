@@ -15,7 +15,7 @@ const REPO = readRepo();
 const PUB = readPublicSources();
 const TEMPLATE = readTemplateUrl(PUB.serverReadme);
 // 사람용 페이지 전부(2026-12-30: 서비스 마스터 페이지). /update/는 스크립트가 있는 도구라 따로 시험한다
-const PAGES = ['index.html', 'install/index.html', 'guides/index.html', 'intro/index.html', 'faq/index.html', 'changes/index.html', 'guide/index.html', 'guide/teacher/index.html', 'contact/index.html'];
+const PAGES = ['index.html', 'install/index.html', 'guides/index.html', 'intro/index.html', 'faq/index.html', 'changes/index.html', 'guide/index.html', 'guide/teacher/index.html', 'guide/successor/index.html', 'contact/index.html'];
 
 test('전체 사이트: 화면 코드 묶음 파일은 buildSite 결과와 글자 하나까지 같고, 사람용 페이지가 더해진다', () => {
   const site = buildSite({ ...REPO, privateKeyPem: null });
@@ -134,6 +134,11 @@ test('링크·그림 바꾸기: 표 기반', () => {
   for (const [href, want] of cases) assert.equal(link(href), want, href);
   const teacherLink = makeLinkRewriter({ out: 'guide/teacher/index.html', templateUrl: 'T' });
   assert.equal(teacherLink('install-guide.md'), '../');
+  const successorLink = makeLinkRewriter({ out: 'guide/successor/index.html', templateUrl: 'T' });
+  assert.equal(successorLink('install-guide.md'), '../');
+  assert.equal(successorLink('teacher-guide.md'), '../teacher/');
+  assert.equal(successorLink('../public-site/contact/index.html'), '../../contact/');
+  assert.equal(successorLink('../server/README.md'), 'T');
   const used = new Set();
   const img = makeImageRewriter({ out: 'guide/teacher/index.html', used });
   assert.equal(img('images/install/01-copy.png'), '../images/01-copy.png');
@@ -169,6 +174,21 @@ test('소개 페이지: 가명만, 시범 단계 표시, 시작하기·교사 �
   // 그림 속 이름은 core/pseudonym.js처럼 실제 성씨로 쓰이지 않는 글자로 시작한다
   for (const name of ['별하율', '숲지윤', '솔도현', '샘예린']) assert.ok(html.includes(name), name);
   assert.ok(!/무료|요금|원\/월|개 학교가|학교에서 사용 중/.test(html), '확인되지 않은 주장(가격·학교 수)이 없다');
+});
+
+test('담당 선생님 안내(인수인계): guide/successor/로 나가고 가이드 모음에서 가며, 저장소 상대 링크가 사이트 안을 가리킨다', () => {
+  const files = buildPublicPages(PUB);
+  const html = files['guide/successor/index.html'];
+  assert.match(html, /<title>칠팔이 담당 선생님 안내 \(인수인계\) · 칠팔이<\/title>/);
+  assert.ok(html.includes(`href="${TEMPLATE}"`), '템플릿 사본 만들기 링크');
+  assert.ok(html.includes('href="../"') && html.includes('href="../teacher/"'), '설치 안내·선생님 안내로');
+  assert.ok(html.includes('href="../../contact/"'), '문의·소식 페이지로(인스타그램 아이디는 그 페이지에만)');
+  assert.ok(!html.includes('server/README.md"') && !html.includes('public-site/'), '저장소 상대 링크가 남지 않는다');
+  assert.match(html, /<a href="\.\.\/\.\.\/guides\/" aria-current="true">가이드<\/a>/);
+  assert.ok(files['guides/index.html'].includes('href="../guide/successor/"'), '가이드 모음 타일');
+  // 인스타그램 아이디는 public-site/contact/config.js 한 곳에만 둔다
+  const id = readContactConfig(PUB.contact.config).instagramId;
+  if (id) assert.ok(!PUB.guides['successor-guide.md'].includes(id), '안내 원본에 아이디를 쓰지 않는다');
 });
 
 test('docs: 설치 안내와 선생님 안내가 저장소에 있고 # 제목이 있다', () => {
