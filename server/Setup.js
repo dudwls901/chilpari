@@ -27,6 +27,7 @@ function onOpen() {
     .addItem('NEIS 상태 확인', 'menuNeisStatus')
     .addItem('화면 자동 업데이트 켜기·끄기', 'menuScreenUpdate')
     .addItem('서버 업데이트', 'menuServerUpdate')
+    .addItem('데이터 이전', 'menuHandover')
     .addSeparator()
     .addItem('초기화', 'menuInit')
     .addItem('연결 코드 보기 (예비)', 'menuConnectionCode')
@@ -35,8 +36,10 @@ function onOpen() {
     .addItem('교사용 열쇠 새로 만들기', 'menuTeacherKeyRenew')
     .addItem('칠판 토큰 새로 만들기', 'menuBoardTokenRenew')
     .addToUi();
-  // 오른쪽 아래 알림은 한 번에 하나: 처음 설정이 덜 됐으면 그 안내(server/SetupWizard.js), 아니면 새 버전 알림(server/Version.js). 둘 다 외부 요청은 하지 않는다
-  if (!setupNoticeOnOpen_()) releaseNoticeOnOpen_();
+  // 오른쪽 아래 알림은 한 번에 하나: 시트 주인이 바뀌었는데 웹앱이 아직 이전 주인으로 돌면 그 안내(server/Handover.js, 이전 담당자가 빠지면 멈추므로 먼저),
+  // 처음 설정이 덜 됐으면 그 안내(server/SetupWizard.js), 아니면 새 버전 알림(server/Version.js),
+  // 모두 없고 백업이 오래됐으면 백업 알림(server/Handover.js, 한 달에 한 번). 모두 외부 요청은 하지 않는다
+  if (!ownerNoticeOnOpen_() && !setupNoticeOnOpen_() && !releaseNoticeOnOpen_()) backupNoticeOnOpen_();
 }
 
 function menuInit() {

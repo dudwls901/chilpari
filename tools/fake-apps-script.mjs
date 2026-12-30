@@ -9,7 +9,7 @@ const SERVER_DIR = new URL('../server/', import.meta.url);
 
 // vm 안에서 만든 배열은 이 파일의 배열과 종류가 달라서, 값만 비교할 때 쓴다
 function htmlOutput(content) {
-  const out = { content, title: '', meta: {}, width: null, height: null, getContent: () => out.content, setTitle(t) { out.title = t; return out; }, addMetaTag(k, v) { out.meta[k] = v; return out; }, setWidth(w) { out.width = w; return out; }, setHeight(h) { out.height = h; return out; } };
+  const out = { content, title: '', meta: {}, favicon: '', width: null, height: null, getContent: () => out.content, setTitle(t) { out.title = t; return out; }, setFaviconUrl(u) { out.favicon = u; return out; }, addMetaTag(k, v) { out.meta[k] = v; return out; }, setWidth(w) { out.width = w; return out; }, setHeight(h) { out.height = h; return out; } };
   return out;
 }
 
@@ -65,7 +65,7 @@ export function fakeSheet(name, { header = null, rows = 1000, hasContent = false
 }
 
 // answers: { prompts: [{ button: 'OK'|'CANCEL', text }], alerts: ['YES'|'NO'] } 를 앞에서부터 하나씩 쓴다
-export function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, sheets = [], answers = {}, uuids = [], lockTimeout = false, cacheFails = false, cacheInit = {}, props = {}, initialTriggers = [], triggerFails = false, fetchHandler = null, webApps = null, serverUrl = 'https://script.google.com/macros/s/EXAMPLE/exec', teacherKey = TEST_TEACHER_KEY, dir = SERVER_DIR, patch = {} } = {}) {
+export function setup({ email = 'admin@example.com', editors = ['admin@example.com'], owner = null, runAs = null, sheets = [], answers = {}, uuids = [], lockTimeout = false, cacheFails = false, cacheInit = {}, props = {}, initialTriggers = [], triggerFails = false, fetchHandler = null, webApps = null, serverUrl = 'https://script.google.com/macros/s/EXAMPLE/exec', teacherKey = TEST_TEACHER_KEY, dir = SERVER_DIR, patch = {} } = {}) {
   // 교사용 링크 열쇠: 기본은 열쇠가 있는 서버(TEST_TEACHER_KEY). 이행 중인 서버(열쇠 없음)를 시험할 때만 teacherKey: null
   if (teacherKey !== null && !('TEACHER_KEY' in props)) props.TEACHER_KEY = teacherKey;
   const alerts = [];
@@ -76,13 +76,16 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   const list = [...sheets];
   const promptAnswers = [...(answers.prompts ?? [])];
   const alertAnswers = [...(answers.alerts ?? [])];
+  // 계정: active는 지금 시트·메뉴를 쓰는 사람, runAs는 웹앱이 실행되는 계정("나로 실행"의 나, 마지막으로 배포한 사람).
+  // 웹앱(?page=…)으로 들어온 요청을 돌리는 동안만 실행 계정(getEffectiveUser)이 runAs가 된다. 시험이 session.runAs·session.active·session.owner를 바꿔 담당자 바꾸기를 흉내 낸다
+  const session = { active: email, runAs: runAs ?? owner ?? email, effective: null, owner };
   const ss = {
     getSheetByName: (n) => list.find((s) => s.getName() === n) ?? null,
     getSheets: () => [...list],
     insertSheet: (n) => { const s = fakeSheet(n); list.push(s); return s; },
     deleteSheet: (s) => { list.splice(list.indexOf(s), 1); },
     getEditors: () => editors.map((e) => ({ getEmail: () => e })),
-    getOwner: () => (owner ? { getEmail: () => owner } : null),
+    getOwner: () => (session.owner ? { getEmail: () => session.owner } : null),
     toast: (msg, title, sec) => { toasts.push({ msg, title, sec }); }, // 시트 오른쪽 아래 알림 (단순 트리거 onOpen에서도 쓸 수 있다)
   };
   const ui = {
@@ -111,12 +114,17 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   // 주지 않으면 fetchHandler가 없을 때만 serverUrl이 이 코드로 답한다(= 최신 코드로 배포됨). fetchHandler가 있으면 그쪽이 답한다.
   const noNetwork = () => { throw new Error('네트워크 없음 (시험용)'); };
   const apps = webApps ?? (fetchHandler || !serverUrl ? {} : { [serverUrl]: 'live' });
+  const asWebApp = (fn) => {
+    const before = session.effective;
+    session.effective = session.runAs;
+    try { return fn(); } finally { session.effective = before; }
+  };
   const webAppAnswer = (url) => {
     const q = String(url).indexOf('?page=listcheck&');
     if (q < 0) return null;
     const state = apps[String(url).slice(0, q)];
     if (state === undefined) return webApps ? { code: 404, body: 'Not Found' } : null;
-    if (state === 'live') return { code: 200, body: vm.runInContext(`doGet(${JSON.stringify({ parameter: Object.fromEntries(new URL(url).searchParams) })})`, sandbox).text };
+    if (state === 'live') return { code: 200, body: asWebApp(() => vm.runInContext(`doGet(${JSON.stringify({ parameter: Object.fromEntries(new URL(url).searchParams) })})`, sandbox).text) };
     if (state === 'old') return { code: 200, body: '<!DOCTYPE html><html>옛 화면</html>' };
     if (state === 'down') throw new Error('네트워크 없음 (시험용)');
     return { code: state, body: 'Not Found' };
@@ -128,7 +136,7 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   let uuidCount = 0;
   const sandbox = {
     SpreadsheetApp: { getUi: () => ui, getActiveSpreadsheet: () => ss, flush: () => events.push('flush') },
-    Session: { getActiveUser: () => ({ getEmail: () => email }) },
+    Session: { getActiveUser: () => ({ getEmail: () => session.active }), getEffectiveUser: () => ({ getEmail: () => session.effective ?? session.active }) },
     Utilities: {
       DigestAlgorithm: { SHA_256: 'SHA_256' },
       Charset: { UTF_8: 'UTF_8' },
@@ -203,7 +211,7 @@ export function setup({ email = 'admin@example.com', editors = ['admin@example.c
   const files = readdirSync(dir).filter((f) => f.endsWith('.js')).sort((a, b) => (a === 'core_generated.js' ? -1 : b === 'core_generated.js' ? 1 : a.localeCompare(b)));
   // patch: { 파일이름: (원문) => 고친 글 } 시험에서 상수(예: DIRECTORY_URL)를 바꿔 불러올 때만 쓴다
   for (const f of files) vm.runInContext((patch[f] ?? ((x) => x))(readFileSync(new URL(f, dir), 'utf8')), sandbox, { filename: f });
-  return { sandbox, ss, list, alerts, prompts, menus, dialogs, toasts, events, cache, props, triggers, fetched, fetchOptions, run: (code) => vm.runInContext(code, sandbox) };
+  return { sandbox, ss, list, alerts, prompts, menus, dialogs, toasts, events, cache, props, triggers, fetched, fetchOptions, session, asWebApp, run: (code) => vm.runInContext(code, sandbox) };
 }
 
 // 보드·교사용 화면(doGet이 내려 준 HTML)에서 내장본 스크립트를 꺼낸다: [화면용 core, 서버가 끼워 주는 값 + 화면 JS].

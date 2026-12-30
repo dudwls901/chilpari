@@ -196,20 +196,38 @@ export function mealView(info) {
   return { state: 'none', tag: '', kcal: '', dishes: [] };
 }
 
-// 학사일정 칸: [{ d: '오늘' | 'D-3', title, sub, today }] (오늘 것이 먼저). 모양이 틀리면 빈 배열.
+// 학사일정 칸에 보일 범위 (2026-12-30 현장 확인 뒤): 오늘부터 7일 뒤(D-7)까지, 많아야 5개. 카드는 이 개수가 잘리지 않고 들어가게 잡는다.
+export const EVENT_DAYS = 7;
+export const EVENT_MAX = 5;
+
+// 학사일정 칸: [{ d: '오늘' | 'D-3', title, sub, today }]. 고르는 규칙:
+// - 오늘 일정(today, 또는 upcoming의 dday 0)은 '오늘'로 표시하고 맨 앞에 둔다.
+// - 다가오는 일정은 D-1 ~ D-EVENT_DAYS만, 가까운 날부터(같은 날은 받은 순서).
+// - 모두 합쳐 EVENT_MAX개까지. 넘치는 것은 버린다(카드 아래로 잘려 보이지 않게).
+// 모양이 틀린 항목은 건너뛰고, info가 틀리면 빈 배열.
 export function eventItems(info, todayYmd) {
   const ev = info && typeof info === 'object' ? info.events : null;
-  const out = [];
-  if (!ev || ev.status !== 'ok') return out;
-  for (const t of Array.isArray(ev.today) ? ev.today : []) out.push({ d: '오늘', title: String(t), sub: '', today: true });
-  for (const u of Array.isArray(ev.upcoming) ? ev.upcoming : []) {
-    if (!u || !Number.isInteger(u.dday)) continue;
-    let sub = '';
-    if (typeof todayYmd === 'string' && /^\d{8}$/.test(todayYmd) && u.dday >= 0 && u.dday < 400) {
-      const ymd = addDaysYmd(todayYmd, u.dday);
-      sub = `${Number(ymd.slice(4, 6))}/${Number(ymd.slice(6, 8))} ${DOW[new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8))).getUTCDay()]}`;
-    }
-    out.push({ d: formatDday(u.dday), title: String(u.title), sub, today: false });
+  if (!ev || ev.status !== 'ok') return [];
+  const picked = [];
+  for (const t of Array.isArray(ev.today) ? ev.today : []) {
+    if (typeof t === 'string' && t !== '') picked.push({ dday: 0, title: t });
   }
-  return out;
+  for (const u of Array.isArray(ev.upcoming) ? ev.upcoming : []) {
+    if (!u || !Number.isInteger(u.dday) || u.dday < 0 || u.dday > EVENT_DAYS || typeof u.title !== 'string' || u.title === '') continue;
+    picked.push({ dday: u.dday, title: u.title });
+  }
+  const dated = typeof todayYmd === 'string' && /^\d{8}$/.test(todayYmd);
+  return picked
+    .map((e, i) => ({ ...e, i }))
+    .sort((a, b) => a.dday - b.dday || a.i - b.i)
+    .slice(0, EVENT_MAX)
+    .map(({ dday, title }) => {
+      if (dday === 0) return { d: '오늘', title, sub: '', today: true };
+      let sub = '';
+      if (dated) {
+        const ymd = addDaysYmd(todayYmd, dday);
+        sub = `${Number(ymd.slice(4, 6))}/${Number(ymd.slice(6, 8))} ${DOW[new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8))).getUTCDay()]}`;
+      }
+      return { d: formatDday(dday), title, sub, today: false };
+    });
 }

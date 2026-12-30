@@ -12,6 +12,8 @@ import android.os.Looper
 import android.util.Log
 import kr.chilpari.board.appinfo.AndroidAppFacts
 import kr.chilpari.board.appinfo.AppInfoAssembler
+import kr.chilpari.board.boot.AndroidWatchdogAlarm
+import kr.chilpari.board.boot.ServiceWatchdog
 import kr.chilpari.board.bridge.BoardBridge
 import kr.chilpari.board.bridge.BridgeCore
 import kr.chilpari.board.bridge.DisplayGate
@@ -47,6 +49,7 @@ import kr.chilpari.board.service.DefaultPollerFactory
 import kr.chilpari.board.service.MonitorWaiter
 import kr.chilpari.board.service.PollLoop
 import kr.chilpari.board.service.PollWorker
+import kr.chilpari.board.service.HostState
 import kr.chilpari.board.service.PollerHostHolder
 import kr.chilpari.board.service.PollerSettingsSource
 import kr.chilpari.board.service.ServiceController
@@ -58,6 +61,8 @@ import kr.chilpari.board.signal.SignalEvent
 import kr.chilpari.board.signal.SignalHub
 import kr.chilpari.board.signal.SignalPollerObserver
 import kr.chilpari.board.signal.SystemSignalWatchers
+import kr.chilpari.board.update.AndroidPostUpdate
+import kr.chilpari.board.update.AndroidUpdater
 
 /**
  * 폴링 포그라운드 서비스(spec-poc2 3-4). 시스템 콜백을 [ServiceController]에 넘기기만 하는 얇은 껍데기다.
@@ -71,6 +76,19 @@ class BoardService : Service() {
     private var watchers: SystemSignalWatchers? = null
     private var host: MainThreadHost? = null
     private var speech: AndroidSpeech? = null
+    private var watchdog: AndroidWatchdogAlarm? = null
+    private val updateMain = Handler(Looper.getMainLooper())
+
+    /**
+     * 칠판은 며칠씩 켜 두므로 앱 화면이 새로 열릴 때만 확인하면 새 판을 늦게 안다. 몇 시간마다 '하루 한 번' 조용한 확인을 불러
+     * (하루가 안 지났으면 아무것도 하지 않는다) 바닥 줄의 `새 버전` 표시가 따라가게 한다. 창·알림·설치는 없다.
+     */
+    private val quietCheck = object : Runnable {
+        override fun run() {
+            AndroidUpdater.checkQuietlyIfDue(this@BoardService)
+            updateMain.postDelayed(this, QUIET_CHECK_EVERY_MS)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -81,8 +99,11 @@ class BoardService : Service() {
         val store = SettingsStores.create(applicationContext)
         val main = Handler(Looper.getMainLooper())
         val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        val alarm = AndroidWatchdogAlarm(this, log).also { watchdog = it }
         val signals = SignalHub.sink(this)
         signals.record(SignalEvent.ServiceStart)
+        AndroidPostUpdate.sync(this) // 업데이트 뒤 첫 실행이면 확인 문구를 남긴다(칠판 화면이 열릴 때 보인다)
+        updateMain.postDelayed(quietCheck, QUIET_CHECK_FIRST_MS)
         watchers = SystemSignalWatchers(this, signals, SignalHub.gate(this), foregroundAllowed = debuggable).also { it.start() }
         val hostParts = buildHost(store, log, main, debuggable)
         host = hostParts?.host
@@ -105,7 +126,11 @@ class BoardService : Service() {
                 PollWorker(PollLoop(poller, waiter, log), waiter, onEnded)
             },
             log = log,
-            onStopped = { reason -> if (reason == StopReason.BAD_TOKEN) main.post { openReconnect(log) } },
+            onStopped = { reason ->
+                // 사람이 고쳐야 하는 까닭이면 감시 알람(#123)도 푼다. 그 밖(밖에서 내려짐 등)은 알람이 다시 시작해 본다.
+                if (!ServiceWatchdog.keepsArmedAfter(reason)) alarm.disarm()
+                if (reason == StopReason.BAD_TOKEN) main.post { openReconnect(log) }
+            },
         )
     }
 
@@ -176,10 +201,13 @@ class BoardService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // intent가 null이면 시스템이 죽은 서비스를 되살린 것이다(START_STICKY).
         controller?.onStartCommand(restart = intent == null)
+        // 도는 동안 감시 알람(#123)을 걸어 둔다. 프로세스가 죽고 시스템의 재시작 예약이 취소돼도 알람이 다시 시작한다.
+        if (PollerHostHolder.host.state() == HostState.RUNNING) watchdog?.arm()
         return START_STICKY
     }
 
     override fun onDestroy() {
+        updateMain.removeCallbacks(quietCheck)
         watchers?.stop()
         watchers = null
         SignalHub.sink(this).record(SignalEvent.ServiceStop)
@@ -195,6 +223,8 @@ class BoardService : Service() {
 
     companion object {
         private const val TAG = "ChilpariService"
+        private const val QUIET_CHECK_FIRST_MS = 60_000L
+        private const val QUIET_CHECK_EVERY_MS = 6L * 60 * 60 * 1000
 
         /** `startForegroundService`로 시작한다. 시스템이 지금 시작을 허락하지 않으면(백그라운드 제한) false. */
         fun start(context: Context): Boolean = try {

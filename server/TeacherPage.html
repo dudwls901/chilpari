@@ -44,6 +44,14 @@
     둘 중 하나라도 없으면 위 요청 카드로 승인하라는 안내만 보인다(외부 QR 해독 코드는 넣지 않는다). 카메라는 찾으면, 닫으면, 60초가 지나면 끈다.
   - 머리줄 `사용법`: 교사 안내(개발자 공개 페이지의 정적 안내)로 가는 링크. 주소는 서버가 SCREEN_PAGE_URL에서 만들어 끼우고(TEACHER_GUIDE_URL, 이 파일에 주소 없음),
     새 탭(target="_blank")으로 열며 referrer를 보내지 않는다(rel="noopener noreferrer", referrerpolicy="no-referrer"). 이 화면 주소의 열쇠(&k=)가 개발자 쪽으로 가지 않게.
+  - 바닥 `문의·소식 ↗`(2026-12-30 결정): 개발자 공개 페이지의 문의·소식 페이지(contact/)로 가는 작은 링크. 주소는 서버가 SCREEN_PAGE_URL에서 만들어 끼우고(CONTACT_URL),
+    `사용법`과 같이 새 탭·opener 없음·referrer 없음으로 연다. 옛 서버(값 없음)나 https가 아닌 값이면 숨긴다.
+  - 바로가기 만들기(2026-12-28 사용자 요청, docs/design-teacher-shortcut.md): 머리줄 `바로가기 만들기`가 기기에 맞는 카드를 연다(논리는 core/shortcut.js).
+    PC(윈도우·맥)는 교사용 링크를 담은 바로가기 파일(.url/.webloc)을 이 브라우저 안에서 만들어 내려받게 하고(어디로도 보내지 않음), 브라우저 메뉴 순서도 함께 보인다.
+    폰은 `홈 화면에 추가` 순서. 앱 안 브라우저(카카오톡 등)는 바로가기를 만들 수 없다고 알리고 카카오톡·안드로이드는 운영체제 주소 형식(kakaotalk://, intent://)으로
+    바깥 브라우저를 연다(다른 웹 서버를 거치지 않음). 어디서나 `링크 복사`. 링크는 서버가 끼운 웹앱 주소(APPROVE_BASE)와 쓰는 열쇠로 만든다(teacherKey_.buildTeacherLink).
+    바로가기(앱 창·홈 화면)로 열렸으면 단추를 숨기고, `다 만들었어요`를 누르면 머리줄 단추를 숨긴다(localStorage chilpari.shortcutHidden, 맨 아래 작은 단추는 남음).
+    앱 안 브라우저면 카드를 한 번 먼저 연다(탭마다 한 번, sessionStorage).
   - 최근 호출 카드(호출ID, 교사가 고른 대상, 시각, 마지막 상태)는 탭을 닫으면 사라지는 sessionStorage에만 둔다. 메시지·장소·보낸사람은 두지 않는다.
   - 화면 코드 업데이트(docs/design-auto-update.md 7장 2단계, server/ScreenUpdate.js): 이 파일은 껍데기와 내장본을 함께 가진다.
     스타일(바로 뒤에 가림 스타일 chilpari-wait)·화면 틀(body 처음부터 chilpari-screen-end 표시까지)·실행되지 않는 글(text/x-chilpari-builtin)의 화면 JS가 내장본이고,
@@ -146,6 +154,11 @@
   #call-target { padding: 12px 16px; border-radius: 18px; background: var(--g2); border: 1px solid var(--line); font-weight: 600; margin-bottom: 4px; }
   #call-btn { flex: 1 1 200px; min-height: 56px; font-size: 19px; font-weight: 700; }
   #class-call-btn { flex: 1 1 140px; min-height: 56px; }
+  /* 장소 칸 안의 지우기 단추: 기억한 장소가 채워져 있는 것이 눈에 띄고 한 번에 지울 수 있게 */
+  .clearable { position: relative; }
+  .clearable input { padding-right: 104px; }
+  .field-clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); min-height: 36px; padding: 4px 12px; font-size: 14px; }
+  .field-clear:active:not(:disabled) { transform: translateY(-50%) scale(.98); }
   #confirm-box { margin-top: 14px; padding: 14px 16px; border: 1px solid rgba(var(--acc-rgb), .55); border-radius: 20px; background: rgba(var(--acc-rgb), .09); }
   #confirm-text { font-weight: 700; margin-bottom: 4px; }
   #classes-retry-btn, #students-retry-btn { margin-top: 6px; }
@@ -169,6 +182,29 @@
   #guide-link { font-size: 15px; font-weight: 600; color: var(--acc-text); text-decoration: none; white-space: nowrap; padding: 4px 2px; }
   #guide-link:hover { text-decoration: underline; }
   #guide-link:focus-visible { outline: 3px solid rgba(var(--acc-rgb), .45); outline-offset: 2px; border-radius: 6px; }
+  /* 바로가기 만들기 카드 */
+  #shortcut-btn { white-space: nowrap; }
+  #shortcut-box { max-width: 1180px; margin: 0 auto 18px; }
+  #shortcut-box.inapp { border-color: rgba(var(--acc-rgb), .55); background: rgba(var(--acc-rgb), .09); }
+  #shortcut-box h2 { margin-bottom: 8px; }
+  #shortcut-box h2::before { content: ""; flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--acc); }
+  #shortcut-steps { margin: 6px 0 4px; padding-left: 1.6em; font-size: 18px; line-height: 1.55; color: var(--ink); }
+  #shortcut-steps li { margin: 4px 0; padding-left: 2px; }
+  #shortcut-steps li::marker { font-weight: 700; color: var(--acc-text); }
+  .shortcut-main { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 4px 0 10px; }
+  .shortcut-main p { margin: 0; flex: 1 1 260px; }
+  a.btn { display: inline-flex; align-items: center; justify-content: center; font-weight: 700; min-height: 52px; padding: 10px 22px; border-radius: 999px; background: var(--acc-btn); color: var(--acc-ink);
+    text-decoration: none; box-shadow: 0 6px 18px rgba(var(--acc-rgb), .28); }
+  a.btn:focus-visible { outline: 3px solid rgba(var(--acc-rgb), .45); outline-offset: 2px; }
+  #shortcut-file-btn { min-height: 52px; font-size: 18px; font-weight: 700; }
+  #shortcut-sub { margin: 12px 0 0; font-weight: 600; color: var(--ink3); font-size: 15px; }
+  #shortcut-link-text { margin-top: 10px; font-size: 14px; }
+  #shortcut-foot { max-width: 1180px; margin: 0 auto; padding: 0 16px 28px; text-align: center; }
+  #contact-foot { max-width: 1180px; margin: 0 auto; padding: 0 16px 28px; text-align: center; }
+  #contact-link { color: var(--ink3); font-size: 14px; font-weight: 600; text-decoration: none; padding: 6px 10px; }
+  #contact-link:hover { text-decoration: underline; }
+  #contact-link:focus-visible { outline: 3px solid rgba(var(--acc-rgb), .45); outline-offset: 2px; border-radius: 6px; }
+  #shortcut-foot button { background: none; border: none; box-shadow: none; color: var(--ink3); font-size: 15px; font-weight: 600; min-height: 40px; padding: 6px 10px; text-decoration: underline; }
   #pair-video { display: block; width: 100%; max-width: 420px; aspect-ratio: 1 / 1; object-fit: cover; margin: 8px auto; border-radius: 20px; background: #000; }
   #key-note { max-width: 1180px; margin: 0 auto 14px; padding: 12px 16px; border-radius: 18px; border: 1px solid rgba(var(--acc-rgb), .55); background: rgba(var(--acc-rgb), .09); color: var(--ink); font-weight: 600; }
 
@@ -269,6 +305,7 @@
     <button id="rename-btn" type="button" class="secondary">이름 바꾸기</button>
   </div>
   <button id="pair-scan-btn" type="button" class="secondary" hidden>칠판 QR 찍기</button>
+  <button id="shortcut-btn" type="button" class="secondary" aria-controls="shortcut-box" hidden>바탕화면에 아이콘 만들기</button>
   <a id="guide-link" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>사용법</a>
   <span id="conn" role="status"></span>
 </header>
@@ -291,6 +328,27 @@
     <video id="pair-video" autoplay muted playsinline hidden></video>
     <div id="pair-scan-msg" class="msg" role="status"></div>
     <div class="row"><button id="pair-scan-close-btn" type="button" class="secondary">닫기</button></div>
+  </section>
+
+  <section id="shortcut-box" aria-labelledby="shortcut-title" hidden>
+    <h2 id="shortcut-title">바탕화면에 아이콘 만들기</h2>
+    <p id="shortcut-reopen-text" hidden>이 창 주소에는 교사용 링크 열쇠가 없어요. 아래 [교사용 링크로 새로 열기]로 연 창에서 따라 하세요.</p>
+    <div class="shortcut-main" id="shortcut-reopen-row" hidden><a id="shortcut-reopen" class="btn" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">교사용 링크로 새로 열기</a></div>
+    <div class="shortcut-main" id="shortcut-file-row" hidden>
+      <button id="shortcut-file-btn" type="button">아이콘 파일 받기</button>
+      <p id="shortcut-file-hint"></p>
+    </div>
+    <div class="shortcut-main" id="shortcut-open-row" hidden><a id="shortcut-open" class="btn" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"></a></div>
+    <p id="shortcut-sub" hidden>또는 브라우저 메뉴로</p>
+    <ol id="shortcut-steps"></ol>
+    <p id="shortcut-note" class="hint"></p>
+    <div class="row">
+      <button id="shortcut-copy-btn" type="button" class="secondary" hidden>링크 복사</button>
+      <button id="shortcut-done-btn" type="button" class="secondary">다 만들었어요</button>
+      <button id="shortcut-close-btn" type="button" class="secondary">닫기</button>
+    </div>
+    <input id="shortcut-link-text" type="text" readonly aria-label="교사용 링크" hidden>
+    <div id="shortcut-msg" class="msg" role="status"></div>
   </section>
 
   <section id="name-box" hidden>
@@ -337,7 +395,11 @@
       <label for="message">메시지 (선택, 40자까지)</label>
       <input id="message" type="text" autocomplete="off" placeholder="예: 교무실로 오세요">
       <label for="place">장소 (선택, 20자까지. 마지막에 쓴 장소를 기억합니다)</label>
-      <input id="place" type="text" autocomplete="off" placeholder="예: 과학실">
+      <div class="clearable">
+        <input id="place" type="text" autocomplete="off" placeholder="예: 과학실">
+        <button id="place-clear" type="button" class="secondary field-clear" aria-label="장소 지우기" hidden>지우기 ×</button>
+      </div>
+      <p id="place-note" class="hint" hidden>지난번에 쓴 장소입니다. 이번 호출에 필요 없으면 [지우기]를 누르세요.</p>
       <div id="when-row" hidden>
       <label>보낼 때</label>
       <div id="when-chips" class="chips">
@@ -439,6 +501,8 @@
     </div>
   </div>
 </main>
+<p id="shortcut-foot" hidden><button id="shortcut-foot-btn" type="button">바탕화면에 아이콘 만들기</button></p>
+<p id="contact-foot" hidden><a id="contact-link" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">문의·소식 ↗</a></p>
 
 <template id="chilpari-screen-end"></template>
 <script>
@@ -446,7 +510,9 @@
   var URL_KEY = '<?= teacherKey ?>';         // 주소의 &k= (서버가 모양을 확인한 값만, 없으면 '')
   var KEY_REQUIRED = '<?= keyRequired ?>' !== 'no'; // 서버에 열쇠가 있나 (없으면 이행 중이라 열쇠 없이 쓴다)
   var APPROVE_BASE = '<?= approveBase ?>';  // 승인 화면 주소(옛 화면 코드의 `이어서 승인` 카드용으로 남긴 약속, 2026-12-24부터 쓰지 않음)
+  var APP_ICON_URL = '<?= appIcon ?>';      // 윈도우 바로가기 파일 아이콘(.ico, 공개 값, 없으면 ''). 2026-12-28에 더함: 옛 서버에는 없으니 화면은 typeof로 읽는다
   var TEACHER_GUIDE_URL = '<?= teacherGuide ?>'; // 교사 안내(개발자 공개 페이지의 정적 안내) 주소. 2026-12-26에 더함: 옛 서버에는 없으니 화면은 없으면 링크를 숨긴다
+  var CONTACT_URL = '<?= contactPage ?>';   // 문의·소식 페이지(개발자 공개 페이지) 주소. 2026-12-30에 더함: 옛 서버에는 없으니 화면은 typeof로 읽고 없으면 숨긴다
 </script>
 <?!= includeBuiltin_('core_client') ?>
 <script type="text/x-chilpari-builtin" data-part="page">
@@ -760,6 +826,21 @@
   }
 
   $('search').addEventListener('input', renderStudents);
+
+  // 장소 칸: 기억한 장소가 채워져 있으면 [지우기]와 안내를 보여 준다(2026-12-30, 지난 장소가 모르게 읽히지 않게)
+  function renderPlaceClear() {
+    var v = $('place').value;
+    $('place-clear').hidden = v === '';
+    $('place-note').hidden = v === '' || rememberedPlace === '' || v.trim() !== rememberedPlace;
+  }
+  $('place').addEventListener('input', renderPlaceClear);
+  $('place-clear').addEventListener('click', function () {
+    $('place').value = '';
+    rememberedPlace = ''; // 지우면 기억도 지운다. 저장하지 못해도 이 탭에서는 비운다
+    storeTeacher();
+    renderPlaceClear();
+    try { $('place').focus(); } catch (e) { /* 그대로 */ }
+  });
 
   // ---- 자리 반영 (2026-12-27 결정, 3판: docs/design-seat-layout.md) ----
   // 학생 칸이 곧 자리표다. 편집 화면 없이 끌어 놓으면 1초 뒤 저장한다.
@@ -1266,6 +1347,7 @@
     } else {
       rememberedPlace = built.req.place;
       storeTeacher(); // 마지막에 쓴 장소를 기억한다. 저장하지 못해도 호출은 보낸다
+      renderPlaceClear();
       var sel = getSelection();
       target = { type: type, grade: sel.grade, class: sel.class, number: type === 'STUDENT' ? sel.student.number : null, name: type === 'STUDENT' ? sel.student.name : '' };
     }
@@ -2248,17 +2330,171 @@
     $('guide-link').href = url;
     $('guide-link').hidden = false;
   }
+  // 바닥 `문의·소식 ↗` 링크: 같은 규칙(https일 때만, 새 탭, referrer 없음). 열쇠가 없어 멈춘 화면에서도 보인다
+  function showContactLink() {
+    var url = typeof CONTACT_URL === 'string' ? CONTACT_URL : '';
+    if (url.indexOf('https:') !== 0) return;
+    $('contact-link').href = url;
+    $('contact-foot').hidden = false;
+  }
+
+  // ---- 바로가기 만들기 (docs/design-teacher-shortcut.md, 논리는 core/shortcut.js) ----
+  var shortcutKeyFromUrl = false; // 이 창 주소에 열쇠가 있었나(없으면 브라우저 메뉴로 만든 바로가기에 열쇠가 빠진다)
+  var SHORTCUT_INAPP_SEEN = 'chilpari.shortcutInappSeen'; // sessionStorage: 앱 안 브라우저 카드를 이 탭에서 이미 보였나
+
+  function shortcutDevice() {
+    var ua = typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string' ? navigator.userAgent : '';
+    var touch = typeof navigator !== 'undefined' && typeof navigator.maxTouchPoints === 'number' ? navigator.maxTouchPoints : 0;
+    return shortcut_.detectDevice(ua, touch);
+  }
+  function shortcutInstalled() {
+    try {
+      var ios = typeof navigator !== 'undefined' && navigator.standalone === true;
+      var mode = '';
+      if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+        var modes = ['standalone', 'fullscreen', 'minimal-ui', 'window-controls-overlay'];
+        for (var i = 0; i < modes.length && !mode; i++) if (window.matchMedia('(display-mode: ' + modes[i] + ')').matches) mode = modes[i];
+      }
+      return shortcut_.isInstalledMode(mode, ios);
+    } catch (e) { return false; }
+  }
+  // 교사용 링크(열쇠 포함). 만들 수 없으면 '' (열쇠가 없는 이행 중 서버, 서버가 웹앱 주소를 모름)
+  function shortcutLink() {
+    if (!teacherKey || !teacherKey_.isWebAppUrl(APPROVE_BASE)) return '';
+    try {
+      var link = teacherKey_.buildTeacherLink(APPROVE_BASE, teacherKey);
+      return shortcut_.isShortcutLink(link) ? link : '';
+    } catch (e) { return ''; }
+  }
+  function shortcutHidden() {
+    try { return localStorage.getItem(shortcut_.SHORTCUT_HIDE_KEY) === '1'; } catch (e) { return false; }
+  }
+  function showShortcutEntry() {
+    if (shortcutInstalled()) { $('shortcut-btn').hidden = true; $('shortcut-foot').hidden = true; return; }
+    var label = shortcut_.entryLabel(shortcutDevice());
+    $('shortcut-btn').textContent = label;
+    $('shortcut-foot-btn').textContent = label;
+    var hide = shortcutHidden();
+    $('shortcut-btn').hidden = hide;
+    $('shortcut-foot').hidden = !hide;
+  }
+  function shortcutSay(text, bad) {
+    $('shortcut-msg').textContent = text;
+    $('shortcut-msg').className = bad ? 'msg bad' : 'msg';
+  }
+  function openShortcut() {
+    var device = shortcutDevice();
+    var link = shortcutLink();
+    var plan = shortcut_.shortcutPlan(device, link !== '');
+    var box = $('shortcut-box');
+    box.className = plan.kind === 'inapp' ? 'inapp' : '';
+    $('shortcut-title').textContent = plan.title;
+    var reopen = plan.kind !== 'inapp' && link !== '' && !shortcutKeyFromUrl && !plan.file;
+    $('shortcut-reopen-text').hidden = !reopen;
+    $('shortcut-reopen-row').hidden = !reopen;
+    if (reopen) $('shortcut-reopen').href = link;
+    $('shortcut-file-row').hidden = !plan.file;
+    $('shortcut-file-hint').textContent = plan.fileHint;
+    var openUrl = plan.open ? shortcut_.externalOpenUrl(plan.open, link) : '';
+    $('shortcut-open-row').hidden = !openUrl;
+    if (openUrl) { $('shortcut-open').href = openUrl; $('shortcut-open').textContent = plan.openLabel; }
+    $('shortcut-sub').hidden = !plan.file;
+    var list = $('shortcut-steps');
+    list.textContent = '';
+    for (var i = 0; i < plan.steps.length; i++) {
+      var li = document.createElement('li');
+      li.textContent = plan.steps[i];
+      list.appendChild(li);
+    }
+    $('shortcut-note').textContent = plan.note;
+    $('shortcut-copy-btn').hidden = link === '';
+    $('shortcut-link-text').hidden = true;
+    shortcutSay('', false);
+    box.hidden = false;
+    try { if (typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'nearest' }); } catch (e) { /* 그대로 */ }
+  }
+  function closeShortcut() { $('shortcut-box').hidden = true; }
+  function downloadShortcut() {
+    var link = shortcutLink();
+    var plan = shortcut_.shortcutPlan(shortcutDevice(), link !== '');
+    if (!plan.file || !link) return;
+    try {
+      var icon = typeof APP_ICON_URL === 'string' ? APP_ICON_URL : '';
+      var text = plan.file === 'webloc' ? shortcut_.buildWeblocFile(link) : shortcut_.buildUrlFile(link, icon);
+      var blob = new Blob([text], { type: 'application/octet-stream' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = shortcut_.shortcutFileName(plan.file);
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      shortcutSay('"' + shortcut_.shortcutFileName(plan.file) + '" 파일을 받았습니다. 다운로드 폴더에서 바탕화면으로 끌어다 놓으세요.', false);
+    } catch (e) {
+      shortcutSay('파일을 만들지 못했습니다. 아래 브라우저 메뉴 순서로 하거나 [링크 복사]를 쓰세요.', true);
+    }
+  }
+  function copyShortcutLink() {
+    var link = shortcutLink();
+    if (!link) return;
+    var box = $('shortcut-link-text');
+    function done(ok) {
+      if (ok) { box.hidden = true; shortcutSay('교사용 링크를 복사했습니다. 다른 브라우저 주소창에 붙여 넣으세요.', false); return; }
+      box.value = link;
+      box.hidden = false;
+      try { box.focus(); box.select(); } catch (e) { /* 그대로 */ }
+      shortcutSay('자동으로 복사하지 못했습니다. 아래 칸의 링크를 길게 눌러(PC는 Ctrl+C) 복사하세요.', true);
+    }
+    function fallback() {
+      var ok = false;
+      try {
+        box.value = link;
+        box.hidden = false;
+        box.select();
+        ok = document.execCommand('copy');
+      } catch (e) { ok = false; }
+      done(ok);
+    }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(link).then(function () { done(true); }, fallback);
+        return;
+      }
+    } catch (e) { /* 아래로 */ }
+    fallback();
+  }
+  function startShortcut() {
+    $('shortcut-btn').addEventListener('click', function () { if ($('shortcut-box').hidden) openShortcut(); else closeShortcut(); });
+    $('shortcut-foot-btn').addEventListener('click', openShortcut);
+    $('shortcut-close-btn').addEventListener('click', closeShortcut);
+    $('shortcut-file-btn').addEventListener('click', downloadShortcut);
+    $('shortcut-copy-btn').addEventListener('click', copyShortcutLink);
+    $('shortcut-done-btn').addEventListener('click', function () {
+      try { localStorage.setItem(shortcut_.SHORTCUT_HIDE_KEY, '1'); } catch (e) { /* 기억하지 못하면 단추가 남을 뿐 */ }
+      closeShortcut();
+      showShortcutEntry();
+    });
+    showShortcutEntry();
+    if (shortcutInstalled() || shortcutHidden() || !shortcutDevice().inApp) return;
+    var seen = false;
+    try { seen = sessionStorage.getItem(SHORTCUT_INAPP_SEEN) === '1'; sessionStorage.setItem(SHORTCUT_INAPP_SEEN, '1'); } catch (e) { seen = false; }
+    if (!seen) openShortcut(); // 앱 안 브라우저: 탭마다 한 번 먼저 알린다
+  }
 
   // ---- 시작 ----
   (function start() {
     $('school').textContent = config_.CONFIG.SCHOOL_NAME;
     showGuideLink();
+    showContactLink();
     var keyPick = teacherKey_.resolvePageKey(URL_KEY, loadStoredKey(), KEY_REQUIRED);
     if (keyPick.state !== 'ok') {
       showKeyBox(teacherKey_.KEY_MISSING_TEXT);
       return; // 서버를 부르지 않는다
     }
     teacherKey = keyPick.key;
+    shortcutKeyFromUrl = keyPick.fromUrl === true;
+    startShortcut();
     if (keyPick.store) {
       storeKey(keyPick.key);
       $('key-note').textContent = teacherKey_.KEY_BOOKMARK_TEXT; // 새 링크로 처음 열었을 때 한 번
@@ -2270,6 +2506,7 @@
       teacher = { name: stored.name };
       rememberedGrade = stored.grade; rememberedClass = stored.class; rememberedPlace = stored.place;
       $('place').value = rememberedPlace;
+      renderPlaceClear();
       showWork();
       loadClasses();
     } else {

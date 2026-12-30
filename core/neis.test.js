@@ -129,7 +129,10 @@ test('오늘 일정과 D-day: 오늘 것은 따로, 앞으로는 30일 안에서
     { ymd: '20261222', title: '12일 뒤' },
     { ymd: '20270301', title: '너무 먼 일' },
   ];
-  assert.deepEqual(summarizeEvents(ev, '20261210'), { today: ['오늘 A', '오늘 B'], upcoming: [{ title: '2일 뒤', dday: 2 }, { title: '5일 뒤', dday: 5 }, { title: '10일 뒤', dday: 10 }] });
+  assert.deepEqual(summarizeEvents(ev, '20261210'), { today: ['오늘 A', '오늘 B'], upcoming: [{ title: '2일 뒤', dday: 2 }, { title: '5일 뒤', dday: 5 }, { title: '10일 뒤', dday: 10 }, { title: '12일 뒤', dday: 12 }] });
+  const many = Array.from({ length: 8 }, (_, i) => ({ ymd: addDaysYmd('20261210', i + 1), title: `행사${i}` }));
+  assert.equal(summarizeEvents(many, '20261210').upcoming.length, MAX_UPCOMING, '다가오는 일정은 MAX_UPCOMING개까지');
+  assert.equal(MAX_UPCOMING, 5, '보드가 D-7까지 5개를 보이므로 5개를 보낸다');
   assert.deepEqual(summarizeEvents([{ ymd: '20270301', title: '먼 일' }], '20261210'), { today: [], upcoming: [] });
   assert.deepEqual(summarizeEvents([{ ymd: '20270109', title: '정확히 30일' }], '20261210').upcoming, [{ title: '정확히 30일', dday: 30 }]);
 });
@@ -660,10 +663,10 @@ test('키 없는 학사일정: 좁혀 가며 받기 (표)', () => {
       status: 'empty',
     },
     {
-      name: '잘렸지만 앞쪽에서 오늘 + 다가오는 3개가 채워지면 한 번에 멈춘다 (마지막 날 것은 버림)',
-      all: [evRow(T0, '오늘'), evRow('20261211', 'a'), evRow('20261212', 'b'), evRow('20261213', 'c'), evRow('20261214', 'd'), evRow('20261215', 'e'), evRow('20261216', 'f')],
-      calls: 1,
-      want: ['1210 오늘', '1211 a', '1212 b', '1213 c'],
+      name: '잘렸지만 앞쪽에서 오늘 + 다가오는 5개가 채워지면 멈춘다 (마지막 날 것은 버림)',
+      all: [evRow(T0, '오늘'), evRow('20261211', 'a'), evRow('20261212', 'b'), evRow('20261213', 'c'), evRow('20261214', 'd'), evRow('20261215', 'e'), evRow('20261216', 'f'), evRow('20261217', 'g'), evRow('20261218', 'h'), evRow('20261219', 'i')],
+      calls: 2,
+      want: ['1210 오늘', '1211 a', '1212 b', '1213 c', '1214 d', '1215 e', '1216 f', '1217 g'],
     },
     {
       name: '오늘에 행이 많으면 마지막 날짜부터 다시 부른다',
@@ -678,7 +681,7 @@ test('키 없는 학사일정: 좁혀 가며 받기 (표)', () => {
       want: ['1210 가', '1210 나', '1210 다', '1210 라', '1210 마', '1218 자'],
     },
     {
-      name: '날마다 행이 2개여도 오늘 + 다가오는 3개가 차면 멈춘다',
+      name: '날마다 행이 2개여도 오늘 + 다가오는 5개가 차면 멈춘다',
       all: Array.from({ length: 31 }, (_, i) => [evRow(addDaysYmd(T0, i), '휴업' + i), evRow(addDaysYmd(T0, i), '행사' + i)]).flat(),
       calls: 2,
       wantFirst: ['1210 휴업0', '1210 행사0', '1211 휴업1', '1211 행사1'],

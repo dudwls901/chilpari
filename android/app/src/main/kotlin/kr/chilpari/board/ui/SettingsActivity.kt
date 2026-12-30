@@ -47,12 +47,12 @@ import kr.chilpari.board.update.FetchResult
 import kr.chilpari.board.update.InstallEvents
 import kr.chilpari.board.update.InstallOutcome
 import kr.chilpari.board.update.Problem
-import kr.chilpari.board.update.ReleaseHttp
 import kr.chilpari.board.update.Step
 import kr.chilpari.board.update.UpdateEffect
 import kr.chilpari.board.update.UpdateMachine
 import kr.chilpari.board.update.UpdateMemo
 import kr.chilpari.board.update.UpdateRules
+import kr.chilpari.board.update.UpdateBadge
 import kr.chilpari.board.update.UpdateState
 
 /** 저장소를 [SettingsGateway]로 보이게 하는 어댑터. */
@@ -199,7 +199,7 @@ class SettingsActivity : Activity(), SettingsView {
         when (val e = step.effect) {
             UpdateEffect.None -> Unit
             UpdateEffect.FetchInfo -> updateWorker.run({
-                ReleaseHttp().fetchInfo().also { r ->
+                AndroidUpdater.http().fetchInfo().also { r ->
                     if (r is FetchResult.Ok) AndroidUpdater.writeMemo(app, UpdateMemo(System.currentTimeMillis(), r.info))
                 }
             }) { r -> if (!isDestroyed) updateStep(updates.onFetched(r)) }
@@ -367,6 +367,19 @@ class SettingsActivity : Activity(), SettingsView {
         titleRow.addView(label(R.string.settings_title, TEXT_TITLE, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         column.addView(titleRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, 0, dp(16)) })
 
+        // 앱 업데이트 카드(2026-12-30 현장: 맨 아래라 있는 줄 몰랐다). 새 버전이 있으면 맨 위에 두고, 없으면 제자리에 두되
+        // 위쪽의 짧은 [앱 업데이트 ↓] 단추로 곧바로 내려간다. 자리는 이 화면을 열 때 한 번 정한다(보는 중에 카드가 옮겨 다니지 않게).
+        val updateOnTop = UpdateBadge.show(AndroidUpdater.currentCode, AndroidUpdater.readMemo(this))
+        val update = buildUpdateCard()
+        if (updateOnTop) {
+            column.addView(update, cardParams())
+        } else {
+            column.addView(
+                button(R.string.update_jump, primary = false) { scroll.smoothScrollTo(0, (update.top - dp(12)).coerceAtLeast(0)) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, 0, dp(16)) },
+            )
+        }
+
         // 연결 카드
         val connect = card()
         storedLabel = label(0, TEXT_BODY, secondary = true)
@@ -440,21 +453,7 @@ class SettingsActivity : Activity(), SettingsView {
         )
         column.addView(perms, cardParams())
 
-        // 앱 업데이트 카드: 공개 GitHub Release의 최신판과 견주고, 누를 때만 받아 설치 화면을 띄운다
-        val update = card()
-        update.addView(label(R.string.update_title, TEXT_TITLE_SMALL, bold = true))
-        update.addView(label(0, TEXT_SMALL, secondary = true).apply { text = getString(R.string.update_current, kr.chilpari.board.BuildConfig.VERSION_NAME) })
-        updateStatus = label(0, TEXT_BODY, bold = true)
-        update.addView(updateStatus)
-        updateNote = label(0, TEXT_SMALL, secondary = true)
-        update.addView(updateNote)
-        updateInstallButton = button(R.string.update_install, primary = true) { updateStep(updates.onInstallClicked(AndroidUpdater.canInstall(this))) }
-        updateCheckButton = button(R.string.update_check, primary = false) { updateStep(updates.onCheckClicked()) }
-        // 자리가 모자라면(폰·큰 글자) 다음 줄로 넘긴다. 단추 안 글자는 줄을 바꿀 수 있어 잘리지 않는다.
-        val updateRow = WrapRow(this, dp(12), dp(12))
-        for (b in listOf(updateInstallButton, updateCheckButton)) updateRow.addView(b, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        update.addView(updateRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(16), 0, 0) })
-        column.addView(update, cardParams())
+        if (!updateOnTop) column.addView(update, cardParams())
 
         // 칠판 QR 연결(학교 고르기부터). 다른 학교로 옮기거나 토큰이 바뀌었을 때.
         column.addView(
@@ -477,6 +476,24 @@ class SettingsActivity : Activity(), SettingsView {
         scroll = ScrollView(this).apply { isFillViewport = true }
         scroll.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
         return scroll
+    }
+
+    /** 앱 업데이트 카드: 공개 GitHub Release의 최신판과 견주고, 누를 때만 받아 설치 화면을 띄운다. */
+    private fun buildUpdateCard(): LinearLayout {
+        val update = card()
+        update.addView(label(R.string.update_title, TEXT_TITLE_SMALL, bold = true))
+        update.addView(label(0, TEXT_SMALL, secondary = true).apply { text = getString(R.string.update_current, kr.chilpari.board.BuildConfig.VERSION_NAME) })
+        updateStatus = label(0, TEXT_BODY, bold = true)
+        update.addView(updateStatus)
+        updateNote = label(0, TEXT_SMALL, secondary = true)
+        update.addView(updateNote)
+        updateInstallButton = button(R.string.update_install, primary = true) { updateStep(updates.onInstallClicked(AndroidUpdater.canInstall(this))) }
+        updateCheckButton = button(R.string.update_check, primary = false) { updateStep(updates.onCheckClicked()) }
+        // 자리가 모자라면(폰·큰 글자) 다음 줄로 넘긴다. 단추 안 글자는 줄을 바꿀 수 있어 잘리지 않는다.
+        val updateRow = WrapRow(this, dp(12), dp(12))
+        for (b in listOf(updateInstallButton, updateCheckButton)) updateRow.addView(b, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        update.addView(updateRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(16), 0, 0) })
+        return update
     }
 
     private fun color(res: Int): Int = getColor(res)

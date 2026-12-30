@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="칠팔이 소개서: 교실 전자칠판 학생 호출 서비스를 교장·교감 선생님과 동료 선생님께 소개하는 인쇄용 한 장.">
+<title>소개서 · 칠팔이</title>
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+{{SITE_HEADER}}
+<main id="main">
+  <p class="print-hint no-print">이 페이지는 A4 한 장으로 인쇄되게 만들었습니다. 브라우저의 <strong>인쇄</strong>(Ctrl+P, 맥은 ⌘+P)에서 PDF로 저장하거나 그대로 인쇄해 결재·협의 자료로 쓰세요.</p>
+  <article class="doc paper">
+    <header class="paper-head">
+      <p class="paper-kicker">교실 전자칠판 학생 호출 서비스</p>
+      <h1>칠팔이 소개서</h1>
+      <p class="paper-lead">선생님 폰에서 반과 학생을 누르면 그 교실 전자칠판에 호출이 뜨고 소리가 납니다. 교무실에서 교실로 전화하거나 학생을 데리러 가는 일을 줄입니다. <strong>가입·로그인이 없고, 학생 이름은 우리 학교 구글 시트에만 있습니다.</strong></p>
+    </header>
+
+    <section aria-labelledby="p-what">
+      <h2 id="p-what">무엇인가요</h2>
+      <ul>
+        <li><strong>학생 호출</strong>: 한 학생 또는 반 전체를 메시지·장소와 함께 부릅니다. 칠판에 알림 소리와 함께 뜨고 20초 뒤 저절로 닫힙니다. 오늘 안의 교시·시각으로 예약할 수도 있습니다.</li>
+        <li><strong>호출 상태</strong>: 선생님 화면에 접수 → 칠판 수신 → 표시 시도가 보입니다. ‘표시 시도’는 칠판이 띄웠다는 뜻이고, 학생이 봤다는 뜻은 아닙니다.</li>
+        <li><strong>대기 화면</strong>: 호출이 없을 때 칠판에 시간·교시·급식·학사일정·시간표·공지를 보여 줍니다(급식·일정은 NEIS 공개 정보).</li>
+        <li><strong>선생님은 링크 하나</strong>: 관리자가 보내 준 교사용 링크를 폰·PC 브라우저로 엽니다. 앱 설치가 없습니다.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="p-safe">
+      <h2 id="p-safe">왜 안전한가요</h2>
+      <ul class="checks">
+        <li><strong>학생 정보는 학교 안에 있습니다.</strong> 학생 이름·명단·호출 내용은 학교 관리자 선생님의 구글 계정 안 구글 시트(학교 서버)에만 저장됩니다. 개발자가 운영하는 서버로 가지 않고, 개발자는 볼 수 없습니다.</li>
+        <li><strong>개발자가 아는 것은 공개 학교 목록뿐입니다.</strong> 칠판에서 학교를 고르도록 학교 이름·학교 코드·교육청·학교급·학교 서버 주소만 올라갑니다.</li>
+        <li><strong>가입·계정이 없습니다.</strong> 선생님은 교사용 링크로, 칠판은 선생님이 승인해 연결한 토큰으로만 학교 서버에 닿습니다. 링크가 새면 관리자가 열쇠를 새로 만들어 옛 링크를 바로 막습니다.</li>
+        <li><strong>오래 남기지 않습니다.</strong> 호출의 이름·메시지·장소는 30일 뒤 학교 시트에서 저절로 지워집니다. 호출 음성은 칠판 안에서만 만들고 바깥 음성 서비스로 보내지 않습니다.</li>
+        <li><strong>코드가 공개돼 있습니다.</strong> 무엇을 하는지 누구나 GitHub 저장소에서 확인할 수 있고, 화면 코드는 개발자 서명을 확인한 것만 씁니다.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="p-need">
+      <h2 id="p-need">무엇이 필요한가요</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">준비물</th><th scope="col">내용</th></tr></thead>
+          <tbody>
+            <tr><td>안드로이드 전자칠판</td><td>안드로이드 11 이상, 브라우저로 받은 앱(APK)을 설치할 수 있어야 합니다. 플레이스토어·칠판 로그인은 필요 없습니다.</td></tr>
+            <tr><td>관리자 구글 계정 1개</td><td>학교 서버가 될 구글 시트를 둡니다. 학교 계정이 웹앱 공개를 막아 두었으면 개인 구글 계정으로 합니다.</td></tr>
+            <tr><td>선생님 폰·PC</td><td>브라우저만 있으면 됩니다.</td></tr>
+            <tr><td>시간</td><td>처음 한 번 PC에서 15분쯤, 교실마다 칠판 앞에서 3분쯤.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="p-cost">
+      <h2 id="p-cost">비용</h2>
+      <p><strong>무료입니다.</strong> 칠팔이 사용료, 유료 기능, 광고가 없습니다. 학교 서버는 관리자 구글 계정의 구글 시트와 Apps Script로 돌아가므로 따로 서버를 빌리거나 계약할 일이 없습니다. 칠판 23대를 흉내 낸 부하 시험에서도 실패 없이 동작했습니다.</p>
+    </section>
+
+    <section aria-labelledby="p-stage">
+      <h2 id="p-stage">지금 단계와 알아 둘 점</h2>
+      <p>지금은 시범(PoC) 단계로, 실제 교실 칠판에서 확인하며 고치고 있습니다. 칠판 기종·학교망·구글 계정 정책에 따라 안 되는 부분이 있을 수 있고, 기능과 화면은 바뀔 수 있습니다. 칠팔이는 교실 연락을 돕는 도구이고, 급한 일은 전화 등 기존 방법을 함께 씁니다.</p>
+    </section>
+
+    <footer class="paper-foot">
+      <p><strong>더 알아보기</strong>: 칠팔이 페이지 <span class="url">{{SITE_URL}}</span> (설치·선생님 안내·자주 묻는 질문·문의) · 칠판 앱 <span class="url">is.gd/chilpari</span></p>
+    </footer>
+  </article>
+  <p class="no-print note">설치를 시작하려면 <a href="../install/">설치</a>로, 궁금한 점은 <a href="../faq/">자주 묻는 질문</a>과 <a href="../contact/">문의·소식</a>으로.</p>
+</main>
+{{SITE_FOOTER}}
+</body>
+</html>

@@ -1,4 +1,4 @@
-// 기기 시나리오 14개 (이슈 #69, docs/spec-poc2.md 5-2·5-3). 각 시나리오는 (ctx, t)를 받아 `t.check(이름, 통과 여부, 설명)`로 확인을 쌓는다.
+// 기기 시나리오 15개 (이슈 #69, docs/spec-poc2.md 5-2·5-3). 각 시나리오는 (ctx, t)를 받아 `t.check(이름, 통과 여부, 설명)`로 확인을 쌓는다.
 // 합격은 가짜 서버의 보고 기록과 화면(WebView 글자) 관찰로 `judge.mjs`가 정한다.
 // 에뮬레이터는 소리가 안 나므로(-no-audio) 소리는 가짜 TTS 엔진이 받은 문장 횟수로만 본다. 실제 소리·HDMI·보드 펌웨어는 보드에서 사람이 본다.
 import { CONFIG } from '../../../core/config.js';
@@ -12,6 +12,25 @@ import { FAKE_TOKEN, FAKE_NEIS_KEY, FAKE_PERIODS_PER_DAY, fakeSubject } from '..
 const DISPLAY_WAIT_MS = 20000;
 const AUTO_CLOSE_MS = CONFIG.AUTO_CLOSE_SEC * 1000;
 const speakLines = (ctx) => ctx.logLines(/ChilpariFakeTts: speak n=/);
+
+// 연결돼 있는데 빠진 권한이 있으면 앱 화면(MainActivity)이 뜰 때 권한 화면을 한 번 덮는다(#202, PermissionSetupFlow).
+// 관리자가 [나중에]를 누른 뒤의 상태(앱 화면이 앞)를 만들려고, 권한 화면이 떠 있으면 [나중에]를 누른다.
+// 권한 화면은 우리 앱 화면이라 폰에서도 덤프해도 된다. 앞에 없으면 아무것도 하지 않는다.
+async function dismissPermissionScreen(ctx, t, label) {
+  const front = await until(() => /PermissionSetupActivity/.test(ctx.focusLine()), 4000, 400);
+  if (!front) return;
+  const ui = createUi({ adb: ctx.adb, sleep, until });
+  try {
+    const nodes = await ui.waitFor((n) => !!findText(n, '나중에'), 8000);
+    t.check(`${label}: 빠진 권한이 있어 권한 화면이 먼저 떴고 [나중에]가 있다`, !!nodes);
+    if (nodes) ui.tap(findText(nodes, '나중에'));
+    const gone = await until(() => /MainActivity/.test(ctx.focusLine()), 8000, 400);
+    t.check(`${label}: [나중에]를 누르면 앱 화면(MainActivity)이 앞에 온다`, !!gone, ctx.focusLine().replace(/.*Window\{\S+ \S+ /, '').slice(0, 60));
+    await sleep(1500);
+  } finally {
+    ui.cleanup();
+  }
+}
 
 // 보고 두 개(RECEIVED, DISPLAYED)가 성공으로 기록되고 화면에 글자가 보이는 데까지를 확인한다.
 async function expectFullDisplay(ctx, t, call, label) {
@@ -41,6 +60,59 @@ async function expectNoTokenAnywhere(ctx, t, label, { extra = [], noun = '토큰
   t.check(`${label}: ${noun} 화면 글자에 없다`, !!pr && !has(pr.bodyText), pr ? '' : '화면 점검 실패');
   t.check(`${label}: ${noun} 서버 보고 기록에 없다`, !has(JSON.stringify(await ctx.reports())));
   t.check(`${label}: ${noun} 가짜 서버 로그에 없다`, !has(ctx.serverLog.join('\n')));
+}
+
+// 보드 화면(WebView)의 크기·배율과 대기 화면이 보이는지. 1x1 오버레이 창에 있으면 폭이 1 안팎이다.
+// 2026-12-30 A13 칠판: 1x1 창에서 처음 그린 페이지가 전체 크기로 키운 뒤에도 크게 확대돼 보였다. 그래서 CSS 폭 x 기기 배율이
+// 화면 폭과 맞는지(확대되면 CSS 폭이 줄어든다)와 확대 배율(visualViewport.scale)이 1인지 본다.
+const SIZE_PROBE = `(() => {
+  const e = document.getElementById('standby');
+  const shown = !!e && !e.closest('[hidden]') && e.getClientRects().length > 0;
+  return JSON.stringify({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio, scale: window.visualViewport ? visualViewport.scale : 1, standby: shown });
+})()`;
+// 화면 폭(세로면 짧은 쪽, 가로면 긴 쪽)과 페이지 폭 x 배율이 15% 안에서 맞고, 확대 배율이 1 근처다
+const fillsScreen = (ctx, p) => !!p && [ctx.screen.w, ctx.screen.h].some((sw) => Math.abs(p.w * p.dpr - sw) < sw * 0.15) && Math.abs(p.scale - 1) < 0.1;
+const sizeText = (p) => (p ? `페이지 ${p.w}x${p.h} CSS px, 배율 ${p.dpr}, 확대 ${p.scale}` : '화면 점검 실패');
+
+// 시나리오 2 (e) (2026-12-30 A13 칠판, release v0.2.0): 오버레이 권한이 있고 우리 앱 화면이 앞이면 앱 화면에 대기 화면이 가득 보인다
+// (예전에는 WebView가 1x1 오버레이 창에만 있어 앱 화면이 제목 막대만 있는 빈 화면이었다). 호출도 앱 화면에 뜨고,
+// 호출이 떠 있는 동안 홈으로 가면 오버레이 창이 전체 크기로 이어받는다. 다시 앱 화면으로 오면 대기 화면이 보인다.
+async function frontWithOverlay(ctx, t) {
+  const L = '(e) 권한 있음·앱 화면';
+  const sizeOk = (p) => fillsScreen(ctx, p);
+  await ctx.setup({ overlay: 'allow' });
+  ctx.adb.sh('am', 'start', '-f', '0x04000000', '-n', `${PKG}/.MainActivity`); // CLEAR_TOP: 연결 전에 떠 있던 설정 화면을 걷고 보드 화면을 앞에 둔다
+  await sleep(3000);
+  await dismissPermissionScreen(ctx, t, L);
+  t.check(`${L}: 우리 앱 화면(MainActivity)이 앞에 있다`, /MainActivity/.test(ctx.focusLine()), ctx.focusLine().replace(/.*Window\{\S+ \S+ /, '').slice(0, 60));
+  const standby = await ctx.until(async () => { const p = await ctx.probe(SIZE_PROBE); return sizeOk(p) && p.standby ? p : null; }, 30000, 700);
+  const last = standby ?? (await ctx.probe(SIZE_PROBE));
+  t.check(`${L}: 대기 화면이 앱 화면을 채운다(1x1 창이 아니다)`, !!standby, last ? `${sizeText(last)}, 대기 화면 ${last.standby ? '보임' : '안 보임'}` : '화면 점검 실패');
+  const ui = createUi({ adb: ctx.adb, sleep, until });
+  try {
+    const nodes = ui.dump();
+    t.check(`${L}: 제목 막대가 없다`, nodes.length > 0 && !nodes.some((n) => n.id === 'android:id/action_bar' || n.id === 'android:id/action_bar_container'), nodes.length ? '' : '화면 덤프 실패');
+  } finally {
+    ui.cleanup();
+  }
+  await shot(ctx, '2e-front-standby');
+  const e = await ctx.seed(2, 'front-overlay'); // 가짜 명단은 반마다 1~4번
+  await expectFullDisplay(ctx, t, e, `${L}: 호출`);
+  ctx.adb.sh('input', 'keyevent', 'KEYCODE_HOME');
+  await sleep(2500);
+  t.check(`${L}: 홈으로 가면 우리 앱 화면은 뒤에 있다`, !/MainActivity/.test(ctx.focusLine()), ctx.focusLine().replace(/.*Window\{\S+ \S+ /, '').slice(0, 60));
+  const over = await ctx.until(async () => { const { pr, visible } = await ctx.observe(e); const p = await ctx.probe(SIZE_PROBE); return visible && sizeOk(p) ? { pr, p } : null; }, 8000, 500);
+  t.check(`${L}: 호출 중에 홈으로 가면 오버레이 창이 전체 크기로 이어받아 호출이 계속 보인다`, !!over, over ? sizeText(over.p) : sizeText(await ctx.probe(SIZE_PROBE)));
+  await shot(ctx, '2e-overlay-call');
+  t.check(`${L}: 권한이 있으니 홈으로 가도 소리·알림 대체 경로로 가지 않는다`, ctx.logLines(/host fallback_alert/).length === 0);
+  e.closedAtMs = Date.now();
+  ctx.tapCenter(); // 전체 크기 오버레이를 눌러 닫는다
+  await sleep(1500);
+  ctx.adb.sh('am', 'start', '-n', `${PKG}/.MainActivity`);
+  await sleep(3000);
+  const back = await ctx.until(async () => { const p = await ctx.probe(SIZE_PROBE); return sizeOk(p) && p.standby ? p : null; }, 15000, 700);
+  t.check(`${L}: 앱 화면으로 돌아오면 대기 화면이 다시 보인다`, !!back && /MainActivity/.test(ctx.focusLine()));
+  await t.judge('권한 있음·앱 화면 구간');
 }
 
 // ---- 시나리오 12: 한 화면 대기 화면 (이슈 #138, #139) ----
@@ -194,9 +266,12 @@ export const SCENARIO_13 = {
       writeFileSync(join(local, IMPORT_FILES.two), `${FILE_CODE}\n${FILE_CODE_2}\n`);
       writeFileSync(join(local, IMPORT_FILES.none), '이 파일에는 연결 코드가 없습니다.\n');
       writeFileSync(join(local, IMPORT_FILES.big), `${FILE_CODE}\n${'x'.repeat(9000)}\n`);
+      // 에뮬레이터를 막 켠 뒤 이 시나리오가 처음이면 공유 저장소가 아직 붙지 않아 push가 실패할 수 있다. Download 폴더가 보일 때까지 기다린다.
+      await until(() => ctx.adb.sh('ls', IMPORT_REMOTE_DIR).code === 0, 60000, 1000);
       for (const f of Object.values(IMPORT_FILES)) {
-        const r = ctx.adb.run(['push', join(local, f), remote(f)]);
-        t.check(`가짜 코드 파일 ${f}를 기기 Download 폴더에 넣었다`, r.code === 0, r.stderr.slice(0, 80));
+        let r = ctx.adb.run(['push', join(local, f), remote(f)]);
+        for (let i = 0; i < 5 && r.code !== 0; i++) { await sleep(2000); r = ctx.adb.run(['push', join(local, f), remote(f)]); }
+        t.check(`가짜 코드 파일 ${f}를 기기 Download 폴더에 넣었다`, r.code === 0, `${r.stderr}${r.stdout}`.trim().slice(0, 120));
       }
       // 연결 설정 화면: 저장된 코드가 없으면 첫 실행이 QR 연결 화면을 열고, 그 화면의 '연결 코드로 연결'(예비)이 설정 화면을 연다
       await ctx.setup({ connect: false });
@@ -217,7 +292,9 @@ export const SCENARIO_13 = {
         t.check('(a) 서버 주소 앞부분(도메인·경로 앞쪽)만 보인다', !!server && !server.text.includes('#') && !server.text.includes('https://'), server ? server.text : '');
         t.check('(a) 확인 창에 토큰이 없다', !!shown && !shown.some((n) => n.text.includes(FAKE_TOKEN.slice(0, 8)) || n.desc.includes(FAKE_TOKEN.slice(0, 8))));
         t.check('(a) 확인 전에는 입력칸이 비어 있다(안내 글이 그대로)', !!shown && !!findText(shown, '관리자에게 받은 코드를 붙여넣으세요'));
-        t.check('(a) 예·취소 단추가 큰 터치 영역이다(72dp 이상)', !!shown && ['예, 가져오기', '취소'].every((tx) => shown.filter((n) => n.text === tx).some((n) => (n.bounds[3] - n.bounds[1]) >= 140)));
+        const minPx = Math.round(72 * (ctx.adb.shout('wm', 'density').match(/(\d+)\s*$/)?.[1] ?? 160) / 160) - 2; // 72dp를 이 기기의 화소로(위 버튼 높이 확인과 같은 계산)
+        const heights = ['예, 가져오기', '취소'].map((tx) => Math.max(0, ...(shown || []).filter((n) => n.text === tx).map((n) => n.bounds[3] - n.bounds[1])));
+        t.check('(a) 예·취소 단추가 큰 터치 영역이다(72dp 이상)', !!shown && heights.every((h) => h >= minPx), `${heights.join('·')}px, 기준 ${minPx}px`);
         t.check('(a) 서버에 아무 요청도 가지 않았다', (await ctx.pollCount()) === 0 && (await ctx.reports()).length === 0);
         await expectNoFileTokenAnywhere(ctx, ui, t, '(a) 확인 단계');
 
@@ -251,7 +328,11 @@ export const SCENARIO_13 = {
         const notice = await importNotice(ui);
         t.check('(c) 확인하면 입력칸에 넣었다는 안내가 나온다', /입력칸에 넣었습니다/.test(notice ?? ''), notice ?? '');
         const after = ui.dump();
-        t.check('(c) 확인 창이 닫히고 저장된 코드는 아직 없다(저장은 연결 테스트 뒤)', !findText(after, '이 서버에 연결할까요?') && !!findText(after, '저장된 연결 코드가 없습니다.'));
+        // 안내 글로 화면이 내려가 작은 화면(Pixel 4 등)에서는 맨 위의 '저장된 연결 코드' 줄이 화면 밖이라 덤프에 없다.
+        // 화면을 올려 보면 코드가 든 입력칸이 화면 밖이 되어 uiautomator가 그 글자를 logcat에 남기므로 올리지 않고, 저장 파일이 없는지를 본다(debug 빌드 run-as).
+        const savedFile = ctx.adb.sh('run-as', PKG, 'sh', '-c', 'test -e files/settings/connection.bin && echo saved || echo none').stdout.trim();
+        const storedLine = after.find((n) => n.text.startsWith('저장된 연결 코드'));
+        t.check('(c) 확인 창이 닫히고 저장된 코드는 아직 없다(저장은 연결 테스트 뒤)', !findText(after, '이 서버에 연결할까요?') && savedFile === 'none' && (!storedLine || storedLine.text === '저장된 연결 코드가 없습니다.'), `저장 파일 ${savedFile || '(읽지 못함)'}, 화면 줄 ${storedLine ? storedLine.text : '(화면 밖)'}`);
         t.check("(c) 입력칸의 안내 글(힌트)이 사라졌다 = 칸이 채워졌다", !findText(after, '관리자에게 받은 코드를 붙여넣으세요'));
         // 학년·반을 넣고 연결 테스트: 입력칸 코드로 서버에 가려 한다(가짜 주소라 닿지 않는다는 안내가 나와야 한다. '코드를 입력하세요'면 안 채워진 것)
         const edits = after.filter((n) => n.cls === 'android.widget.EditText');
@@ -363,17 +444,21 @@ export const SCENARIO_14 = {
       await shot(ctx, '5-connected');
       const polled = await until(async () => (await ctx.pollCount()) > 0, 30000, 500);
       t.check('받은 토큰으로 서비스가 폴링을 시작한다', !!polled);
-      const board = await until(() => /MainActivity/.test(ctx.focusLine()), 15000, 500);
-      t.check('3초 뒤 대기 화면(MainActivity)으로 돌아간다', !!board, ctx.focusLine().replace(/^.*\{/, '{').slice(0, 120));
+      // 빠진 권한이 있으면(에뮬레이터에 따라 배터리 최적화 제외 등) 연결 뒤 권한 화면을 거쳐 온다(#202). [나중에]로 넘긴다.
+      const next = await until(() => /MainActivity|PermissionSetupActivity/.test(ctx.focusLine()), 15000, 500);
+      if (next) await dismissPermissionScreen(ctx, t, '연결 뒤');
+      const board = await until(() => /MainActivity/.test(ctx.focusLine()), 8000, 500);
+      t.check('3초 뒤 대기 화면(MainActivity)으로 돌아간다(빠진 권한이 있으면 권한 화면을 거쳐)', !!board, ctx.focusLine().replace(/^.*\{/, '{').slice(0, 120));
       const call = await ctx.seed(2, 'pair', { grade: cls.grade, class: cls.class });
       await expectFullDisplay(ctx, t, call, '연결 뒤 호출');
       await shot(ctx, '6-board');
 
       // (e) bad_token: 토큰이 틀어진 칠판은 학교 고르기 없이 바로 QR(저장된 학년·반)
+      // debug 입구로 코드를 다시 저장하면 학교 이름은 지워져 제목 앞이 '이 학교'가 된다(실제 bad_token에서는 저장된 학교 이름). 그래서 학년·반 뒤만 본다.
       const wrong = ctx.adb.sh('am', 'broadcast', '-n', `${PKG}/.debug.DebugConnectionReceiver`, '-a', 'kr.chilpari.board.debug.SET_CONNECTION', '--es', 'code', ctx.code('a'.repeat(64)), '--ei', 'grade', String(cls.grade), '--ei', 'class', String(cls.class)).stdout;
       t.check('(e) 틀린 토큰의 코드를 저장했다', /data="Saved"/.test(wrong));
-      const repair = await ui.waitFor((n) => !!findText(n, '확인 숫자') && n.some((x) => x.text.includes(`${cls.grade}학년 ${cls.class}반 · 선생님 폰으로`)) && !!findText(n, '연결이 끊어졌습니다. 선생님 폰으로 다시 승인하면 이어집니다.'), 45000);
-      t.check('(e) bad_token이면 학교 고르기 없이 저장된 학년·반으로 바로 QR 화면이 뜬다', !!repair);
+      const repair = await ui.waitFor((n) => !!findText(n, '확인 숫자') && n.some((x) => x.text.endsWith(`${cls.grade}학년 ${cls.class}반 · 선생님 폰의 교사용 웹에서 승인하세요`)) && !!findText(n, '연결이 끊어졌습니다. 선생님 폰으로 다시 승인하면 이어집니다.'), 45000);
+      t.check('(e) bad_token이면 학교 고르기 없이 저장된 학년·반으로 바로 QR 화면이 뜬다', !!repair, repair ? '' : `앞: ${ctx.focusLine().replace(/.*Window\{\S+ \S+ /, '').slice(0, 60)}, 글자: ${ui.dump().map((x) => x.text).filter(Boolean).join(' | ').slice(0, 200)}`);
       await shot(ctx, '7-repair');
       const again = await ctx.admin('POST', '/admin/approve', {});
       t.check('(e) 다시 승인했다', again.ok === true);
@@ -389,6 +474,45 @@ export const SCENARIO_14 = {
       ctx.adb.sh('am', 'broadcast', '-n', `${PKG}/.debug.DebugDirectoryReceiver`, '-a', 'kr.chilpari.board.debug.SET_DIRECTORY', '--es', 'url', '');
       ui.cleanup();
     }
+  },
+};
+
+// 시나리오 15 (이슈 #123): 앱 화면이 뒤에 있고 서비스만 돌 때 프로세스가 죽었는데 시스템의 서비스 재시작이 없는 경우.
+// 실제로는 API 31+에서 재시작 예약이 'Stopping service due to app idle'로 취소될 때 생긴다(간헐이라 일부러 만들기 어렵다).
+// 같은 끝 상태(프로세스 없음, 재시작 예약 없음, 앱 화면도 다시 안 뜸)를 만들려고, debug 빌드에서만 adb에 열린 서비스를
+// `am stopservice`로 먼저 내리고(재시작 예약이 생기지 않는다) 프로세스를 죽인다. 오버레이 권한은 끈다(이 권한이 있으면
+// 백그라운드 서비스 시작이 따로 허락돼 감시 알람의 예외를 시험하지 못한다).
+// 감시 알람(ServiceWatchdog, 1분)이 서비스를 다시 띄우는지, 되살아난 뒤 새 호출을 받는지 본다.
+const WATCHDOG_WAIT_MS = 150000; // 감시 주기 60초 + 에뮬레이터 여유
+const SCENARIO_15 = {
+  id: 15,
+  name: '앱이 뒤에 있을 때 프로세스가 죽고 시스템 재시작이 없어도 감시 알람이 서비스를 되살림',
+  async run(ctx, t) {
+    await ctx.setup({ overlay: 'deny' });
+    ctx.foreignAppFront();
+    await sleep(2500);
+    t.check('다른 앱이 앞에 있다(우리 앱 화면은 뒤)', !ctx.appInFront());
+    t.check('죽이기 전 서비스가 포그라운드다', ctx.serviceForeground());
+    ctx.adb.sh('am', 'stopservice', '-n', `${PKG}/.BoardService`);
+    const stopped = await until(() => !ctx.serviceRunning(), 10000, 300);
+    t.check('서비스를 밖에서 내렸다(재시작 예약 없음)', !!stopped);
+    const pid0 = ctx.pidOf();
+    ctx.adb.sh('am', 'broadcast', '-n', `${PKG}/.debug.DebugKillReceiver`, '-a', 'kr.chilpari.board.debug.KILL_PROCESS');
+    const gone = await until(() => ctx.pidOf() !== pid0, 15000, 200);
+    t.check('앱 프로세스를 죽였다(debug 입구로 종료)', !!gone);
+    const t0 = Date.now();
+    const back = await until(() => ctx.serviceForeground(), WATCHDOG_WAIT_MS, 1000);
+    t.check('감시 알람이 서비스를 되살려 포그라운드가 된다', !!back, back ? `${Math.round((Date.now() - t0) / 1000)}초 뒤` : `${WATCHDOG_WAIT_MS / 1000}초 안에 되살아나지 않음`);
+    t.check('되살린 길이 감시 알람이다(로그 watchdog started service)', ctx.logLines(/watchdog started service/).length >= 1);
+    t.check('우리 앱 화면은 여전히 뒤에 있다(화면 되살림이 아니다)', !ctx.appInFront());
+    if (!back) return;
+    const pc = await ctx.pollCount();
+    t.check('되살아난 뒤 폴링이 이어진다', !!(await until(async () => (await ctx.pollCount()) > pc + 1, 30000, 500)));
+    const b = await ctx.seed(3, 'after-watchdog');
+    b.expect = 'received_only'; // 오버레이 권한이 없고 다른 앱이 앞이라 화면에는 못 띄운다(시나리오 2(b)와 같다)
+    t.check('되살아난 뒤 새 호출을 받는다(RECEIVED 보고)', !!(await ctx.waitStage(b, 'RECEIVED', DISPLAY_WAIT_MS)));
+    await ctx.watchVisible(b, 3000);
+    await t.judge();
   },
 };
 
@@ -420,15 +544,22 @@ export const SCENARIOS = [
   },
   {
     id: 2,
-    name: '다른 앱이 앞에 있을 때 (오버레이 권한 있음/없음, 앱 화면이 앞이면 앱 화면)',
+    name: '다른 앱이 앞에 있을 때 (오버레이 권한 있음/없음, 앱 화면이 앞이면 권한과 상관없이 앱 화면)',
     async run(ctx, t) {
       // (a) 권한 있음: 다른 앱이 앞에 있어도 오버레이로 뜨고 보고된다
       await ctx.setup({ overlay: 'allow' });
       ctx.foreignAppFront();
       await sleep(2500);
       t.check('다른 앱이 앞에 있다(우리 앱이 아니다)', !ctx.appInFront(), ctx.kind === 'phone' ? '(폰: 홈 화면)' : ctx.focusLine().replace(/.*Window\{\S+ \S+ /, '').slice(0, 60));
+      // 대기 중 오버레이 창은 1x1이지만 그 안의 페이지는 화면 폭으로 배치돼 있어야 한다(1px 폭으로 배치되면 키운 뒤 확대돼 보였다)
+      const idle = await ctx.until(async () => { const p = await ctx.probe(SIZE_PROBE); return fillsScreen(ctx, p) ? p : null; }, 10000, 700);
+      t.check('권한 있음: 대기 중(1x1 창)에도 페이지는 화면 폭으로 배치돼 있다', !!idle, sizeText(idle ?? (await ctx.probe(SIZE_PROBE))));
       const a = await ctx.seed(2, 'allow');
       await expectFullDisplay(ctx, t, a, '권한 있음');
+      // 1x1 창에서 기다리다 전체 크기로 키운 오버레이가 확대되지 않고 화면 폭에 맞게 그려진다(2026-12-30 A13 칠판 확대 화면)
+      const big = await ctx.probe(SIZE_PROBE);
+      t.check('권한 있음: 오버레이의 호출 화면이 확대되지 않고 화면 폭에 맞는다', fillsScreen(ctx, big), `${sizeText(big)}, 화면 ${ctx.screen.w}x${ctx.screen.h}`);
+      await shot(ctx, '2a-overlay-call');
       a.closedAtMs = Date.now();
       ctx.tapCenter();
       await sleep(1500);
@@ -448,7 +579,8 @@ export const SCENARIOS = [
       await ctx.setup({ overlay: 'deny' });
       ctx.adb.sh('am', 'start', '-f', '0x04000000', '-n', `${PKG}/.MainActivity`); // CLEAR_TOP: 연결 전에 떠 있던 설정 화면을 걷고 보드 화면을 앞에 둔다
       await sleep(3000);
-      t.check('우리 앱 화면이 앞에 있다', ctx.appInFront(), ctx.focusLine().replace(/.*Window\{\S+ \S+ /, '').slice(0, 60));
+      await dismissPermissionScreen(ctx, t, '앱 화면');
+      t.check('우리 앱 화면(MainActivity)이 앞에 있다', /MainActivity/.test(ctx.focusLine()), ctx.focusLine().replace(/.*Window\{\S+ \S+ /, '').slice(0, 60));
       const c = await ctx.seed(4, 'activity');
       await expectFullDisplay(ctx, t, c, '권한 없음·앱 화면');
       await t.judge('앱 화면 구간');
@@ -456,14 +588,16 @@ export const SCENARIOS = [
       await ctx.setup({ overlay: 'deny' });
       ctx.adb.sh('am', 'start', '-f', '0x04000000', '-n', `${PKG}/.MainActivity`); // CLEAR_TOP: 연결 전에 떠 있던 설정 화면을 걷고 보드 화면을 앞에 둔다
       await sleep(2500);
+      await dismissPermissionScreen(ctx, t, '(재개) 앱 화면');
       ctx.adb.sh('input', 'keyevent', 'KEYCODE_HOME');
       await sleep(1500);
       ctx.adb.sh('am', 'start', '-n', `${PKG}/.MainActivity`); // 일부러 CLEAR_TOP 없이: 멈춰 있던 화면을 다시 앞으로(resume)
       await sleep(3000);
-      t.check('(재개) 우리 앱 화면이 다시 앞에 있다', ctx.appInFront());
+      t.check('(재개) 우리 앱 화면(MainActivity)이 다시 앞에 있다', /MainActivity/.test(ctx.focusLine()), ctx.focusLine().replace(/.*Window\{\S+ \S+ /, '').slice(0, 60));
       const d = await ctx.seed(1, 'activity-resumed');
       await expectFullDisplay(ctx, t, d, '권한 없음·앱 화면(홈에 갔다 돌아온 뒤)');
       await t.judge('앱 화면(재개) 구간');
+      await frontWithOverlay(ctx, t);
     },
   },
   {
@@ -863,4 +997,5 @@ export const SCENARIOS = [
   },
   SCENARIO_13,
   SCENARIO_14,
+  SCENARIO_15,
 ];

@@ -66,7 +66,7 @@ function fakeDom() {
     Object.defineProperty(el, 'firstChild', { get: () => el.children[0] || null });
     return el;
   };
-  const hiddenAtStart = ['c-version', 'c-go', 'c-done', 'continue-btn', 'deploy-btn', 'retry-btn', 'steps', 'error', 'manual', 'scopes-warn'];
+  const hiddenAtStart = ['how-owner', 'c-version', 'c-go', 'c-done', 'continue-btn', 'deploy-btn', 'retry-btn', 'steps', 'error', 'manual', 'scopes-warn'];
   return {
     els,
     document: { getElementById: (id) => (els[id] ??= Object.assign(make(), { hidden: hiddenAtStart.includes(id) })), createElement: make },
@@ -138,7 +138,7 @@ function scriptApi({ userOff = false } = {}) {
     if (userOff) return { status: 403, body: { error: { code: 403, message: 'User has not enabled the Apps Script API. Enable it by visiting https://script.google.com/home/usersettings then retry.' } } };
     if (method === 'GET' && path === '/content') return { status: 200, body: { files: REQUIRED_FILES.map((name) => ({ name, source: name === 'appsscript' ? JSON.stringify(apps) : '' })) } };
     if (method === 'PUT' && path === '/content') { got.content = body; return { status: 200, body: {} }; }
-    if (method === 'POST' && path === '/versions') return { status: 200, body: { versionNumber: 7 } };
+    if (method === 'POST' && path === '/versions') { got.version = body; return { status: 200, body: { versionNumber: 7 } }; }
     if (method === 'GET' && path === '/deployments/AKfycbTESTDEPLOY01') return { status: 200, body: { deploymentId: 'AKfycbTESTDEPLOY01', deploymentConfig: { scriptId: SID, versionNumber: 3, manifestFileName: 'appsscript', description: 'x' }, entryPoints: [{ entryPointType: 'WEB_APP' }] } };
     if (method === 'PUT' && path === '/deployments/AKfycbTESTDEPLOY01') { got.deploy = body; return { status: 200, body: {} }; }
     return { status: 400, body: { error: { message: 'unexpected' } } };
@@ -206,6 +206,70 @@ test('화면: 이미 최신이면 할 일이 없다, 서명이 없으면 쓰지 
   const realFetch = h2.env.fetch;
   h2.env.fetch = async (url, init) => (url.endsWith('server1/manifest.sig') && !unsigned['server1/manifest.sig'] ? { ok: false, status: 404 } : realFetch(url, init));
   assert.deepEqual(await start(h2.env).ready, { state: 'bundle_not_published' });
+});
+
+// ---------- 담당자 바꾸기 모드(m=owner, docs/design-handover.md 3-2) ----------
+
+test('화면 담당자 바꾸기: 이미 최신이면 내용은 올리지 않고 새 버전 → 같은 배포만, 끝나면 시트의 [확인]을 안내하고 토큰을 돌려준다', async () => {
+  const { start } = await loadApp(CLIENT);
+  const api = scriptApi();
+  const h = harness({ hash: `#s=${SID}&d=AKfycbTESTDEPLOY01&v=9999.0.0&m=owner`, api: api.fn });
+  const r = start(h.env);
+  assert.deepEqual(await r.ready, { state: 'ready', content: false });
+  await r.gis;
+  assert.deepEqual(h.replaced, ['/chilpari/update/'], '조각을 지운다');
+  assert.match(h.els.title.textContent, /담당자 바꾸기/);
+  assert.equal(h.els['how-owner'].hidden, false);
+  assert.equal(h.els['how-update'].hidden, true);
+  assert.equal(h.els['step-content'].hidden, true, '내용 바꾸기 단계는 없다');
+  assert.ok(!h.els['c-version'] || h.els['c-version'].hidden, '버전 카드는 보이지 않는다');
+  assert.equal(h.els['update-btn'].textContent, '웹앱 옮기기');
+  h.els['update-btn'].listeners.click();
+  await settle();
+  assert.deepEqual(api.calls, ['GET /content', 'POST /versions', 'GET /deployments/AKfycbTESTDEPLOY01', 'PUT /deployments/AKfycbTESTDEPLOY01']);
+  assert.equal(api.got.content, undefined, '서버 코드는 그대로');
+  assert.equal(api.got.version.description, '칠팔이 9999.0.0 담당자 바꾸기');
+  assert.equal(api.got.deploy.deploymentConfig.versionNumber, 7);
+  assert.equal(h.els['c-done'].hidden, false, h.els.error.textContent);
+  assert.match(h.els['done-text'].textContent, /데이터 이전 창의 \[확인\]/);
+  assert.deepEqual(h.revoked, ['tok-1']);
+});
+
+test('화면 담당자 바꾸기: 더 새 서버 코드가 있으면 같은 로그인으로 내용까지 바꾼다, 묶음을 못 받아도 멈추지 않는다', async () => {
+  const { start } = await loadApp(CLIENT);
+  const api = scriptApi();
+  const h = harness({ hash: `#s=${SID}&d=AKfycbTESTDEPLOY01&v=0.0.1&m=owner`, api: api.fn });
+  const r = start(h.env);
+  assert.deepEqual(await r.ready, { state: 'ready', content: true });
+  await r.gis;
+  assert.equal(h.els['c-version'].hidden, false);
+  h.els['update-btn'].listeners.click();
+  await settle();
+  assert.deepEqual(api.calls, ['GET /content', 'PUT /content', 'POST /versions', 'GET /deployments/AKfycbTESTDEPLOY01', 'PUT /deployments/AKfycbTESTDEPLOY01']);
+  assert.match(api.got.version.description, /담당자 바꾸기$/);
+  assert.equal(h.els['c-done'].hidden, false, h.els.error.textContent);
+
+  // 묶음(서명 목록)을 받지 못함: 담당자 바꾸기만 한다
+  const api2 = scriptApi();
+  const h2 = harness({ hash: `#s=${SID}&v=0.0.1&m=owner`, api: api2.fn });
+  const realFetch = h2.env.fetch;
+  h2.env.fetch = async (url, init) => (url.includes('/server1/') ? { ok: false, status: 404 } : realFetch(url, init));
+  const r2 = start(h2.env);
+  assert.deepEqual(await r2.ready, { state: 'ready', content: false });
+});
+
+test('화면 담당자 바꾸기: 편집자가 아닌 계정이면 새 주인 계정으로 다시 로그인하라고 하고 아무것도 바꾸지 않는다', async () => {
+  const { start } = await loadApp(CLIENT);
+  const calls = [];
+  const h = harness({ hash: `#s=${SID}&d=AKfycbTESTDEPLOY01&v=9999.0.0&m=owner`, api: (m, p) => { calls.push(`${m} ${p}`); return { status: 403, body: { error: { code: 403, message: 'The caller does not have permission' } } }; } });
+  const r = start(h.env);
+  await r.ready;
+  await r.gis;
+  h.els['update-btn'].listeners.click();
+  await settle();
+  assert.match(h.els.error.textContent, /새 주인/);
+  assert.match(h.els.error.textContent, /아무것도 바뀌지 않았습니다/);
+  assert.deepEqual(calls, ['GET /content']);
 });
 
 test('로컬 시험 서버: 사이트 파일만 내준다(경로 밖·없는 파일은 404)', async () => {

@@ -3,6 +3,161 @@
 // 원본은 core/ 이고, `npm run sync:core`로 다시 만듭니다. (tools/sync-core.mjs)
 // 파일마다 `이름_` 상수 하나만 전역에 둡니다. 함수가 아니라서 화면에서 부를 수 없습니다.
 
+const backupCrypto_ = (() => {
+// 백업 파일 암호화·풀기 (docs/design-handover.md 6-1·6-2, 10장 3단계).
+// 시트의 `데이터 이전` 창(브라우저) 안에서만 돈다. 비밀번호와 평문 묶음은 창 메모리에만 있고 서버·시트·로그로 가지 않는다.
+//
+// 방식: PBKDF2-SHA256(무작위 소금 16바이트, 600,000번) → AES-256-GCM(무작위 12바이트 iv).
+// 파일은 JSON 한 덩어리: { format, v, school, at, kdf: { name, hash, iter }, salt, iv, data }
+//   - 학교 이름과 백업한 날짜만 평문(파일을 고를 때 알아보라고). 이 머리 부분은 AES-GCM의 추가 인증 데이터(AAD)로 묶어, 고치면 풀리지 않는다.
+//   - salt·iv·data는 base64.
+// WebCrypto(subtle)와 무작위 바이트(randomBytes)는 인자로 받는다: 브라우저는 window.crypto, Node 시험은 crypto.webcrypto.
+// 학교 서버(Apps Script)에도 이 파일이 묶여 들어가지만 서버는 부르지 않는다(WebCrypto가 없다).
+const BACKUP_FORMAT = 'chilpari-backup';
+const BACKUP_VERSION = 1;
+const KDF_ITER = 600000;
+const KDF_ITER_MIN = 100000; // 이보다 적은 반복으로 만든 파일은 받지 않는다(약한 파일)
+const KDF_ITER_MAX = 5000000; // 파일이 큰 반복 수로 창을 멈추게 하지 못하게
+const PASSWORD_MIN = 8;
+const PASSWORD_MAX = 200;
+const FILE_MAX_CHARS = 3000000; // 묶음 상한(1MB)의 base64 + 머리. 이보다 큰 파일은 읽지 않는다
+const FILE_EXT = '.chilpari';
+
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+// Uint8Array → base64 (덧붙임 = 포함)
+function toBase64(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i];
+    const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    const n = (a << 16) | (b << 8) | c;
+    out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63];
+    out += i + 1 < bytes.length ? B64[(n >> 6) & 63] : '=';
+    out += i + 2 < bytes.length ? B64[n & 63] : '=';
+  }
+  return out;
+}
+
+// base64 → Uint8Array, 모양이 틀리면 null
+function fromBase64(text) {
+  if (typeof text !== 'string' || text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return null;
+  const pad = text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0;
+  const out = new Uint8Array((text.length / 4) * 3 - pad);
+  let o = 0;
+  for (let i = 0; i < text.length; i += 4) {
+    const n = (B64.indexOf(text[i]) << 18) | (B64.indexOf(text[i + 1]) << 12) | ((text[i + 2] === '=' ? 0 : B64.indexOf(text[i + 2])) << 6) | (text[i + 3] === '=' ? 0 : B64.indexOf(text[i + 3]));
+    if (o < out.length) out[o++] = (n >> 16) & 255;
+    if (o < out.length) out[o++] = (n >> 8) & 255;
+    if (o < out.length) out[o++] = n & 255;
+  }
+  return out;
+}
+
+// 비밀번호 검사. 결과 { ok: true } 또는 { ok: false, error: 'short'|'long'|'mismatch' }, 숫자만이면 weak: true(막지는 않음)
+function checkPassword(password, again) {
+  const p = typeof password === 'string' ? password : '';
+  if ([...p].length < PASSWORD_MIN) return { ok: false, error: 'short' };
+  if (p.length > PASSWORD_MAX) return { ok: false, error: 'long' };
+  if (again !== undefined && p !== again) return { ok: false, error: 'mismatch' };
+  return { ok: true, weak: /^\d+$/.test(p) };
+}
+
+const PASSWORD_ERROR_TEXT = Object.freeze({
+  short: '비밀번호는 8자 이상으로 정해 주세요.',
+  long: '비밀번호가 너무 깁니다(200자까지).',
+  mismatch: '두 번 넣은 비밀번호가 다릅니다.',
+});
+const PASSWORD_WEAK_TEXT = '숫자만 쓴 비밀번호는 맞히기 쉽습니다. 글자와 숫자를 섞어 주세요.';
+const PASSWORD_NOTE = '이 비밀번호를 잊으면 백업 파일을 열 수 없습니다. 개발자도 열 수 없습니다. 생일·전화번호는 쓰지 마세요.';
+
+// AAD로 쓰는 머리 글자: 키 순서를 고정한다
+function headerText(h) {
+  return JSON.stringify([h.format, h.v, h.school, h.at, h.kdf.name, h.kdf.hash, h.kdf.iter]);
+}
+
+async function deriveKey(subtle, password, salt, iter, usage) {
+  const base = await subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+  return subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, base, { name: 'AES-GCM', length: 256 }, false, [usage]);
+}
+
+// 암호화. 결과: 파일 글자(JSON)
+//   subtle: WebCrypto SubtleCrypto, randomBytes(n): Uint8Array, text: 평문(묶음 JSON), password, school: 학교 이름(평문으로 남음), at: ISO 시각
+//   iter: 반복 수(시험에서만 바꾼다)
+async function encryptBackup({ subtle, randomBytes, text, password, school, at, iter = KDF_ITER }) {
+  const pw = checkPassword(password);
+  if (!pw.ok) throw new Error(PASSWORD_ERROR_TEXT[pw.error]);
+  const salt = randomBytes(16);
+  const iv = randomBytes(12);
+  const header = { format: BACKUP_FORMAT, v: BACKUP_VERSION, school: String(school || '').slice(0, 60), at: String(at || ''), kdf: { name: 'PBKDF2', hash: 'SHA-256', iter } };
+  const key = await deriveKey(subtle, password, salt, iter, 'encrypt');
+  const sealed = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(headerText(header)) }, key, new TextEncoder().encode(text));
+  return JSON.stringify({ ...header, salt: toBase64(salt), iv: toBase64(iv), data: toBase64(new Uint8Array(sealed)) });
+}
+
+// 파일 머리만 읽기(비밀번호 없이, 고른 파일이 맞는지 보이려고).
+// 결과 { ok: true, header: { school, at, iter }, parts } 또는 { ok: false, error: 'not_backup'|'newer'|'unsupported'|'damaged'|'too_big' }
+function readBackupHeader(fileText) {
+  if (typeof fileText !== 'string') return { ok: false, error: 'not_backup' };
+  if (fileText.length > FILE_MAX_CHARS) return { ok: false, error: 'too_big' };
+  let o;
+  try {
+    o = JSON.parse(fileText);
+  } catch (e) {
+    return { ok: false, error: 'not_backup' };
+  }
+  if (o === null || typeof o !== 'object' || Array.isArray(o) || o.format !== BACKUP_FORMAT) return { ok: false, error: 'not_backup' };
+  if (!Number.isInteger(o.v)) return { ok: false, error: 'unsupported' };
+  if (o.v > BACKUP_VERSION) return { ok: false, error: 'newer' };
+  if (o.v < 1) return { ok: false, error: 'unsupported' };
+  const k = o.kdf;
+  if (!k || k.name !== 'PBKDF2' || k.hash !== 'SHA-256' || !Number.isInteger(k.iter)) return { ok: false, error: 'unsupported' };
+  if (k.iter < KDF_ITER_MIN || k.iter > KDF_ITER_MAX) return { ok: false, error: 'unsupported' };
+  if (typeof o.school !== 'string' || typeof o.at !== 'string') return { ok: false, error: 'damaged' };
+  const salt = fromBase64(o.salt);
+  const iv = fromBase64(o.iv);
+  const data = fromBase64(o.data);
+  if (!salt || salt.length !== 16 || !iv || iv.length !== 12 || !data || data.length < 17) return { ok: false, error: 'damaged' };
+  return { ok: true, header: { school: o.school, at: o.at, iter: k.iter }, parts: { header: { format: o.format, v: o.v, school: o.school, at: o.at, kdf: { name: k.name, hash: k.hash, iter: k.iter } }, salt, iv, data } };
+}
+
+// 풀기. 결과 { ok: true, text, header } 또는 { ok: false, error: readBackupHeader의 오류 | 'bad_password' }
+// AES-GCM은 비밀번호가 틀린 것과 파일이 고쳐진 것을 구별하지 못한다: 둘 다 'bad_password'(문구가 둘 다 말한다)
+async function decryptBackup({ subtle, fileText, password }) {
+  const read = readBackupHeader(fileText);
+  if (!read.ok) return read;
+  const { header, salt, iv, data } = read.parts;
+  let plain;
+  try {
+    const key = await deriveKey(subtle, typeof password === 'string' ? password : '', salt, header.kdf.iter, 'decrypt');
+    plain = await subtle.decrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(headerText(header)) }, key, data);
+  } catch (e) {
+    return { ok: false, error: 'bad_password' };
+  }
+  return { ok: true, text: new TextDecoder().decode(plain), header: read.header };
+}
+
+const BACKUP_ERROR_TEXT = Object.freeze({
+  not_backup: '칠팔이 백업 파일이 아닙니다. 이름이 .chilpari로 끝나는 파일을 골라 주세요.',
+  newer: '더 새 칠팔이에서 만든 백업 파일입니다. 이 시트의 칠팔이를 먼저 서버 업데이트해 주세요.',
+  unsupported: '이 칠팔이가 읽을 수 없는 백업 파일 형식입니다.',
+  damaged: '백업 파일이 손상됐습니다.',
+  too_big: '파일이 너무 큽니다. 칠팔이 백업 파일이 맞는지 확인해 주세요.',
+  bad_password: '비밀번호가 틀렸거나 파일이 바뀌었습니다. 비밀번호를 다시 확인해 주세요.',
+});
+
+// 내려받을 파일 이름: `칠팔이 백업 <학교> <YYYY-MM-DD>.chilpari`. 파일 이름에 못 쓰는 글자는 뺀다
+function backupFileName(school, atIso) {
+  const d = new Date(Date.parse(atIso) + 9 * 3600 * 1000); // 한국 날짜
+  const ymd = Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+  const name = String(school || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').trim().slice(0, 40);
+  return ['칠팔이 백업', name, ymd].filter((x) => x !== '').join(' ') + FILE_EXT;
+}
+
+return { BACKUP_FORMAT, BACKUP_VERSION, KDF_ITER, KDF_ITER_MIN, KDF_ITER_MAX, PASSWORD_MIN, PASSWORD_MAX, FILE_MAX_CHARS, FILE_EXT, toBase64, fromBase64, checkPassword, PASSWORD_ERROR_TEXT, PASSWORD_WEAK_TEXT, PASSWORD_NOTE, encryptBackup, readBackupHeader, decryptBackup, BACKUP_ERROR_TEXT, backupFileName };
+})();
+
 const bell_ = (() => {
 // 종 시간(교시 시간표)을 계산·검사·저장 글자로 바꾸는 순수 로직 (환경에 의존하지 않는다).
 // - 시트 메뉴 `교시 시간 설정` 창(server/BellPage.html)과 서버(server/Bell.js)가 같은 코드를 쓴다. 서버가 창이 보낸 값을 다시 검사한다.
@@ -1167,6 +1322,13 @@ function className(grade, klass) {
   return `${grade}학년 ${klass}반`;
 }
 
+// 머리줄 학급 표 앞에 붙일 학교 이름. 글자가 아니거나 비었으면 ''. 제어 문자는 지우고 앞뒤 공백을 자르며 SCHOOL_LABEL_MAX자까지.
+const SCHOOL_LABEL_MAX = 20;
+function schoolLabel(name) {
+  if (typeof name !== 'string') return '';
+  return [...name.replace(/[\u0000-\u001f\u007f]/g, '').trim()].slice(0, SCHOOL_LABEL_MAX).join('').trim();
+}
+
 const toInt = (v) => {
   if (typeof v === 'number') return Number.isInteger(v) ? v : null;
   if (typeof v === 'string' && /^\d+$/.test(v.trim())) return Number(v.trim());
@@ -1261,7 +1423,7 @@ function parseShown(text, grade, klass) {
   return Number.isInteger(data.seq) && data.seq >= 0 ? data.seq : 0;
 }
 
-return { formatClock, formatClockSeconds, formatDate, className, BOARD_LIMITS, validateSettings, serializeSettings, parseStoredSettings, MASKED_CODE, CONNECTED_WITHIN_MS, connectionState, nextPollDelayMs, describePollResult, serializeShown, parseShown };
+return { formatClock, formatClockSeconds, formatDate, className, SCHOOL_LABEL_MAX, schoolLabel, BOARD_LIMITS, validateSettings, serializeSettings, parseStoredSettings, MASKED_CODE, CONNECTED_WITHIN_MS, connectionState, nextPollDelayMs, describePollResult, serializeShown, parseShown };
 })();
 
 const neis_ = (() => {
@@ -1299,7 +1461,7 @@ const WEEK_DAYS = 5; // 월~금
 const MAX_GRADE = 6;
 const MAX_CLASS = 99;
 const TIMETABLE_ENDPOINTS = Object.freeze({ 초등학교: 'elsTimetable', 중학교: 'misTimetable', 고등학교: 'hisTimetable', 특수학교: 'spsTimetable' });
-const MAX_UPCOMING = 3;
+const MAX_UPCOMING = 5; // 보드는 이 가운데 D-7까지 많아야 5개를 보인다(board-view.js EVENT_DAYS·EVENT_MAX)
 
 const ALLERGENS = Object.freeze({
   1: '난류', 2: '우유', 3: '메밀', 4: '땅콩', 5: '대두', 6: '밀', 7: '고등어', 8: '게', 9: '새우', 10: '돼지고기',
@@ -2104,25 +2266,43 @@ function mealView(info) {
   return { state: 'none', tag: '', kcal: '', dishes: [] };
 }
 
-// 학사일정 칸: [{ d: '오늘' | 'D-3', title, sub, today }] (오늘 것이 먼저). 모양이 틀리면 빈 배열.
+// 학사일정 칸에 보일 범위 (2026-12-30 현장 확인 뒤): 오늘부터 7일 뒤(D-7)까지, 많아야 5개. 카드는 이 개수가 잘리지 않고 들어가게 잡는다.
+const EVENT_DAYS = 7;
+const EVENT_MAX = 5;
+
+// 학사일정 칸: [{ d: '오늘' | 'D-3', title, sub, today }]. 고르는 규칙:
+// - 오늘 일정(today, 또는 upcoming의 dday 0)은 '오늘'로 표시하고 맨 앞에 둔다.
+// - 다가오는 일정은 D-1 ~ D-EVENT_DAYS만, 가까운 날부터(같은 날은 받은 순서).
+// - 모두 합쳐 EVENT_MAX개까지. 넘치는 것은 버린다(카드 아래로 잘려 보이지 않게).
+// 모양이 틀린 항목은 건너뛰고, info가 틀리면 빈 배열.
 function eventItems(info, todayYmd) {
   const ev = info && typeof info === 'object' ? info.events : null;
-  const out = [];
-  if (!ev || ev.status !== 'ok') return out;
-  for (const t of Array.isArray(ev.today) ? ev.today : []) out.push({ d: '오늘', title: String(t), sub: '', today: true });
-  for (const u of Array.isArray(ev.upcoming) ? ev.upcoming : []) {
-    if (!u || !Number.isInteger(u.dday)) continue;
-    let sub = '';
-    if (typeof todayYmd === 'string' && /^\d{8}$/.test(todayYmd) && u.dday >= 0 && u.dday < 400) {
-      const ymd = addDaysYmd(todayYmd, u.dday);
-      sub = `${Number(ymd.slice(4, 6))}/${Number(ymd.slice(6, 8))} ${DOW[new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8))).getUTCDay()]}`;
-    }
-    out.push({ d: formatDday(u.dday), title: String(u.title), sub, today: false });
+  if (!ev || ev.status !== 'ok') return [];
+  const picked = [];
+  for (const t of Array.isArray(ev.today) ? ev.today : []) {
+    if (typeof t === 'string' && t !== '') picked.push({ dday: 0, title: t });
   }
-  return out;
+  for (const u of Array.isArray(ev.upcoming) ? ev.upcoming : []) {
+    if (!u || !Number.isInteger(u.dday) || u.dday < 0 || u.dday > EVENT_DAYS || typeof u.title !== 'string' || u.title === '') continue;
+    picked.push({ dday: u.dday, title: u.title });
+  }
+  const dated = typeof todayYmd === 'string' && /^\d{8}$/.test(todayYmd);
+  return picked
+    .map((e, i) => ({ ...e, i }))
+    .sort((a, b) => a.dday - b.dday || a.i - b.i)
+    .slice(0, EVENT_MAX)
+    .map(({ dday, title }) => {
+      if (dday === 0) return { d: '오늘', title, sub: '', today: true };
+      let sub = '';
+      if (dated) {
+        const ymd = addDaysYmd(todayYmd, dday);
+        sub = `${Number(ymd.slice(4, 6))}/${Number(ymd.slice(6, 8))} ${DOW[new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8))).getUTCDay()]}`;
+      }
+      return { d: formatDday(dday), title, sub, today: false };
+    });
 }
 
-return { parseBells, lunchAfter, currentPeriod, todaySubjects, todayPlan, dateParts, nowCard, periodCards, sizeClass, nowSizeClass, callSize, mealView, eventItems };
+return { parseBells, lunchAfter, currentPeriod, todaySubjects, todayPlan, dateParts, nowCard, periodCards, sizeClass, nowSizeClass, callSize, mealView, EVENT_DAYS, EVENT_MAX, eventItems };
 })();
 
 const state_ = (() => {
@@ -2800,7 +2980,6 @@ const CONFIG = Object.freeze({
   POLL_INTERVAL_SEC: 3,
   NO_RESPONSE_SEC: 20, // 접수 후 보드 수신이 없으면 "응답 없음"으로 보는 시간
   ALERT_REPEAT: 2, // 알림음 뒤 음성 반복 횟수
-  TTS_INCLUDE_MESSAGE: false, // 음성에 메시지 본문을 넣을지
   RATE_LIMIT_PER_MIN: 30, // 학교 전체 분당 호출 한도(2026-12-24 사용자 결정, 부하 실측 #79 뒤 장난 호출 방지용). null이면 검사하지 않음
   SENDER_MAX_LEN: 20,
   MESSAGE_MAX_LEN: 40,
@@ -2832,7 +3011,6 @@ function validateConfig(config) {
   if (config.RATE_LIMIT_PER_MIN !== null && (!Number.isInteger(config.RATE_LIMIT_PER_MIN) || config.RATE_LIMIT_PER_MIN <= 0)) {
     errors.push('RATE_LIMIT_PER_MIN은 null(검사 안 함) 또는 1 이상의 정수여야 합니다');
   }
-  if (typeof config.TTS_INCLUDE_MESSAGE !== 'boolean') errors.push('TTS_INCLUDE_MESSAGE는 true/false여야 합니다');
   if (typeof config.SCHOOL_NAME !== 'string' || config.SCHOOL_NAME.trim() === '') errors.push('SCHOOL_NAME이 비어 있습니다');
   return errors;
 }
@@ -2927,7 +3105,7 @@ const version_ = (() => {
 // - 서버 응답의 apiVersion이 없으면 0단계 이전 서버로 보고 0으로 읽는다.
 // - 안내 문구는 고정 문구다. 서버나 외부에서 받은 글자를 그대로 사람에게 보이지 않는다(버전 번호는 모양을 검사한 뒤에만 쓴다).
 
-const SERVER_VERSION = '0.2.0';
+const SERVER_VERSION = '0.2.1';
 const API_VERSION = 1;
 const PAGE_NEEDS_API_VERSION = 1;
 
@@ -3130,6 +3308,1029 @@ function buildReport(diag, env) {
 }
 
 return { MAX_SAMPLES, createDiag, recordPoll, recordCall, responseStats, timetableLabel, infoDiagText, serverApiLine, screenLine, buildReport };
+})();
+
+const teacherKey_ = (() => {
+// 교사용 링크 열쇠 (docs/spec-board-pairing.md 9장, 2026-12-21 결정).
+// 교사용 링크 = <서버주소>?page=teacher&k=<열쇠>. 열쇠를 가진 사람이 교사 화면의 서버 함수를 부를 수 있다.
+// 학교 공통 열쇠 하나이고 교사 개인 인증·가입은 없다. 열쇠는 학교 서버의 Script Properties(TEACHER_KEY)에만 둔다.
+// 화면용 묶음에도 들어간다(모양 검사·안내 문구·열쇠 고르기). 비교(verifyTeacherKey)는 서버만 쓴다.
+const { constantTimeEqual } = token_;
+
+const ERROR_BAD_KEY = 'bad_key';
+// 32바이트를 URL 안전 base64(덧붙임 없음)로 쓴 43자. 무작위 비트는 UUID 2개(v4, 각 122비트)라 244비트다.
+const TEACHER_KEY_LENGTH = 43;
+const KEY_RE = /^[A-Za-z0-9_-]{43}$/;
+const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+function isTeacherKeyShape(key) {
+  return typeof key === 'string' && KEY_RE.test(key);
+}
+
+// 바이트 배열(0~255) → URL 안전 base64, 덧붙임(=) 없음
+function toBase64Url(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const n = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
+    const chars = i + 1 >= bytes.length ? 2 : i + 2 >= bytes.length ? 3 : 4;
+    for (let j = 0; j < chars; j++) out += B64URL[(n >> (18 - 6 * j)) & 63];
+  }
+  return out;
+}
+
+// 무작위 UUID 2개(Utilities.getUuid())로 열쇠를 만든다. 같은 UUID 둘이면 거부한다.
+function makeTeacherKey(uuidA, uuidB) {
+  for (const u of [uuidA, uuidB]) {
+    if (typeof u !== 'string' || !UUID_RE.test(u)) throw new Error('교사용 열쇠를 만들 수 없습니다 (UUID 형식이 아님)');
+  }
+  if (uuidA.toLowerCase() === uuidB.toLowerCase()) throw new Error('교사용 열쇠를 만들 수 없습니다 (같은 UUID)');
+  const hex = (uuidA + uuidB).replace(/-/g, '').toLowerCase();
+  const bytes = [];
+  for (let i = 0; i < hex.length; i += 2) bytes.push(parseInt(hex.slice(i, i + 2), 16));
+  return toBase64Url(bytes);
+}
+
+// 서버 검사. stored: Script Properties의 TEACHER_KEY(없으면 null).
+// - 서버에 열쇠가 한 번도 만들어지지 않았으면(이행, 9-1) 열쇠 없이 통과한다: { ok: true, open: true }
+// - 서버의 값이 망가졌으면(모양이 틀림) 아무도 통과시키지 않는다(관리자가 메뉴로 다시 만든다)
+// - 받은 열쇠의 모양이 틀리거나 값이 다르면 bad_key. 없음·모양·값을 구분하지 않는다
+function verifyTeacherKey(given, stored) {
+  if (stored === null || stored === undefined || stored === '') return { ok: true, open: true };
+  if (!isTeacherKeyShape(stored)) return { ok: false, error: ERROR_BAD_KEY };
+  if (!isTeacherKeyShape(given)) return { ok: false, error: ERROR_BAD_KEY };
+  return constantTimeEqual(given, stored) ? { ok: true, open: false } : { ok: false, error: ERROR_BAD_KEY };
+}
+
+// 교사용 링크. serverUrl은 웹앱 주소(https://…/exec)
+function buildTeacherLink(serverUrl, key) {
+  if (!isWebAppUrl(serverUrl)) throw new Error('웹앱 주소가 올바르지 않습니다');
+  if (!isTeacherKeyShape(key)) throw new Error('교사용 열쇠 형식이 맞지 않습니다');
+  return `${serverUrl}?page=teacher&k=${key}`;
+}
+
+// 배포된 웹앱 주소 모양: https://script.google.com/…/exec (물음표·샵·공백 없음). /dev(시험 주소)는 받지 않는다.
+function isWebAppUrl(url) {
+  return typeof url === 'string' && url.length <= 300 && /^https:\/\/script\.google\.com\/[^\s?#]+\/exec$/.test(url);
+}
+
+// 화면: 주소의 열쇠(서버가 모양을 확인해 끼워 준 값, 없으면 '')와 이 기기에 기억된 열쇠로 쓸 열쇠를 고른다.
+// required: 서버에 열쇠가 있는가(없으면 이행 중이라 열쇠 없이 쓴다).
+// 결과 { state: 'ok', key, store } | { state: 'missing' }. store면 화면이 이 기기에 기억한다(주소의 열쇠가 새것일 때).
+function resolvePageKey(urlKey, storedKey, required) {
+  if (isTeacherKeyShape(urlKey)) return { state: 'ok', key: urlKey, store: urlKey !== storedKey, fromUrl: true };
+  if (isTeacherKeyShape(storedKey)) return { state: 'ok', key: storedKey, store: false, fromUrl: false };
+  if (!required) return { state: 'ok', key: '', store: false, fromUrl: false };
+  return { state: 'missing' };
+}
+
+const KEY_MISSING_TEXT = '교사용 링크로 열어 주세요. 학교 관리자에게 링크를 받을 수 있습니다.';
+const KEY_BAD_TEXT = '교사용 링크로 다시 열어 주세요. 링크가 바뀌었으면 학교 관리자에게 새 링크를 받아 주세요.';
+const KEY_BOOKMARK_TEXT = '이 링크를 즐겨찾기(또는 홈 화면에 추가)해 두세요. 다음에도 이 링크로 열면 됩니다.';
+
+function isBadKeyResult(result) {
+  return Boolean(result) && result.ok === false && result.error === ERROR_BAD_KEY;
+}
+
+return { ERROR_BAD_KEY, TEACHER_KEY_LENGTH, isTeacherKeyShape, toBase64Url, makeTeacherKey, verifyTeacherKey, buildTeacherLink, isWebAppUrl, resolvePageKey, KEY_MISSING_TEXT, KEY_BAD_TEXT, KEY_BOOKMARK_TEXT, isBadKeyResult };
+})();
+
+const seatLayout_ = (() => {
+// 자리 반영 (2026-12-27 결정, docs/design-seat-layout.md). 환경에 의존하지 않는 순수 함수.
+// 교사용 웹에서 학생을 고를 때 번호순 칸 대신 교실 자리 모양으로 보여 준다. 자리표는 학급마다 하나이고, 교사 누구나 고친다.
+//
+// 자리표 한 개: { rows, cols, cells }
+//   rows·cols: 1 이상 SEAT_MAX(12) 이하의 정수 (줄 수, 한 줄의 칸 수)
+//   cells: 길이 rows*cols인 배열, 줄 우선. 값은 학생 번호(1~SEAT_MAX_NUMBER), 0(빈 자리), GAP(-1, 빈 공간: 통로·기둥 등 책상이 없는 곳).
+//   한 줄(칸) 전체가 빈 공간이면 화면이 좁게 그려 통로처럼 보인다(2판, 2026-12-27).
+//   기준 방향: 교탁이 위. 0번 줄이 교탁에 가장 가까운 앞줄이고, 0번 칸이 그림에서 왼쪽이다.
+//   교탁을 아래로 보기(뒤집기)는 기기마다 고르는 보기 설정일 뿐이고 저장값은 바뀌지 않는다(180도 돌려 그린다).
+// 저장(학교 서버 Script Properties, 학급마다 키 SEAT_<학년>_<반>): { v: 2, r, c, s: cells, n: names, at: ISO 시각 }
+//   names: cells와 같은 길이. 학생이 앉은 자리에는 저장할 때 학생 시트의 이름 사본(앞 SEAT_NAME_MAX글자), 나머지는 ''.
+//   명단이 바뀌어 그 번호에 다른 학생이 오면 화면이 '확인 필요'로 알린다. 1판 값({ v: 1 }, 번호만)도 읽는다(names: null).
+// 응답(listStudents의 seats): { rows, cols, cells, names, savedAt } 또는 null(자리표 없음)
+
+const SEAT_MAX = 12; // 줄·칸 최댓값 (통로도 칸 하나를 쓴다: 1인 6열 = 자리 6 + 통로 5)
+const SEAT_MAX_NUMBER = 999; // 학생 번호 최댓값
+const SEAT_MAX_STORED = 8000; // 저장 바이트(UTF-8) 상한. 속성 값 하나 9KB 안. 12x12를 꽉 채워도 약 6KB
+const SEAT_NAME_MAX = 10; // 이름 사본 글자 수
+const SEAT_VERSION = 2; // listStudents 응답의 seatsVersion (2판 서버 표시)
+const GAP = -1; // 빈 공간
+const KEY_PREFIX = 'SEAT_';
+const KST_MS = 9 * 3600 * 1000;
+
+const isInt = (v, lo, hi) => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
+
+// ---------- 검사·저장 ----------
+
+// 화면이 보낸 자리표를 검사한다. 응답: { ok: true, value: { rows, cols, cells } } 또는 { ok: false, error: bad_seats | dup_seat }
+// 빈 자리는 0 또는 null로 받아 0으로 맞춘다. 같은 번호가 두 자리에 있으면 dup_seat.
+function validateLayout(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, error: 'bad_seats' };
+  const { rows, cols, cells } = input;
+  if (!isInt(rows, 1, SEAT_MAX) || !isInt(cols, 1, SEAT_MAX)) return { ok: false, error: 'bad_seats' };
+  if (!Array.isArray(cells) || cells.length !== rows * cols) return { ok: false, error: 'bad_seats' };
+  const seen = new Set();
+  const out = [];
+  for (const v of cells) {
+    if (v === 0 || v === null) {
+      out.push(0);
+      continue;
+    }
+    if (v === GAP) {
+      out.push(GAP);
+      continue;
+    }
+    if (!isInt(v, 1, SEAT_MAX_NUMBER)) return { ok: false, error: 'bad_seats' };
+    if (seen.has(v)) return { ok: false, error: 'dup_seat' };
+    seen.add(v);
+    out.push(v);
+  }
+  return { ok: true, value: { rows, cols, cells: out } };
+}
+
+// listStudents의 넷째 인자(자리표 바꾸기) 검사. 응답: { ok: true, seats: 자리표 | null(지우기) } 또는 { ok: false, error }
+// 모양: { seats: { rows, cols, cells } } 저장, { seats: null } 지우기
+function validateSeatChange(change) {
+  if (!change || typeof change !== 'object' || Array.isArray(change) || !('seats' in change)) return { ok: false, error: 'bad_request' };
+  if (change.seats === null) return { ok: true, seats: null };
+  const v = validateLayout(change.seats);
+  return v.ok ? { ok: true, seats: v.value } : v;
+}
+
+// 저장 키 이름. 학년·반은 validateClassArgs를 지난 정수.
+function seatKey(grade, klass) {
+  return `${KEY_PREFIX}${grade}_${klass}`;
+}
+
+// 저장 키 이름 → { grade, class } 또는 null (이 기능의 키가 아니면 null)
+function parseSeatKey(key) {
+  const m = typeof key === 'string' ? /^SEAT_([1-9]\d{0,2})_([1-9]\d{0,2})$/.exec(key) : null;
+  return m ? { grade: Number(m[1]), class: Number(m[2]) } : null;
+}
+
+// UTF-8 바이트 수 (Script Properties 한도는 바이트로 잰다)
+function utf8Length(text) {
+  let n = 0;
+  for (const ch of String(text)) {
+    const c = ch.codePointAt(0);
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  }
+  return n;
+}
+
+// 이름 사본 한 개: 앞뒤 공백을 지우고 안의 공백을 하나로, 앞 SEAT_NAME_MAX글자
+function snapshotName(name) {
+  const t = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
+  return [...t].slice(0, SEAT_NAME_MAX).join('');
+}
+
+// 저장할 때 붙이는 이름 사본(서버가 학생 시트로 만든다). students: 지금 명단 [{ number, name }]
+// 학생이 앉은 자리는 그 번호 학생의 이름 사본, 명단에 없는 번호(숨긴 학생 등)·빈 자리·빈 공간은 ''.
+function snapshotNames(layout, students) {
+  const byNumber = new Map();
+  for (const s of Array.isArray(students) ? students : []) if (s && !byNumber.has(s.number)) byNumber.set(s.number, s);
+  return layout.cells.map((n) => (n > 0 && byNumber.has(n) ? snapshotName(byNumber.get(n).name) : ''));
+}
+
+function validNames(names, length) {
+  return Array.isArray(names) && names.length === length && names.every((x) => typeof x === 'string' && [...x].length <= SEAT_NAME_MAX);
+}
+
+// 저장할 글자. 검사를 지난 자리표만 받는다. names가 없으면 모두 ''. 너무 길면 null (서버는 too_big으로 답한다).
+function serializeLayout(layout, nowMs, names) {
+  const n = validNames(names, layout.cells.length) ? names : layout.cells.map(() => '');
+  const text = JSON.stringify({ v: 2, r: layout.rows, c: layout.cols, s: layout.cells, n, at: new Date(nowMs).toISOString() });
+  return utf8Length(text) <= SEAT_MAX_STORED ? text : null;
+}
+
+// 저장값 → 응답 모양 { rows, cols, cells, names, savedAt } 또는 null (없거나 깨졌으면). 1판 값은 names: null
+function parseStoredLayout(raw) {
+  if (typeof raw !== 'string' || raw === '' || utf8Length(raw) > SEAT_MAX_STORED) return null;
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch (e) {
+    return null;
+  }
+  if (!data || (data.v !== 1 && data.v !== 2)) return null;
+  const v = validateLayout({ rows: data.r, cols: data.c, cells: data.s });
+  if (!v.ok) return null;
+  if (data.v === 1 && v.value.cells.includes(GAP)) return null;
+  let names = null;
+  if (data.v === 2) {
+    if (!validNames(data.n, v.value.cells.length)) return null;
+    names = data.n.slice();
+  }
+  const savedAt = typeof data.at === 'string' && !Number.isNaN(Date.parse(data.at)) ? data.at : null;
+  return { ...v.value, names, savedAt };
+}
+
+// ---------- 화면: 응답 읽기 ----------
+
+// listStudents 응답의 seats 칸. 옛 서버(칸이 없음)는 supported: false라 화면은 자리 기능을 숨긴다.
+// editable: 2판 서버(seatsVersion 2)인가. 옛 서버는 빈 공간·12칸을 거부하므로 화면은 편집 대신 업데이트를 안내한다.
+// 응답: { supported, editable, layout: { rows, cols, cells, names, savedAt } | null }
+function readSeatsField(result) {
+  if (!result || typeof result !== 'object' || !('seats' in result)) return { supported: false, editable: false, layout: null };
+  const editable = result.seatsVersion === SEAT_VERSION;
+  if (result.seats === null) return { supported: true, editable, layout: null };
+  const s = result.seats;
+  const v = validateLayout(s);
+  if (!v.ok) return { supported: true, editable, layout: null };
+  const names = validNames(s.names, v.value.cells.length) ? s.names.slice() : null;
+  return { supported: true, editable, layout: { ...v.value, names, savedAt: typeof s.savedAt === 'string' ? s.savedAt : null } };
+}
+
+// 저장 시각 안내: '3월 2일 저장' (한국 시간). 없거나 이상하면 ''
+function savedLabel(savedAt) {
+  const ms = typeof savedAt === 'string' ? Date.parse(savedAt) : NaN;
+  if (Number.isNaN(ms)) return '';
+  const d = new Date(ms + KST_MS);
+  return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 저장`;
+}
+
+// ---------- 화면: 명단과 합치기 ----------
+
+// 자리표와 학생 목록(번호·이름)을 합쳐 그릴 모양을 만든다.
+// - 빈 공간(GAP) 칸은 gap: true. 한 줄(칸) 전체가 빈 공간이면 rowGap[i](colGap[j])가 true라 화면이 좁게 그린다(그리는 순서 기준).
+// - 명단에 없는 번호(전학·숨김 등)가 든 자리는 빈 자리로 보인다(저장값은 그대로).
+// - 이름 사본(layout.names)이 있고 그 번호 학생의 이름이 다르면 check: { name: 사본 } ('확인 필요'). 그 학생은 자리 없음으로 간다.
+// - 자리가 없는 학생은 unplaced(번호 순)로 모은다. 화면은 이것을 '자리 없음'에 보인다.
+// - flipped: 교탁을 아래로(180도 돌려) 그린다.
+// 응답: { rows, cols, front, seats: [{ index, gap, student | null, check | null }] (그리는 순서), rowGap, colGap, unplaced, checks: 확인 필요 수 }
+// index는 저장값(cells)의 자리 번호라서 편집 동작(placeNumber 등)에 그대로 쓴다.
+function layoutView(layout, students, flipped) {
+  const list = Array.isArray(students) ? students : [];
+  const byNumber = new Map();
+  for (const s of list) if (s && isInt(s.number, 1, Number.MAX_SAFE_INTEGER) && !byNumber.has(s.number)) byNumber.set(s.number, s);
+  const names = Array.isArray(layout.names) && layout.names.length === layout.cells.length ? layout.names : null;
+  const placed = new Set();
+  const total = layout.rows * layout.cols;
+  const seats = [];
+  let checks = 0;
+  for (let i = 0; i < total; i++) {
+    const index = flipped ? total - 1 - i : i;
+    const n = layout.cells[index];
+    if (n === GAP) {
+      seats.push({ index, gap: true, student: null, check: null });
+      continue;
+    }
+    let student = n > 0 && byNumber.has(n) && !placed.has(n) ? byNumber.get(n) : null;
+    let check = null;
+    if (student !== null && names !== null && names[index] !== '' && snapshotName(student.name) !== names[index]) {
+      check = { name: names[index] };
+      student = null;
+      checks++;
+    }
+    if (student !== null) placed.add(n);
+    seats.push({ index, gap: false, student, check });
+  }
+  const isGap = (r, c) => layout.cells[r * layout.cols + c] === GAP;
+  const rowGap = [];
+  for (let r = 0; r < layout.rows; r++) {
+    let all = true;
+    for (let c = 0; c < layout.cols; c++) if (!isGap(r, c)) all = false;
+    rowGap.push(all);
+  }
+  const colGap = [];
+  for (let c = 0; c < layout.cols; c++) {
+    let all = true;
+    for (let r = 0; r < layout.rows; r++) if (!isGap(r, c)) all = false;
+    colGap.push(all);
+  }
+  if (flipped) { rowGap.reverse(); colGap.reverse(); }
+  const unplaced = [...byNumber.values()].filter((s) => !placed.has(s.number)).sort((a, b) => a.number - b.number);
+  return { rows: layout.rows, cols: layout.cols, front: flipped ? 'bottom' : 'top', seats, rowGap, colGap, unplaced, checks };
+}
+
+// ---------- 화면: 기본 자리표와 끌어 놓기 (3판, 2026-12-27) ----------
+// 따로 여는 편집 화면은 없다. 고르는 화면의 자리 격자에서 학생을 끌어 다른 자리에 놓으면 바로 저장한다.
+
+// 빈 자리표
+function emptyLayout(rows, cols) {
+  return { rows, cols, cells: new Array(rows * cols).fill(0) };
+}
+
+// 학생 번호(겹침 없이, 번호순)
+function sortedNumbers(students) {
+  const numbers = (Array.isArray(students) ? students : []).map((s) => s && s.number).filter((n) => isInt(n, 1, SEAT_MAX_NUMBER));
+  return [...new Set(numbers)].sort((a, b) => a - b);
+}
+
+// 짝 3분단 한 줄: 짝 책상 2개 + 통로, 3번 (자리 6 + 통로 2 = 8칸)
+const PAIRS = 'SS-SS-SS';
+
+// 자리표가 없는 학급의 기본: 짝 3분단에 번호순, 앞줄 왼쪽부터. 줄 수 = 학생 수 ÷ 6 올림 (1~SEAT_MAX)
+// 우리나라 중·고등학교 교실에서 가장 흔한 배치라 저장 없이도 교실 모양으로 바로 보인다.
+function defaultLayout(students) {
+  const numbers = sortedNumbers(students);
+  const rows = Math.min(SEAT_MAX, Math.max(1, Math.ceil(numbers.length / 6)));
+  const layout = emptyLayout(rows, PAIRS.length);
+  let k = 0;
+  layout.cells.forEach((_, i) => {
+    if (PAIRS[i % PAIRS.length] === '-') layout.cells[i] = GAP;
+    else if (k < numbers.length) layout.cells[i] = numbers[k++];
+  });
+  return layout;
+}
+
+// 자리가 없는 학생보다 빈 자리가 적으면 뒷줄을 더해 놓을 곳을 만든다(뒷줄의 자리·빈 공간 모양을 따른다, SEAT_MAX줄까지).
+// 이름 사본(names)과 저장 시각(savedAt)은 그대로 이어 간다(더한 칸의 이름은 ''). 더할 필요가 없으면 받은 것을 그대로 돌려준다.
+function growLayout(layout, students) {
+  const view = layoutView(layout, students, false);
+  const free = view.seats.filter((c) => !c.gap && c.student === null && c.check === null).length;
+  let need = view.unplaced.length - free;
+  if (need <= 0 || layout.rows >= SEAT_MAX) return layout;
+  // 본뜰 줄: 모두 빈 공간(통로 줄)이 아닌 가장 뒷줄. 없으면 모두 자리
+  let pattern = new Array(layout.cols).fill(0);
+  for (let r = layout.rows - 1; r >= 0; r--) {
+    const row = layout.cells.slice(r * layout.cols, (r + 1) * layout.cols);
+    if (row.some((n) => n !== GAP)) { pattern = row.map((n) => (n === GAP ? GAP : 0)); break; }
+  }
+  const perRow = pattern.filter((n) => n !== GAP).length;
+  const cells = layout.cells.slice();
+  const names = Array.isArray(layout.names) && layout.names.length === layout.cells.length ? layout.names.slice() : null;
+  let rows = layout.rows;
+  while (need > 0 && rows < SEAT_MAX) {
+    cells.push(...pattern);
+    if (names !== null) names.push(...pattern.map(() => ''));
+    rows++;
+    need -= perRow;
+  }
+  const out = { ...layout, rows, cells };
+  if ('names' in layout) out.names = names;
+  return out;
+}
+
+// 편집 전에 명단과 맞춰 저장할 수 있는 자리표로 만든다(이름 사본은 떼고, 저장할 때 서버가 다시 붙인다).
+// - 명단에 없는 번호는 빈 자리로.
+// - 이름 사본과 이름이 다른 자리('확인 필요'): 사본 이름의 학생이 명단에 딱 한 명이고 아직 자리가 없으면 그 학생을(번호가 바뀐 경우), 아니면 빈 자리로.
+// 응답: { layout, fixed: 이름으로 다시 앉힌 수, cleared: 비운 확인 필요 자리 수 }
+function resolveForEdit(layout, students) {
+  const list = Array.isArray(students) ? students : [];
+  const byNumber = new Map();
+  const byName = new Map();
+  for (const s of list) {
+    if (!s || !isInt(s.number, 1, SEAT_MAX_NUMBER) || byNumber.has(s.number)) continue;
+    byNumber.set(s.number, s);
+    const key = snapshotName(s.name);
+    byName.set(key, [...(byName.get(key) || []), s.number]);
+  }
+  const names = Array.isArray(layout.names) && layout.names.length === layout.cells.length ? layout.names : null;
+  const ok = (n, i) => n > 0 && byNumber.has(n) && (names === null || names[i] === '' || snapshotName(byNumber.get(n).name) === names[i]);
+  const used = new Set(layout.cells.filter((n, i) => ok(n, i)));
+  let fixed = 0;
+  let cleared = 0;
+  const cells = layout.cells.map((n, i) => {
+    if (n === GAP || n === 0) return n;
+    if (!byNumber.has(n)) return 0;
+    if (ok(n, i)) return n;
+    const cands = byName.get(names[i]) || [];
+    if (cands.length === 1 && !used.has(cands[0])) {
+      used.add(cands[0]);
+      fixed++;
+      return cands[0];
+    }
+    cleared++;
+    return 0;
+  });
+  return { layout: { rows: layout.rows, cols: layout.cols, cells }, fixed, cleared };
+}
+
+// 번호를 자리(index)에 놓는다.
+// - 이미 다른 자리에 있던 학생이면 옮기고, 놓는 자리에 있던 학생은 원래 자리로 바꿔 앉힌다(맞바꾸기).
+// - '자리 없음'에서 온 학생이면 놓는 자리에 있던 학생이 '자리 없음'으로 간다.
+// index가 범위 밖이거나 빈 공간이거나 번호가 이상하면 그대로 돌려준다.
+function placeNumber(layout, number, index) {
+  if (!isInt(number, 1, SEAT_MAX_NUMBER) || !isInt(index, 0, layout.cells.length - 1) || layout.cells[index] === GAP) return layout;
+  const cells = layout.cells.slice();
+  const from = cells.indexOf(number);
+  if (from === index) return layout;
+  const occupant = cells[index];
+  cells[index] = number;
+  if (from >= 0) cells[from] = occupant;
+  return { rows: layout.rows, cols: layout.cols, cells };
+}
+
+// 번호를 자리에서 뺀다('자리 없음'으로). 없으면 그대로.
+function removeNumber(layout, number) {
+  if (!layout.cells.includes(number)) return layout;
+  return { rows: layout.rows, cols: layout.cols, cells: layout.cells.map((n) => (n === number ? 0 : n)) };
+}
+
+// 끌어 놓기 한 번. shown: 화면에 그린 자리표(저장값 또는 기본, growLayout을 지난 것), target: 자리 index 또는 null('자리 없음'으로)
+// 명단과 먼저 맞춘 뒤(resolveForEdit) 놓는다. 응답: { changed, layout: 저장할 { rows, cols, cells }, tidied: 명단이 바뀌어 정리한 자리 수 }
+// 놓아도 자리가 그대로면(같은 자리, 빈 공간, 이미 자리 없음) changed: false이고 저장하지 않는다.
+function dropStudent(shown, students, number, target) {
+  const r = resolveForEdit(shown, students);
+  const next = target === null ? removeNumber(r.layout, number) : placeNumber(r.layout, number, target);
+  const changed = next !== r.layout && next.cells.some((n, i) => n !== r.layout.cells[i]);
+  return { changed, layout: next, tidied: r.fixed + r.cleared };
+}
+
+// ---------- 화면: 기기별 보기 설정 (localStorage) ----------
+// 학생 정보는 넣지 않는다. { flip: true | false }(교탁을 아래로) 뿐이다. 3판에서 번호순 보기를 없앴다(옛 값의 view는 무시한다).
+
+const SEAT_PREFS_DEFAULT = Object.freeze({ flip: false });
+
+function parseSeatPrefs(raw) {
+  let data = null;
+  try {
+    data = typeof raw === 'string' ? JSON.parse(raw) : null;
+  } catch (e) {
+    data = null;
+  }
+  if (!data || typeof data !== 'object') return { ...SEAT_PREFS_DEFAULT };
+  return { flip: data.flip === true };
+}
+
+function serializeSeatPrefs(prefs) {
+  return JSON.stringify({ flip: !!(prefs && prefs.flip === true) });
+}
+
+// ---------- 화면: 오류 안내 ----------
+
+const SEAT_ERRORS = {
+  bad_seats: '자리표 모양이 올바르지 않습니다. 화면을 새로 고친 뒤 다시 해 주세요.',
+  dup_seat: '한 학생이 두 자리에 있습니다. 화면을 새로 고친 뒤 다시 해 주세요.',
+  too_big: '자리표가 너무 큽니다. 되돌리기를 눌러 주세요.',
+  old_server: '학교 서버가 옛 버전이라 자리를 바꿀 수 없습니다. 학교 관리자에게 서버 업데이트를 부탁해 주세요.',
+  busy: '다른 선생님이 저장하는 중입니다. 잠시 뒤 다시 옮겨 주세요.',
+  bad_class: '그 학급을 찾을 수 없습니다. 명단이 바뀌었을 수 있으니 학급을 다시 고르세요.',
+  bad_request: '요청이 올바르지 않습니다. 화면을 새로 고친 뒤 다시 해 주세요.',
+  not_ready: '학교 서버가 아직 준비되지 않았습니다(명단 시트가 없습니다). 관리자에게 알려 주세요.',
+  server_error: '서버에 문제가 있습니다. 잠시 뒤 다시 옮겨 주세요.',
+};
+
+// 저장 실패 안내. 서버 문구는 그대로 내보내지 않고 코드만 본다.
+function describeSeatError(result) {
+  const code = result && typeof result.error === 'string' ? result.error : '';
+  return SEAT_ERRORS[code] || SEAT_ERRORS.server_error;
+}
+
+return { SEAT_MAX, SEAT_MAX_NUMBER, SEAT_MAX_STORED, SEAT_NAME_MAX, SEAT_VERSION, GAP, validateLayout, validateSeatChange, seatKey, parseSeatKey, utf8Length, snapshotName, snapshotNames, serializeLayout, parseStoredLayout, readSeatsField, savedLabel, layoutView, emptyLayout, defaultLayout, growLayout, resolveForEdit, placeNumber, removeNumber, dropStudent, SEAT_PREFS_DEFAULT, parseSeatPrefs, serializeSeatPrefs, describeSeatError };
+})();
+
+const schedule_ = (() => {
+// 예약 호출(2026-12-27 결정, docs/design-scheduled-call.md)의 순수 로직. 시트·Script Properties·캐시는 읽지 않는다.
+// - 예약은 오늘(한국 시간) 안에서만: 'N교시 시작'(종 시간, core/bell.js) 또는 'HH:MM'.
+// - 예약은 호출 시트가 아니라 학교 서버의 Script Properties에 한 건에 키 하나(SCHED_<호출ID>)로 둔다.
+//   보낼 시각이 지나면 서버(보드 폴링·교사 상태 조회·정리 작업 중 먼저 온 것)가 호출 시트에 보통 호출로 옮긴다(풀어 주기).
+//   순번은 풀어 줄 때 정한다. 그래서 보드의 커서(마지막 순번)보다 언제나 크고, 보드가 건너뛰지 않는다.
+// - 풀어 주기 전 상태는 '예약'(SCHEDULED)뿐이다. 보드가 받았다는 뜻이 아니다(절대 규칙 8).
+const { normalizeHm, hmToMin, parseStored } = bell_;
+const { STATUS } = state_;
+
+const SCHEDULE_STATUS = Object.freeze({ SCHEDULED: 'SCHEDULED', CANCELED: 'CANCELED' });
+const KEY_PREFIX = 'SCHED_';
+const MAX_PENDING = 30; // 학교 전체에서 기다리는 예약 수 한도
+const STORE_VERSION = 1;
+
+const KST_MS = 9 * 3600 * 1000;
+const DAY_MS = 86400 * 1000;
+const ID_RE = /^[0-9a-f]{32}$/;
+const toMs = (iso) => (typeof iso === 'string' ? Date.parse(iso) : NaN);
+const addSeconds = (iso, sec) => new Date(Date.parse(iso) + sec * 1000).toISOString();
+
+// 그날 한국 시간 0시(ms)
+function kstDayStartMs(nowMs) {
+  return Math.floor((nowMs + KST_MS) / DAY_MS) * DAY_MS - KST_MS;
+}
+
+// 한국 시간 'HH:MM' (분 단위)
+function kstHm(iso) {
+  const ms = toMs(iso);
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms + KST_MS);
+  return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0');
+}
+
+// 오늘 아직 시작하지 않은 교시: [{ period, start }]. 종 시간이 없으면 빈 배열.
+//   bells: { periods: [{ start, end }] } (boardBells·listClasses 응답 모양) 또는 null
+function remainingPeriods(bells, nowIso) {
+  const nowMs = toMs(nowIso);
+  if (!bells || !Array.isArray(bells.periods) || !Number.isFinite(nowMs)) return [];
+  const day = kstDayStartMs(nowMs);
+  const out = [];
+  bells.periods.forEach((p, i) => {
+    const min = hmToMin(p && p.start);
+    if (min === null) return;
+    if (day + min * 60000 > nowMs) out.push({ period: i + 1, start: normalizeHm(p.start) });
+  });
+  return out;
+}
+
+// 예약 시각 풀기. at: { period: N } 또는 { time: 'HH:MM' }. bells: remainingPeriods와 같은 모양 또는 null.
+// 성공: { ok: true, at(ISO), label }   label: '3교시 시작(10:50)' / '14:30'
+// 실패: bad_at(모양이 틀림) | no_bells(종 시간이 없는데 교시로 예약) | bad_period(없는 교시) | past_time(지금이거나 지난 시각, 오늘 안만 된다)
+function resolveAt(at, nowIso, bells) {
+  const nowMs = toMs(nowIso);
+  if (!at || typeof at !== 'object' || Array.isArray(at) || !Number.isFinite(nowMs)) return { ok: false, error: 'bad_at' };
+  const day = kstDayStartMs(nowMs);
+  let min;
+  let label;
+  if (at.period !== undefined && at.time === undefined) {
+    if (!bells || !Array.isArray(bells.periods) || bells.periods.length === 0) return { ok: false, error: 'no_bells' };
+    const n = at.period;
+    if (!Number.isInteger(n) || n < 1 || n > bells.periods.length) return { ok: false, error: 'bad_period' };
+    min = hmToMin(bells.periods[n - 1].start);
+    if (min === null) return { ok: false, error: 'bad_period' };
+    label = `${n}교시 시작(${normalizeHm(bells.periods[n - 1].start)})`;
+  } else if (at.time !== undefined && at.period === undefined) {
+    const hm = typeof at.time === 'string' && /^\d{1,2}:\d{2}$/.test(at.time.trim()) ? normalizeHm(at.time) : null;
+    if (hm === null) return { ok: false, error: 'bad_at' };
+    min = hmToMin(hm);
+    label = hm;
+  } else {
+    return { ok: false, error: 'bad_at' };
+  }
+  const ms = day + min * 60000;
+  if (ms <= nowMs) return { ok: false, error: 'past_time' };
+  return { ok: true, at: new Date(ms).toISOString(), label };
+}
+
+// 종 시간 저장 글자(Script Properties BELL_SCHEDULE) → resolveAt이 받는 모양 또는 null
+function bellsFromStored(stored) {
+  const s = parseStored(stored);
+  return s ? { periods: s.periods } : null;
+}
+
+// ---------- 저장 ----------
+
+const entryKey = (id) => KEY_PREFIX + id;
+function idFromKey(key) {
+  if (typeof key !== 'string' || !key.startsWith(KEY_PREFIX)) return null;
+  const id = key.slice(KEY_PREFIX.length);
+  return ID_RE.test(id) ? id : null;
+}
+
+// 새 예약. value: validateCallRequest가 통과시킨 값. resolved: resolveAt의 성공 값.
+function buildEntry({ value, id, resolved, now }) {
+  return {
+    v: STORE_VERSION, id, at: resolved.at, label: resolved.label, createdAt: now,
+    sender: value.sender, grade: value.grade, class: value.class, type: value.type, number: value.number,
+    name: value.name, message: value.message, place: value.place, canceled: false,
+  };
+}
+
+function serializeEntry(e) {
+  return JSON.stringify(e);
+}
+
+// 저장 글자 → 예약 또는 null(깨짐). 키의 ID와 안의 ID가 다르면 깨진 것으로 본다.
+function parseEntry(key, raw) {
+  const id = idFromKey(key);
+  if (id === null || typeof raw !== 'string' || raw === '') return null;
+  let o;
+  try { o = JSON.parse(raw); } catch (e) { return null; }
+  if (!o || typeof o !== 'object' || o.v !== STORE_VERSION || o.id !== id) return null;
+  if (!Number.isFinite(toMs(o.at)) || !Number.isInteger(o.grade) || !Number.isInteger(o.class)) return null;
+  if (o.type !== 'STUDENT' && o.type !== 'CLASS') return null;
+  const str = (v) => (typeof v === 'string' ? v : '');
+  return {
+    v: STORE_VERSION, id, at: o.at, label: str(o.label), createdAt: str(o.createdAt),
+    sender: str(o.sender), grade: o.grade, class: o.class, type: o.type,
+    number: o.type === 'STUDENT' && Number.isInteger(o.number) ? o.number : null,
+    name: str(o.name), message: str(o.message), place: str(o.place), canceled: o.canceled === true,
+  };
+}
+
+const pending = (entries) => entries.filter((e) => !e.canceled);
+
+function pendingCount(entries) {
+  return pending(entries).length;
+}
+
+// 가장 이른 기다리는 예약 시각(ISO) 또는 null. 캐시(SCHED_NEXT)에 두어 보드 폴링이 Script Properties를 매번 읽지 않게 한다.
+function nextAt(entries) {
+  let best = null;
+  for (const e of pending(entries)) if (best === null || toMs(e.at) < toMs(best)) best = e.at;
+  return best;
+}
+
+// 캐시 값(가장 이른 시각 또는 'none')을 보고 풀어 줄 때가 됐는지. 캐시가 없거나 깨졌으면 true(확인해 본다).
+const NEXT_NONE = 'none';
+function mayBeDue(cached, nowIso) {
+  if (cached === NEXT_NONE) return false;
+  const ms = toMs(cached);
+  if (!Number.isFinite(ms)) return true;
+  return ms <= toMs(nowIso);
+}
+
+// 정리 계획: { release: [기다리던 예약 중 시각이 된 것(시각 순)], drop: [지울 키] }
+//   취소한 예약은 예약 시각 + 만료 시간이 지나면 지운다(그때까지는 보낸 교사의 화면이 '예약 취소'를 받아 갈 수 있다).
+function planDue(entries, nowIso, config) {
+  const nowMs = toMs(nowIso);
+  const release = pending(entries).filter((e) => toMs(e.at) <= nowMs).sort((a, b) => toMs(a.at) - toMs(b.at) || (a.id < b.id ? -1 : 1));
+  const drop = entries.filter((e) => e.canceled && nowMs > toMs(e.at) + config.CALL_TTL_SEC * 1000).map((e) => entryKey(e.id));
+  return { release, drop };
+}
+
+// 풀어 줄 때 호출 시트에 쓸 기록. 호출ID는 예약 때와 같다(교사 화면이 같은 ID로 상태를 이어 본다).
+// 생성시각은 실제로 풀어 준 시각, 만료시각은 예약 시각 + CALL_TTL_SEC. 이미 지났으면(보드도 교사 화면도 없어 늦게 풀림) 만료로 쓴다.
+function releaseRecord(entry, { seq, now, config }) {
+  const expiresAt = addSeconds(entry.at, config.CALL_TTL_SEC);
+  return {
+    seq, id: entry.id, createdAt: now, expiresAt,
+    sender: entry.sender, grade: entry.grade, class: entry.class, type: entry.type, number: entry.number,
+    name: entry.name, message: entry.message, place: entry.place,
+    status: toMs(now) > toMs(expiresAt) ? STATUS.EXPIRED : STATUS.ACCEPTED,
+    receivedAt: '', displayedAt: '', displayState: '',
+  };
+}
+
+// 교사용 웹의 예약 목록(기다리는 것만, 시각 순). 메시지·장소는 넣지 않는다.
+function teacherList(entries) {
+  return pending(entries)
+    .sort((a, b) => toMs(a.at) - toMs(b.at))
+    .map((e) => ({ id: e.id, at: e.at, label: e.label, sender: e.sender, grade: e.grade, class: e.class, type: e.type, number: e.number, name: e.name }));
+}
+
+// getCallStatuses에서 호출 시트에 없는 ID의 상태: [{ id, status: SCHEDULED | CANCELED, at }]
+function scheduledStatuses(entries, ids) {
+  const byId = new Map(entries.map((e) => [e.id, e]));
+  const out = [];
+  for (const id of ids) {
+    const e = byId.get(id);
+    if (e) out.push({ id, status: e.canceled ? SCHEDULE_STATUS.CANCELED : SCHEDULE_STATUS.SCHEDULED, at: e.at });
+  }
+  return out;
+}
+
+// 취소: 본문을 지우고 표시만 남긴다. 이미 취소했으면 그대로.
+function cancelEntry(entry) {
+  return { ...entry, canceled: true, name: '', message: '', place: '' };
+}
+
+// 예약 취소 주인 확인 (2026-12-27 사용자 결정): 교사용 웹에서 지금 고른 선생님 이름이 예약한 선생님 이름과 같을 때만 취소한다.
+// 이름은 호출 요청의 보낸 사람 검사(core/call.js)와 같이 앞뒤 공백을 지우고 안의 연속 공백을 하나로 맞춰 비교한다.
+// 가입이 없으므로 인증이 아니다: 다른 이름을 고르면 누구나 취소할 수 있다. 실수로 남의 예약을 지우지 않게 하는 예의 확인이다.
+function normalizeSender(v) {
+  return typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
+}
+function isOwnSchedule(item, sender) {
+  const mine = normalizeSender(sender);
+  return mine !== '' && item !== null && typeof item === 'object' && normalizeSender(item.sender) === mine;
+}
+
+// 화면용: 서버 오류 코드 → 안내 (예약·취소에서만 나는 것)
+function describeScheduleError(error) {
+  const texts = {
+    bad_at: '예약 시각이 올바르지 않습니다. 교시를 고르거나 09:00처럼 시각을 넣어 주세요.',
+    no_bells: '이 학교는 교시 시간이 설정되지 않아 교시로 예약할 수 없습니다. 시각으로 예약하세요.',
+    bad_period: '그 교시는 없습니다. 교시를 다시 고르세요.',
+    past_time: '이미 지난 시각입니다. 오늘 안의 앞으로 시각만 예약할 수 있습니다.',
+    too_many_scheduled: `기다리는 예약이 너무 많습니다(학교 전체 ${MAX_PENDING}건). 지난 예약이 나간 뒤 다시 예약하세요.`,
+    already_sent: '이미 보낸 호출이라 취소할 수 없습니다. 최근 호출에서 상태를 확인하세요.',
+    not_found: '그 예약을 찾을 수 없습니다. 이미 취소됐을 수 있습니다.',
+    bad_id: '예약을 알 수 없습니다. 화면을 새로 고치세요.',
+    not_owner: '예약한 선생님만 취소할 수 있습니다.',
+  };
+  return texts[error] ?? null;
+}
+
+// 교사용 웹 예약 목록 한 줄: { title: '10:30 · 1학년 2반 3번 별하율', meta: '가명교사 선생님 예약' }
+function scheduleRowView(item) {
+  const i = item && typeof item === 'object' ? item : {};
+  const where = `${i.grade}학년 ${i.class}반`;
+  const who = i.type === 'STUDENT' ? `${where} ${i.number}번 ${typeof i.name === 'string' ? i.name : ''}`.trim() : `${where} 전체`;
+  const when = typeof i.label === 'string' && /교시/.test(i.label) ? i.label : kstHm(i.at);
+  const sender = typeof i.sender === 'string' && i.sender !== '' ? `${i.sender} 선생님 예약` : '예약';
+  return { title: `${when} · ${who}`, meta: sender };
+}
+
+// 교사용 웹에서 받은 예약 목록을 믿을 만한 것만 남긴다
+function shapeScheduleList(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter((x) => x && typeof x.id === 'string' && ID_RE.test(x.id) && Number.isFinite(toMs(x.at)) && Number.isInteger(x.grade) && Number.isInteger(x.class));
+}
+
+return { SCHEDULE_STATUS, KEY_PREFIX, MAX_PENDING, STORE_VERSION, kstDayStartMs, kstHm, remainingPeriods, resolveAt, bellsFromStored, entryKey, idFromKey, buildEntry, serializeEntry, parseEntry, pendingCount, nextAt, NEXT_NONE, mayBeDue, planDue, releaseRecord, teacherList, scheduledStatuses, cancelEntry, normalizeSender, isOwnSchedule, describeScheduleError, scheduleRowView, shapeScheduleList };
+})();
+
+const handoverBundle_ = (() => {
+// 데이터 이전 묶음 (docs/design-handover.md 2-1, 10장 2단계).
+// 학교 서버 하나의 "옮길 값"을 한 덩어리로 만들고(buildBundle), 받은 덩어리를 검사하고(validateBundle),
+// 새 서버에 무엇을 어떻게 쓸지 계획한다(planRestore). 백업 파일(3단계)과 다른 계정으로 옮기기(4단계)가 같은 묶음을 쓴다.
+//
+// 규칙
+// - 넣는 것은 허용 목록(PROP_KEYS, PROP_PREFIXES)뿐이다. 목록에 없는 Script Properties는 모르는 값이라 넣지 않는다(새 서버가 스스로 만드는 값, 캐시성 값 포함).
+// - 호출 탭(호출 기록)은 넣지 않는다(설계 4-5). 대신 옛 서버의 마지막 순번(lastSeq)을 실어 새 서버가 그 다음부터 순번을 매기게 한다(SEQ_FLOOR).
+// - 예약 호출(SCHED_*)은 오늘 안의 것이라 옮기기(kind 'handover')에만 넣고 백업 파일(kind 'backup')에는 넣지 않는다.
+// - 끝난 수업 링크(CLASS_LINK_*)는 넣지 않는다.
+// - 받은 묶음은 믿지 않는다: 모양·버전·크기·키 이름·값 모양을 모두 다시 본다. 서버도 쓰기 전에 다시 검사한다.
+// - 시계(now)와 다른 모듈의 판단(공지 번호 등)은 인자로 받거나 import한 순수 함수만 쓴다.
+const { isTeacherKeyShape } = teacherKey_;
+const { parseLinkKey, parseStoredLink, isActiveLink } = classLink_;
+const { parseSeatKey, utf8Length } = seatLayout_;
+const { idFromKey } = schedule_;
+const { nextNoticeRev, validNoticeRev } = notice_;
+const { parseLog } = pairing_;
+
+const BUNDLE_FORMAT = 'chilpari-handover';
+const BUNDLE_VERSION = 1;
+const BUNDLE_MAX_BYTES = 1000000; // 묶음 JSON의 최대 바이트(UTF-8). 학생 3000명 + 속성 전부(Script Properties 전체 한도 500KB)도 넉넉히 들어간다
+const MAX_STUDENTS = 5000;
+const STUDENT_CELL_MAX = 40; // 학생 탭 한 칸의 최대 글자 수(이름 포함)
+const PROP_VALUE_MAX_BYTES = 9216; // Script Properties 값 하나의 한도(9KB)
+const KINDS = Object.freeze(['backup', 'handover']);
+
+// 옮기는 Script Properties (설계 2-1 표의 "옮김"). 값 모양 검사는 PROP_CHECK
+const PROP_KEYS = Object.freeze([
+  'TEACHER_KEY',
+  'BOARD_TOKEN',
+  'BOARD_TOKEN_HASH',
+  'PAIR_LOG',
+  'DIRECTORY_CODE',
+  'DIRECTORY_NAME',
+  'DIRECTORY_SECRET',
+  'NEIS_SCHOOL_CODE',
+  'NEIS_OFFICE_CODE',
+  'NEIS_SCHOOL_KIND',
+  'NEIS_API_KEY',
+  'SCHOOL_INFO_OFF',
+  'BELL_SCHEDULE',
+  'NOTICES',
+  'NOTICE_REV',
+  'SCREEN_UPDATE',
+]);
+
+// 학급·호출마다 하나인 키: 키 이름 검사 함수
+const PROP_PREFIXES = Object.freeze({
+  CLASS_LINK_: (k) => parseLinkKey(k) !== null,
+  SEAT_: (k) => parseSeatKey(k) !== null,
+  SCHED_: (k) => idFromKey(k) !== null,
+});
+
+// 새 서버가 스스로 만드는 값과 캐시성 값: 옮기지 않고, 덮어쓸 때 새 서버의 것도 지운다(옛 학교의 캐시가 남지 않게)
+const DROP_ON_RESTORE_KEYS = Object.freeze(['NEIS_LAST_GOOD']);
+const DROP_ON_RESTORE_PREFIXES = Object.freeze(['NEIS_LG_TT_']);
+
+// 이 서버 자신의 값: 옮기지 않고 덮어쓸 때도 건드리지 않는다
+//   WEB_APP_URL, TEACHER_LINK_SHOWN, RELEASE_*, DIR_NONCE, LAST_BACKUP_AT, BACKUP_REMIND_AT, SEQ_FLOOR(계획이 따로 정한다)
+
+const HEX64 = /^[0-9a-f]{64}$/;
+const PROP_CHECK = Object.freeze({
+  TEACHER_KEY: (v) => isTeacherKeyShape(v),
+  BOARD_TOKEN: (v) => HEX64.test(v),
+  BOARD_TOKEN_HASH: (v) => HEX64.test(v),
+  DIRECTORY_CODE: (v) => /^\d{7}$/.test(v),
+  DIRECTORY_SECRET: (v) => /^[0-9a-f]{64}$/.test(v),
+  NEIS_SCHOOL_CODE: (v) => /^\d{7}$/.test(v),
+  NEIS_OFFICE_CODE: (v) => /^[A-Z]\d{2}$/.test(v),
+  NOTICE_REV: (v) => validNoticeRev(v),
+  SCHOOL_INFO_OFF: (v) => v === '1',
+});
+
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+// 이 키를 옮기나. kind: 'backup' | 'handover'
+function isBundleKey(key, kind) {
+  if (typeof key !== 'string') return false;
+  if (PROP_KEYS.includes(key)) return true;
+  for (const prefix of Object.keys(PROP_PREFIXES)) {
+    if (key.startsWith(prefix)) {
+      if (prefix === 'SCHED_' && kind !== 'handover') return false;
+      return PROP_PREFIXES[prefix](key);
+    }
+  }
+  return false;
+}
+
+// 덮어쓸 때 새 서버에서 지울 키인가(옮기는 이름공간 + 캐시성 값). 새 서버 자신의 값(WEB_APP_URL 등)은 false
+function isReplacedKey(key) {
+  if (typeof key !== 'string') return false;
+  if (PROP_KEYS.includes(key) || DROP_ON_RESTORE_KEYS.includes(key)) return true;
+  if (DROP_ON_RESTORE_PREFIXES.some((p) => key.startsWith(p))) return true;
+  return Object.keys(PROP_PREFIXES).some((p) => key.startsWith(p) && PROP_PREFIXES[p](key));
+}
+
+// 학생 탭 한 줄(학년·반·번호·이름·표시여부)을 글자 5개로. 시트에서 읽은 숫자·날짜도 글자로 바꾼다
+function cellText(v) {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+  return typeof v === 'string' ? v.trim() : '';
+}
+
+// 묶음 만들기 (옛 서버). 결과: 묶음 객체
+//   props: Script Properties 전체 { 키: 값 } (허용 목록만 골라 넣는다)
+//   studentRows: 학생 탭의 데이터 줄(머리글 제외) 배열
+//   lastSeq: 호출 탭 마지막 순번(없으면 0)
+//   now: ISO 시각, serverVersion: 'x.y.z'
+function buildBundle({ kind, props, studentRows, lastSeq, now, serverVersion }) {
+  if (!KINDS.includes(kind)) throw new Error('kind는 backup 또는 handover입니다');
+  const nowMs = Date.parse(now);
+  const picked = {};
+  for (const key of Object.keys(props || {}).sort()) {
+    const value = props[key];
+    if (typeof value !== 'string' || !isBundleKey(key, kind)) continue;
+    if (key.startsWith('CLASS_LINK_')) {
+      const link = parseStoredLink(value);
+      if (!link || !isActiveLink(link, nowMs)) continue; // 끝난 수업 링크는 빼낸다
+    }
+    picked[key] = value;
+  }
+  const students = [];
+  for (const row of studentRows || []) {
+    if (!Array.isArray(row)) continue;
+    const cells = [0, 1, 2, 3, 4].map((i) => cellText(row[i]));
+    if (cells.every((c) => c === '')) continue; // 빈 줄은 건너뛴다
+    students.push(cells);
+  }
+  const seq = Number(lastSeq);
+  return {
+    format: BUNDLE_FORMAT,
+    v: BUNDLE_VERSION,
+    kind,
+    at: new Date(nowMs).toISOString(),
+    serverVersion: typeof serverVersion === 'string' ? serverVersion : '',
+    school: typeof picked.DIRECTORY_NAME === 'string' ? picked.DIRECTORY_NAME : '',
+    lastSeq: Number.isInteger(seq) && seq > 0 ? seq : 0,
+    students,
+    props: picked,
+  };
+}
+
+// 받은 묶음 검사. raw: 객체 또는 JSON 글자
+// 결과: { ok: true, bundle } 또는 { ok: false, error: 'not_bundle'|'newer'|'unsupported'|'too_big'|'shape', detail? }
+function validateBundle(raw) {
+  let text = null;
+  let obj = raw;
+  if (typeof raw === 'string') {
+    text = raw;
+    if (utf8Length(text) > BUNDLE_MAX_BYTES) return { ok: false, error: 'too_big' };
+    try {
+      obj = JSON.parse(text);
+    } catch (e) {
+      return { ok: false, error: 'not_bundle' };
+    }
+  }
+  if (!isPlainObject(obj) || obj.format !== BUNDLE_FORMAT) return { ok: false, error: 'not_bundle' };
+  if (!Number.isInteger(obj.v)) return { ok: false, error: 'unsupported' };
+  if (obj.v > BUNDLE_VERSION) return { ok: false, error: 'newer' };
+  if (obj.v < 1) return { ok: false, error: 'unsupported' };
+  if (text === null) {
+    let size;
+    try {
+      size = utf8Length(JSON.stringify(obj));
+    } catch (e) {
+      return { ok: false, error: 'shape', detail: 'json' };
+    }
+    if (size > BUNDLE_MAX_BYTES) return { ok: false, error: 'too_big' };
+  }
+  const bad = (detail) => ({ ok: false, error: 'shape', detail });
+  if (!KINDS.includes(obj.kind)) return bad('kind');
+  if (typeof obj.at !== 'string' || Number.isNaN(Date.parse(obj.at))) return bad('at');
+  if (typeof obj.school !== 'string' || obj.school.length > 60) return bad('school');
+  if (obj.serverVersion !== undefined && (typeof obj.serverVersion !== 'string' || obj.serverVersion.length > 20)) return bad('serverVersion');
+  if (!Number.isInteger(obj.lastSeq) || obj.lastSeq < 0) return bad('lastSeq');
+  if (!Array.isArray(obj.students) || obj.students.length > MAX_STUDENTS) return bad('students');
+  for (const row of obj.students) {
+    if (!Array.isArray(row) || row.length !== 5 || !row.every((c) => typeof c === 'string' && c.length <= STUDENT_CELL_MAX)) return bad('students');
+  }
+  if (!isPlainObject(obj.props)) return bad('props');
+  for (const key of Object.keys(obj.props)) {
+    const value = obj.props[key];
+    if (!isBundleKey(key, obj.kind)) return bad('props');
+    if (typeof value !== 'string' || utf8Length(value) > PROP_VALUE_MAX_BYTES) return bad('props');
+    const check = PROP_CHECK[key];
+    if (check && !check(value)) return bad('props');
+  }
+  return {
+    ok: true,
+    bundle: { format: obj.format, v: obj.v, kind: obj.kind, at: obj.at, serverVersion: obj.serverVersion || '', school: obj.school, lastSeq: obj.lastSeq, students: obj.students.map((r) => [...r]), props: { ...obj.props } },
+  };
+}
+
+// 미리보기 숫자(학생 정보 없음): 학교 이름, 백업한 시각, 학생 수, 반 수, 연결 기록이 있는 칠판(학급) 수, 자리표·공지 유무, 교사용 열쇠·칠판 토큰 유무
+function summarizeBundle(bundle) {
+  const classes = new Set();
+  let students = 0;
+  for (const r of bundle.students) {
+    if (r[3] === '') continue;
+    students++;
+    classes.add(r[0] + '-' + r[1]);
+  }
+  const boards = new Set(parseLog(bundle.props.PAIR_LOG).filter((l) => l.result === 'approved').map((l) => l.grade + '-' + l.class));
+  const keys = Object.keys(bundle.props);
+  let notices = 0;
+  try {
+    const list = JSON.parse(bundle.props.NOTICES || '[]');
+    notices = Array.isArray(list) ? list.length : 0;
+  } catch (e) {
+    notices = 0;
+  }
+  return {
+    school: bundle.school,
+    at: bundle.at,
+    students,
+    classes: classes.size,
+    boards: boards.size,
+    seats: keys.filter((k) => k.startsWith('SEAT_')).length,
+    links: keys.filter((k) => k.startsWith('CLASS_LINK_')).length,
+    notices,
+    bells: typeof bundle.props.BELL_SCHEDULE === 'string',
+    teacherKey: isTeacherKeyShape(bundle.props.TEACHER_KEY),
+    boardToken: HEX64.test(bundle.props.BOARD_TOKEN || ''),
+    registered: typeof bundle.props.DIRECTORY_CODE === 'string',
+  };
+}
+
+// 새 서버에 쓸 계획 (서버는 이 계획대로만 쓴다)
+//   bundle: validateBundle을 지난 묶음
+//   current: { props: 새 서버의 Script Properties 전체, students: 지금 학생 탭에 이름이 있는 줄 수 }
+//   nowMs
+// 결과 {
+//   needsConfirm: 새 서버에 이미 명단이나 열쇠·토큰·학교 등록이 있어 덮어쓰기 확인이 필요한가,
+//   overwrites: 덮어쓰게 되는 것 이름들(확인 문구용),
+//   studentRows: 학생 탭에 쓸 줄(이름 칸은 서버가 작은따옴표를 붙인다),
+//   setProps: { 키: 값 }, deleteProps: [키], seqFloor: 정수
+// }
+function planRestore(bundle, current, nowMs) {
+  const props = (current && current.props) || {};
+  const studentCount = Number(current && current.students) || 0;
+  const overwrites = [];
+  if (studentCount > 0) overwrites.push('학생 명단 ' + studentCount + '명');
+  if (isTeacherKeyShape(props.TEACHER_KEY)) overwrites.push('교사용 링크 열쇠');
+  if (typeof props.BOARD_TOKEN_HASH === 'string' || typeof props.BOARD_TOKEN === 'string') overwrites.push('칠판 토큰');
+  if (typeof props.DIRECTORY_CODE === 'string') overwrites.push('학교 등록');
+  const otherKeys = Object.keys(props).filter((k) => isReplacedKey(k) && !['TEACHER_KEY', 'BOARD_TOKEN', 'BOARD_TOKEN_HASH', 'DIRECTORY_CODE', 'DIRECTORY_NAME', 'DIRECTORY_SECRET', 'NOTICE_REV'].includes(k) && !DROP_ON_RESTORE_KEYS.includes(k) && !DROP_ON_RESTORE_PREFIXES.some((p) => k.startsWith(p)));
+  if (otherKeys.length > 0) overwrites.push('설정(공지·자리·종 시간 등) ' + otherKeys.length + '개');
+
+  const setProps = {};
+  for (const [k, v] of Object.entries(bundle.props)) {
+    if (k === 'NOTICE_REV') continue;
+    setProps[k] = v;
+  }
+  // 공지 번호는 옛 값과 새 서버의 값보다 크게 하나 올린다: 칠판이 새 서버에서 공지를 다시 받는다(설계 4-2)
+  const revs = [bundle.props.NOTICE_REV, props.NOTICE_REV].filter((r) => validNoticeRev(r));
+  const prevRev = revs.reduce((a, b) => (a === null || parseInt(b, 36) > parseInt(a, 36) ? b : a), null);
+  setProps.NOTICE_REV = nextNoticeRev(prevRev, nowMs);
+
+  const deleteProps = Object.keys(props).filter((k) => isReplacedKey(k) && !(k in setProps)).sort();
+  const floorNow = parseSeqFloor(props.SEQ_FLOOR);
+  return {
+    needsConfirm: overwrites.length > 0,
+    overwrites,
+    studentRows: bundle.students.map((r) => [...r]),
+    setProps,
+    deleteProps,
+    seqFloor: Math.max(floorNow, bundle.lastSeq),
+  };
+}
+
+// Script Properties SEQ_FLOOR 읽기: 0 이상 정수, 아니면 0
+function parseSeqFloor(raw) {
+  if (typeof raw !== 'string' || !/^\d{1,15}$/.test(raw)) return 0;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) ? n : 0;
+}
+
+// 덮어쓰기 확인 문구
+function overwriteConfirmText(plan) {
+  return '가져오면 지금 이 시트의 명단과 설정을 덮어씁니다: ' + plan.overwrites.join(', ') + '. 계속할까요?';
+}
+
+const BUNDLE_ERROR_TEXT = Object.freeze({
+  not_bundle: '칠팔이 데이터가 아닙니다.',
+  newer: '더 새 칠팔이에서 만든 데이터입니다. 이 시트의 칠팔이를 먼저 서버 업데이트해 주세요.',
+  unsupported: '이 칠팔이가 읽을 수 없는 형식입니다.',
+  too_big: '데이터가 너무 큽니다.',
+  shape: '데이터 모양이 맞지 않습니다. 파일이 손상됐을 수 있습니다.',
+});
+
+// ---- 백업 알림 (설계 6-4) ----
+// 시트를 열 때 마지막 백업이 180일을 넘었거나 한 번도 없으면 한 달에 한 번 알린다. 명단이 없는 시트(아직 쓰지 않는 서버)에는 알리지 않는다.
+// 값은 Script Properties의 ms 글자: LAST_BACKUP_AT(받은 때), BACKUP_REMIND_AT(마지막으로 알린 때). 학교 서버 안에서만 정한다.
+const BACKUP_REMIND_DAYS = 180;
+const BACKUP_REMIND_EVERY_DAYS = 30;
+const BACKUP_REMIND_NOTICE = Object.freeze({
+  title: '칠팔이 백업',
+  message: '칠팔이 백업 파일을 받아 둔 지 오래됐습니다. 칠팔이 > 데이터 이전 > 백업 파일',
+});
+const DAY_MS = 86400000;
+const msOf = (raw) => (typeof raw === 'string' && /^\d{1,16}$/.test(raw) ? Number(raw) : null);
+
+function needsBackupReminder({ lastBackupAt, remindedAt, students, nowMs }) {
+  if (!(Number(students) > 0)) return false;
+  const reminded = msOf(remindedAt);
+  if (reminded !== null && nowMs - reminded < BACKUP_REMIND_EVERY_DAYS * DAY_MS) return false;
+  const last = msOf(lastBackupAt);
+  return last === null || nowMs - last >= BACKUP_REMIND_DAYS * DAY_MS;
+}
+
+// 창에 보일 마지막 백업 문구
+function lastBackupLabel(lastBackupAt, nowMs) {
+  const last = msOf(lastBackupAt);
+  if (last === null) return '아직 백업 파일을 받은 적이 없습니다.';
+  const days = Math.max(0, Math.floor((nowMs - last) / DAY_MS));
+  const d = new Date(last + 9 * 3600 * 1000).toISOString().slice(0, 10);
+  return '마지막 백업: ' + d + (days === 0 ? ' (오늘)' : ' (' + days + '일 전)');
+}
+
+return { BUNDLE_FORMAT, BUNDLE_VERSION, BUNDLE_MAX_BYTES, MAX_STUDENTS, STUDENT_CELL_MAX, PROP_VALUE_MAX_BYTES, KINDS, PROP_KEYS, PROP_PREFIXES, DROP_ON_RESTORE_KEYS, DROP_ON_RESTORE_PREFIXES, isBundleKey, isReplacedKey, buildBundle, validateBundle, summarizeBundle, planRestore, parseSeqFloor, overwriteConfirmText, BUNDLE_ERROR_TEXT, BACKUP_REMIND_DAYS, BACKUP_REMIND_EVERY_DAYS, BACKUP_REMIND_NOTICE, needsBackupReminder, lastBackupLabel };
 })();
 
 const qr_ = (() => {
@@ -4385,618 +5586,181 @@ async function readUpload(bytes, fileName, { inflate } = {}) {
 return { FILE_LIMITS, classFromName, decodeStudentId, detectGroups, readUpload };
 })();
 
-const schedule_ = (() => {
-// 예약 호출(2026-12-27 결정, docs/design-scheduled-call.md)의 순수 로직. 시트·Script Properties·캐시는 읽지 않는다.
-// - 예약은 오늘(한국 시간) 안에서만: 'N교시 시작'(종 시간, core/bell.js) 또는 'HH:MM'.
-// - 예약은 호출 시트가 아니라 학교 서버의 Script Properties에 한 건에 키 하나(SCHED_<호출ID>)로 둔다.
-//   보낼 시각이 지나면 서버(보드 폴링·교사 상태 조회·정리 작업 중 먼저 온 것)가 호출 시트에 보통 호출로 옮긴다(풀어 주기).
-//   순번은 풀어 줄 때 정한다. 그래서 보드의 커서(마지막 순번)보다 언제나 크고, 보드가 건너뛰지 않는다.
-// - 풀어 주기 전 상태는 '예약'(SCHEDULED)뿐이다. 보드가 받았다는 뜻이 아니다(절대 규칙 8).
-const { normalizeHm, hmToMin, parseStored } = bell_;
-const { STATUS } = state_;
-
-const SCHEDULE_STATUS = Object.freeze({ SCHEDULED: 'SCHEDULED', CANCELED: 'CANCELED' });
-const KEY_PREFIX = 'SCHED_';
-const MAX_PENDING = 30; // 학교 전체에서 기다리는 예약 수 한도
-const STORE_VERSION = 1;
-
-const KST_MS = 9 * 3600 * 1000;
-const DAY_MS = 86400 * 1000;
-const ID_RE = /^[0-9a-f]{32}$/;
-const toMs = (iso) => (typeof iso === 'string' ? Date.parse(iso) : NaN);
-const addSeconds = (iso, sec) => new Date(Date.parse(iso) + sec * 1000).toISOString();
-
-// 그날 한국 시간 0시(ms)
-function kstDayStartMs(nowMs) {
-  return Math.floor((nowMs + KST_MS) / DAY_MS) * DAY_MS - KST_MS;
-}
-
-// 한국 시간 'HH:MM' (분 단위)
-function kstHm(iso) {
-  const ms = toMs(iso);
-  if (!Number.isFinite(ms)) return '';
-  const d = new Date(ms + KST_MS);
-  return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0');
-}
-
-// 오늘 아직 시작하지 않은 교시: [{ period, start }]. 종 시간이 없으면 빈 배열.
-//   bells: { periods: [{ start, end }] } (boardBells·listClasses 응답 모양) 또는 null
-function remainingPeriods(bells, nowIso) {
-  const nowMs = toMs(nowIso);
-  if (!bells || !Array.isArray(bells.periods) || !Number.isFinite(nowMs)) return [];
-  const day = kstDayStartMs(nowMs);
-  const out = [];
-  bells.periods.forEach((p, i) => {
-    const min = hmToMin(p && p.start);
-    if (min === null) return;
-    if (day + min * 60000 > nowMs) out.push({ period: i + 1, start: normalizeHm(p.start) });
-  });
-  return out;
-}
-
-// 예약 시각 풀기. at: { period: N } 또는 { time: 'HH:MM' }. bells: remainingPeriods와 같은 모양 또는 null.
-// 성공: { ok: true, at(ISO), label }   label: '3교시 시작(10:50)' / '14:30'
-// 실패: bad_at(모양이 틀림) | no_bells(종 시간이 없는데 교시로 예약) | bad_period(없는 교시) | past_time(지금이거나 지난 시각, 오늘 안만 된다)
-function resolveAt(at, nowIso, bells) {
-  const nowMs = toMs(nowIso);
-  if (!at || typeof at !== 'object' || Array.isArray(at) || !Number.isFinite(nowMs)) return { ok: false, error: 'bad_at' };
-  const day = kstDayStartMs(nowMs);
-  let min;
-  let label;
-  if (at.period !== undefined && at.time === undefined) {
-    if (!bells || !Array.isArray(bells.periods) || bells.periods.length === 0) return { ok: false, error: 'no_bells' };
-    const n = at.period;
-    if (!Number.isInteger(n) || n < 1 || n > bells.periods.length) return { ok: false, error: 'bad_period' };
-    min = hmToMin(bells.periods[n - 1].start);
-    if (min === null) return { ok: false, error: 'bad_period' };
-    label = `${n}교시 시작(${normalizeHm(bells.periods[n - 1].start)})`;
-  } else if (at.time !== undefined && at.period === undefined) {
-    const hm = typeof at.time === 'string' && /^\d{1,2}:\d{2}$/.test(at.time.trim()) ? normalizeHm(at.time) : null;
-    if (hm === null) return { ok: false, error: 'bad_at' };
-    min = hmToMin(hm);
-    label = hm;
-  } else {
-    return { ok: false, error: 'bad_at' };
-  }
-  const ms = day + min * 60000;
-  if (ms <= nowMs) return { ok: false, error: 'past_time' };
-  return { ok: true, at: new Date(ms).toISOString(), label };
-}
-
-// 종 시간 저장 글자(Script Properties BELL_SCHEDULE) → resolveAt이 받는 모양 또는 null
-function bellsFromStored(stored) {
-  const s = parseStored(stored);
-  return s ? { periods: s.periods } : null;
-}
-
-// ---------- 저장 ----------
-
-const entryKey = (id) => KEY_PREFIX + id;
-function idFromKey(key) {
-  if (typeof key !== 'string' || !key.startsWith(KEY_PREFIX)) return null;
-  const id = key.slice(KEY_PREFIX.length);
-  return ID_RE.test(id) ? id : null;
-}
-
-// 새 예약. value: validateCallRequest가 통과시킨 값. resolved: resolveAt의 성공 값.
-function buildEntry({ value, id, resolved, now }) {
-  return {
-    v: STORE_VERSION, id, at: resolved.at, label: resolved.label, createdAt: now,
-    sender: value.sender, grade: value.grade, class: value.class, type: value.type, number: value.number,
-    name: value.name, message: value.message, place: value.place, canceled: false,
-  };
-}
-
-function serializeEntry(e) {
-  return JSON.stringify(e);
-}
-
-// 저장 글자 → 예약 또는 null(깨짐). 키의 ID와 안의 ID가 다르면 깨진 것으로 본다.
-function parseEntry(key, raw) {
-  const id = idFromKey(key);
-  if (id === null || typeof raw !== 'string' || raw === '') return null;
-  let o;
-  try { o = JSON.parse(raw); } catch (e) { return null; }
-  if (!o || typeof o !== 'object' || o.v !== STORE_VERSION || o.id !== id) return null;
-  if (!Number.isFinite(toMs(o.at)) || !Number.isInteger(o.grade) || !Number.isInteger(o.class)) return null;
-  if (o.type !== 'STUDENT' && o.type !== 'CLASS') return null;
-  const str = (v) => (typeof v === 'string' ? v : '');
-  return {
-    v: STORE_VERSION, id, at: o.at, label: str(o.label), createdAt: str(o.createdAt),
-    sender: str(o.sender), grade: o.grade, class: o.class, type: o.type,
-    number: o.type === 'STUDENT' && Number.isInteger(o.number) ? o.number : null,
-    name: str(o.name), message: str(o.message), place: str(o.place), canceled: o.canceled === true,
-  };
-}
-
-const pending = (entries) => entries.filter((e) => !e.canceled);
-
-function pendingCount(entries) {
-  return pending(entries).length;
-}
-
-// 가장 이른 기다리는 예약 시각(ISO) 또는 null. 캐시(SCHED_NEXT)에 두어 보드 폴링이 Script Properties를 매번 읽지 않게 한다.
-function nextAt(entries) {
-  let best = null;
-  for (const e of pending(entries)) if (best === null || toMs(e.at) < toMs(best)) best = e.at;
-  return best;
-}
-
-// 캐시 값(가장 이른 시각 또는 'none')을 보고 풀어 줄 때가 됐는지. 캐시가 없거나 깨졌으면 true(확인해 본다).
-const NEXT_NONE = 'none';
-function mayBeDue(cached, nowIso) {
-  if (cached === NEXT_NONE) return false;
-  const ms = toMs(cached);
-  if (!Number.isFinite(ms)) return true;
-  return ms <= toMs(nowIso);
-}
-
-// 정리 계획: { release: [기다리던 예약 중 시각이 된 것(시각 순)], drop: [지울 키] }
-//   취소한 예약은 예약 시각 + 만료 시간이 지나면 지운다(그때까지는 보낸 교사의 화면이 '예약 취소'를 받아 갈 수 있다).
-function planDue(entries, nowIso, config) {
-  const nowMs = toMs(nowIso);
-  const release = pending(entries).filter((e) => toMs(e.at) <= nowMs).sort((a, b) => toMs(a.at) - toMs(b.at) || (a.id < b.id ? -1 : 1));
-  const drop = entries.filter((e) => e.canceled && nowMs > toMs(e.at) + config.CALL_TTL_SEC * 1000).map((e) => entryKey(e.id));
-  return { release, drop };
-}
-
-// 풀어 줄 때 호출 시트에 쓸 기록. 호출ID는 예약 때와 같다(교사 화면이 같은 ID로 상태를 이어 본다).
-// 생성시각은 실제로 풀어 준 시각, 만료시각은 예약 시각 + CALL_TTL_SEC. 이미 지났으면(보드도 교사 화면도 없어 늦게 풀림) 만료로 쓴다.
-function releaseRecord(entry, { seq, now, config }) {
-  const expiresAt = addSeconds(entry.at, config.CALL_TTL_SEC);
-  return {
-    seq, id: entry.id, createdAt: now, expiresAt,
-    sender: entry.sender, grade: entry.grade, class: entry.class, type: entry.type, number: entry.number,
-    name: entry.name, message: entry.message, place: entry.place,
-    status: toMs(now) > toMs(expiresAt) ? STATUS.EXPIRED : STATUS.ACCEPTED,
-    receivedAt: '', displayedAt: '', displayState: '',
-  };
-}
-
-// 교사용 웹의 예약 목록(기다리는 것만, 시각 순). 메시지·장소는 넣지 않는다.
-function teacherList(entries) {
-  return pending(entries)
-    .sort((a, b) => toMs(a.at) - toMs(b.at))
-    .map((e) => ({ id: e.id, at: e.at, label: e.label, sender: e.sender, grade: e.grade, class: e.class, type: e.type, number: e.number, name: e.name }));
-}
-
-// getCallStatuses에서 호출 시트에 없는 ID의 상태: [{ id, status: SCHEDULED | CANCELED, at }]
-function scheduledStatuses(entries, ids) {
-  const byId = new Map(entries.map((e) => [e.id, e]));
-  const out = [];
-  for (const id of ids) {
-    const e = byId.get(id);
-    if (e) out.push({ id, status: e.canceled ? SCHEDULE_STATUS.CANCELED : SCHEDULE_STATUS.SCHEDULED, at: e.at });
-  }
-  return out;
-}
-
-// 취소: 본문을 지우고 표시만 남긴다. 이미 취소했으면 그대로.
-function cancelEntry(entry) {
-  return { ...entry, canceled: true, name: '', message: '', place: '' };
-}
-
-// 예약 취소 주인 확인 (2026-12-27 사용자 결정): 교사용 웹에서 지금 고른 선생님 이름이 예약한 선생님 이름과 같을 때만 취소한다.
-// 이름은 호출 요청의 보낸 사람 검사(core/call.js)와 같이 앞뒤 공백을 지우고 안의 연속 공백을 하나로 맞춰 비교한다.
-// 가입이 없으므로 인증이 아니다: 다른 이름을 고르면 누구나 취소할 수 있다. 실수로 남의 예약을 지우지 않게 하는 예의 확인이다.
-function normalizeSender(v) {
-  return typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
-}
-function isOwnSchedule(item, sender) {
-  const mine = normalizeSender(sender);
-  return mine !== '' && item !== null && typeof item === 'object' && normalizeSender(item.sender) === mine;
-}
-
-// 화면용: 서버 오류 코드 → 안내 (예약·취소에서만 나는 것)
-function describeScheduleError(error) {
-  const texts = {
-    bad_at: '예약 시각이 올바르지 않습니다. 교시를 고르거나 09:00처럼 시각을 넣어 주세요.',
-    no_bells: '이 학교는 교시 시간이 설정되지 않아 교시로 예약할 수 없습니다. 시각으로 예약하세요.',
-    bad_period: '그 교시는 없습니다. 교시를 다시 고르세요.',
-    past_time: '이미 지난 시각입니다. 오늘 안의 앞으로 시각만 예약할 수 있습니다.',
-    too_many_scheduled: `기다리는 예약이 너무 많습니다(학교 전체 ${MAX_PENDING}건). 지난 예약이 나간 뒤 다시 예약하세요.`,
-    already_sent: '이미 보낸 호출이라 취소할 수 없습니다. 최근 호출에서 상태를 확인하세요.',
-    not_found: '그 예약을 찾을 수 없습니다. 이미 취소됐을 수 있습니다.',
-    bad_id: '예약을 알 수 없습니다. 화면을 새로 고치세요.',
-    not_owner: '예약한 선생님만 취소할 수 있습니다.',
-  };
-  return texts[error] ?? null;
-}
-
-// 교사용 웹 예약 목록 한 줄: { title: '10:30 · 1학년 2반 3번 별하율', meta: '가명교사 선생님 예약' }
-function scheduleRowView(item) {
-  const i = item && typeof item === 'object' ? item : {};
-  const where = `${i.grade}학년 ${i.class}반`;
-  const who = i.type === 'STUDENT' ? `${where} ${i.number}번 ${typeof i.name === 'string' ? i.name : ''}`.trim() : `${where} 전체`;
-  const when = typeof i.label === 'string' && /교시/.test(i.label) ? i.label : kstHm(i.at);
-  const sender = typeof i.sender === 'string' && i.sender !== '' ? `${i.sender} 선생님 예약` : '예약';
-  return { title: `${when} · ${who}`, meta: sender };
-}
-
-// 교사용 웹에서 받은 예약 목록을 믿을 만한 것만 남긴다
-function shapeScheduleList(list) {
-  if (!Array.isArray(list)) return [];
-  return list.filter((x) => x && typeof x.id === 'string' && ID_RE.test(x.id) && Number.isFinite(toMs(x.at)) && Number.isInteger(x.grade) && Number.isInteger(x.class));
-}
-
-return { SCHEDULE_STATUS, KEY_PREFIX, MAX_PENDING, STORE_VERSION, kstDayStartMs, kstHm, remainingPeriods, resolveAt, bellsFromStored, entryKey, idFromKey, buildEntry, serializeEntry, parseEntry, pendingCount, nextAt, NEXT_NONE, mayBeDue, planDue, releaseRecord, teacherList, scheduledStatuses, cancelEntry, normalizeSender, isOwnSchedule, describeScheduleError, scheduleRowView, shapeScheduleList };
-})();
-
-const seatLayout_ = (() => {
-// 자리 반영 (2026-12-27 결정, docs/design-seat-layout.md). 환경에 의존하지 않는 순수 함수.
-// 교사용 웹에서 학생을 고를 때 번호순 칸 대신 교실 자리 모양으로 보여 준다. 자리표는 학급마다 하나이고, 교사 누구나 고친다.
+const shortcut_ = (() => {
+// 교사용 웹 바로가기 만들기 (2026-12-28 사용자 요청, docs/design-teacher-shortcut.md).
+// 선생님이 교사용 링크를 PC 바탕화면·폰 홈 화면에 아이콘으로 두게 돕는다. 화면용 묶음에 들어간다.
 //
-// 자리표 한 개: { rows, cols, cells }
-//   rows·cols: 1 이상 SEAT_MAX(12) 이하의 정수 (줄 수, 한 줄의 칸 수)
-//   cells: 길이 rows*cols인 배열, 줄 우선. 값은 학생 번호(1~SEAT_MAX_NUMBER), 0(빈 자리), GAP(-1, 빈 공간: 통로·기둥 등 책상이 없는 곳).
-//   한 줄(칸) 전체가 빈 공간이면 화면이 좁게 그려 통로처럼 보인다(2판, 2026-12-27).
-//   기준 방향: 교탁이 위. 0번 줄이 교탁에 가장 가까운 앞줄이고, 0번 칸이 그림에서 왼쪽이다.
-//   교탁을 아래로 보기(뒤집기)는 기기마다 고르는 보기 설정일 뿐이고 저장값은 바뀌지 않는다(180도 돌려 그린다).
-// 저장(학교 서버 Script Properties, 학급마다 키 SEAT_<학년>_<반>): { v: 2, r, c, s: cells, n: names, at: ISO 시각 }
-//   names: cells와 같은 길이. 학생이 앉은 자리에는 저장할 때 학생 시트의 이름 사본(앞 SEAT_NAME_MAX글자), 나머지는 ''.
-//   명단이 바뀌어 그 번호에 다른 학생이 오면 화면이 '확인 필요'로 알린다. 1판 값({ v: 1 }, 번호만)도 읽는다(names: null).
-// 응답(listStudents의 seats): { rows, cols, cells, names, savedAt } 또는 null(자리표 없음)
+// 규칙
+// - 바로가기는 학교 서버의 교사용 링크(<서버주소>?page=teacher&k=<열쇠>)를 곧바로 가리킨다. 개발자 공개 페이지를 거치지 않는다(절대 규칙 2).
+// - 바로가기 파일(.url, .webloc)은 브라우저 안에서 만들어 내려받게 할 뿐이고 어디로도 보내지 않는다.
+// - 다른 브라우저로 열기는 운영체제·앱의 주소 형식(kakaotalk://, intent://)으로만 넘긴다. 다른 웹 서버를 거치지 않는다.
+// - 기기 판별은 User-Agent 글자와 터치 점 수만 본다(아이패드는 맥처럼 보이므로 터치 점으로 가른다). 틀려도 `링크 복사`와 다른 기기 안내를 늘 함께 보인다.
+// - 화면 글은 짧게. 메뉴 이름은 2026-12 기준 각 브라우저의 한국어 메뉴(docs/design-teacher-shortcut.md 3장).
 
-const SEAT_MAX = 12; // 줄·칸 최댓값 (통로도 칸 하나를 쓴다: 1인 6열 = 자리 6 + 통로 5)
-const SEAT_MAX_NUMBER = 999; // 학생 번호 최댓값
-const SEAT_MAX_STORED = 8000; // 저장 바이트(UTF-8) 상한. 속성 값 하나 9KB 안. 12x12를 꽉 채워도 약 6KB
-const SEAT_NAME_MAX = 10; // 이름 사본 글자 수
-const SEAT_VERSION = 2; // listStudents 응답의 seatsVersion (2판 서버 표시)
-const GAP = -1; // 빈 공간
-const KEY_PREFIX = 'SEAT_';
-const KST_MS = 9 * 3600 * 1000;
+const SHORTCUT_NAME = '칠팔이 호출';
+const SHORTCUT_HIDE_KEY = 'chilpari.shortcutHidden'; // localStorage: '1'이면 머리줄 단추를 숨긴다(아래쪽 작은 링크는 남는다)
+const LINK_RE = /^https:\/\/script\.google\.com\/[^\s"'<>\\#]+$/;
 
-const isInt = (v, lo, hi) => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
+// 바로가기에 넣어도 되는 주소: 학교 서버(script.google.com)의 https 주소이고 줄바꿈·따옴표·꺾쇠·# 이 없다.
+function isShortcutLink(link) {
+  return typeof link === 'string' && link.length <= 600 && LINK_RE.test(link);
+}
 
-// ---------- 검사·저장 ----------
+// User-Agent → { os, browser, inApp }
+// os: windows | mac | chromeos | linux | android | ios | other
+// browser: chrome | edge | whale | samsung | safari | firefox | other
+// inApp: kakaotalk | naver | band | line | instagram | facebook | daum | webview | null (앱 안 브라우저면 바로가기를 만들 수 없다)
+function detectDevice(ua, maxTouchPoints) {
+  const s = typeof ua === 'string' ? ua : '';
+  const touch = typeof maxTouchPoints === 'number' && maxTouchPoints > 1;
+  let os = 'other';
+  if (/iPhone|iPad|iPod/.test(s)) os = 'ios';
+  else if (/Android/.test(s)) os = 'android';
+  else if (/Macintosh|Mac OS X/.test(s)) os = touch ? 'ios' : 'mac'; // iPadOS 사파리는 맥처럼 보인다
+  else if (/Windows/.test(s)) os = 'windows';
+  else if (/CrOS/.test(s)) os = 'chromeos';
+  else if (/Linux|X11/.test(s)) os = 'linux';
 
-// 화면이 보낸 자리표를 검사한다. 응답: { ok: true, value: { rows, cols, cells } } 또는 { ok: false, error: bad_seats | dup_seat }
-// 빈 자리는 0 또는 null로 받아 0으로 맞춘다. 같은 번호가 두 자리에 있으면 dup_seat.
-function validateLayout(input) {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, error: 'bad_seats' };
-  const { rows, cols, cells } = input;
-  if (!isInt(rows, 1, SEAT_MAX) || !isInt(cols, 1, SEAT_MAX)) return { ok: false, error: 'bad_seats' };
-  if (!Array.isArray(cells) || cells.length !== rows * cols) return { ok: false, error: 'bad_seats' };
-  const seen = new Set();
-  const out = [];
-  for (const v of cells) {
-    if (v === 0 || v === null) {
-      out.push(0);
-      continue;
+  let inApp = null;
+  if (/KAKAOTALK/i.test(s)) inApp = 'kakaotalk';
+  else if (/NAVER\(inapp|NAVER\/\d|\bNAVER\b.*inapp/i.test(s)) inApp = 'naver';
+  else if (/\bBAND\//.test(s)) inApp = 'band';
+  else if (/\bLine\//.test(s)) inApp = 'line';
+  else if (/Instagram/.test(s)) inApp = 'instagram';
+  else if (/FBAN|FBAV|FB_IAB/.test(s)) inApp = 'facebook';
+  else if (/DaumApps/.test(s)) inApp = 'daum';
+  else if (os === 'android' && /; wv\)/.test(s)) inApp = 'webview';
+
+  let browser = 'other';
+  if (/Whale\//.test(s)) browser = 'whale';
+  else if (/Edg(?:e|A|iOS)?\//.test(s)) browser = 'edge';
+  else if (/SamsungBrowser\//.test(s)) browser = 'samsung';
+  else if (/Firefox\/|FxiOS\//.test(s)) browser = 'firefox';
+  else if (/CriOS\//.test(s)) browser = 'chrome';
+  else if (/Chrome\//.test(s)) browser = 'chrome';
+  else if (os === 'ios' || os === 'mac') browser = /Safari\//.test(s) || os === 'ios' ? 'safari' : 'other';
+  return { os, browser, inApp };
+}
+
+// 교사가 보는 단추 이름(2026-12-28 사용자 의견: "바로가기 만들기"는 무슨 기능인지 모른다. 결과로 말한다)
+function entryLabel(device) {
+  const d = device || {};
+  return d.inApp || d.os === 'android' || d.os === 'ios' ? '홈 화면에 아이콘 만들기' : '바탕화면에 아이콘 만들기';
+}
+
+const IN_APP_NAMES = { kakaotalk: '카카오톡', naver: '네이버 앱', band: '밴드', line: '라인', instagram: '인스타그램', facebook: '페이스북', daum: '다음 앱', webview: '앱' };
+
+// 지금 화면이 이미 바로가기(앱 창, 홈 화면 아이콘)로 열렸나. displayMode: matchMedia로 찾은 display-mode 값, iosStandalone: navigator.standalone
+function isInstalledMode(displayMode, iosStandalone) {
+  return iosStandalone === true || displayMode === 'standalone' || displayMode === 'fullscreen' || displayMode === 'minimal-ui' || displayMode === 'window-controls-overlay';
+}
+
+// 기기에 맞는 안내. hasLink: 교사용 링크(열쇠 포함)를 만들 수 있나(못 만들면 파일 받기·링크 복사·다른 브라우저로 열기를 숨긴다)
+// 결과 { kind: 'pc' | 'mobile' | 'inapp', title, file: 'url' | 'webloc' | null, fileHint, open: 'kakaotalk' | 'intent' | null, openLabel, steps: [글], note }
+function shortcutPlan(device, hasLink) {
+  const d = device || { os: 'other', browser: 'other', inApp: null };
+  const link = hasLink === true;
+  if (d.inApp) {
+    const app = IN_APP_NAMES[d.inApp] || '앱';
+    const plan = { kind: 'inapp', title: `${app}에서는 아이콘을 만들 수 없어요`, file: null, fileHint: '', open: null, openLabel: '', steps: [], note: '' };
+    if (link && d.inApp === 'kakaotalk') {
+      plan.open = 'kakaotalk';
+      plan.openLabel = d.os === 'ios' ? '사파리로 열기' : '크롬(기본 브라우저)으로 열기';
+    } else if (link && d.os === 'android') {
+      plan.open = 'intent';
+      plan.openLabel = '크롬으로 열기';
     }
-    if (v === GAP) {
-      out.push(GAP);
-      continue;
-    }
-    if (!isInt(v, 1, SEAT_MAX_NUMBER)) return { ok: false, error: 'bad_seats' };
-    if (seen.has(v)) return { ok: false, error: 'dup_seat' };
-    seen.add(v);
-    out.push(v);
+    plan.steps = plan.open
+      ? [`[${plan.openLabel}]를 누릅니다.`, `열린 브라우저에서 [${entryLabel(d)}]를 다시 누릅니다.`]
+      : [
+          `${app} 오른쪽 위(또는 아래) 메뉴에서 "다른 브라우저로 열기"(또는 "기본 브라우저로 열기")를 누릅니다.`,
+          link ? '메뉴가 없으면 [링크 복사]를 누르고 ' + (d.os === 'ios' ? '사파리' : '크롬') + ' 주소창에 붙여 넣습니다.' : '메뉴가 없으면 처음 받은 교사용 링크를 ' + (d.os === 'ios' ? '사파리' : '크롬') + '에서 엽니다.',
+          `열린 브라우저에서 [${entryLabel(d)}]를 다시 누릅니다.`,
+        ];
+    return plan;
   }
-  return { ok: true, value: { rows, cols, cells: out } };
-}
-
-// listStudents의 넷째 인자(자리표 바꾸기) 검사. 응답: { ok: true, seats: 자리표 | null(지우기) } 또는 { ok: false, error }
-// 모양: { seats: { rows, cols, cells } } 저장, { seats: null } 지우기
-function validateSeatChange(change) {
-  if (!change || typeof change !== 'object' || Array.isArray(change) || !('seats' in change)) return { ok: false, error: 'bad_request' };
-  if (change.seats === null) return { ok: true, seats: null };
-  const v = validateLayout(change.seats);
-  return v.ok ? { ok: true, seats: v.value } : v;
-}
-
-// 저장 키 이름. 학년·반은 validateClassArgs를 지난 정수.
-function seatKey(grade, klass) {
-  return `${KEY_PREFIX}${grade}_${klass}`;
-}
-
-// 저장 키 이름 → { grade, class } 또는 null (이 기능의 키가 아니면 null)
-function parseSeatKey(key) {
-  const m = typeof key === 'string' ? /^SEAT_([1-9]\d{0,2})_([1-9]\d{0,2})$/.exec(key) : null;
-  return m ? { grade: Number(m[1]), class: Number(m[2]) } : null;
-}
-
-// UTF-8 바이트 수 (Script Properties 한도는 바이트로 잰다)
-function utf8Length(text) {
-  let n = 0;
-  for (const ch of String(text)) {
-    const c = ch.codePointAt(0);
-    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  if (d.os === 'android') {
+    const samsung = d.browser === 'samsung';
+    return {
+      kind: 'mobile', title: '홈 화면에 아이콘 만들기', file: null, fileHint: '', open: null, openLabel: '',
+      steps: samsung
+        ? ['아래쪽 메뉴(줄 세 개 ≡)를 누릅니다.', '"현재 페이지 추가" → "홈 화면"을 누릅니다.', '"추가"를 누릅니다.']
+        : ['오른쪽 위 점 세 개(⋮)를 누릅니다.', '"홈 화면에 추가"를 누릅니다.', '"설치"(또는 "바로가기 만들기") → "추가"를 누릅니다.'],
+      note: '홈 화면의 칠팔이 아이콘을 누르면 이 화면이 바로 열립니다.',
+    };
   }
-  return n;
-}
-
-// 이름 사본 한 개: 앞뒤 공백을 지우고 안의 공백을 하나로, 앞 SEAT_NAME_MAX글자
-function snapshotName(name) {
-  const t = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
-  return [...t].slice(0, SEAT_NAME_MAX).join('');
-}
-
-// 저장할 때 붙이는 이름 사본(서버가 학생 시트로 만든다). students: 지금 명단 [{ number, name }]
-// 학생이 앉은 자리는 그 번호 학생의 이름 사본, 명단에 없는 번호(숨긴 학생 등)·빈 자리·빈 공간은 ''.
-function snapshotNames(layout, students) {
-  const byNumber = new Map();
-  for (const s of Array.isArray(students) ? students : []) if (s && !byNumber.has(s.number)) byNumber.set(s.number, s);
-  return layout.cells.map((n) => (n > 0 && byNumber.has(n) ? snapshotName(byNumber.get(n).name) : ''));
-}
-
-function validNames(names, length) {
-  return Array.isArray(names) && names.length === length && names.every((x) => typeof x === 'string' && [...x].length <= SEAT_NAME_MAX);
-}
-
-// 저장할 글자. 검사를 지난 자리표만 받는다. names가 없으면 모두 ''. 너무 길면 null (서버는 too_big으로 답한다).
-function serializeLayout(layout, nowMs, names) {
-  const n = validNames(names, layout.cells.length) ? names : layout.cells.map(() => '');
-  const text = JSON.stringify({ v: 2, r: layout.rows, c: layout.cols, s: layout.cells, n, at: new Date(nowMs).toISOString() });
-  return utf8Length(text) <= SEAT_MAX_STORED ? text : null;
-}
-
-// 저장값 → 응답 모양 { rows, cols, cells, names, savedAt } 또는 null (없거나 깨졌으면). 1판 값은 names: null
-function parseStoredLayout(raw) {
-  if (typeof raw !== 'string' || raw === '' || utf8Length(raw) > SEAT_MAX_STORED) return null;
-  let data;
-  try {
-    data = JSON.parse(raw);
-  } catch (e) {
-    return null;
+  if (d.os === 'ios') {
+    const chrome = d.browser === 'chrome';
+    return {
+      kind: 'mobile', title: '홈 화면에 아이콘 만들기', file: null, fileHint: '', open: null, openLabel: '',
+      steps: chrome
+        ? ['주소창 오른쪽 공유 단추(□↑)를 누릅니다.', '"홈 화면에 추가"를 누릅니다.', '오른쪽 위 "추가"를 누릅니다.']
+        : ['아래(또는 주소창 옆) 공유 단추(□↑)를 누릅니다. 안 보이면 "⋯"을 먼저 누릅니다.', '목록을 올려 "홈 화면에 추가"를 누릅니다.', '오른쪽 위 "추가"를 누릅니다.'],
+      note: d.browser === 'safari' || chrome ? '홈 화면의 아이콘을 누르면 이 화면이 바로 열립니다.' : '공유 단추가 없으면 [링크 복사] 뒤 사파리에서 열고 따라 하세요.',
+    };
   }
-  if (!data || (data.v !== 1 && data.v !== 2)) return null;
-  const v = validateLayout({ rows: data.r, cols: data.c, cells: data.s });
-  if (!v.ok) return null;
-  if (data.v === 1 && v.value.cells.includes(GAP)) return null;
-  let names = null;
-  if (data.v === 2) {
-    if (!validNames(data.n, v.value.cells.length)) return null;
-    names = data.n.slice();
-  }
-  const savedAt = typeof data.at === 'string' && !Number.isNaN(Date.parse(data.at)) ? data.at : null;
-  return { ...v.value, names, savedAt };
+  // PC (윈도우, 맥, 크롬북, 리눅스, 모름)
+  const file = !link ? null : d.os === 'windows' ? 'url' : d.os === 'mac' ? 'webloc' : null;
+  let steps;
+  if (d.browser === 'edge') steps = ['오른쪽 위 점 세 개(⋯)를 누릅니다.', '"앱" → "이 사이트를 앱으로 설치"를 누릅니다.', '"설치"를 누릅니다. 바탕화면에 두는 칸을 켜면 아이콘이 생깁니다.'];
+  else if (d.browser === 'chrome') steps = ['오른쪽 위 점 세 개(⋮)를 누릅니다.', '"전송, 저장 및 공유" → "바로가기 만들기..."를 누릅니다.', '"만들기"를 누릅니다.'];
+  else if (d.browser === 'safari') steps = ['메뉴 막대의 "파일" → "Dock에 추가"를 누릅니다.'];
+  else steps = ['주소창 왼쪽 자물쇠(사이트 정보) 그림을 바탕화면으로 끌어다 놓습니다.'];
+  return {
+    kind: 'pc',
+    title: '바탕화면에 아이콘 만들기',
+    file,
+    fileHint: file === 'url' ? '받은 "칠팔이 호출" 파일을 바탕화면으로 끌어다 놓으세요. "위험할 수 있음" 안내가 뜨면 "유지"를 누릅니다.' : file === 'webloc' ? '받은 파일을 바탕화면이나 Dock으로 끌어다 놓으세요.' : '',
+    open: null,
+    openLabel: '',
+    steps,
+    note: '바탕화면의 칠팔이 아이콘을 두 번 누르면 이 화면이 바로 열립니다.',
+  };
 }
 
-// ---------- 화면: 응답 읽기 ----------
-
-// listStudents 응답의 seats 칸. 옛 서버(칸이 없음)는 supported: false라 화면은 자리 기능을 숨긴다.
-// editable: 2판 서버(seatsVersion 2)인가. 옛 서버는 빈 공간·12칸을 거부하므로 화면은 편집 대신 업데이트를 안내한다.
-// 응답: { supported, editable, layout: { rows, cols, cells, names, savedAt } | null }
-function readSeatsField(result) {
-  if (!result || typeof result !== 'object' || !('seats' in result)) return { supported: false, editable: false, layout: null };
-  const editable = result.seatsVersion === SEAT_VERSION;
-  if (result.seats === null) return { supported: true, editable, layout: null };
-  const s = result.seats;
-  const v = validateLayout(s);
-  if (!v.ok) return { supported: true, editable, layout: null };
-  const names = validNames(s.names, v.value.cells.length) ? s.names.slice() : null;
-  return { supported: true, editable, layout: { ...v.value, names, savedAt: typeof s.savedAt === 'string' ? s.savedAt : null } };
+// 파일 이름: '칠팔이 호출.url' / '칠팔이 호출.webloc'
+function shortcutFileName(kind) {
+  return kind === 'webloc' ? `${SHORTCUT_NAME}.webloc` : `${SHORTCUT_NAME}.url`;
 }
 
-// 저장 시각 안내: '3월 2일 저장' (한국 시간). 없거나 이상하면 ''
-function savedLabel(savedAt) {
-  const ms = typeof savedAt === 'string' ? Date.parse(savedAt) : NaN;
-  if (Number.isNaN(ms)) return '';
-  const d = new Date(ms + KST_MS);
-  return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 저장`;
+// 윈도우 인터넷 바로가기(.url). iconUrl은 공개 아이콘(.ico) 주소이거나 ''(없으면 브라우저 아이콘)
+function buildUrlFile(link, iconUrl) {
+  if (!isShortcutLink(link)) throw new Error('바로가기 주소가 올바르지 않습니다');
+  const lines = ['[InternetShortcut]', `URL=${link}`];
+  if (typeof iconUrl === 'string' && /^https:\/\/[^\s"'<>\\#?]+\.ico$/.test(iconUrl)) lines.push(`IconFile=${iconUrl}`, 'IconIndex=0');
+  return lines.join('\r\n') + '\r\n';
 }
 
-// ---------- 화면: 명단과 합치기 ----------
-
-// 자리표와 학생 목록(번호·이름)을 합쳐 그릴 모양을 만든다.
-// - 빈 공간(GAP) 칸은 gap: true. 한 줄(칸) 전체가 빈 공간이면 rowGap[i](colGap[j])가 true라 화면이 좁게 그린다(그리는 순서 기준).
-// - 명단에 없는 번호(전학·숨김 등)가 든 자리는 빈 자리로 보인다(저장값은 그대로).
-// - 이름 사본(layout.names)이 있고 그 번호 학생의 이름이 다르면 check: { name: 사본 } ('확인 필요'). 그 학생은 자리 없음으로 간다.
-// - 자리가 없는 학생은 unplaced(번호 순)로 모은다. 화면은 이것을 '자리 없음'에 보인다.
-// - flipped: 교탁을 아래로(180도 돌려) 그린다.
-// 응답: { rows, cols, front, seats: [{ index, gap, student | null, check | null }] (그리는 순서), rowGap, colGap, unplaced, checks: 확인 필요 수 }
-// index는 저장값(cells)의 자리 번호라서 편집 동작(placeNumber 등)에 그대로 쓴다.
-function layoutView(layout, students, flipped) {
-  const list = Array.isArray(students) ? students : [];
-  const byNumber = new Map();
-  for (const s of list) if (s && isInt(s.number, 1, Number.MAX_SAFE_INTEGER) && !byNumber.has(s.number)) byNumber.set(s.number, s);
-  const names = Array.isArray(layout.names) && layout.names.length === layout.cells.length ? layout.names : null;
-  const placed = new Set();
-  const total = layout.rows * layout.cols;
-  const seats = [];
-  let checks = 0;
-  for (let i = 0; i < total; i++) {
-    const index = flipped ? total - 1 - i : i;
-    const n = layout.cells[index];
-    if (n === GAP) {
-      seats.push({ index, gap: true, student: null, check: null });
-      continue;
-    }
-    let student = n > 0 && byNumber.has(n) && !placed.has(n) ? byNumber.get(n) : null;
-    let check = null;
-    if (student !== null && names !== null && names[index] !== '' && snapshotName(student.name) !== names[index]) {
-      check = { name: names[index] };
-      student = null;
-      checks++;
-    }
-    if (student !== null) placed.add(n);
-    seats.push({ index, gap: false, student, check });
-  }
-  const isGap = (r, c) => layout.cells[r * layout.cols + c] === GAP;
-  const rowGap = [];
-  for (let r = 0; r < layout.rows; r++) {
-    let all = true;
-    for (let c = 0; c < layout.cols; c++) if (!isGap(r, c)) all = false;
-    rowGap.push(all);
-  }
-  const colGap = [];
-  for (let c = 0; c < layout.cols; c++) {
-    let all = true;
-    for (let r = 0; r < layout.rows; r++) if (!isGap(r, c)) all = false;
-    colGap.push(all);
-  }
-  if (flipped) { rowGap.reverse(); colGap.reverse(); }
-  const unplaced = [...byNumber.values()].filter((s) => !placed.has(s.number)).sort((a, b) => a.number - b.number);
-  return { rows: layout.rows, cols: layout.cols, front: flipped ? 'bottom' : 'top', seats, rowGap, colGap, unplaced, checks };
+function xmlEscape(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-// ---------- 화면: 기본 자리표와 끌어 놓기 (3판, 2026-12-27) ----------
-// 따로 여는 편집 화면은 없다. 고르는 화면의 자리 격자에서 학생을 끌어 다른 자리에 놓으면 바로 저장한다.
-
-// 빈 자리표
-function emptyLayout(rows, cols) {
-  return { rows, cols, cells: new Array(rows * cols).fill(0) };
+// 맥 인터넷 위치(.webloc, XML plist)
+function buildWeblocFile(link) {
+  if (!isShortcutLink(link)) throw new Error('바로가기 주소가 올바르지 않습니다');
+  return [
+    '<' + '?xml version="1.0" encoding="UTF-8"?' + '>', // 화면용 묶음(HTML 안 스크립트)에 '<' 뒤 '?'가 바로 오면 안 되어 나눠 쓴다
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0">',
+    '<dict>',
+    '\t<key>URL</key>',
+    `\t<string>${xmlEscape(link)}</string>`,
+    '</dict>',
+    '</plist>',
+    '',
+  ].join('\n');
 }
 
-// 학생 번호(겹침 없이, 번호순)
-function sortedNumbers(students) {
-  const numbers = (Array.isArray(students) ? students : []).map((s) => s && s.number).filter((n) => isInt(n, 1, SEAT_MAX_NUMBER));
-  return [...new Set(numbers)].sort((a, b) => a - b);
+// 앱 안 브라우저에서 바깥 브라우저로 넘기는 주소. 운영체제·앱이 처리하는 주소 형식뿐이다(웹 서버를 거치지 않는다)
+// kakaotalk: 카카오톡이 기본 브라우저로 연다. intent: 안드로이드가 크롬으로 연다
+function externalOpenUrl(kind, link) {
+  if (!isShortcutLink(link)) return '';
+  if (kind === 'kakaotalk') return 'kakaotalk://web/openExternal?url=' + encodeURIComponent(link);
+  if (kind === 'intent') return 'intent://' + link.slice('https://'.length) + '#Intent;scheme=https;package=com.android.chrome;end';
+  return '';
 }
 
-// 짝 3분단 한 줄: 짝 책상 2개 + 통로, 3번 (자리 6 + 통로 2 = 8칸)
-const PAIRS = 'SS-SS-SS';
-
-// 자리표가 없는 학급의 기본: 짝 3분단에 번호순, 앞줄 왼쪽부터. 줄 수 = 학생 수 ÷ 6 올림 (1~SEAT_MAX)
-// 우리나라 중·고등학교 교실에서 가장 흔한 배치라 저장 없이도 교실 모양으로 바로 보인다.
-function defaultLayout(students) {
-  const numbers = sortedNumbers(students);
-  const rows = Math.min(SEAT_MAX, Math.max(1, Math.ceil(numbers.length / 6)));
-  const layout = emptyLayout(rows, PAIRS.length);
-  let k = 0;
-  layout.cells.forEach((_, i) => {
-    if (PAIRS[i % PAIRS.length] === '-') layout.cells[i] = GAP;
-    else if (k < numbers.length) layout.cells[i] = numbers[k++];
-  });
-  return layout;
-}
-
-// 자리가 없는 학생보다 빈 자리가 적으면 뒷줄을 더해 놓을 곳을 만든다(뒷줄의 자리·빈 공간 모양을 따른다, SEAT_MAX줄까지).
-// 이름 사본(names)과 저장 시각(savedAt)은 그대로 이어 간다(더한 칸의 이름은 ''). 더할 필요가 없으면 받은 것을 그대로 돌려준다.
-function growLayout(layout, students) {
-  const view = layoutView(layout, students, false);
-  const free = view.seats.filter((c) => !c.gap && c.student === null && c.check === null).length;
-  let need = view.unplaced.length - free;
-  if (need <= 0 || layout.rows >= SEAT_MAX) return layout;
-  // 본뜰 줄: 모두 빈 공간(통로 줄)이 아닌 가장 뒷줄. 없으면 모두 자리
-  let pattern = new Array(layout.cols).fill(0);
-  for (let r = layout.rows - 1; r >= 0; r--) {
-    const row = layout.cells.slice(r * layout.cols, (r + 1) * layout.cols);
-    if (row.some((n) => n !== GAP)) { pattern = row.map((n) => (n === GAP ? GAP : 0)); break; }
-  }
-  const perRow = pattern.filter((n) => n !== GAP).length;
-  const cells = layout.cells.slice();
-  const names = Array.isArray(layout.names) && layout.names.length === layout.cells.length ? layout.names.slice() : null;
-  let rows = layout.rows;
-  while (need > 0 && rows < SEAT_MAX) {
-    cells.push(...pattern);
-    if (names !== null) names.push(...pattern.map(() => ''));
-    rows++;
-    need -= perRow;
-  }
-  const out = { ...layout, rows, cells };
-  if ('names' in layout) out.names = names;
-  return out;
-}
-
-// 편집 전에 명단과 맞춰 저장할 수 있는 자리표로 만든다(이름 사본은 떼고, 저장할 때 서버가 다시 붙인다).
-// - 명단에 없는 번호는 빈 자리로.
-// - 이름 사본과 이름이 다른 자리('확인 필요'): 사본 이름의 학생이 명단에 딱 한 명이고 아직 자리가 없으면 그 학생을(번호가 바뀐 경우), 아니면 빈 자리로.
-// 응답: { layout, fixed: 이름으로 다시 앉힌 수, cleared: 비운 확인 필요 자리 수 }
-function resolveForEdit(layout, students) {
-  const list = Array.isArray(students) ? students : [];
-  const byNumber = new Map();
-  const byName = new Map();
-  for (const s of list) {
-    if (!s || !isInt(s.number, 1, SEAT_MAX_NUMBER) || byNumber.has(s.number)) continue;
-    byNumber.set(s.number, s);
-    const key = snapshotName(s.name);
-    byName.set(key, [...(byName.get(key) || []), s.number]);
-  }
-  const names = Array.isArray(layout.names) && layout.names.length === layout.cells.length ? layout.names : null;
-  const ok = (n, i) => n > 0 && byNumber.has(n) && (names === null || names[i] === '' || snapshotName(byNumber.get(n).name) === names[i]);
-  const used = new Set(layout.cells.filter((n, i) => ok(n, i)));
-  let fixed = 0;
-  let cleared = 0;
-  const cells = layout.cells.map((n, i) => {
-    if (n === GAP || n === 0) return n;
-    if (!byNumber.has(n)) return 0;
-    if (ok(n, i)) return n;
-    const cands = byName.get(names[i]) || [];
-    if (cands.length === 1 && !used.has(cands[0])) {
-      used.add(cands[0]);
-      fixed++;
-      return cands[0];
-    }
-    cleared++;
-    return 0;
-  });
-  return { layout: { rows: layout.rows, cols: layout.cols, cells }, fixed, cleared };
-}
-
-// 번호를 자리(index)에 놓는다.
-// - 이미 다른 자리에 있던 학생이면 옮기고, 놓는 자리에 있던 학생은 원래 자리로 바꿔 앉힌다(맞바꾸기).
-// - '자리 없음'에서 온 학생이면 놓는 자리에 있던 학생이 '자리 없음'으로 간다.
-// index가 범위 밖이거나 빈 공간이거나 번호가 이상하면 그대로 돌려준다.
-function placeNumber(layout, number, index) {
-  if (!isInt(number, 1, SEAT_MAX_NUMBER) || !isInt(index, 0, layout.cells.length - 1) || layout.cells[index] === GAP) return layout;
-  const cells = layout.cells.slice();
-  const from = cells.indexOf(number);
-  if (from === index) return layout;
-  const occupant = cells[index];
-  cells[index] = number;
-  if (from >= 0) cells[from] = occupant;
-  return { rows: layout.rows, cols: layout.cols, cells };
-}
-
-// 번호를 자리에서 뺀다('자리 없음'으로). 없으면 그대로.
-function removeNumber(layout, number) {
-  if (!layout.cells.includes(number)) return layout;
-  return { rows: layout.rows, cols: layout.cols, cells: layout.cells.map((n) => (n === number ? 0 : n)) };
-}
-
-// 끌어 놓기 한 번. shown: 화면에 그린 자리표(저장값 또는 기본, growLayout을 지난 것), target: 자리 index 또는 null('자리 없음'으로)
-// 명단과 먼저 맞춘 뒤(resolveForEdit) 놓는다. 응답: { changed, layout: 저장할 { rows, cols, cells }, tidied: 명단이 바뀌어 정리한 자리 수 }
-// 놓아도 자리가 그대로면(같은 자리, 빈 공간, 이미 자리 없음) changed: false이고 저장하지 않는다.
-function dropStudent(shown, students, number, target) {
-  const r = resolveForEdit(shown, students);
-  const next = target === null ? removeNumber(r.layout, number) : placeNumber(r.layout, number, target);
-  const changed = next !== r.layout && next.cells.some((n, i) => n !== r.layout.cells[i]);
-  return { changed, layout: next, tidied: r.fixed + r.cleared };
-}
-
-// ---------- 화면: 기기별 보기 설정 (localStorage) ----------
-// 학생 정보는 넣지 않는다. { flip: true | false }(교탁을 아래로) 뿐이다. 3판에서 번호순 보기를 없앴다(옛 값의 view는 무시한다).
-
-const SEAT_PREFS_DEFAULT = Object.freeze({ flip: false });
-
-function parseSeatPrefs(raw) {
-  let data = null;
-  try {
-    data = typeof raw === 'string' ? JSON.parse(raw) : null;
-  } catch (e) {
-    data = null;
-  }
-  if (!data || typeof data !== 'object') return { ...SEAT_PREFS_DEFAULT };
-  return { flip: data.flip === true };
-}
-
-function serializeSeatPrefs(prefs) {
-  return JSON.stringify({ flip: !!(prefs && prefs.flip === true) });
-}
-
-// ---------- 화면: 오류 안내 ----------
-
-const SEAT_ERRORS = {
-  bad_seats: '자리표 모양이 올바르지 않습니다. 화면을 새로 고친 뒤 다시 해 주세요.',
-  dup_seat: '한 학생이 두 자리에 있습니다. 화면을 새로 고친 뒤 다시 해 주세요.',
-  too_big: '자리표가 너무 큽니다. 되돌리기를 눌러 주세요.',
-  old_server: '학교 서버가 옛 버전이라 자리를 바꿀 수 없습니다. 학교 관리자에게 서버 업데이트를 부탁해 주세요.',
-  busy: '다른 선생님이 저장하는 중입니다. 잠시 뒤 다시 옮겨 주세요.',
-  bad_class: '그 학급을 찾을 수 없습니다. 명단이 바뀌었을 수 있으니 학급을 다시 고르세요.',
-  bad_request: '요청이 올바르지 않습니다. 화면을 새로 고친 뒤 다시 해 주세요.',
-  not_ready: '학교 서버가 아직 준비되지 않았습니다(명단 시트가 없습니다). 관리자에게 알려 주세요.',
-  server_error: '서버에 문제가 있습니다. 잠시 뒤 다시 옮겨 주세요.',
-};
-
-// 저장 실패 안내. 서버 문구는 그대로 내보내지 않고 코드만 본다.
-function describeSeatError(result) {
-  const code = result && typeof result.error === 'string' ? result.error : '';
-  return SEAT_ERRORS[code] || SEAT_ERRORS.server_error;
-}
-
-return { SEAT_MAX, SEAT_MAX_NUMBER, SEAT_MAX_STORED, SEAT_NAME_MAX, SEAT_VERSION, GAP, validateLayout, validateSeatChange, seatKey, parseSeatKey, utf8Length, snapshotName, snapshotNames, serializeLayout, parseStoredLayout, readSeatsField, savedLabel, layoutView, emptyLayout, defaultLayout, growLayout, resolveForEdit, placeNumber, removeNumber, dropStudent, SEAT_PREFS_DEFAULT, parseSeatPrefs, serializeSeatPrefs, describeSeatError };
+return { SHORTCUT_NAME, SHORTCUT_HIDE_KEY, isShortcutLink, detectDevice, entryLabel, isInstalledMode, shortcutPlan, shortcutFileName, buildUrlFile, buildWeblocFile, externalOpenUrl };
 })();
 
 const teacherUi_ = (() => {
@@ -5612,91 +6376,6 @@ function describeBanner(state, limits) {
 return { boardSeenText, guidanceFor, detailView, buildRecallRequest, describeRecallError, recallConfirmText, BANNER, describeBanner };
 })();
 
-const teacherKey_ = (() => {
-// 교사용 링크 열쇠 (docs/spec-board-pairing.md 9장, 2026-12-21 결정).
-// 교사용 링크 = <서버주소>?page=teacher&k=<열쇠>. 열쇠를 가진 사람이 교사 화면의 서버 함수를 부를 수 있다.
-// 학교 공통 열쇠 하나이고 교사 개인 인증·가입은 없다. 열쇠는 학교 서버의 Script Properties(TEACHER_KEY)에만 둔다.
-// 화면용 묶음에도 들어간다(모양 검사·안내 문구·열쇠 고르기). 비교(verifyTeacherKey)는 서버만 쓴다.
-const { constantTimeEqual } = token_;
-
-const ERROR_BAD_KEY = 'bad_key';
-// 32바이트를 URL 안전 base64(덧붙임 없음)로 쓴 43자. 무작위 비트는 UUID 2개(v4, 각 122비트)라 244비트다.
-const TEACHER_KEY_LENGTH = 43;
-const KEY_RE = /^[A-Za-z0-9_-]{43}$/;
-const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
-const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-
-function isTeacherKeyShape(key) {
-  return typeof key === 'string' && KEY_RE.test(key);
-}
-
-// 바이트 배열(0~255) → URL 안전 base64, 덧붙임(=) 없음
-function toBase64Url(bytes) {
-  let out = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const n = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
-    const chars = i + 1 >= bytes.length ? 2 : i + 2 >= bytes.length ? 3 : 4;
-    for (let j = 0; j < chars; j++) out += B64URL[(n >> (18 - 6 * j)) & 63];
-  }
-  return out;
-}
-
-// 무작위 UUID 2개(Utilities.getUuid())로 열쇠를 만든다. 같은 UUID 둘이면 거부한다.
-function makeTeacherKey(uuidA, uuidB) {
-  for (const u of [uuidA, uuidB]) {
-    if (typeof u !== 'string' || !UUID_RE.test(u)) throw new Error('교사용 열쇠를 만들 수 없습니다 (UUID 형식이 아님)');
-  }
-  if (uuidA.toLowerCase() === uuidB.toLowerCase()) throw new Error('교사용 열쇠를 만들 수 없습니다 (같은 UUID)');
-  const hex = (uuidA + uuidB).replace(/-/g, '').toLowerCase();
-  const bytes = [];
-  for (let i = 0; i < hex.length; i += 2) bytes.push(parseInt(hex.slice(i, i + 2), 16));
-  return toBase64Url(bytes);
-}
-
-// 서버 검사. stored: Script Properties의 TEACHER_KEY(없으면 null).
-// - 서버에 열쇠가 한 번도 만들어지지 않았으면(이행, 9-1) 열쇠 없이 통과한다: { ok: true, open: true }
-// - 서버의 값이 망가졌으면(모양이 틀림) 아무도 통과시키지 않는다(관리자가 메뉴로 다시 만든다)
-// - 받은 열쇠의 모양이 틀리거나 값이 다르면 bad_key. 없음·모양·값을 구분하지 않는다
-function verifyTeacherKey(given, stored) {
-  if (stored === null || stored === undefined || stored === '') return { ok: true, open: true };
-  if (!isTeacherKeyShape(stored)) return { ok: false, error: ERROR_BAD_KEY };
-  if (!isTeacherKeyShape(given)) return { ok: false, error: ERROR_BAD_KEY };
-  return constantTimeEqual(given, stored) ? { ok: true, open: false } : { ok: false, error: ERROR_BAD_KEY };
-}
-
-// 교사용 링크. serverUrl은 웹앱 주소(https://…/exec)
-function buildTeacherLink(serverUrl, key) {
-  if (!isWebAppUrl(serverUrl)) throw new Error('웹앱 주소가 올바르지 않습니다');
-  if (!isTeacherKeyShape(key)) throw new Error('교사용 열쇠 형식이 맞지 않습니다');
-  return `${serverUrl}?page=teacher&k=${key}`;
-}
-
-// 배포된 웹앱 주소 모양: https://script.google.com/…/exec (물음표·샵·공백 없음). /dev(시험 주소)는 받지 않는다.
-function isWebAppUrl(url) {
-  return typeof url === 'string' && url.length <= 300 && /^https:\/\/script\.google\.com\/[^\s?#]+\/exec$/.test(url);
-}
-
-// 화면: 주소의 열쇠(서버가 모양을 확인해 끼워 준 값, 없으면 '')와 이 기기에 기억된 열쇠로 쓸 열쇠를 고른다.
-// required: 서버에 열쇠가 있는가(없으면 이행 중이라 열쇠 없이 쓴다).
-// 결과 { state: 'ok', key, store } | { state: 'missing' }. store면 화면이 이 기기에 기억한다(주소의 열쇠가 새것일 때).
-function resolvePageKey(urlKey, storedKey, required) {
-  if (isTeacherKeyShape(urlKey)) return { state: 'ok', key: urlKey, store: urlKey !== storedKey, fromUrl: true };
-  if (isTeacherKeyShape(storedKey)) return { state: 'ok', key: storedKey, store: false, fromUrl: false };
-  if (!required) return { state: 'ok', key: '', store: false, fromUrl: false };
-  return { state: 'missing' };
-}
-
-const KEY_MISSING_TEXT = '교사용 링크로 열어 주세요. 학교 관리자에게 링크를 받을 수 있습니다.';
-const KEY_BAD_TEXT = '교사용 링크로 다시 열어 주세요. 링크가 바뀌었으면 학교 관리자에게 새 링크를 받아 주세요.';
-const KEY_BOOKMARK_TEXT = '이 링크를 즐겨찾기(또는 홈 화면에 추가)해 두세요. 다음에도 이 링크로 열면 됩니다.';
-
-function isBadKeyResult(result) {
-  return Boolean(result) && result.ok === false && result.error === ERROR_BAD_KEY;
-}
-
-return { ERROR_BAD_KEY, TEACHER_KEY_LENGTH, isTeacherKeyShape, toBase64Url, makeTeacherKey, verifyTeacherKey, buildTeacherLink, isWebAppUrl, resolvePageKey, KEY_MISSING_TEXT, KEY_BAD_TEXT, KEY_BOOKMARK_TEXT, isBadKeyResult };
-})();
-
 const ttsText_ = (() => {
 // 호출을 소리 내어 읽을 문장과 음성 고르기 (docs/spec-poc1.md 6장). 화면·브라우저는 건드리지 않는다.
 //
@@ -5704,6 +6383,7 @@ const ttsText_ = (() => {
 // - 이름이 든 문장은 기기 안에서만 읽는다(절대 규칙 2). 그래서 음성은 기기에 설치된 한국어 음성(localService)만 고른다.
 //   네트워크 음성은 문장을 외부로 보내므로 한국어여도 고르지 않는다. 고를 음성이 없으면 null을 돌려주고 화면이 소리 없이 간다.
 // - 글자 앞뒤 공백은 정리하고, 안의 연속 공백은 하나로 줄인다. 정리 뒤 비어 있으면 "없음"으로 본다.
+// - 교사가 입력한 메시지는 문장 끝에 그대로 읽는다(2026-12-30 사용자 결정). 길이는 서버가 MESSAGE_MAX_LEN(40자)으로 막는다.
 
 const clean = (text) => (typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '');
 
@@ -5717,8 +6397,8 @@ function toPlace(place) {
   return `${place}(으)로`; // 한글이 아닌 끝글자(숫자·영문)는 어느 쪽이 맞는지 알 수 없다
 }
 
-// call: { type, number, name, message, place }, grade·klass: 이 보드의 학년·반, config: TTS_INCLUDE_MESSAGE
-function buildSpeech(call, grade, klass, config) {
+// call: { type, number, name, message, place }, grade·klass: 이 보드의 학년·반
+function buildSpeech(call, grade, klass) {
   const place = clean(call.place);
   const message = clean(call.message);
   let who;
@@ -5729,7 +6409,7 @@ function buildSpeech(call, grade, klass, config) {
     who = name ? `${name} 학생` : Number.isInteger(call.number) ? `${call.number}번 학생` : '학생';
   }
   let text = place ? `${who}, ${toPlace(place)} 오세요.` : `${who}.`;
-  if (config && config.TTS_INCLUDE_MESSAGE === true && message) text += ` ${message}`;
+  if (message) text += ` ${message}`;
   return text;
 }
 

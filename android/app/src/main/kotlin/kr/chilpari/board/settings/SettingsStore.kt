@@ -129,13 +129,13 @@ class SettingsStore(
         )
     }
 
-    /** 화면(WebView)용. 학년·반·순번만 준다. 설정이 없으면 null. */
+    /** 화면(WebView)용. 학년·반·순번과 표시용 학교 이름만 준다. 설정이 없으면 null. */
     fun readForScreen(): ScreenSettings? = synchronized(lock) {
         val plain = loadPlain()
         val grade = plain.optLong(KEY_GRADE, 0)
         val klass = plain.optLong(KEY_CLASS, 0)
         if (grade < 1 || klass < 1) return null
-        ScreenSettings(grade, klass, shownSeqOf(plain, grade, klass))
+        ScreenSettings(grade, klass, shownSeqOf(plain, grade, klass), plain.optString(KEY_SCHOOL, ""))
     }
 
     /** 입력란에 보여 줄 가린 표시. 저장된 코드가 없거나 풀 수 없으면 null. 코드 자체는 돌려주지 않는다. */

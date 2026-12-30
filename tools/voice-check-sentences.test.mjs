@@ -10,7 +10,7 @@ const fixture = JSON.parse(readFileSync(new URL('../android/app/src/test/resourc
 test('픽스처의 모든 사례가 buildSpeech와 같다', () => {
   assert.ok(fixture.cases.length >= 8);
   for (const c of fixture.cases) {
-    const text = buildSpeech({ type: c.type, number: c.number, name: c.name, message: '', place: c.place }, c.grade, c.klass, {});
+    const text = buildSpeech({ type: c.type, number: c.number, name: c.name, message: '', place: c.place }, c.grade, c.klass);
     assert.equal(c.expected, text, c.id);
   }
 });

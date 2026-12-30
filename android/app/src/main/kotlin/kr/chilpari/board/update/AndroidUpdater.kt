@@ -26,7 +26,18 @@ object AndroidUpdater {
     private const val MEMO_FILE = "update_check.json"
 
     val currentCode: Int get() = BuildConfig.VERSION_CODE
-    val debugBuild: Boolean get() = BuildConfig.DEBUG
+
+    /**
+     * 시험판이라 덮어 설치할 수 없는가. 업데이트 시험(debug 빌드에 가짜 최신판 폴더를 넣어 만든 것, tools/android/update-e2e.sh)은
+     * 두 APK가 같은 debug 서명이라 설치할 수 있으므로 시험판으로 보지 않는다. release는 늘 거짓.
+     */
+    val debugBuild: Boolean get() = BuildConfig.DEBUG && BuildConfig.RELEASE_BASE_OVERRIDE.isEmpty()
+
+    /** 최신판을 받을 곳. 보통 공개 GitHub Release([ReleaseSource.BASE_URL]). debug 업데이트 시험만 이 Mac의 루프백. */
+    fun http(): ReleaseHttp {
+        val override = BuildConfig.RELEASE_BASE_OVERRIDE
+        return if (override.isEmpty()) ReleaseHttp() else ReleaseHttp(base = override, allowLocalCleartext = BuildConfig.DEBUG)
+    }
 
     fun canInstall(context: Context): Boolean = try {
         context.packageManager.canRequestPackageInstalls()
@@ -58,7 +69,7 @@ object AndroidUpdater {
     }
 
     /** 받고 확인까지(백그라운드 스레드에서 부른다). */
-    fun downloadAndVerify(context: Context, info: ReleaseInfo, http: ReleaseHttp = ReleaseHttp()): DownloadResult {
+    fun downloadAndVerify(context: Context, info: ReleaseInfo, http: ReleaseHttp = http()): DownloadResult {
         val file = apkFile(context)
         file.delete()
         val r = http.download(info, file)
@@ -136,7 +147,7 @@ object AndroidUpdater {
             try {
                 val memo = readMemo(app)
                 if (!UpdateRules.isDue(System.currentTimeMillis(), memo?.checkedAtMs)) return@execute
-                val r = ReleaseHttp().fetchInfo()
+                val r = http().fetchInfo()
                 if (r is FetchResult.Ok) writeMemo(app, UpdateMemo(System.currentTimeMillis(), r.info))
             } catch (e: Exception) {
                 // 조용한 확인은 실패해도 아무것도 하지 않는다

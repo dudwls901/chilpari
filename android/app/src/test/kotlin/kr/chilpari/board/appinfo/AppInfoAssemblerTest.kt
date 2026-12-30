@@ -30,6 +30,7 @@ class FakeFacts(
     var host: String? = "overlay",
     var media: VolumeLevel? = VolumeLevel(7, 15),
     var notif: VolumeLevel? = VolumeLevel(0, 7),
+    var update: Boolean? = null,
     var throwOn: Set<String> = emptySet(),
 ) : AppFacts {
     private fun <T> r(name: String, v: T): T {
@@ -56,6 +57,8 @@ class FakeFacts(
     override fun mediaVolume() = r("media", media)
 
     override fun notificationVolume() = r("notif", notif)
+
+    override fun appUpdate() = r("update", update)
 }
 
 class AppInfoAssemblerTest {
@@ -223,10 +226,19 @@ class AppInfoAssemblerTest {
     fun factSourceListIsTheWholeSetOfValuesThatCanReachB4() {
         // AppFacts의 함수가 곧 B4에 나갈 수 있는 값의 전부다. 항목을 더하려면 이 목록과 화면 허용 목록을 함께 고친다.
         val names = AppFacts::class.java.declaredMethods.map { it.name }.toSet()
-        assertEquals(setOf("versionName", "androidRelease", "apiLevel", "overlayGranted", "batteryExempt", "notificationsEnabled", "voiceState", "hostMode", "mediaVolume", "notificationVolume"), names)
+        assertEquals(setOf("versionName", "androidRelease", "apiLevel", "overlayGranted", "batteryExempt", "notificationsEnabled", "voiceState", "hostMode", "mediaVolume", "notificationVolume", "appUpdate"), names)
         assertEquals(
-            setOf("appVersion", "androidVersion", "overlayPermission", "notificationPermission", "soundState", "voiceState", "apiLevel", "batteryOptimizationExempt", "hostMode", "mediaVolume", "notificationVolume"),
+            setOf("appVersion", "androidVersion", "overlayPermission", "notificationPermission", "soundState", "voiceState", "apiLevel", "batteryOptimizationExempt", "hostMode", "mediaVolume", "notificationVolume", "appUpdate"),
             AppInfo::class.java.declaredFields.map { it.name }.toSet(),
         )
+    }
+
+    /** 새 앱 판 유무는 참·거짓 그대로 나가고, 못 읽으면(예외) 그 항목만 빠진다. */
+    @Test
+    fun appUpdatePassesThroughAsBoolean() {
+        assertEquals(true, JSONObject(bridgeFor(FakeFacts(update = true)).getAppInfo()).get("appUpdate"))
+        assertEquals(false, JSONObject(bridgeFor(FakeFacts(update = false)).getAppInfo()).get("appUpdate"))
+        assertFalse(JSONObject(bridgeFor(FakeFacts(update = null)).getAppInfo()).has("appUpdate"))
+        assertFalse(JSONObject(bridgeFor(FakeFacts(update = true, throwOn = setOf("update"))).getAppInfo()).has("appUpdate"))
     }
 }

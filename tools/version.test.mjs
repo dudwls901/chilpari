@@ -178,7 +178,8 @@ for (const [name, stored, toast] of [
 ]) {
   test(`onOpen: ${name} → 알림 ${toast ? '있음' : '없음'}, 메뉴는 늘 만들고 외부 요청은 하지 않는다`, () => {
     // 처음 설정이 끝난 서버(학교 등록 기록·교사용 열쇠·시트가 있음): 처음 설정 안내 대신 새 버전 알림을 본다
-    const t = env({ props: { DIRECTORY_CODE: '1234567', ...(stored === undefined ? {} : { RELEASE_LATEST: stored }) } });
+    // 백업은 받아 둔 서버(백업 알림이 끼지 않게, server/Handover.js)
+    const t = env({ props: { DIRECTORY_CODE: '1234567', LAST_BACKUP_AT: String(NOW), ...(stored === undefined ? {} : { RELEASE_LATEST: stored }) } });
     t.run('onOpen()');
     assert.equal(t.menus.length, 1);
     assert.equal(t.fetched.length, 0, '단순 트리거는 외부 요청을 할 수 없다');

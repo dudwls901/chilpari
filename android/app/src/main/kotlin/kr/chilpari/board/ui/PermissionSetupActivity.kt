@@ -57,7 +57,7 @@ class PermissionSetupActivity : Activity() {
     private var finishing = false
     private var debuggable = false
 
-    private class Row(val status: TextView, val note: TextView, val button: Button)
+    private class Row(val status: TextView, val note: TextView, val button: Button, val hint: TextView? = null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -165,6 +165,7 @@ class PermissionSetupActivity : Activity() {
             r.status.text = getString(if (ok) R.string.setup_perm_granted else R.string.setup_perm_missing)
             r.status.setTextColor(getColor(if (ok) R.color.cp_ok else R.color.cp_bad))
             r.note.visibility = if (!ok && kind in noScreen) View.VISIBLE else View.GONE
+            r.hint?.visibility = if (!ok && kind !in noScreen) View.VISIBLE else View.GONE
             r.button.visibility = if (ok || kind in noScreen) View.GONE else View.VISIBLE
         }
         startButton.visibility = if (PermissionSetupFlow.shouldShow(s)) View.VISIBLE else View.GONE
@@ -221,11 +222,17 @@ class PermissionSetupActivity : Activity() {
             card.addView(label(getString(why), TEXT_SMALL, secondary = true), matchWrap(top = 2))
             val note = label(getString(R.string.permission_no_screen), TEXT_SMALL, secondary = true).apply { visibility = View.GONE }
             card.addView(note, matchWrap(top = 2))
+            // 어떤 칠판(A13)은 '다른 앱 위에 표시' 설정 화면이 비어 보인다. 열기 전에 돌아오는 길을 알려 둔다.
+            val hint = if (kind == PermissionKind.OVERLAY) {
+                label(getString(R.string.setup_perm_overlay_blank_hint), TEXT_SMALL, secondary = true).also { card.addView(it, matchWrap(top = 2)) }
+            } else {
+                null
+            }
             val b = button(getString(R.string.setup_perm_item_button), primary = false) {
                 act(run.start(permissions.snapshot(), canAskNotificationAgain(), only = kind))
             }
             card.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(8), 0, 0) })
-            rows[kind] = Row(status, note, b)
+            rows[kind] = Row(status, note, b, hint)
         }
         col.addView(card, matchWrap(top = 16))
 

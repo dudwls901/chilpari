@@ -78,6 +78,11 @@ test('화면 코드 공개 페이지 주소: ScreenUpdate.js의 SCREEN_PAGE_URL 
     [[screen, { path: 'docs/a.md', text: '`<계정>.github.io`는 괜찮다\n' }], 0],
     [[{ path: 'server/ScreenUpdate.js', text: 'const SCREEN_PAGE_URL = PAGE;\n' }], 1], // 한 줄을 찾지 못함
     [[{ path: 'docs/a.md', text: `https://${host}/\n` }], 0], // ScreenUpdate.js가 없는 목록(다른 시험)
+    // 만든 사람 허브 주소(2026-12-30): tools/build-public-pages.mjs의 HUB_URL 한 줄만
+    [[screen, { path: 'tools/build-public-pages.mjs', text: `// 설명\nexport const HUB_URL = 'https://${host}/';\n` }], 0],
+    [[screen, { path: 'tools/build-public-pages.mjs', text: `export const HUB_URL = 'https://${host}/';\nconst X = 'https://${host}/';\n` }], 1], // 같은 파일의 다른 줄
+    [[screen, { path: 'tools/build-public-pages.mjs', text: `export const HUB_URL = 'https://${host}/chilpari/';\n` }], 1], // 허브는 맨 위 주소만
+    [[screen, { path: 'tools/other.mjs', text: `export const HUB_URL = 'https://${host}/';\n` }], 1], // 다른 파일
   ];
   for (const [files, want] of rows) assert.equal(findContentViolations(files).length, want, JSON.stringify(files).slice(0, 160));
 });
@@ -115,4 +120,18 @@ test('OAuth 클라이언트 ID: config.js의 OAUTH_CLIENT_ID 한 줄만 통과�
     [{ path: 'public-site/update/config.js', text: `${line}\nconst S = '${'GOCSPX'}-${'x'.repeat(28)}';\n` }, 1],
   ];
   for (const [file, want] of rows) assert.equal(findContentViolations([file]).length, want, file.text.slice(0, 80));
+});
+
+// ---- 문의·소식 연락처: 인스타는 config.js에 ID만, 계정 주소는 어디에도 (2026-12-30 결정, 문의 폼은 없음) ----
+test('문의·소식: 인스타그램 계정은 ID만 통과하고, 계정 주소는 어디서든 막는다', async () => {
+  const { findContentViolations } = await import('./check-repo-hygiene.mjs');
+  const ig = ['https://www', 'instagram', 'com/sample_dev/'].join('.');
+  const rows = [
+    [{ path: 'public-site/contact/config.js', text: "// 설명\nexport const INSTAGRAM_ID = 'sample_dev';\n" }, 0],
+    [{ path: 'public-site/contact/config.js', text: "export const INSTAGRAM_ID = '';\n" }, 0],
+    [{ path: 'public-site/contact/config.js', text: `export const INSTAGRAM_ID = '${ig}';\n` }, 1], // ID 자리에 주소
+    [{ path: 'public-site/index.html', text: `<a href="${ig}">\n` }, 1],
+    [{ path: 'tools/build-public-pages.mjs', text: "const u = `https://www.instagram.com/${id}/`;\n" }, 0], // 빌드가 만드는 틀
+  ];
+  for (const [file, want] of rows) assert.equal(findContentViolations([file]).length, want, `${file.path}: ${file.text.slice(0, 80)}`);
 });

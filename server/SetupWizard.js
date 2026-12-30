@@ -103,7 +103,9 @@ function setupFacts_() {
 function setupStatePayload_() {
   const facts = setupFacts_();
   const steps = adminSetup_.setupSteps(facts);
-  return { steps, extras: adminSetup_.setupExtras(facts), next: adminSetup_.nextStep(steps), webapp: facts.webapp, deploySteps: adminSetup_.WEBAPP_DEPLOY_STEPS, directoryReady: facts.directoryReady, neisSchool: facts.neisSchool };
+  // fresh: 아직 아무것도 넣지 않은 시트(명단·학교 등록·교사용 열쇠 없음). 창 첫 화면에 `쓰던 칠팔이 가져오기`를 보인다(docs/design-handover.md 4-8)
+  const fresh = facts.students === 0 && !facts.registered && !facts.teacherKey;
+  return { steps, extras: adminSetup_.setupExtras(facts), next: adminSetup_.nextStep(steps), webapp: facts.webapp, deploySteps: adminSetup_.WEBAPP_DEPLOY_STEPS, directoryReady: facts.directoryReady, neisSchool: facts.neisSchool, fresh };
 }
 
 // ---- 메뉴 `처음 설정` ----
@@ -132,7 +134,8 @@ function menuHelp() {
     const urls = guideUrls_();
     tpl.installGuide = urls.install;
     tpl.teacherGuide = urls.teacher;
-    ui.showModalDialog(tpl.evaluate().setWidth(460).setHeight(300), '칠팔이 도움말');
+    tpl.contactPage = urls.contact; // 문의·소식 페이지(공개 값, 2026-12-30)
+    ui.showModalDialog(tpl.evaluate().setWidth(460).setHeight(380), '칠팔이 도움말');
   } catch (e) {
     ui.alert('도움말을 열지 못했습니다', e && e.code === 'forbidden' ? String(e.message) : '알 수 없는 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.', ui.ButtonSet.OK);
   }
@@ -149,6 +152,7 @@ function menuHelp() {
 //     search { q }              학교 찾기. q가 비면 저장된 NEIS 학교를 제안한다
 //     register { code, confirmToken }  학교 등록(빠진 교사용 열쇠·칠판 토큰도 만든다)
 //     link { confirm }          교사용 링크 (열쇠가 없으면 confirm 뒤 만든다)
+//     handover                  데이터 이전 창을 백업 파일 되살리기 화면으로 바꿔 연다(쓰던 칠팔이 가져오기)
 function setupRun(req) {
   try {
     assertEditor_();
@@ -157,7 +161,7 @@ function setupRun(req) {
       ensureSetupQuietly_();
       return { ok: true, state: setupStatePayload_() };
     }
-    if (['init', 'webapp', 'roster', 'bells', 'search', 'register', 'link'].indexOf(action) < 0) return { ok: false, error: 'bad_request' };
+    if (['init', 'webapp', 'roster', 'bells', 'search', 'register', 'link', 'handover'].indexOf(action) < 0) return { ok: false, error: 'bad_request' };
     if (action !== 'init') ensureSetupQuietly_(); // 어느 단계에서 시작해도 시트·정리 작업은 준비돼 있다(멱등)
     if (action === 'init') {
       const r = ensureSetup_();
@@ -174,6 +178,10 @@ function setupRun(req) {
     }
     if (action === 'bells') {
       menuBellSchedule();
+      return { ok: true };
+    }
+    if (action === 'handover') {
+      handoverOpen_('restore'); // 쓰던 칠팔이 가져오기: 데이터 이전 창을 되살리기 화면으로 바꿔 연다(server/Handover.js)
       return { ok: true };
     }
     if (action === 'search') return setupSearch_(req.q);

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, createHash, webcrypto } from 'node:crypto';
 import {
   API_BASE, API_TEXT, TARGET_FILES, UPDATE_SCOPES, USER_SETTINGS_URL,
+  OWNER_API_TEXT, OWNER_MANUAL_DEPLOY_TEXT, planRun, versionDescription,
   applyUpdate, apiText, bundleProblemText, checkTarget, classifyApiError, deploymentUpdateBody, loadServerBundle, makeScriptApi, newUpdateState, preflight, soleWebAppDeployment,
 } from './update-page.js';
 import { REQUIRED_FILES, REQUIRED_SCOPES } from './server-update.js';
@@ -217,4 +218,60 @@ test('deploymentUpdateBody·soleWebAppDeployment: 웹앱이고 버전이 정해�
   assert.deepEqual(soleWebAppDeployment({ deployments: [WEB('A', 1)] }), { ok: true, targets: ['A'] });
   assert.deepEqual(soleWebAppDeployment({}), { ok: false, reason: 'none' });
   assert.deepEqual(soleWebAppDeployment(null), { ok: false, reason: 'list_bad' });
+});
+
+// ---------- 모드: 서버 업데이트 / 담당자 바꾸기 (docs/design-handover.md 3-2) ----------
+
+test('planRun: 모드와 묶음 상태에 따라 할 일 (표)', () => {
+  const NEWER = { ok: true, newer: true };
+  const SAME = { ok: true, newer: false };
+  const NONE = { ok: false, reason: 'not_published' };
+  const table = [
+    // [모드, 묶음, 결과]
+    ['update', NEWER, { run: true, content: true }],
+    ['update', SAME, { run: false, reason: 'latest' }],
+    ['update', NONE, { run: false, reason: 'bundle' }],
+    ['update', null, { run: false, reason: 'bundle' }],
+    ['owner', NEWER, { run: true, content: true }], // 새 주인 한 번의 로그인으로 업데이트까지
+    ['owner', SAME, { run: true, content: false }], // 이미 최신: 새 버전 → 배포만
+    ['owner', NONE, { run: true, content: false }], // 묶음을 못 받아도 담당자 바꾸기는 한다
+    ['owner', { ok: false, reason: 'signature' }, { run: true, content: false }], // 서명이 틀린 묶음은 쓰지 않는다
+    ['other', NEWER, { run: false, reason: 'mode' }],
+  ];
+  for (const [mode, bundle, want] of table) assert.deepEqual(planRun(mode, bundle), want, `${mode} ${JSON.stringify(bundle)}`);
+  assert.equal(versionDescription('owner', '0.2.1'), '칠팔이 0.2.1 담당자 바꾸기');
+  assert.equal(versionDescription('update', '0.3.0'), '칠팔이 0.3.0');
+});
+
+test('apiText: 담당자 바꾸기 모드는 "새 주인 계정"으로 안내하고, 나머지는 같은 문구', () => {
+  assert.equal(apiText('permission', 'owner'), OWNER_API_TEXT.permission);
+  assert.match(apiText('permission', 'owner'), /새 주인/);
+  assert.equal(apiText('permission'), API_TEXT.permission);
+  assert.equal(apiText('user_disabled', 'owner'), API_TEXT.user_disabled);
+  assert.equal(apiText('nope', 'owner'), API_TEXT.other);
+  assert.match(OWNER_MANUAL_DEPLOY_TEXT, /새 버전/);
+});
+
+test('preflight: 내용을 바꾸지 않으면(묶음 null) 새 권한이 없고, 칠팔이가 아니면 거절', async () => {
+  assert.deepEqual(await preflight(fakeApi({ currentScopes: ['https://www.googleapis.com/auth/spreadsheets'] }).api, null), { ok: true, added: [] });
+  assert.deepEqual(await preflight(fakeApi({ target: ['appsscript'] }).api, null), { ok: false, kind: 'not_chilpari' });
+});
+
+test('applyUpdate 담당자 바꾸기(content: false): 내용은 올리지 않고 새 버전 → 같은 배포만', async () => {
+  const { st, api } = fakeApi({ deployments: [WEB('D1', 3)] });
+  const steps = [];
+  const r = await applyUpdate({ api, scriptId: 'SID', bundle: null, deploymentIds: ['D1'], state: newUpdateState(), content: false, description: versionDescription('owner', '0.2.1'), onStep: (s) => steps.push(s) });
+  assert.deepEqual(r, { ok: true, done: true, versionNumber: 11 });
+  assert.equal(st.content, null, '내용을 바꾸지 않는다');
+  assert.deepEqual(st.calls, ['POST /versions', 'GET /deployments/D1', 'PUT /deployments/D1']);
+  assert.equal(st.put.D1.deploymentConfig.versionNumber, 11);
+  assert.deepEqual([...new Set(steps)], ['version', 'deploy']);
+  // 배포 ID를 모르면 웹앱 배포가 하나뿐일 때만
+  const one = fakeApi({ deployments: [WEB('D1', 3)] });
+  assert.equal((await applyUpdate({ api: one.api, scriptId: 'SID', bundle: null, deploymentIds: [], state: newUpdateState(), content: false, description: 'x' })).done, true);
+  assert.deepEqual(one.st.calls, ['POST /versions', 'GET /deployments?pageSize=50', 'GET /deployments/D1', 'PUT /deployments/D1']);
+  // 권한이 없는 계정(편집자가 아님): 버전에서 멈추고 아무것도 바뀌지 않았다
+  const no = fakeApi({ fail: { 'POST /versions': 'permission' } });
+  assert.deepEqual(await applyUpdate({ api: no.api, scriptId: 'SID', bundle: null, deploymentIds: ['D1'], state: newUpdateState(), content: false, description: 'x' }), { ok: false, step: 'version', kind: 'permission' });
+  assert.deepEqual(no.st.put, {});
 });

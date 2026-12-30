@@ -43,6 +43,7 @@ interface HostPort {
  * B4에 보일 값. 없는 항목은 null(응답에서 생략). 토큰·이름·주소·메시지·장소는 담을 자리가 없다.
  * [apiLevel]은 숫자 글자, [voiceState]는 `ok`/`novoice`, [hostMode]는 `overlay`/`activity`/`none`,
  * [mediaVolume]·[notificationVolume]은 `n/max`(예: `7/15`).
+ * [appUpdate]는 하루 한 번 조용한 확인이 지금보다 높은 앱 판을 봤는가(바닥 줄 `연결 설정` 단추의 `새 버전` 표시, 2026-12-30).
  */
 data class AppInfo(
     val appVersion: String? = null,
@@ -56,6 +57,7 @@ data class AppInfo(
     val hostMode: String? = null,
     val mediaVolume: String? = null,
     val notificationVolume: String? = null,
+    val appUpdate: Boolean? = null,
 )
 
 fun interface AppInfoPort {

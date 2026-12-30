@@ -1,29 +1,56 @@
 package kr.chilpari.board
 
 import android.app.Activity
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.TextView
 import kr.chilpari.board.boot.ActivityRevive
 import kr.chilpari.board.host.ActivitySlot
 import kr.chilpari.board.settings.PollerSettingsResult
 import kr.chilpari.board.settings.SettingsStores
 import kr.chilpari.board.pairing.PairingActivity
 import kr.chilpari.board.ui.PermissionSetupActivity
+import kr.chilpari.board.speech.AudioTrackTone
+import kr.chilpari.board.speech.ToneSynth
+import kr.chilpari.board.update.AndroidPostUpdate
 import kr.chilpari.board.update.AndroidUpdater
+import kr.chilpari.board.update.AnnounceAction
+import kr.chilpari.board.update.CallScreen
+import kr.chilpari.board.update.PostUpdateRules
 
 /**
- * 앱 화면. 오버레이 권한이 없을 때, 이 화면이 앞에 있는 동안만 서비스가 쥔 보드 화면(WebView)을 이 틀에 붙여
- * 호출을 띄운다(spec-poc2 3-4). 권한이 있으면 틀은 비어 있다(호출은 오버레이 창에 뜬다).
+ * 앱 화면. 이 화면이 앞에 있는 동안은 오버레이 권한과 상관없이 서비스가 쥔 보드 화면(WebView)을 이 틀에 붙여
+ * 대기 화면과 호출을 띄운다(spec-poc2 3-4). 뒤로 가면 권한이 있을 때 오버레이 창이 이어받는다.
+ * 테마는 제목 막대 없는 전체 화면(`Theme.Chilpari.Board`).
  * 연결 설정이 없거나 읽을 수 없으면 칠판 QR 연결 화면(학교 고르기부터)을 연다. 연결 코드는 그 화면의 예비 길이다.
  */
 class MainActivity : Activity() {
     private lateinit var frame: FrameLayout
+    private lateinit var notice: TextView
+    private val main = Handler(Looper.getMainLooper())
+    private var tone: AudioTrackTone? = null
+    private val announceTick = Runnable { announceIfDue() }
+    private val hideNotice = Runnable { notice.visibility = View.GONE }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 보드 화면(WebView)을 붙이는 틀과, 그 위에 잠깐 뜨는 업데이트 확인 문구. WebView는 틀 안에만 붙으므로 문구를 가리지 않는다.
+        val root = FrameLayout(this)
         frame = FrameLayout(this)
-        setContentView(frame)
+        root.addView(frame, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        notice = buildNotice()
+        root.addView(notice, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(40) })
+        setContentView(root)
+        // 업데이트 뒤 첫 실행이면 확인 문구를 남긴다(버전이 정말 올라갔을 때만, PostUpdateRules)
+        AndroidPostUpdate.sync(this)
         // 처음 띄운 직후의 onResume에서는 틀이 아직 창에 붙기 전이다. 붙은 뒤에 서비스에 한 번 더 알린다(#122).
         frame.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = ActivitySlot.onWindowReady(frame)
@@ -52,11 +79,82 @@ class MainActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) ActivitySlot.onWindowReady(frame)
+        if (hasFocus) {
+            ActivitySlot.onWindowReady(frame)
+            // 권한 화면 등이 위에 있지 않고 이 화면이 정말 보일 때 확인 문구를 본다
+            main.removeCallbacks(announceTick)
+            main.postDelayed(announceTick, ANNOUNCE_DELAY_MS)
+        }
     }
 
     override fun onPause() {
+        main.removeCallbacks(announceTick)
         ActivitySlot.onPaused(frame)
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        main.removeCallbacks(announceTick)
+        main.removeCallbacks(hideNotice)
+        tone?.stop()
+        tone = null
+        super.onDestroy()
+    }
+
+    /**
+     * 업데이트 확인 문구(2026-12-30 현장: 업데이트가 끝나도 아무 표시가 없었다). 창·알림이 아니라 이 화면 위의 글 한 줄이고 몇 초 뒤 사라진다.
+     * 호출 화면이 떠 있으면 문구도 소리도 내지 않고 닫힐 때까지 기다린다. 한 번 보이면 다시 보이지 않는다.
+     */
+    private fun announceIfDue() {
+        if (isFinishing || isDestroyed || !hasWindowFocus()) return
+        val pending = AndroidPostUpdate.pending(this)
+        when (PostUpdateRules.action(pending, CallScreen.visible)) {
+            AnnounceAction.NONE -> Unit
+            AnnounceAction.WAIT -> main.postDelayed(announceTick, ANNOUNCE_RETRY_MS)
+            AnnounceAction.SHOW_WITH_CHIME -> {
+                val name = pending?.versionName ?: return
+                AndroidPostUpdate.markShown(this)
+                notice.text = getString(R.string.update_done_notice, name)
+                notice.visibility = View.VISIBLE
+                notice.announceForAccessibility(notice.text)
+                main.removeCallbacks(hideNotice)
+                main.postDelayed(hideNotice, PostUpdateRules.SHOW_MS)
+                chime()
+            }
+        }
+    }
+
+    private fun chime() {
+        try {
+            val t = tone ?: AudioTrackTone(ToneSynth.updatePcm()).also { tone = it }
+            t.play()
+        } catch (e: Exception) {
+            // 소리를 못 내도 문구는 보인다
+        }
+    }
+
+    private fun buildNotice(): TextView = TextView(this).apply {
+        visibility = View.GONE
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+        setTypeface(typeface, Typeface.BOLD)
+        setTextColor(getColor(R.color.cp_acc_ink))
+        gravity = Gravity.CENTER
+        setPadding(dp(32), dp(18), dp(32), dp(18))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(40).toFloat()
+            setColor(getColor(R.color.cp_ok))
+        }
+        elevation = dp(8).toFloat()
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private companion object {
+        /** 화면이 자리 잡고 보드 화면이 붙을 틈. */
+        const val ANNOUNCE_DELAY_MS = 800L
+
+        /** 호출 화면이 닫혔는지 다시 보는 간격. */
+        const val ANNOUNCE_RETRY_MS = 2_000L
     }
 }

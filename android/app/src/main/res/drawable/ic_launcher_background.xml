@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 칠팔이 앱 아이콘의 바탕 층(108dp 전체, 런처가 모양을 자른다).
+     tools/make-app-icons.mjs가 assets/icon/chilpari.svg에서 만든 파일이다. 손으로 고치지 말고 SVG를 고친 뒤 다시 만든다. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#F2531F"
+        android:pathData="M0,0 H108 V108 H0 Z" />
+</vector>

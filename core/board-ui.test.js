@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatClock, formatClockSeconds, formatDate, className, validateSettings, serializeSettings, parseStoredSettings, connectionState, nextPollDelayMs, describePollResult, serializeShown, parseShown, MASKED_CODE } from './board-ui.js';
+import { formatClock, formatClockSeconds, formatDate, className, schoolLabel, SCHOOL_LABEL_MAX, validateSettings, serializeSettings, parseStoredSettings, connectionState, nextPollDelayMs, describePollResult, serializeShown, parseShown, MASKED_CODE } from './board-ui.js';
 
 const U1 = '3f2b8c1e-9a4d-4e6f-8b7a-0c1d2e3f4a5b';
 const U2 = '11111111-2222-4333-8444-555555555555';
@@ -17,6 +17,20 @@ test('시계와 날짜', () => {
 });
 
 test('반 이름', () => assert.equal(className(1, 3), '1학년 3반'));
+
+test('학교 이름 표시', () => {
+  for (const [input, want] of [
+    ['샘플중학교', '샘플중학교'],
+    ['  샘플중학교 ', '샘플중학교'],
+    ['', ''],
+    ['   ', ''],
+    [undefined, ''],
+    [null, ''],
+    [123, ''],
+    ['샘플\n중학교', '샘플중학교'],
+    ['가'.repeat(30), '가'.repeat(SCHOOL_LABEL_MAX)],
+  ]) assert.equal(schoolLabel(input), want, String(input));
+});
 
 // [이름, 입력, 기대]
 const SETTINGS = [
