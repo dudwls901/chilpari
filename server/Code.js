@@ -3,6 +3,8 @@
 //   ?page=board   웹 보드 화면 (이슈 #21~). &lay=a|b|c&mode=dark|light|auto는 화면 모양 미리보기(저장하지 않음)
 //   ?page=teacher 교사용 웹 호출 화면 (이슈 #18~). &k=<열쇠>는 교사용 링크 열쇠 (server/TeacherKey.js)
 //   ?page=listcheck&n=<확인값>  공개 학교 목록 서비스의 등록 확인(Directory.js). 글자 한 줄만 답하고 아무것도 바꾸지 않는다
+//                     &o=1이면 데이터 이전 ① 담당자 바꾸기의 실행 계정 확인(Handover.js handoverProbeAnswer_): 시트 메뉴가 먼저 적어 둔 확인값이
+//                     있을 때만 웹앱 실행 계정의 해시를 Script Properties에 적는다. 응답 본문은 같다
 //   ?page=approve 칠판 연결 승인 화면(폰 기본 카메라로 QR을 찍었을 때의 지름길, 2026-12-24부터 승인의 기본은 교사용 웹 안). &r=<요청번호>. 화면은 상태를 바꾸지 않고, 승인은 화면 안 google.script.run(pairDecide)으로만 (server/Pairing.js)
 //   doPost        JSON 본문 {action, ...}. 화면이 없는 보드(안드로이드 서비스)용 (이슈 #53). 칠판 QR 연결의 pairClasses·pairStart·pairClaim도 여기로 온다
 // 화면에서 부를 수 있는 함수는 13개(sendCall, boardPoll, boardReport, listNotices, pairStart, pairInfo 등)이고 각각 자기 파일에 있다.
@@ -13,6 +15,7 @@
 
 function doGet(e) {
   const page = e && e.parameter ? e.parameter.page : '';
+  if (page === 'board' || page === 'teacher') handoverRunAsSeen_(); // 웹앱 실행 계정 해시를 한 시간에 한 번 맞춘다(담당자 바뀜 알림용, Handover.js)
   if (page === 'board') {
     // 미리보기 값(?lay=a|b|c&mode=dark|light|auto)은 허용된 값만 화면에 넘긴다 (저장하지 않는다)
     const tpl = HtmlService.createTemplateFromFile('BoardPage');
@@ -38,7 +41,10 @@ function doGet(e) {
       .setTitle('칠팔이 호출')
       .addMetaTag('viewport', 'width=device-width, initial-scale=1');
   }
-  if (page === 'listcheck') return directoryListcheck_(e.parameter);
+  if (page === 'listcheck') {
+    if (e.parameter.o === '1') handoverProbeAnswer_(e.parameter);
+    return directoryListcheck_(e.parameter);
+  }
   if (page === 'approve') {
     // 요청번호(&r=)는 모양이 맞을 때만 화면에 끼운다. 열쇠는 주소로 받지 않는다(화면이 이 기기 저장소에서 꺼낸다)
     const r = e.parameter && typeof e.parameter.r === 'string' && pairing_.isRequestId(e.parameter.r) ? e.parameter.r : '';
@@ -84,7 +90,11 @@ function handlePost_(e) {
   try {
     const body = parsePostBody_(e);
     if (body === null) return { ok: false, error: 'bad_request' };
-    if (body.action === 'boardPoll') return boardPoll(body.token, body.grade, body.class, body.cursor);
+    if (body.action === 'boardPoll') {
+      const polled = boardPoll(body.token, body.grade, body.class, body.cursor);
+      if (polled && polled.ok === true) handoverRunAsSeen_(); // 토큰이 맞을 때만, 한 시간에 한 번(캐시). 담당자 바뀜 알림용(Handover.js)
+      return polled;
+    }
     if (body.action === 'boardReport') return boardReport(body.token, body.callId, body.stage, body.displayState);
     if (body.action === 'pairClasses') return pairClassesPost_();
     if (body.action === 'pairStart') return pairStart(body.h, body.grade, body.class);

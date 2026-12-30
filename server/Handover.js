@@ -1,6 +1,9 @@
-// U1 데이터 이전 (docs/design-handover.md). 지금 되는 것은 10장 2·3단계: 이전 묶음과 백업 파일.
+// U1 데이터 이전 (docs/design-handover.md). 지금 되는 것은 10장 1단계(① 담당자 바꾸기)와 2·3단계(이전 묶음과 백업 파일).
 //   - 메뉴 `칠팔이 > 데이터 이전`(menuHandover)이 창(HandoverPage.html)을 연다. 창은 세 가지(담당자 바꾸기, 다른 계정으로 옮기기, 백업 파일)를 보이고,
-//     지금은 `백업 파일`(받기·되살리기)만 된다. 앞의 둘은 `준비 중`.
+//     ①과 ③이 된다. ② 다른 계정으로 옮기기는 `준비 중`.
+//   - ① 담당자 바꾸기(설계 3장): 시트 주인이 바뀌어도 웹앱은 마지막으로 배포한 사람으로, 정리 작업 트리거는 만든 사람으로 돈다.
+//     창을 여는 것만으로 새 주인의 트리거가 생기고(ensureSetupQuietly_), 웹앱은 공개 업데이트 페이지의 m=owner 모드로 새 주인이 같은 배포를 새 버전으로 옮긴다.
+//     누구 계정으로 도는지는 자기 웹앱의 ?page=listcheck&o=1(RUN_AS_PROBE)로 확인한다.
 //   - 창은 handoverRun({ action, ... }) 하나로만 서버를 부른다(편집자만). 화면용 공개 함수 13개는 그대로다(설계 8장).
 //   - `처음 설정` 창의 `쓰던 칠팔이 가져오기`도 이 창을 되살리기 화면으로 연다(setupRun의 'handover').
 //
@@ -9,10 +12,16 @@
 // - `backup`은 평문 묶음(명단·열쇠·토큰)을 이 창에만 돌려준다(편집자만, `교사용 링크 복사`·`연결 코드 보기`와 같은 급). 다른 곳으로 보내지 않는다.
 // - `restore`는 창이 푼 묶음을 다시 검사하고(core/handover-bundle.js), 덮어쓸 것이 있으면 한 번 더 묻는다. 잠금 안에서 쓰고, 실패하면 쓰기 전으로 되돌린다.
 // - 예외 문구·묶음 내용은 로그에 남기지 않는다.
+// - 계정은 이메일이 아니라 해시(core/handover.js runAsDigestInput → SHA-256)로만 비교하고, 해시는 이 학교의 Script Properties(RUN_AS_HASH, RUN_AS_PROBE)에만 둔다.
+//   창·웹앱 응답·로그·업데이트 페이지 어디에도 이메일이나 해시를 내보내지 않는다. 업데이트 페이지로 가는 것은 스크립트 ID·배포 ID·버전뿐이다(조각).
 
 const LAST_BACKUP_AT_PROP = 'LAST_BACKUP_AT'; // 마지막으로 백업 파일을 받은 때(ms 글자). 알림용(설계 6-4)
 const BACKUP_REMIND_AT_PROP = 'BACKUP_REMIND_AT'; // 마지막으로 백업 알림을 띄운 때(ms 글자). 한 달에 한 번만
 const SEQ_FLOOR_PROP = 'SEQ_FLOOR'; // 가져온 서버의 순번 바닥: 새 호출 순번은 이보다 크다(설계 4-2)
+const RUN_AS_HASH_PROP = 'RUN_AS_HASH'; // 웹앱이 실행되는 계정의 해시(마지막으로 안 값). 시트를 열 때의 알림이 쓴다(설계 3-4)
+const RUN_AS_PROBE_PROP = 'RUN_AS_PROBE'; // 메뉴가 적은 확인값과 웹앱의 답(5분). core/handover.js probePending·probeAnswer
+const MOVED_TO_PROP = 'MOVED_TO'; // ② 옮김 상태(설계 4-3, 4단계). 아직 만드는 곳이 없고 상황 판단만 본다
+const RUN_AS_SEEN_CACHE = 'RUN_AS_SEEN';
 
 // ---- 순번 바닥 (Calls.js appendRecord_, Board.js lastSeqOf_) ----
 function seqFloor_() {
@@ -50,6 +59,7 @@ function handoverOpen_(mode) {
 //   restore { bundle, confirm }  창이 푼 묶음을 이 시트에 쓴다
 //   reregister               가져온 학교 등록으로 공개 학교 목록의 주소를 이 서버로 바꾼다(같은 등록 비밀)
 //   link                     새 교사용 링크
+//   owner                    ① 담당자 바꾸기 상황: 트리거를 이 사람 것으로 준비하고, 웹앱 실행 계정을 확인한다. 업데이트 페이지 링크(m=owner)
 function handoverRun(req) {
   try {
     assertEditor_();
@@ -67,6 +77,7 @@ function handoverRun(req) {
     if (action === 'restore') return handoverRestore_(req.bundle, req.confirm === true);
     if (action === 'reregister') return handoverReregister_();
     if (action === 'link') return setupLink_({});
+    if (action === 'owner') return { ok: true, owner: handoverOwnerCheck_() };
     return { ok: false, error: 'bad_request' };
   } catch (e) {
     if (e && e.code === 'forbidden') return { ok: false, error: 'forbidden' };
@@ -233,6 +244,119 @@ function backupNoticeOnOpen_() {
     if (!show) return false;
     SpreadsheetApp.getActiveSpreadsheet().toast(handoverBundle_.BACKUP_REMIND_NOTICE.message, handoverBundle_.BACKUP_REMIND_NOTICE.title, 20);
     props.setProperty(BACKUP_REMIND_AT_PROP, String(nowMs));
+    return true;
+  } catch (e) {
+    return false; // 알림은 덤이다
+  }
+}
+
+// ---- ① 담당자 바꾸기 (설계 3장, 10장 1단계) ----
+
+// 이메일 → 이 학교 서버 안에서만 쓰는 해시(16진수 64자). 이메일을 모르면 null
+function runAsHashOf_(email) {
+  const input = handover_.runAsDigestInput(ScriptApp.getScriptId(), email);
+  return input === null ? null : sha256Hex_(input);
+}
+
+// 웹앱 쪽(배포한 사람으로 실행): ?page=listcheck&n=…&o=1. 메뉴가 적어 둔 확인값(기한 안, 아직 답 없음)과 같을 때만 자기 실행 계정의 해시를 적는다.
+// 응답은 바꾸지 않는다(Code.js가 지금처럼 listcheck 한 줄로 답한다). 실패는 조용히 넘긴다
+function handoverProbeAnswer_(param) {
+  try {
+    const n = param && typeof param.n === 'string' ? param.n : '';
+    const props = PropertiesService.getScriptProperties();
+    const raw = props.getProperty(RUN_AS_PROBE_PROP);
+    if (raw === null) return;
+    const next = handover_.probeAnswer(raw, n, runAsHashOf_(Session.getEffectiveUser().getEmail()), Date.now());
+    if (next !== null) props.setProperty(RUN_AS_PROBE_PROP, next);
+  } catch (e) {
+    // 확인은 덤이다. 메뉴가 '모름'으로 본다
+  }
+}
+
+// 웹앱 쪽: 한 시간에 한 번만 자기 실행 계정의 해시를 RUN_AS_HASH에 맞춘다(바뀐 때만 쓴다). 시트를 열 때의 알림(외부 요청 없음)이 이 값을 본다.
+// 칠판 폴링·교사 화면이 부른다. 캐시가 있으면 아무것도 하지 않는다
+function handoverRunAsSeen_() {
+  try {
+    const cache = CacheService.getScriptCache();
+    if (cache.get(RUN_AS_SEEN_CACHE) !== null) return;
+    cache.put(RUN_AS_SEEN_CACHE, '1', handover_.RUN_AS_SEEN_SEC);
+    const hash = runAsHashOf_(Session.getEffectiveUser().getEmail());
+    if (hash === null) return;
+    const props = PropertiesService.getScriptProperties();
+    if (props.getProperty(RUN_AS_HASH_PROP) !== hash) props.setProperty(RUN_AS_HASH_PROP, hash);
+  } catch (e) {
+    // 덤이다
+  }
+}
+
+// 메뉴 쪽: 자기 웹앱에 ?page=listcheck&o=1을 불러 웹앱이 실행되는 계정의 해시를 받는다. 모르면 null
+function handoverProbeRunAs_(url) {
+  const props = PropertiesService.getScriptProperties();
+  const nonce = directoryLink_.makeNonce(Utilities.getUuid());
+  props.setProperty(RUN_AS_PROBE_PROP, handover_.probePending(nonce, Date.now()));
+  try {
+    const res = UrlFetchApp.fetch(url + '?page=listcheck&n=' + nonce + '&o=1', { method: 'get', muteHttpExceptions: true, followRedirects: true });
+    if (res.getResponseCode() !== 200) return null;
+    const p = handover_.parseProbe(props.getProperty(RUN_AS_PROBE_PROP), Date.now());
+    return p !== null && p.nonce === nonce ? p.hash : null;
+  } catch (e) {
+    return null; // 주소·응답은 남기지 않는다
+  } finally {
+    props.deleteProperty(RUN_AS_PROBE_PROP);
+  }
+}
+
+// 지금 이 사람과 시트 주인. 공유 드라이브 파일은 주인이 없다(ownerKnown: false)
+function handoverAccountFacts_() {
+  const me = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase();
+  let owner = null;
+  try {
+    const o = SpreadsheetApp.getActiveSpreadsheet().getOwner();
+    owner = o ? String(o.getEmail() || '').trim().toLowerCase() : null;
+  } catch (e) {
+    owner = null;
+  }
+  return { ownerKnown: owner !== null, isOwner: owner !== null && me !== '' && owner === me, myHash: runAsHashOf_(me) };
+}
+
+// 창의 ① 담당자 바꾸기. 결과 { situation, runAs: 'mine'|'other'|'unknown', trigger, webapp, view, pageUrl, manualSteps }
+// 이메일·해시·웹앱 주소는 돌려주지 않는다. pageUrl은 업데이트 페이지 + 조각(스크립트 ID·배포 ID·버전·m=owner, 서버 업데이트와 같은 값)
+function handoverOwnerCheck_() {
+  const setup = ensureSetupQuietly_(); // 3-3: 정리 작업 트리거를 이 사람 것으로(없으면 만든다)
+  const props = PropertiesService.getScriptProperties();
+  const acct = handoverAccountFacts_();
+  const auto = webAppUrlAuto_();
+  let runAsHash = null;
+  if (auto.url) {
+    runAsHash = handoverProbeRunAs_(auto.url);
+    if (runAsHash !== null) props.setProperty(RUN_AS_HASH_PROP, runAsHash);
+  }
+  const situation = handover_.judgeSituation({ ...acct, moved: Boolean(props.getProperty(MOVED_TO_PROP)), runAsHash });
+  const runAs = runAsHash === null || acct.myHash === null ? 'unknown' : runAsHash === acct.myHash ? 'mine' : 'other';
+  const trigger = setupTriggerOn_();
+  const deploymentId = auto.url ? serverUpdate_.deploymentIdFromUrl(auto.url) : null;
+  const fragment = serverUpdate_.buildUpdateFragment({ scriptId: ScriptApp.getScriptId(), deploymentIds: deploymentId ? [deploymentId] : [], version: version_.SERVER_VERSION, mode: 'owner' });
+  return {
+    situation,
+    runAs,
+    trigger,
+    triggerFailed: setup !== null && setup.trigger === 'failed',
+    webapp: Boolean(auto.url),
+    view: handover_.ownerFinishView({ trigger, runAs, webapp: Boolean(auto.url) }),
+    pageUrl: fragment === null ? '' : guideUrls_().update + fragment,
+    manualSteps: handover_.OWNER_MANUAL_STEPS,
+  };
+}
+
+// ---- onOpen(단순 트리거)용 담당자 바뀜 알림 (설계 3-4) ----
+// 시트를 연 사람이 시트 주인이고, 마지막으로 안 웹앱 실행 계정(RUN_AS_HASH)이 그 사람이 아니면 알린다. 외부 요청 없음.
+// 단순 트리거에서 구글이 이메일을 주지 않으면 알리지 않는다(창에서는 같은 판단을 한다)
+function ownerNoticeOnOpen_() {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const facts = { ...handoverAccountFacts_(), moved: Boolean(props.getProperty(MOVED_TO_PROP)), runAsHash: props.getProperty(RUN_AS_HASH_PROP) };
+    if (!handover_.needsOwnerNotice(facts)) return false;
+    SpreadsheetApp.getActiveSpreadsheet().toast(handover_.OWNER_NOTICE.message, handover_.OWNER_NOTICE.title, 30);
     return true;
   } catch (e) {
     return false; // 알림은 덤이다
