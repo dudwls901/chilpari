@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="칠팔이 개인정보처리방침: 공개 페이지와 서버 업데이트 페이지가 무엇을 읽고 쓰는지, 구글 권한을 어떻게 다루는지.">
+<title>개인정보처리방침 · 칠팔이</title>
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<!--
+  칠팔이 개인정보처리방침 (2026-12-30, docs/oauth-verification.md). 구글 OAuth 앱 확인(verification)에 내는 공개 주소다.
+  내용은 public-site/update/app.js와 core/update-page.js가 실제로 하는 일과 맞춘다. 업데이트 페이지가 부르는 곳·권한·토큰 처리가 바뀌면 여기도 함께 고친다.
+  구글이 앱 확인 때 영어로 읽을 수 있게 맨 아래에 영어 요약을 둔다(내용은 한국어 본문과 같게).
+-->
+{{SITE_HEADER}}
+<main id="main">
+  <div class="doc-wrap no-toc">
+    <article class="doc">
+      <h1>개인정보처리방침</h1>
+      <p>시행일: 2026년 12월 30일. 이 방침은 칠팔이 공개 페이지(이 사이트)와 그 안의 <a href="../update/">서버 업데이트 페이지</a>에 적용됩니다. 칠팔이는 현직 교사 개발자(ongveloper)가 1인으로 만드는 무료·공개 코드 서비스입니다.</p>
+
+      <h2 id="summary">요약</h2>
+      <ul>
+        <li>개발자는 학생 정보도, 선생님의 구글 계정 정보도 받지 않습니다. 이 사이트에는 개발자가 운영하는 서버가 없습니다.</li>
+        <li>서버 업데이트 페이지가 받는 구글 권한은 학교 서버(Apps Script 프로젝트)의 코드를 바꾸고 새 버전을 배포하는 데만 쓰고, 끝나면 돌려줍니다.</li>
+        <li>접근 토큰은 브라우저 탭의 메모리에만 있고 어디에도 저장하거나 보내지 않습니다.</li>
+        <li>분석 도구·광고·추적 코드·쿠키가 없습니다.</li>
+      </ul>
+
+      <h2 id="service">칠팔이에서 정보가 있는 곳</h2>
+      <p>칠팔이의 학교 서버는 학교 관리자 선생님의 구글 계정 안에 있는 구글 시트와 Apps Script 웹앱입니다. 학생 이름·명단·호출 내용, 교사용 링크 열쇠, 칠판 토큰은 그 학교 시트와 스크립트 속성에만 있고 개발자에게 오지 않습니다. 그 정보의 관리자는 학교(관리자 선생님)입니다.</p>
+      <p>개발자 쪽에 있는 것은 칠판에서 학교를 고르기 위한 <strong>공개 학교 목록</strong>(학교 이름·NEIS 학교 코드·교육청·학교급·학교 서버 주소) 하나입니다. 관리자 선생님이 시트 메뉴에서 학교 등록을 눌렀을 때만 올라가고, 사람에 관한 정보는 담지 않습니다.</p>
+
+      <h2 id="update-page">서버 업데이트 페이지가 하는 일</h2>
+      <p>학교 시트 메뉴 <strong>칠팔이 &gt; 서버 업데이트</strong>(또는 데이터 이전의 담당자 바꾸기)가 이 페이지를 엽니다. 페이지는 다음만 합니다.</p>
+      <ol>
+        <li>주소의 # 뒤(조각)에서 그 학교 스크립트 ID·웹앱 배포 ID·지금 버전을 읽고, 바로 주소창에서 지웁니다. 조각은 브라우저가 서버로 보내지 않는 부분입니다.</li>
+        <li>이 사이트에서 개발자가 서명한 새 서버 코드를 받아, 페이지 안의 공개키로 서명과 해시를 확인합니다.</li>
+        <li>관리자 선생님이 [업데이트]를 누르면 구글 로그인 창으로 아래 두 권한을 요청합니다.</li>
+        <li>받은 권한으로 Apps Script API(script.googleapis.com)의 <strong>그 학교 스크립트 하나</strong>에만 요청합니다: 지금 코드 읽기(칠팔이 서버가 맞는지, 새 권한이 생기는지 확인) → 코드 바꾸기 → 새 버전 만들기 → 같은 웹앱 배포를 새 버전으로 옮기기(웹앱 주소는 그대로). 칠팔이 서버 파일이 없는 프로젝트는 바꾸지 않습니다.</li>
+        <li>끝나거나 탭을 닫으면 토큰을 구글에 돌려줍니다(revoke).</li>
+      </ol>
+
+      <h3 id="scopes">요청하는 구글 권한</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">권한(범위)</th><th scope="col">쓰는 곳</th></tr></thead>
+          <tbody>
+            <tr><td><code>https://www.googleapis.com/auth/script.projects</code></td><td>학교 서버 스크립트의 지금 코드를 읽고, 새 코드로 바꾸고, 새 버전을 만듭니다.</td></tr>
+            <tr><td><code>https://www.googleapis.com/auth/script.deployments</code></td><td>학교 서버 웹앱 배포를 읽고, 같은 배포가 새 버전을 쓰게 바꿉니다.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>구글 시트·드라이브·메일·연락처 권한은 요청하지 않습니다. 학생 명단이 든 시트 내용과 스크립트 속성(열쇠·토큰)은 이 두 권한으로 읽을 수 없고, 페이지도 읽지 않습니다.</p>
+
+      <h3 id="token">토큰과 구글 사용자 데이터 처리</h3>
+      <ul>
+        <li><strong>저장하지 않습니다.</strong> 접근 토큰은 페이지 스크립트의 변수(메모리)에만 있습니다. 쿠키·로컬 저장소·세션 저장소에 두지 않습니다.</li>
+        <li><strong>보내지 않습니다.</strong> 토큰은 Apps Script API 요청의 Authorization 머리말로만 구글에 갑니다. 개발자나 다른 곳으로 보내지 않습니다. 쿠키와 Referer도 보내지 않게 요청합니다.</li>
+        <li><strong>돌려줍니다.</strong> 업데이트가 끝나면, 또는 탭을 닫거나 다른 페이지로 가면 토큰을 구글에 돌려줍니다. 권한이 모자라게 허용되면 받은 토큰도 바로 돌려줍니다.</li>
+        <li><strong>읽은 코드는 화면에만.</strong> 지금 코드는 확인에만 쓰고 저장하거나 보내지 않습니다.</li>
+        <li><strong>사람이 보지 않습니다.</strong> 개발자를 포함해 누구도 이 과정에서 받은 구글 사용자 데이터를 보지 않으며, 광고·판매·신용 평가 등 다른 용도로 쓰거나 넘기지 않습니다.</li>
+      </ul>
+      <p>칠팔이가 구글 API로 받은 정보의 사용과 다른 앱으로의 전달은 Limited Use 요구 사항을 포함한 <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener noreferrer">Google API Services User Data Policy</a>를 따릅니다.</p>
+
+      <h2 id="site">이 사이트 자체</h2>
+      <ul>
+        <li>이 사이트는 GitHub Pages가 내려 주는 정적 파일입니다. 개발자가 운영하는 서버·데이터베이스가 없고, 문의 폼도 없습니다.</li>
+        <li>분석 도구·광고·추적 코드·쿠키를 쓰지 않습니다. 업데이트 페이지를 뺀 페이지에는 스크립트가 없습니다.</li>
+        <li>업데이트 페이지는 이 사이트의 파일과 구글 로그인 라이브러리(accounts.google.com)만 불러오고, 이 사이트·구글 로그인·Apps Script API·토큰 돌려주기(oauth2.googleapis.com) 말고는 연결하지 않도록 브라우저 보안 정책(CSP)으로 막아 두었습니다.</li>
+        <li>호스팅하는 GitHub와 로그인을 맡는 구글은 접속 기록 등을 각자의 개인정보처리방침에 따라 처리할 수 있습니다. 개발자는 그 기록을 받지 않습니다.</li>
+      </ul>
+
+      <h2 id="revoke">권한을 거두는 방법</h2>
+      <ul>
+        <li>페이지가 끝날 때 토큰을 돌려주므로 보통은 할 일이 없습니다.</li>
+        <li>직접 확인하거나 거두려면 <a href="https://myaccount.google.com/permissions" rel="noopener noreferrer">구글 계정 &gt; 보안 &gt; 서드 파티 앱 및 서비스</a>에서 <strong>칠팔이 업데이트</strong>를 찾아 <strong>모든 액세스 권한 삭제</strong>를 누릅니다.</li>
+        <li>권한을 거둬도 학교 서버와 칠판은 그대로 동작합니다. 다음 업데이트 때 다시 허용하면 됩니다.</li>
+      </ul>
+
+      <h2 id="children">학생</h2>
+      <p>학생은 이 사이트나 업데이트 페이지를 쓰지 않습니다. 업데이트 페이지는 학교 관리자 선생님이 씁니다.</p>
+
+      <h2 id="changes">바뀌면</h2>
+      <p>이 방침을 바꾸면 이 페이지의 시행일을 고치고, 바뀐 내용은 <a href="https://github.com/dudwls901/chilpari" rel="noopener">GitHub 저장소</a>의 기록으로 누구나 볼 수 있습니다.</p>
+
+      <h2 id="contact">문의</h2>
+      <p>개인정보에 관한 질문은 <a href="../contact/">문의·소식</a> 페이지의 방법으로 보내 주세요. 문의에 학생 이름·학교 서버 주소·교사용 링크는 쓰지 마세요.</p>
+
+      <section lang="en" aria-labelledby="en-title">
+        <h2 id="en-title">Summary in English</h2>
+        <p>Effective December 30, 2026. Chilpari is a free, open-source tool by a teacher-developer (ongveloper) that shows student calls on classroom smart boards. Each school runs its own server: a Google Sheet with an Apps Script web app in the school administrator's own Google account. Student data stays there and never reaches the developer.</p>
+        <ul>
+          <li><strong>What the update page accesses.</strong> The server update page asks the signed-in administrator for two scopes, <code>script.projects</code> and <code>script.deployments</code>. It uses them only on the one Apps Script project that the school's sheet names, to read its current code (to confirm it is a Chilpari server), replace the code with a developer-signed release, create a new version, and point the existing web app deployment at that version.</li>
+          <li><strong>Token handling.</strong> The access token is kept only in the page's memory. It is not written to cookies or browser storage, is sent only to script.googleapis.com, and is revoked when the update finishes or the tab is closed.</li>
+          <li><strong>Nothing goes to the developer.</strong> The site is static files on GitHub Pages, with no developer-run server, no usage statistics, no ads, and no tracking. No Google user data is stored, shared, sold, or read by any person.</li>
+          <li><strong>Limited Use.</strong> Chilpari's use and transfer of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements.</li>
+          <li><strong>Revoking access.</strong> Go to Google Account &gt; Security &gt; Third-party apps &amp; services (myaccount.google.com/permissions), select "칠팔이 업데이트", and remove access.</li>
+          <li><strong>Contact.</strong> Use the methods on the <a href="../contact/">contact page</a>.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+</main>
+
+{{SITE_FOOTER}}
+</body>
+</html>
