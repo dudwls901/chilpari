@@ -45,6 +45,7 @@ const REPO_BLOB = `${REPO_URL}/blob/main/`;
 export const GUIDES = Object.freeze([
   { md: 'install-guide.md', out: 'guide/index.html', nav: 'guides' },
   { md: 'teacher-guide.md', out: 'guide/teacher/index.html', nav: 'guides' },
+  { md: 'successor-guide.md', out: 'guide/successor/index.html', nav: 'guides' }, // 담당 선생님 안내(인수인계, 2026-12-30)
 ]);
 const IMAGE_SRC_DIR = 'images/install/'; // docs/ 기준
 const IMAGE_OUT_DIR = 'guide/images/';
