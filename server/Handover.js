@@ -1,0 +1,240 @@
+// U1 데이터 이전 (docs/design-handover.md). 지금 되는 것은 10장 2·3단계: 이전 묶음과 백업 파일.
+//   - 메뉴 `칠팔이 > 데이터 이전`(menuHandover)이 창(HandoverPage.html)을 연다. 창은 세 가지(담당자 바꾸기, 다른 계정으로 옮기기, 백업 파일)를 보이고,
+//     지금은 `백업 파일`(받기·되살리기)만 된다. 앞의 둘은 `준비 중`.
+//   - 창은 handoverRun({ action, ... }) 하나로만 서버를 부른다(편집자만). 화면용 공개 함수 13개는 그대로다(설계 8장).
+//   - `처음 설정` 창의 `쓰던 칠팔이 가져오기`도 이 창을 되살리기 화면으로 연다(setupRun의 'handover').
+//
+// 규칙 (절대 규칙 2)
+// - 백업 파일의 암호화·풀기는 창(브라우저) 안에서만 한다(core/backup-crypto.js). 비밀번호는 서버로 오지 않고, 서버 로그·시트에도 남지 않는다.
+// - `backup`은 평문 묶음(명단·열쇠·토큰)을 이 창에만 돌려준다(편집자만, `교사용 링크 복사`·`연결 코드 보기`와 같은 급). 다른 곳으로 보내지 않는다.
+// - `restore`는 창이 푼 묶음을 다시 검사하고(core/handover-bundle.js), 덮어쓸 것이 있으면 한 번 더 묻는다. 잠금 안에서 쓰고, 실패하면 쓰기 전으로 되돌린다.
+// - 예외 문구·묶음 내용은 로그에 남기지 않는다.
+
+const LAST_BACKUP_AT_PROP = 'LAST_BACKUP_AT'; // 마지막으로 백업 파일을 받은 때(ms 글자). 알림용(설계 6-4)
+const BACKUP_REMIND_AT_PROP = 'BACKUP_REMIND_AT'; // 마지막으로 백업 알림을 띄운 때(ms 글자). 한 달에 한 번만
+const SEQ_FLOOR_PROP = 'SEQ_FLOOR'; // 가져온 서버의 순번 바닥: 새 호출 순번은 이보다 크다(설계 4-2)
+
+// ---- 순번 바닥 (Calls.js appendRecord_, Board.js lastSeqOf_) ----
+function seqFloor_() {
+  try {
+    return handoverBundle_.parseSeqFloor(PropertiesService.getScriptProperties().getProperty(SEQ_FLOOR_PROP));
+  } catch (e) {
+    return 0;
+  }
+}
+
+// ---- 메뉴 `데이터 이전` ----
+function menuHandover() {
+  handoverOpen_('home');
+}
+
+// mode: 'home'(세 가지 고르기) | 'restore'(백업 파일로 되살리기, `처음 설정`에서 연다)
+function handoverOpen_(mode) {
+  const ui = SpreadsheetApp.getUi();
+  try {
+    assertEditor_();
+    ensureSetupQuietly_(); // 되살리기는 학생 탭이 있어야 한다(server/SetupWizard.js)
+    const tpl = HtmlService.createTemplateFromFile('HandoverPage');
+    tpl.startMode = mode === 'restore' ? 'restore' : 'home';
+    ui.showModalDialog(tpl.evaluate().setWidth(720).setHeight(660), '데이터 이전');
+  } catch (e) {
+    ui.alert('데이터 이전 창을 열지 못했습니다', e && e.code === 'forbidden' ? String(e.message) : '알 수 없는 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.', ui.ButtonSet.OK);
+  }
+}
+
+// 창이 부르는 함수 하나. req = { action, ... }. 응답 { ok: true, ... } 또는 { ok: false, error, message? }
+//   state                    마지막 백업, 학교 이름, 명단 수, 웹앱 상태
+//   backup                   묶음(평문)을 창에 돌려준다. 창이 암호화해 내려받는다
+//   backupDone               창이 파일을 만든 뒤 부른다: LAST_BACKUP_AT
+//   webapp { url }           붙여 넣은 웹앱 주소를 점검해 저장(처음 설정과 같다)
+//   restore { bundle, confirm }  창이 푼 묶음을 이 시트에 쓴다
+//   reregister               가져온 학교 등록으로 공개 학교 목록의 주소를 이 서버로 바꾼다(같은 등록 비밀)
+//   link                     새 교사용 링크
+function handoverRun(req) {
+  try {
+    assertEditor_();
+    const action = req && typeof req === 'object' && typeof req.action === 'string' ? req.action : '';
+    if (action === 'state') return { ok: true, state: handoverState_() };
+    if (action === 'backup') return handoverBackup_();
+    if (action === 'backupDone') {
+      PropertiesService.getScriptProperties().setProperty(LAST_BACKUP_AT_PROP, String(Date.now()));
+      return { ok: true, state: handoverState_() };
+    }
+    if (action === 'webapp') {
+      const saved = webAppUrlSavePasted_(req.url);
+      return saved.ok ? { ok: true, state: handoverState_() } : { ok: false, error: saved.error, state: handoverState_() };
+    }
+    if (action === 'restore') return handoverRestore_(req.bundle, req.confirm === true);
+    if (action === 'reregister') return handoverReregister_();
+    if (action === 'link') return setupLink_({});
+    return { ok: false, error: 'bad_request' };
+  } catch (e) {
+    if (e && e.code === 'forbidden') return { ok: false, error: 'forbidden' };
+    console.error('handoverRun 실패'); // 예외 문구·묶음은 남기지 않는다
+    return { ok: false, error: 'server_error' };
+  }
+}
+
+// 창에 보일 상태: 고정 값과 숫자·학교 이름(공개 값)뿐. 주소·열쇠·토큰 없음
+function handoverState_() {
+  const props = PropertiesService.getScriptProperties();
+  const counts = setupRosterCounts_();
+  return {
+    school: String(props.getProperty(DIRECTORY_NAME_PROP) || ''),
+    lastBackup: handoverBundle_.lastBackupLabel(props.getProperty(LAST_BACKUP_AT_PROP), Date.now()),
+    students: counts.students,
+    classes: counts.classes,
+    webapp: setupWebAppState_(),
+    deploySteps: adminSetup_.WEBAPP_DEPLOY_STEPS,
+    directoryReady: directoryReady_(),
+  };
+}
+
+// Script Properties 전체 { 키: 값 }
+function handoverReadProps_() {
+  const props = PropertiesService.getScriptProperties();
+  const out = {};
+  for (const k of props.getKeys()) {
+    const v = props.getProperty(k);
+    if (typeof v === 'string') out[k] = v;
+  }
+  return out;
+}
+
+// 호출 탭의 마지막 순번(시트·캐시·바닥 중 큰 값)
+function handoverLastSeq_() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(schema_.SHEET_NAMES.CALLS);
+  const fromSheet = sheet === null ? 0 : lastSeqOf_(sheet) || 0;
+  return Math.max(fromSheet, cachedLastSeq_(), seqFloor_());
+}
+
+function handoverBackup_() {
+  const sheet = rosterSheet_();
+  if (sheet === null) return { ok: false, error: 'mismatch' };
+  const bundle = handoverBundle_.buildBundle({
+    kind: 'backup',
+    props: handoverReadProps_(),
+    studentRows: readRows_(sheet, schema_.STUDENT_COLUMNS.length),
+    lastSeq: handoverLastSeq_(),
+    now: nowIso_(),
+    serverVersion: version_.SERVER_VERSION,
+  });
+  const checked = handoverBundle_.validateBundle(bundle); // 만든 것도 되살릴 수 있는 모양인지 본다
+  if (!checked.ok) return { ok: false, error: 'bundle_' + checked.error };
+  return { ok: true, bundle: checked.bundle };
+}
+
+// 되살리기. 덮어쓸 것이 있으면 confirm 없이는 쓰지 않는다
+function handoverRestore_(raw, confirm) {
+  const checked = handoverBundle_.validateBundle(raw);
+  if (!checked.ok) return { ok: false, error: 'bundle_' + checked.error, message: handoverBundle_.BUNDLE_ERROR_TEXT[checked.error] };
+  const bundle = checked.bundle;
+  const sheet = rosterSheet_();
+  if (sheet === null) return { ok: false, error: 'mismatch' };
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(LOCK_WAIT_MS);
+  } catch (e) {
+    return { ok: false, error: 'busy' };
+  }
+  try {
+    const columns = schema_.STUDENT_COLUMNS.length;
+    const props = PropertiesService.getScriptProperties();
+    const before = handoverReadProps_();
+    const beforeRows = readRows_(sheet, columns);
+    const plan = handoverBundle_.planRestore(bundle, { props: before, students: setupRosterCounts_().students }, Date.now());
+    if (plan.needsConfirm && !confirm) return { ok: false, error: 'confirm_overwrite', message: handoverBundle_.overwriteConfirmText(plan) };
+    try {
+      handoverWriteStudents_(sheet, plan.studentRows.map((r) => [r[0], r[1], r[2], cell_.toCellText(r[3]), r[4]]), beforeRows.length, columns);
+      for (const k of plan.deleteProps) props.deleteProperty(k);
+      for (const k of Object.keys(plan.setProps)) props.setProperty(k, plan.setProps[k]);
+      props.setProperty(SEQ_FLOOR_PROP, String(plan.seqFloor));
+    } catch (e) {
+      handoverRollback_(sheet, beforeRows, before, plan, columns);
+      console.error('되살리기 쓰기 실패, 되돌림');
+      return { ok: false, error: 'write_failed' };
+    }
+    SpreadsheetApp.flush();
+    handoverAfterRestoreCaches_(plan);
+    return { ok: true, summary: handoverBundle_.summarizeBundle(bundle), state: handoverState_() };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// 학생 탭의 데이터 줄을 rows로 바꾼다(남는 옛 줄은 지운다). 잠금 안에서만
+function handoverWriteStudents_(sheet, rows, oldCount, columns) {
+  if (oldCount > 0) sheet.getRange(2, 1, oldCount, columns).clearContent();
+  if (rows.length === 0) return;
+  const need = rows.length + 1;
+  if (sheet.getMaxRows() < need) sheet.insertRowsAfter(sheet.getMaxRows(), need - sheet.getMaxRows());
+  const range = sheet.getRange(2, 1, rows.length, columns);
+  range.setNumberFormat('@');
+  range.setValues(rows);
+}
+
+// 쓰기 중 실패: 학생 탭과 바꾼 속성을 쓰기 전으로 되돌린다(되돌리기도 실패하면 로그만)
+function handoverRollback_(sheet, beforeRows, before, plan, columns) {
+  try {
+    const now = readRows_(sheet, columns).length;
+    handoverWriteStudents_(sheet, beforeRows.map((r) => [r[0], r[1], r[2], cell_.toCellText(String(r[3] ?? '')), r[4]]), now, columns);
+    const props = PropertiesService.getScriptProperties();
+    const touched = [...plan.deleteProps, ...Object.keys(plan.setProps), SEQ_FLOOR_PROP];
+    for (const k of touched) {
+      if (typeof before[k] === 'string') props.setProperty(k, before[k]);
+      else props.deleteProperty(k);
+    }
+  } catch (e) {
+    console.error('되살리기 되돌림 실패');
+  }
+}
+
+// 되살린 뒤 캐시: 학급 단추 목록, 공지 번호, 마지막 순번(칠판이 기억한 커서보다 작은 순번이 오지 않게)
+function handoverAfterRestoreCaches_(plan) {
+  try {
+    clearPairClassesCache_();
+    const cache = CacheService.getScriptCache();
+    cache.put(NOTICE_REV_KEY, plan.setProps.NOTICE_REV, NOTICE_REV_TTL_SEC);
+    if (plan.seqFloor > cachedLastSeq_()) cache.put('LAST_SEQ', String(plan.seqFloor), 21600);
+  } catch (e) {
+    // 캐시는 곧 Properties·시트 값으로 다시 채워진다
+  }
+}
+
+// 가져온 학교 등록(같은 학교 코드·등록 비밀)으로 목록의 서버 주소를 이 서버로 바꾼다(설계 4-4, 6-2)
+function handoverReregister_() {
+  const props = PropertiesService.getScriptProperties();
+  const code = props.getProperty(DIRECTORY_CODE_PROP);
+  if (!directoryLink_.isSchoolCode(code) || !directoryLink_.isSecret(props.getProperty(DIRECTORY_SECRET_PROP))) return { ok: true, skipped: 'not_registered' };
+  if (!directoryReady_()) return { ok: false, error: 'directory_not_ready' };
+  const auto = webAppUrlAuto_();
+  if (!auto.url) return { ok: false, error: 'webapp', state: handoverState_() };
+  const plan = directoryReadyPlan_();
+  if (plan.rest.length > 0 || plan.tokenNeedsConfirm) return { ok: false, error: 'not_ready' };
+  const office = props.getProperty(NEIS_OFFICE_PROP);
+  const school = { code, name: String(props.getProperty(DIRECTORY_NAME_PROP) || ''), region: '', kind: String(props.getProperty(NEIS_KIND_PROP) || ''), office: neis_.isOfficeCode(office) ? office : null };
+  const done = directoryRegisterSchool_(school, auto.url, plan);
+  if (done.missing) return { ok: false, error: 'not_ready' };
+  return { ok: done.ok, error: done.ok ? undefined : 'register', notice: done.notice };
+}
+
+// ---- onOpen(단순 트리거)용 백업 알림 (설계 6-4) ----
+// 마지막 백업이 180일을 넘었거나 한 번도 없으면 한 달에 한 번. 명단이 없는 시트는 알리지 않는다. 외부 요청 없음
+function backupNoticeOnOpen_() {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const nowMs = Date.now();
+    const show = handoverBundle_.needsBackupReminder({
+      lastBackupAt: props.getProperty(LAST_BACKUP_AT_PROP),
+      remindedAt: props.getProperty(BACKUP_REMIND_AT_PROP),
+      students: setupRosterCounts_().students,
+      nowMs,
+    });
+    if (!show) return false;
+    SpreadsheetApp.getActiveSpreadsheet().toast(handoverBundle_.BACKUP_REMIND_NOTICE.message, handoverBundle_.BACKUP_REMIND_NOTICE.title, 20);
+    props.setProperty(BACKUP_REMIND_AT_PROP, String(nowMs));
+    return true;
+  } catch (e) {
+    return false; // 알림은 덤이다
+  }
+}

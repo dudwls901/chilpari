@@ -84,7 +84,8 @@ function appendCall_(sheet, value) {
 // 잠금 안에서 불러야 한다: 순번을 정하고 makeRecord(순번)이 만든 기록을 다음 줄에 쓴다 (예약 호출을 풀어 줄 때도 쓴다)
 function appendRecord_(sheet, makeRecord) {
   const last = sheet.getLastRow(); // 머리글이 있으니 1 이상
-  const lastSeq = Math.max(sheetLastSeq_(sheet, last), cachedLastSeq_());
+  // 순번 바닥(SEQ_FLOOR): 백업 파일로 되살린 서버는 옛 서버의 마지막 순번 다음부터 매긴다(server/Handover.js)
+  const lastSeq = Math.max(sheetLastSeq_(sheet, last), cachedLastSeq_(), seqFloor_());
   const row = last + 1;
   const record = makeRecord(lastSeq + 1);
   if (sheet.getMaxRows() < row) sheet.insertRowsAfter(sheet.getMaxRows(), row - sheet.getMaxRows());
