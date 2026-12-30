@@ -110,4 +110,33 @@ class PermissionGuideTest {
         assertFalse(r.row(PermissionKind.NOTIFICATION).noScreen)
         assertTrue(r.row(PermissionKind.NOTIFICATION).showButton)
     }
+
+    @Test
+    fun setupEntryTable() {
+        // 연결 설정 화면: 세 가지가 모두 허용됐으면 [차례로 허용하기] 대신 '모두 허용됨'(2026-12-30 폰 확인)
+        data class Case(val title: String, val snap: PermissionSnapshot, val noScreen: PermissionKind?, val entry: SetupEntry)
+        listOf(
+            Case("모두 허용", all, null, SetupEntry.ALL_GRANTED),
+            Case("모두 없음", none, null, SetupEntry.BUTTON),
+            Case("오버레이만 없음", all.copy(overlay = false), null, SetupEntry.BUTTON),
+            Case("배터리만 없음", all.copy(batteryExempt = false), null, SetupEntry.BUTTON),
+            Case("알림만 없음", all.copy(notifications = false), null, SetupEntry.BUTTON),
+            Case("빠진 것이 설정 화면 없는 기종이어도 단추", all.copy(overlay = false), PermissionKind.OVERLAY, SetupEntry.BUTTON),
+        ).forEach { c ->
+            val r = Rig(c.snap, OpenOutcome.NO_SCREEN)
+            r.presenter.refresh()
+            if (c.noScreen != null) r.presenter.onOpenClicked(c.noScreen)
+            assertEquals(c.title, c.entry, SetupEntry.of(r.rendered.last()))
+        }
+    }
+
+    @Test
+    fun setupEntryFollowsRefreshAfterGranting() {
+        val r = Rig(all.copy(batteryExempt = false))
+        r.presenter.refresh()
+        assertEquals(SetupEntry.BUTTON, SetupEntry.of(r.rendered.last()))
+        r.snap = all // 설정 화면에서 허용하고 돌아왔다
+        r.presenter.refresh()
+        assertEquals(SetupEntry.ALL_GRANTED, SetupEntry.of(r.rendered.last()))
+    }
 }

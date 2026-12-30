@@ -36,6 +36,7 @@ import kr.chilpari.board.platform.PermissionGuidePresenter
 import kr.chilpari.board.platform.PermissionGuideView
 import kr.chilpari.board.platform.PermissionKind
 import kr.chilpari.board.platform.PermissionRowState
+import kr.chilpari.board.platform.SetupEntry
 import kr.chilpari.board.net.HttpBoardTransport
 import kr.chilpari.board.settings.SaveResult
 import kr.chilpari.board.settings.ScreenSettings
@@ -115,6 +116,8 @@ class SettingsActivity : Activity(), SettingsView {
     private var rendering = false
     private lateinit var permissionPresenter: PermissionGuidePresenter
     private val permissionRows = mutableMapOf<PermissionKind, PermissionRowViews>()
+    private lateinit var permissionSetupButton: Button
+    private lateinit var permissionAllGranted: TextView
     private lateinit var updates: UpdateMachine
     private lateinit var updateStatus: TextView
     private lateinit var updateNote: TextView
@@ -143,6 +146,7 @@ class SettingsActivity : Activity(), SettingsView {
         super.onCreate(savedInstanceState)
         setTitle(R.string.settings_title) // 제목 막대는 없지만 최근 앱 목록 이름으로 쓰인다
         setContentView(buildContent())
+        SystemBarInsets.apply(scroll, ime = true) // Android 15+: 상태 표시줄·내비게이션 막대·키보드 밑으로 들어가지 않게
         // 이 화면만 새 프로세스로 다시 띄워졌을 때도 서비스를 되살린다(#123).
         ActivityRevive.run(this)
 
@@ -281,6 +285,10 @@ class SettingsActivity : Activity(), SettingsView {
             v.guide.visibility = if (row.granted) View.GONE else View.VISIBLE
             v.button.visibility = if (row.showButton) View.VISIBLE else View.GONE
         }
+        // 세 가지가 모두 허용됐으면 [차례로 허용하기] 대신 '모두 허용됨'
+        val allGranted = SetupEntry.of(rows) == SetupEntry.ALL_GRANTED
+        permissionSetupButton.visibility = if (allGranted) View.GONE else View.VISIBLE
+        permissionAllGranted.visibility = if (allGranted) View.VISIBLE else View.GONE
     }
 
     private fun permissionTexts(kind: PermissionKind): Pair<Int, Int> = when (kind) {
@@ -447,10 +455,16 @@ class SettingsActivity : Activity(), SettingsView {
             perms.addView(open, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             permissionRows[kind] = PermissionRowViews(status, guide, open)
         }
+        permissionSetupButton = button(R.string.settings_open_permission_setup, primary = true) { startActivity(PermissionSetupActivity.intent(this)) }
         perms.addView(
-            button(R.string.settings_open_permission_setup, primary = true) { startActivity(PermissionSetupActivity.intent(this)) },
+            permissionSetupButton,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(16), 0, 0) },
         )
+        permissionAllGranted = label(R.string.settings_permissions_all_granted, TEXT_BODY, bold = true).apply {
+            setTextColor(color(R.color.cp_ok))
+            visibility = View.GONE
+        }
+        perms.addView(permissionAllGranted, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(12), 0, 0) })
         column.addView(perms, cardParams())
 
         if (!updateOnTop) column.addView(update, cardParams())

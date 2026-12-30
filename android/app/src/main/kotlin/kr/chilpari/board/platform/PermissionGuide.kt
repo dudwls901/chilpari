@@ -63,6 +63,21 @@ data class PermissionRowState(val kind: PermissionKind, val granted: Boolean, va
     val showButton: Boolean get() = !granted && !noScreen
 }
 
+/** 연결 설정 화면의 [차례로 허용하기] 자리에 보일 것. */
+enum class SetupEntry {
+    /** 빠진 권한이 있다: [차례로 허용하기] 단추. */
+    BUTTON,
+
+    /** 세 가지가 모두 허용됐다: 단추 대신 '모두 허용됨'. */
+    ALL_GRANTED,
+    ;
+
+    companion object {
+        /** 하나라도 허용되지 않았으면 단추를 둔다(설정 화면이 없는 기종이어도 차례 화면이 그 사실을 알려 준다). */
+        fun of(rows: List<PermissionRowState>): SetupEntry = if (rows.all { it.granted }) ALL_GRANTED else BUTTON
+    }
+}
+
 interface PermissionGuideView {
     fun render(rows: List<PermissionRowState>)
 }
