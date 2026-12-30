@@ -1,17 +1,18 @@
-// 앱 아이콘(설치 창·런처)이 공개 페이지 아이콘과 같은 그림인지 본다(2026-12-30, 앱에 아이콘이 없어 기본 안드로이드 그림이 보였다).
-// 앞 그림은 108dp 캔버스에서 보이는 영역 72dp를 한 변(1)으로 삼아 tools/make-app-icons.mjs의 SHAPE를 옮긴 것이다.
+// 앱 아이콘(설치 창·런처)과 공개 페이지 아이콘이 같은 원본(assets/icon/chilpari.svg)에서 나왔는지 본다.
+// (2026-12-30: 앱에 아이콘이 없어 기본 안드로이드 그림이 보였다 → 같은 날 임시 그림을 말풍선 칠판 그림으로 바꿨다)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ORANGE, SHAPE } from './make-app-icons.mjs';
+import {
+  ANDROID_DRAWABLE_DIR, ICON_DIR, CANVAS, SAFE_RADIUS,
+  loadIcon, buildAll, buildAndroidDrawables, flattenPath, renderIcon,
+} from './make-app-icons.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const RES = join(ROOT, 'android', 'app', 'src', 'main', 'res');
 const read = (p) => readFileSync(join(RES, p), 'utf8');
-const UNIT = 72;
-const near = (a, b) => Math.abs(a - b) < 0.01;
 
 test('앱 아이콘: 매니페스트가 적응형 아이콘을 쓰고 바탕·앞·단색 층이 있다', () => {
   const manifest = readFileSync(join(ROOT, 'android', 'app', 'src', 'main', 'AndroidManifest.xml'), 'utf8');
@@ -19,26 +20,50 @@ test('앱 아이콘: 매니페스트가 적응형 아이콘을 쓰고 바탕·�
   assert.match(manifest, /android:roundIcon="@mipmap\/ic_launcher_round"/);
   for (const name of ['ic_launcher', 'ic_launcher_round']) {
     const x = read(`mipmap-anydpi-v26/${name}.xml`);
-    assert.match(x, /<background android:drawable="@color\/ic_launcher_background"/);
+    assert.match(x, /<background android:drawable="@drawable\/ic_launcher_background"/);
     assert.match(x, /<foreground android:drawable="@drawable\/ic_launcher_foreground"/);
-    assert.match(x, /<monochrome android:drawable="@drawable\/ic_launcher_foreground"/);
+    assert.match(x, /<monochrome android:drawable="@drawable\/ic_launcher_monochrome"/);
   }
 });
 
-test('앱 아이콘: 바탕색과 앞 그림의 비율이 공개 페이지 아이콘(make-app-icons.mjs)과 같다', () => {
-  const hex = '#' + ORANGE.map((v) => v.toString(16).padStart(2, '0').toUpperCase()).join('');
-  assert.match(read('values/ic_launcher_colors.xml'), new RegExp(`name="ic_launcher_background">${hex}<`));
+test('앱 아이콘: 런처 이름은 칠팔이다', () => {
+  assert.match(read('values/strings.xml'), /<string name="app_name">칠팔이<\/string>/);
+});
+
+test('아이콘: 공개 페이지 PNG·ICO와 앱 벡터 세 층이 SVG에서 만든 결과와 같다(node tools/make-app-icons.mjs)', () => {
+  for (const [path, buf] of Object.entries(buildAll())) {
+    const cur = readFileSync(path);
+    assert.ok(cur.equals(buf), `${path}가 SVG 결과와 다르다 (node tools/make-app-icons.mjs)`);
+  }
+  assert.deepEqual(Object.keys(buildAndroidDrawables()).sort(), ['ic_launcher_background.xml', 'ic_launcher_foreground.xml', 'ic_launcher_monochrome.xml']);
+  assert.ok(ANDROID_DRAWABLE_DIR.startsWith(RES) && ICON_DIR.startsWith(ROOT));
+});
+
+test('아이콘: 앞 그림이 안전 영역(가운데 지름 66dp 원) 안에 있고, 단색 층은 앞 층과 모양이 같다', () => {
+  const icon = loadIcon();
+  assert.deepEqual(icon.viewBox, [18, 18, 72, 72], 'viewBox는 108 캔버스의 보이는 영역');
+  const c = CANVAS / 2;
+  for (const p of icon.foreground) {
+    for (const poly of flattenPath(p.d)) {
+      for (const [x, y] of poly) assert.ok(Math.hypot(x - c, y - c) <= SAFE_RADIUS + 1e-9, `안전 영역 밖: ${x},${y}`);
+    }
+  }
+  const pathsOf = (xml) => [...xml.matchAll(/android:pathData="([^"]*)"/g)].map((m) => m[1]);
   const fg = read('drawable/ic_launcher_foreground.xml');
-  const paths = [...fg.matchAll(/<path([\s\S]*?)\/>/g)].map((m) => {
-    const attr = (n) => (m[1].match(new RegExp(`android:${n}="([^"]*)"`)) ?? [])[1];
-    const r = Number((attr('pathData').match(/a([\d.]+),/) ?? [])[1]);
-    return { r, width: Number(attr('strokeWidth') ?? 0), alpha: Number(attr('strokeAlpha') ?? 1), fill: !!attr('fillColor') };
-  });
-  assert.equal(paths.length, 3);
-  const [dot, ring1, ring2] = paths;
-  assert.ok(dot.fill && near(dot.r, SHAPE.dot * UNIT), `점 반지름 ${dot.r}`);
-  assert.ok(near(ring1.r, SHAPE.ring1 * UNIT) && near(ring1.width, SHAPE.ring1Half * 2 * UNIT) && near(ring1.alpha, SHAPE.ring1Alpha), JSON.stringify(ring1));
-  assert.ok(near(ring2.r, SHAPE.ring2 * UNIT) && near(ring2.width, SHAPE.ring2Half * 2 * UNIT) && near(ring2.alpha, SHAPE.ring2Alpha), JSON.stringify(ring2));
-  // 바깥 고리 끝까지가 안전 영역(지름 66dp) 안이다
-  assert.ok((ring2.r + ring2.width / 2) * 2 <= 66, '안전 영역을 넘는다');
+  const mono = read('drawable/ic_launcher_monochrome.xml');
+  assert.deepEqual(pathsOf(mono), pathsOf(fg));
+  assert.deepEqual(pathsOf(fg), icon.foreground.map((p) => p.d));
+  assert.match(read('drawable/ic_launcher_background.xml'), new RegExp(`android:fillColor="${icon.background.hex}"`));
+});
+
+test('아이콘: 16px에서도 바탕색과 흰 그림이 둘 다 남는다', () => {
+  const px = renderIcon(16);
+  let white = 0, orange = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] < 250) continue;
+    if (px[i] > 240 && px[i + 1] > 240 && px[i + 2] > 240) white++;
+    else if (px[i] > 220 && px[i + 1] < 110 && px[i + 2] < 60) orange++;
+  }
+  assert.ok(white >= 25, `흰 화소 ${white}`);
+  assert.ok(orange >= 60, `주황 화소 ${orange}`);
 });
