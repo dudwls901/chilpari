@@ -24,6 +24,9 @@ enum class StopReason {
 
     /** 밖에서 서비스를 끝냈다(`stopService`: 연결 코드 삭제 등, 또는 시스템이 내렸다). */
     STOPPED_EXTERNALLY,
+
+    /** 데이터 이전 ②: 새 주소를 확인해 저장했다. 서비스는 끝내지 않고 새 주소로 호스트·폴러를 다시 짠다. */
+    MOVED,
 }
 
 enum class HostState {

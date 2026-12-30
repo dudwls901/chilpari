@@ -53,7 +53,10 @@ test('서버와의 통신은 boardPoll, boardReport, boardInfo와 QR 연결의 p
 
 test('연결 코드·토큰을 콘솔·주소·화면 글자에 남기지 않는다', () => {
   assert.ok(!/console\./.test(PAGE));
-  assert.ok(!/location\.|history\./.test(PAGE));
+  // 예외는 데이터 이전 ②의 조각 넘겨받기 둘뿐: 맨 위 주소의 조각 읽기(google.script.url.getLocation)와 그 조각 지우기(google.script.history.replace)
+  const rest = PAGE.replace(/google\.script\.url\.getLocation\(/g, '').replace(/google\.script\.history\.replace\(null, \{ page: 'board' \}, ''\)/g, '');
+  assert.equal((PAGE.match(/google\.script\.url\.getLocation\(/g) || []).length, 1);
+  assert.ok(!/location\.|history\./.test(rest));
   for (const line of PAGE_SCRIPT.split('\n')) {
     if (/textContent|innerText|\.title\s*=/.test(line)) assert.ok(!/token/i.test(line), `화면 글자에 토큰: ${line.trim()}`);
   }
@@ -96,7 +99,7 @@ const KO_LOCAL = { name: 'ko-local', lang: 'ko-KR', localService: true };
 const KO_NET = { name: 'ko-net', lang: 'ko-KR', localService: false };
 const EN_LOCAL = { name: 'en-local', lang: 'en-US', localService: true };
 
-function openPage({ stored = null, storageFails = false, shown = null, theme = null, clock = { now: CLOCK0 }, voices = [EN_LOCAL, KO_NET, KO_LOCAL], bridge = null, pageScript = PAGE_SCRIPT, blur = true, webCrypto = globalThis.crypto } = {}) {
+function openPage({ stored = null, storageFails = false, shown = null, theme = null, clock = { now: CLOCK0 }, voices = [EN_LOCAL, KO_NET, KO_LOCAL], bridge = null, pageScript = PAGE_SCRIPT, blur = true, webCrypto = globalThis.crypto, hash = null } = {}) {
   const els = makeDom();
   // QR 캔버스 가짜: 그린 사각형을 기록한다
   const qrOps = [];
@@ -172,10 +175,15 @@ function openPage({ stored = null, storageFails = false, shown = null, theme = n
     Uint8Array,
   };
   if (webCrypto) sandbox.crypto = webCrypto;
+  const history = [];
+  if (hash !== null) { // 구글 웹앱의 맨 위 주소 조각(데이터 이전 ②의 넘겨받기)
+    sandbox.google.script.url = { getLocation: (cb) => cb({ hash, parameter: { page: 'board' } }) };
+    sandbox.google.script.history = { replace: (...args) => history.push(args) };
+  }
   vm.createContext(sandbox);
   vm.runInContext(scripts[0], sandbox);
   vm.runInContext(pageScript, sandbox);
-  return { els, root, storage, pending, infos, reports, pairs, qrOps, timers, sandbox, clock, audio, speech, runAccess, bridge };
+  return { els, root, storage, pending, infos, reports, pairs, qrOps, timers, sandbox, clock, audio, speech, runAccess, bridge, history };
 }
 const saved = (grade = 2, klass = 5) => JSON.stringify({ v: 1, token: TOKEN, grade, class: klass });
 
@@ -3279,8 +3287,11 @@ test('수업 링크: 이상한 값은 무시한다 (표)', () => {
 });
 
 test('수업 링크: 링크를 여는 요소·글자 HTML이 없다 (칠판은 링크로 넘어가지 않는다)', () => {
-  assert.ok(!/<a[\s>]/.test(PAGE));
-  assert.ok(!/window\.open|location\s*=|\.href\s*=/.test(PAGE_SCRIPT));
+  // 예외는 하나: 옮겨진 옛 주소(데이터 이전 ②)의 [새 주소로 열기]. 옮김 화면 안에만 있고 주소는 core/handover-move.js가 만든다
+  assert.deepEqual(PAGE.match(/<a[\s>][^>]*/g), ['<a id="moved-open" class="button" target="_top" rel="noopener noreferrer" referrerpolicy="no-referrer" href="#"']);
+  assert.ok(PAGE.indexOf('<a id="moved-open"') > PAGE.indexOf('<main id="moved"') && PAGE.indexOf('<a id="moved-open"') < PAGE.indexOf('<main id="app-setup"'));
+  assert.deepEqual(PAGE_SCRIPT.match(/.*\.href\s*=.*/g).map((l) => l.trim()), ["if (href) $('moved-open').href = href;"]);
+  assert.ok(!/window\.open|location\s*=/.test(PAGE_SCRIPT));
   const section = PAGE.slice(PAGE.indexOf('<main id="standby"'), PAGE.indexOf('<main id="theme"'));
   for (const id of ['link-btn', 'link-layer', 'link-qr', 'link-close-btn']) assert.ok(section.includes(`id="${id}"`), `${id}는 대기 화면 안`);
 });
@@ -3332,4 +3343,43 @@ test('문의·소식: 진단을 열면 QR과 주소 글자가 보인다(옛 서�
     openDiag(p);
     assert.equal(p.contactOps.length, n, `${label}: 다시 그리지 않는다`);
   }
+});
+
+// ---------- 데이터 이전 ② 다른 계정으로 옮기기 (docs/design-handover.md 4-3, 5-4) ----------
+const NEW_SERVER = 'https://script.google.com/macros/s/' + 'N'.repeat(40) + '/exec';
+test('옮김: 옛 서버가 moved로 답하면 폴링을 멈추고 [새 주소로 열기]만 보인다(토큰·학년·반은 조각으로만)', () => {
+  const p = openPage({ stored: saved(2, 5) });
+  assert.equal(p.els.standby.hidden, false);
+  const before = p.pending.length;
+  answer(p, [], { cursor: 7, lastSeq: 7, moved: NEW_SERVER });
+  assert.equal(p.els.moved.hidden, false);
+  assert.equal(p.els.standby.hidden, true);
+  assert.equal(p.els['moved-title'].textContent, '이 칠판의 칠팔이 주소가 바뀌었습니다');
+  assert.equal(p.els['moved-open'].href, NEW_SERVER + '?page=board#t=' + TOKEN + '&g=2&c=5');
+  assert.ok(!p.els['moved-title'].textContent.includes(TOKEN) && !p.els['moved-note'].textContent.includes(TOKEN));
+  for (const t of p.timers.filter((x) => x.kind === 'timeout')) t.fn();
+  assert.equal(p.pending.length, before, '더 폴링하지 않는다');
+});
+
+test('옮김: moved가 웹앱 주소 모양이 아니면 무시하고 보통 폴링을 이어 간다', () => {
+  const p = openPage({ stored: saved(2, 5) });
+  answer(p, [], { moved: 'https://example.com/evil' });
+  assert.equal(p.els.moved.hidden, true);
+  assert.equal(p.els.standby.hidden, false);
+});
+
+test('옮김: 새 주소가 조각(#t=…&g=…&c=…)으로 열리면 저장하고 조각을 지운 뒤 대기 화면, 조각이 틀리면 연결 화면', () => {
+  const p = openPage({ hash: 't=' + TOKEN + '&g=3&c=4' });
+  assert.deepEqual(JSON.parse(p.storage['chilpari.board']), { v: 1, token: TOKEN, grade: 3, class: 4 });
+  assert.equal(JSON.stringify(p.history), JSON.stringify([[null, { page: 'board' }, '']]));
+  assert.equal(p.els.standby.hidden, false);
+  assert.equal(JSON.stringify(p.pending.at(-1).args.slice(0, 3)), JSON.stringify([TOKEN, 3, 4]));
+
+  const bad = openPage({ hash: 't=short&g=3&c=4' });
+  assert.equal(bad.storage['chilpari.board'], undefined);
+  assert.equal(bad.history.length, 0);
+  assert.equal(bad.els.standby.hidden, true);
+
+  const none = openPage({ stored: saved(1, 1), hash: '' });
+  assert.deepEqual(JSON.parse(none.storage['chilpari.board']).grade, 1, '조각이 없으면 저장한 그대로');
 });

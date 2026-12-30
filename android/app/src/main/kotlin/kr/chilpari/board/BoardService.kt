@@ -78,6 +78,10 @@ class BoardService : Service() {
     private var speech: AndroidSpeech? = null
     private var watchdog: AndroidWatchdogAlarm? = null
     private val updateMain = Handler(Looper.getMainLooper())
+    private var store: kr.chilpari.board.settings.SettingsStore? = null
+    private var debuggable = false
+    private val serviceLog = BoardLog { Log.i(TAG, it) }
+    private val factoryFollower = kr.chilpari.board.net.MoveFollower()
 
     /**
      * 칠판은 며칠씩 켜 두므로 앱 화면이 새로 열릴 때만 확인하면 새 판을 늦게 안다. 몇 시간마다 '하루 한 번' 조용한 확인을 불러
@@ -94,24 +98,35 @@ class BoardService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val log = BoardLog { Log.i(TAG, it) }
-        val policy = PlatformPolicy(Build.VERSION.SDK_INT)
-        val store = SettingsStores.create(applicationContext)
-        val main = Handler(Looper.getMainLooper())
-        val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        val alarm = AndroidWatchdogAlarm(this, log).also { watchdog = it }
+        val log = serviceLog
+        val store = SettingsStores.create(applicationContext).also { this.store = it }
+        debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        watchdog = AndroidWatchdogAlarm(this, log)
         val signals = SignalHub.sink(this)
         signals.record(SignalEvent.ServiceStart)
         AndroidPostUpdate.sync(this) // 업데이트 뒤 첫 실행이면 확인 문구를 남긴다(칠판 화면이 열릴 때 보인다)
         updateMain.postDelayed(quietCheck, QUIET_CHECK_FIRST_MS)
         watchers = SystemSignalWatchers(this, signals, SignalHub.gate(this), foregroundAllowed = debuggable).also { it.start() }
+        assemble(store)
+    }
+
+    /**
+     * 화면 호스트와 컨트롤러를 짠다. 처음([onCreate])과 데이터 이전 ②로 주소가 바뀐 뒤([relaunchAfterMove]) 부른다.
+     * 호스트는 저장된 서버 주소의 칠판 화면을 여므로, 주소가 바뀌면 호스트부터 다시 만든다.
+     */
+    private fun assemble(store: kr.chilpari.board.settings.SettingsStore) {
+        val log = serviceLog
+        val policy = PlatformPolicy(Build.VERSION.SDK_INT)
+        val main = Handler(Looper.getMainLooper())
+        val alarm = watchdog ?: AndroidWatchdogAlarm(this, log).also { watchdog = it }
+        val signals = SignalHub.sink(this)
         val hostParts = buildHost(store, log, main, debuggable)
         host = hostParts?.host
         speech = hostParts?.speech
         val observer = SignalPollerObserver(signals).let { base -> host?.let { HostObserver(it, base) } ?: base }
         controller = ServiceController(
             settings = PollerSettingsSource { store.readForPoller() },
-            factory = DefaultPollerFactory(store, PollerClock { System.currentTimeMillis() }, log, allowLocalCleartext = debuggable, observer = observer),
+            factory = DefaultPollerFactory(store, PollerClock { System.currentTimeMillis() }, log, allowLocalCleartext = debuggable, observer = observer, follower = factoryFollower),
             locks = ServiceLocks(AndroidLocks.cpuLock(this), AndroidLocks.wifiLock(this, policy.wifiLockKind()), log),
             foreground = ForegroundNotification(this, policy, log),
             shell = ServiceShell {
@@ -130,8 +145,26 @@ class BoardService : Service() {
                 // 사람이 고쳐야 하는 까닭이면 감시 알람(#123)도 푼다. 그 밖(밖에서 내려짐 등)은 알람이 다시 시작해 본다.
                 if (!ServiceWatchdog.keepsArmedAfter(reason)) alarm.disarm()
                 if (reason == StopReason.BAD_TOKEN) main.post { openReconnect(log) }
+                if (reason == StopReason.MOVED) main.post { relaunchAfterMove() }
             },
         )
+    }
+
+    /**
+     * 데이터 이전 ②(design-handover 5-1): 새 주소를 확인해 저장했다. 포그라운드는 그대로 둔 채 옛 호스트를 걷고
+     * 새 주소로 호스트·컨트롤러를 다시 짜 곧바로 폴링을 시작한다(서비스를 끝냈다 다시 켜면 백그라운드 시작 제한에 걸릴 수 있다).
+     */
+    private fun relaunchAfterMove() {
+        val s = store ?: return
+        if (controller == null) return // 이미 끝나는 중
+        ActivitySlot.setListener(null)
+        host?.stop()
+        host = null
+        speech?.shutdown()
+        speech = null
+        assemble(s)
+        controller?.onStartCommand(restart = false)
+        if (PollerHostHolder.host.state() == HostState.RUNNING) watchdog?.arm()
     }
 
     /**

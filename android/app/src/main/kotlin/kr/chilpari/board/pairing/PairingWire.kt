@@ -15,6 +15,11 @@ data class School(
     val kind: String,
     /** 학교 서버(웹앱) 주소. */
     val url: String,
+    /**
+     * NEIS 학교 코드(7자리, 공개 값). 칠판이 저장해 두었다가, 데이터 이전 뒤 옛 서버가 사라졌을 때 공개 학교 목록에서
+     * 새 주소를 다시 찾는 데 쓴다(docs/design-handover.md 5-3, 6단계). 목록이 주지 않았으면 "".
+     */
+    val code: String = "",
 )
 
 sealed interface SearchResult {
@@ -75,6 +80,7 @@ object PairingWire {
     const val QUERY_MIN = 2
     const val QUERY_MAX = 20
     const val MAX_SCHOOLS = 20
+    private val SCHOOL_CODE = Regex("^[0-9]{7}$")
     const val DEFAULT_EXPIRES_SEC = 600
     private const val NAME_MAX = 40
 
@@ -108,7 +114,8 @@ object PairingWire {
             val name = text(o, "name") ?: continue
             val url = o.opt("url") as? String ?: continue
             if (!urlAllowed(url)) continue
-            out += School(name, text(o, "region") ?: "", text(o, "kind") ?: "", url)
+            val code = (o.opt("code") as? String)?.takeIf { SCHOOL_CODE.matches(it) } ?: ""
+            out += School(name, text(o, "region") ?: "", text(o, "kind") ?: "", url, code)
             if (out.size >= MAX_SCHOOLS) break
         }
         return SearchResult.Ok(out, more = result.body?.opt("more") == true)

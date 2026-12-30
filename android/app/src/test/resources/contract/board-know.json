@@ -1,0 +1,98 @@
+{
+  "source": "core/handover-move.js",
+  "description": "boardKnow 서로 확인(HMAC-SHA256)과 옮김 폴링 응답·새 주소 모양. 토큰은 시험용 가짜 값",
+  "vectors": [
+    {
+      "title": "기본",
+      "token": "3f2b8c1e9a4d4e6f8b7a0c1d2e3f4a5b11111111222243338444555555555555",
+      "url": "https://script.google.com/macros/s/EXAMPLE-NEW/exec",
+      "n": "0123456789abcdef0123456789abcdef",
+      "boardMessage": "chilpari-know|board|https://script.google.com/macros/s/EXAMPLE-NEW/exec|0123456789abcdef0123456789abcdef",
+      "p": "04305d6135d97e44ebaef8f103892a7144029b8e3db806f653f7c9cbc13d5d85",
+      "serverMessage": "chilpari-know|server|https://script.google.com/macros/s/EXAMPLE-NEW/exec|0123456789abcdef0123456789abcdef",
+      "q": "ca38bbb51424da36252bc94d623bec138e283ffa0e8e216625595efb1d49e4ba",
+      "answer": {
+        "ok": true,
+        "url": "https://script.google.com/macros/s/EXAMPLE-NEW/exec",
+        "q": "ca38bbb51424da36252bc94d623bec138e283ffa0e8e216625595efb1d49e4ba"
+      }
+    },
+    {
+      "title": "기관 계정 주소",
+      "token": "3f2b8c1e9a4d4e6f8b7a0c1d2e3f4a5b11111111222243338444555555555555",
+      "url": "https://script.google.com/a/macros/school.example/s/EXAMPLE-ORG/exec",
+      "n": "ffffffffffffffffffffffffffffffff",
+      "boardMessage": "chilpari-know|board|https://script.google.com/a/macros/school.example/s/EXAMPLE-ORG/exec|ffffffffffffffffffffffffffffffff",
+      "p": "571156c7160d8073adb1980ae9e6b19cf81292adc9b30ce42307da02168b0035",
+      "serverMessage": "chilpari-know|server|https://script.google.com/a/macros/school.example/s/EXAMPLE-ORG/exec|ffffffffffffffffffffffffffffffff",
+      "q": "0128981ad07e7fd22b11fc1f572e814d7eff8b79de987e189a3b6b86adfd70d0",
+      "answer": {
+        "ok": true,
+        "url": "https://script.google.com/a/macros/school.example/s/EXAMPLE-ORG/exec",
+        "q": "0128981ad07e7fd22b11fc1f572e814d7eff8b79de987e189a3b6b86adfd70d0"
+      }
+    },
+    {
+      "title": "다른 토큰",
+      "token": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "url": "https://script.google.com/macros/s/EXAMPLE-NEW/exec",
+      "n": "00000000000000000000000000000000",
+      "boardMessage": "chilpari-know|board|https://script.google.com/macros/s/EXAMPLE-NEW/exec|00000000000000000000000000000000",
+      "p": "1816be19644664746aa82398c33e3a4bbc9a439eb461e65d1bcd02a23a4b5fab",
+      "serverMessage": "chilpari-know|server|https://script.google.com/macros/s/EXAMPLE-NEW/exec|00000000000000000000000000000000",
+      "q": "857ee494598784522b9b6b938aab26feee7320185ae4b71d6f3d9c4bd990d3d0",
+      "answer": {
+        "ok": true,
+        "url": "https://script.google.com/macros/s/EXAMPLE-NEW/exec",
+        "q": "857ee494598784522b9b6b938aab26feee7320185ae4b71d6f3d9c4bd990d3d0"
+      }
+    }
+  ],
+  "wrongToken": {
+    "ok": false,
+    "error": "bad_proof"
+  },
+  "movedPoll": {
+    "ok": true,
+    "calls": [],
+    "moved": "https://script.google.com/macros/s/EXAMPLE-NEW/exec",
+    "cursor": 57
+  },
+  "urls": [
+    {
+      "title": "보통 계정",
+      "url": "https://script.google.com/macros/s/EXAMPLE-NEW/exec",
+      "expectedValid": true
+    },
+    {
+      "title": "기관 계정",
+      "url": "https://script.google.com/a/macros/school.example/s/EXAMPLE-ORG/exec",
+      "expectedValid": true
+    },
+    {
+      "title": "http는 아니다",
+      "url": "http://script.google.com/macros/s/EXAMPLE-NEW/exec",
+      "expectedValid": false
+    },
+    {
+      "title": "다른 사이트",
+      "url": "https://example.com/macros/s/EXAMPLE-NEW/exec",
+      "expectedValid": false
+    },
+    {
+      "title": "시험 주소(/dev)",
+      "url": "https://script.google.com/macros/s/EXAMPLE-NEW/dev",
+      "expectedValid": false
+    },
+    {
+      "title": "물음표가 붙으면 아니다",
+      "url": "https://script.google.com/macros/s/EXAMPLE-NEW/exec?page=board",
+      "expectedValid": false
+    },
+    {
+      "title": "빈 글",
+      "url": "",
+      "expectedValid": false
+    }
+  ]
+}

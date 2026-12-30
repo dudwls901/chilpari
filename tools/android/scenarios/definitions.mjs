@@ -1,4 +1,4 @@
-// 기기 시나리오 15개 (이슈 #69, docs/spec-poc2.md 5-2·5-3). 각 시나리오는 (ctx, t)를 받아 `t.check(이름, 통과 여부, 설명)`로 확인을 쌓는다.
+// 기기 시나리오 16개 (이슈 #69, docs/spec-poc2.md 5-2·5-3). 각 시나리오는 (ctx, t)를 받아 `t.check(이름, 통과 여부, 설명)`로 확인을 쌓는다.
 // 합격은 가짜 서버의 보고 기록과 화면(WebView 글자) 관찰로 `judge.mjs`가 정한다.
 // 에뮬레이터는 소리가 안 나므로(-no-audio) 소리는 가짜 TTS 엔진이 받은 문장 횟수로만 본다. 실제 소리·HDMI·보드 펌웨어는 보드에서 사람이 본다.
 import { CONFIG } from '../../../core/config.js';
@@ -516,6 +516,53 @@ const SCENARIO_15 = {
   },
 };
 
+// 시나리오 16 (데이터 이전 ② 다른 계정으로 옮기기, docs/design-handover.md 5-1·5-2): 옛 서버가 moved를 주면
+// 칠판(앱)이 새 서버에 토큰을 보내지 않고 boardKnow로 확인한 뒤 주소를 바꾸고, 1분 안에 새 서버의 호출을 띄운다.
+// 두 가짜 서버는 같은 가짜 토큰을 가진다(새 계정이 옛 칠팔이를 가져온 상태). 새 서버의 순번 바닥은 옛 서버의 마지막 순번이다.
+const MOVE_WAIT_MS = 60000;
+const SCENARIO_16 = {
+  id: 16,
+  name: '데이터 이전: 옛 서버가 옮겨졌다고 알리면 1분 안에 새 서버의 호출을 띄움(boardKnow 확인)',
+  async run(ctx, t) {
+    await ctx.setup();
+    const a = await ctx.seed(2, 'before-move');
+    await expectFullDisplay(ctx, t, a, '옮기기 전(옛 서버)');
+    ctx.tapCenter();
+    await ctx.untilHidden(a, 8000, { wasVisible: true });
+
+    const b = await ctx.newServer();
+    await b.admin('POST', '/admin/handover', { selfUrl: b.deviceUrl, seqFloor: 1 });
+    // (a) 모양이 틀린 새 주소(같은 토큰이 없는 곳)는 따라가지 않는다: 토큰이 다른 서버라고 가정해 같은 서버 B를 쓰되 boardKnow가 맞지 않게 selfUrl을 다르게 둔다
+    await b.admin('POST', '/admin/handover', { selfUrl: 'http://10.0.2.2:1/exec' });
+    await ctx.admin('POST', '/admin/handover', { movedTo: b.deviceUrl });
+    const wrong = await until(() => ctx.logLines(/moved know failed/).length > 0, 20000, 500);
+    t.check('(a) 새 서버가 확인(boardKnow)에 맞게 답하지 못하면 옮기지 않는다', !!wrong && ctx.logLines(/moved followed/).length === 0);
+    t.check('(a) 그동안 새 서버에 폴링이 없다', (await b.pollCount()) === 0);
+
+    // (b) 맞게 답하면 1분 안에 옮긴다(실패 뒤 1분 쉼이 있어 이 구간은 최대 2분)
+    await b.admin('POST', '/admin/handover', { selfUrl: b.deviceUrl });
+    const t0 = Date.now();
+    const moved = await until(async () => (await b.pollCount()) > 0, MOVE_WAIT_MS + 30000, 500);
+    t.check('(b) 칠판이 새 서버로 폴링을 옮긴다', !!moved, moved ? `${Math.round((Date.now() - t0) / 1000)}초 뒤` : '90초 안에 옮기지 않음');
+    t.check('(b) 앱 로그에 확인 뒤 옮김(moved followed)이 남는다', ctx.logLines(/moved followed/).length === 1);
+    if (!moved) return;
+    const t1 = Date.now();
+    const c = await b.seed(4, 'after-move');
+    t.check('(b) 새 서버의 첫 호출 순번은 옛 마지막 순번 다음이다', c.seq === 2, `seq ${c.seq}`);
+    const received = await b.waitStage(c, 'RECEIVED', MOVE_WAIT_MS);
+    const displayed = await b.waitStage(c, 'DISPLAYED', MOVE_WAIT_MS);
+    t.check('(b) 새 서버에 RECEIVED·DISPLAYED 보고', !!received && !!displayed);
+    const seen = await until(async () => (await ctx.observe(c)).visible, 10000, 400);
+    t.check('(b) 새 서버의 호출(가명)이 화면에 보인다', !!seen, `${Math.round((Date.now() - t1) / 1000)}초`);
+    t.check('(b) 서비스는 계속 포그라운드다', ctx.serviceForeground());
+    const oldPolls = await ctx.pollCount();
+    await sleep(8000);
+    t.check('(b) 옛 서버에는 더 폴링하지 않는다', (await ctx.pollCount()) === oldPolls);
+    const parts = [FAKE_TOKEN, FAKE_TOKEN.slice(0, 24)];
+    t.check('(b) 토큰이 앱 로그·서버 로그에 없다', !parts.some((p) => ctx.logcat().includes(p) || ctx.serverLog.join('\n').includes(p)));
+  },
+};
+
 export const SCENARIOS = [
   {
     id: 1,
@@ -998,4 +1045,5 @@ export const SCENARIOS = [
   SCENARIO_13,
   SCENARIO_14,
   SCENARIO_15,
+  SCENARIO_16,
 ];

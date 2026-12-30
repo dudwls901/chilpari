@@ -11,7 +11,7 @@ const byFile = Object.fromEntries(built.map((f) => [f.file, JSON.parse(f.text)])
 
 test('생성은 결정적이다: 두 번 만들어도 글자가 같다', () => {
   const again = buildFixtures();
-  assert.equal(built.length, 7);
+  assert.equal(built.length, 8);
   built.forEach((f, i) => assert.equal(f.text, again[i].text, `${f.file} 두 번 만든 결과가 같다`));
 });
 
@@ -49,11 +49,16 @@ test('가명만 들어 있다: 호출의 이름은 core/pseudonym.js 명단에�
 
 test('가명만 들어 있다: 주소·토큰은 시험용 가짜 값뿐이다', () => {
   const text = built.map((f) => f.text).join('\n');
+  // board-know.json(데이터 이전 ②)의 새 주소는 EXAMPLE 자리표시 주소와 example 도메인뿐이다
+  const KNOW_URLS = ['https://script.google.com/macros/s/EXAMPLE-NEW/exec', 'http://script.google.com/macros/s/EXAMPLE-NEW/exec', 'https://script.google.com/macros/s/EXAMPLE-NEW/dev', 'https://script.google.com/a/macros/school.example/s/EXAMPLE-ORG/exec', 'https://example.com/macros/s/EXAMPLE-NEW/exec'];
   for (const url of text.match(/https?:\/\/[A-Za-z0-9.\/:_-]*/g) ?? []) {
-    assert.ok(FAKE_URL.startsWith(url) || ['https://a', 'http://example.invalid/x'].includes(url), `알 수 없는 주소: ${url}`);
+    assert.ok(FAKE_URL.startsWith(url) || ['https://a', 'http://example.invalid/x'].includes(url) || KNOW_URLS.includes(url), `알 수 없는 주소: ${url}`);
   }
-  const tokens = new Set(text.match(/[0-9a-f]{64}/g) ?? []);
-  assert.deepEqual([...tokens], [FAKE_TOKEN], '64자 16진수는 가짜 토큰 하나뿐이다');
+  // 64자 16진수: 가짜 토큰과, board-know.json의 두 번째 가짜 토큰('f' 64개)·HMAC 결과(p·q, 토큰이 아니다)뿐이다
+  const know = byFile['board-know.json'];
+  const hmacs = new Set(know.vectors.flatMap((v) => [v.p, v.q]));
+  const tokens = new Set((text.match(/[0-9a-f]{64}/g) ?? []).filter((x) => !hmacs.has(x)));
+  assert.deepEqual([...tokens].sort(), [FAKE_TOKEN, 'f'.repeat(64)].sort(), '64자 16진수는 가짜 토큰 둘뿐이다');
   assert.ok(!/macros\/s\/(?!EXAMPLE)/.test(text), '진짜 배포 주소가 없다');
 });
 

@@ -226,3 +226,18 @@ test('학교 이름이 비어 있으면 학년·반만으로 제목', () => {
   p.calls[0].ok({ ...INFO, schoolName: '' });
   assert.equal(p.els.title.textContent, '1학년 3반 칠판 연결 요청');
 });
+
+test('옮김(데이터 이전 ②): moved면 새 주소의 교사용 웹에서 승인하라는 안내만, 열쇠는 그대로', () => {
+  for (const step of ['pairInfo', 'pairDecide']) {
+    const p = open({ storage: withKey() });
+    if (step === 'pairDecide') {
+      p.calls.at(-1).ok({ ok: true, schoolName: '샘플중학교', grade: 1, class: 2, check: '1234', expiresInSec: 300 });
+      p.els['approve-btn'].fire('click');
+    }
+    p.calls.at(-1).ok({ ok: false, error: 'moved', movedTo: 'https://script.google.com/macros/s/' + 'N'.repeat(40) + '/exec' });
+    assert.deepEqual(p.visible(), ['notice-box'], step);
+    assert.match(p.els['notice-text'].textContent, /새 주소로 옮겨졌습니다/);
+    assert.equal(p.els['retry-btn'].hidden, true);
+    assert.equal(p.store[KEY_STORE], TK);
+  }
+});

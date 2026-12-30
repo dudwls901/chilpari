@@ -59,7 +59,10 @@ test('외부 주소·외부 자원·네트워크 API를 쓰지 않는다 (절대
 
 test('콘솔·주소·기록을 쓰지 않는다', () => {
   assert.ok(!/console\./.test(PAGE));
-  assert.ok(!/location\.|history\./.test(PAGE));
+  // 예외는 데이터 이전 ②의 조각 넘겨받기 둘뿐: 맨 위 주소의 조각 읽기와, 같은 열쇠 링크만 남기고 조각 지우기
+  const rest = PAGE.replace(/google\.script\.url\.getLocation\(/g, '').replace("google.script.history.replace(null, { page: 'teacher', k: teacherKey }, '')", '');
+  assert.equal((PAGE.match(/google\.script\.url\.getLocation\(/g) || []).length, 1);
+  assert.ok(!/location\.|history\./.test(rest));
 });
 
 test('서버와의 통신은 허용한 함수 여덟 개뿐이다 (관리 함수·보드 함수·칠판용 pairStart·pairClaim은 부르지 않는다)', () => {
@@ -108,7 +111,7 @@ const T0 = Date.parse('2026-03-02T01:00:00.000Z');
 
 // 기본은 열쇠가 있는 서버를 교사용 링크(&k=TK)로 연 경우다(urlKey: null은 주소에 k가 없는 경우, required: false는 열쇠가 없는 이행 중 서버). 모든 서버 호출은 첫 인자로 열쇠(expectKey)를 보내야 하고,
 // 아니면 가짜 google.script.run이 던진다(시험이 실패한다). 기록(pending)의 args에는 열쇠를 뺀 나머지만 남긴다.
-function openPage({ stored = null, storageFails = false, setItemFails = false, session = null, sessionFails = false, urlKey = TK, required = true, storedKey = null, expectKey, extraStorage = {}, visible = false, camera = null, guideLine, contactLine, ua = null, touch = 0, displayMode = null, props = undefined } = {}) {
+function openPage({ stored = null, storageFails = false, setItemFails = false, session = null, sessionFails = false, urlKey = TK, required = true, storedKey = null, expectKey, extraStorage = {}, visible = false, camera = null, guideLine, contactLine, ua = null, touch = 0, displayMode = null, props = undefined, hash = null } = {}) {
   // ua: 브라우저 User-Agent 흉내(바로가기 만들기). displayMode: matchMedia가 맞다고 답할 display-mode(바로가기로 열린 창 흉내). props: 서버 Script Properties 더하기
   // guideLine: 서버가 끼워 준 교사 안내 주소 줄을 바꿀 때(옛 서버 흉내). undefined면 그대로
   // visible: 화면이 보이는가(document.hidden의 반대). 기본은 가려 둬서 칠판 연결 목록 묻기(5초)가 다른 시험의 타이머에 끼지 않게 한다.
@@ -174,6 +177,11 @@ function openPage({ stored = null, storageFails = false, setItemFails = false, s
   }
   if (ua !== null) sandbox.navigator = { ...(sandbox.navigator ?? {}), userAgent: ua, maxTouchPoints: touch };
   if (displayMode !== null) sandbox.window = { matchMedia: (q) => ({ matches: q === `(display-mode: ${displayMode})` }) };
+  const history = [];
+  if (hash !== null) { // 구글 웹앱의 맨 위 주소 조각(데이터 이전 ②의 넘겨받기)
+    sandbox.google.script.url = { getLocation: (cb) => cb({ hash }) };
+    sandbox.google.script.history = { replace: (...args) => history.push(JSON.parse(JSON.stringify(args))) };
+  }
   vm.createContext(sandbox);
   vm.runInContext(coreScript, sandbox);
   vm.runInContext(pageScript, sandbox);
@@ -198,7 +206,7 @@ function openPage({ stored = null, storageFails = false, setItemFails = false, s
     return true;
   };
   const fireDoc = (type, ev) => (docListeners[type] ?? []).forEach((fn) => fn(ev));
-  return { els, storage, sessionStore, pending, sandbox, sel, last, all, clock, timers, fire, runTimer, setVisible, fireDoc };
+  return { els, storage, sessionStore, pending, sandbox, sel, last, all, clock, timers, fire, runTimer, setVisible, fireDoc, history };
 }
 
 const saved = (o = {}) => JSON.stringify({ v: 1, name: '가명교사', ...o });
@@ -2839,4 +2847,34 @@ test('바로가기: 화면의 링크는 새 탭·opener 없음·referrer 없음'
     const tag = (PAGE.match(new RegExp(`<a [^>]*id="${id}"[^>]*>`)) || [''])[0];
     for (const want of ['target="_blank"', 'rel="noopener noreferrer"', 'referrerpolicy="no-referrer"']) assert.ok(tag.includes(want), `${id} ${want}`);
   }
+});
+
+// ---------- 데이터 이전 ② 다른 계정으로 옮기기 (docs/design-handover.md 4-3, 4-6) ----------
+const NEW_SERVER = 'https://script.google.com/macros/s/' + 'N'.repeat(40) + '/exec';
+test('옮김: 옛 서버가 moved로 답하면 다른 화면을 숨기고 [새 주소로 열기](같은 열쇠 + 이름·학년·반·장소 조각)만 보인다', () => {
+  const p = openPage({ stored: JSON.stringify({ v: 1, name: '가명교사', grade: 2, class: 3, place: '과학실' }) });
+  p.last('listClasses').ok({ ok: false, error: 'moved', movedTo: NEW_SERVER });
+  assert.equal(p.els['moved-box'].hidden, false);
+  assert.equal(p.els['key-box'].hidden, true);
+  assert.equal(p.els['moved-title'].textContent, '칠팔이 주소가 바뀌었어요');
+  assert.equal(p.els['moved-open'].href, NEW_SERVER + '?page=teacher&k=' + TK + '#n=' + encodeURIComponent('가명교사') + '&g=2&c=3&p=' + encodeURIComponent('과학실'));
+  assert.equal(p.storage[KEY_STORE], TK, 'moved는 열쇠를 지우지 않는다(bad_key와 다르다)');
+  const before = p.pending.length;
+  while (p.fire()) { /* 남은 타이머 */ }
+  assert.equal(p.pending.length, before, '더 부르지 않는다');
+});
+
+test('옮김: 새 주소가 조각(#n=…)으로 열리면 이름·학년·반·장소를 기억하고 조각을 지운다. 이미 이름이 있으면 그대로', () => {
+  const p = openPage({ hash: 'n=' + encodeURIComponent('가명교사') + '&g=2&c=3&p=' + encodeURIComponent('과학실') });
+  assert.deepEqual(JSON.parse(p.storage[KEY]), { v: 1, name: '가명교사', grade: 2, class: 3, place: '과학실' });
+  assert.deepEqual(p.history, [[null, { page: 'teacher', k: TK }, '']]);
+  assert.ok(p.last('listClasses'), '이름 입력 없이 바로 일 화면');
+
+  const q = openPage({ stored: JSON.stringify({ v: 1, name: '원래교사', grade: 1, class: 1, place: '' }), hash: 'n=' + encodeURIComponent('가명교사') + '&g=2&c=3' });
+  assert.equal(JSON.parse(q.storage[KEY]).name, '원래교사');
+  assert.equal(q.history.length, 1, '조각은 지운다');
+
+  const bad = openPage({ hash: 'x=1' });
+  assert.equal(bad.storage[KEY], undefined);
+  assert.equal(bad.history.length, 0);
 });

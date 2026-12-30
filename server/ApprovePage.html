@@ -12,6 +12,7 @@
   - 이 화면이 부르는 서버 함수는 pairInfo, pairDecide 둘뿐이다. 화면을 여는 것(doGet)만으로는 아무것도 바뀌지 않는다(CSRF, 설계 7장).
   - 열쇠가 없으면 서버를 부르지 않고 교사용 웹에서 승인하라는 안내만 보인다(교사용 웹이 기다리는 요청을 스스로 보여 주므로 요청번호를 기억하지 않는다).
   - 서버가 bad_key로 답하면 기억한 열쇠를 지운다(교사 이름 기억은 그대로).
+  - 데이터 이전 ②로 옮겨진 옛 서버가 moved로 답하면 `새 주소로 옮겨졌습니다` 안내만 보인다(승인은 새 주소의 교사용 웹에서, docs/design-handover.md 4-3).
   - 확인 숫자는 입력하지 않는다. 칠판과 같은지 눈으로 대조한다(2026-12-21 결정).
   - 기록용 교사 이름은 이 기기의 교사 화면에 기억된 이름이 있을 때만 보낸다.
   - 외부 주소로 아무것도 보내지 않는다. 글과 판단은 core/pairing.js(pairing_)에 있다.
@@ -168,6 +169,7 @@
   function showGone() { showNotice('연결 요청이 끝났습니다', T.GONE, '', false); }
   function showBadKey() { removeStorage(KEY_STORAGE); key = ''; showNotice('교사용 링크가 바뀌었습니다', T.BAD_KEY, '', false); }
   function showFail() { showNotice('학교 서버에 닿지 못했습니다', T.FAIL, '', true); }
+  function showMoved() { showNotice('칠팔이 주소가 바뀌었습니다', handoverMove_.MOVED_APPROVE_TEXT, '', false); }
 
   function tickRemain() {
     var sec = Math.floor((deadline - Date.now()) / 1000);
@@ -202,6 +204,7 @@
     google.script.run
       .withSuccessHandler(function (res) {
         if (res && res.ok) showAsk(res);
+        else if (handoverMove_.isMovedResult(res)) showMoved();
         else if (teacherKey_.isBadKeyResult(res)) showBadKey();
         else if (res && res.error === 'not_found') showGone();
         else showFail();
@@ -223,7 +226,8 @@
           $('result-text').textContent = approved ? T.APPROVED(label) : T.REJECTED;
           $('result-sub').textContent = approved ? '다음 교실에서는 그 칠판의 QR을 찍으면 됩니다.' : '칠판에서 학년·반을 다시 고르면 새 QR이 뜹니다.';
           only('result-box');
-        } else if (teacherKey_.isBadKeyResult(res)) showBadKey();
+        } else if (handoverMove_.isMovedResult(res)) showMoved();
+        else if (teacherKey_.isBadKeyResult(res)) showBadKey();
         else if (res && res.error === 'not_found') showGone();
         else { setBusy(false); $('msg').textContent = T.FAIL; $('msg').className = 'bad'; }
       })

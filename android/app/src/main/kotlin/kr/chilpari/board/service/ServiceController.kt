@@ -53,13 +53,14 @@ class ServiceController(
     private val registry: HostRegistry,
     private val newWorker: WorkerFactory,
     private val log: BoardLog,
-    /** 멈춘 뒤 한 번(잠금 안, 구동 스레드일 수 있다). bad_token이면 서비스가 QR 다시 연결 화면을 연다(spec-board-pairing 2-4). */
+    /** 멈춘 뒤 한 번(잠금 안, 구동 스레드일 수 있다). bad_token이면 서비스가 QR 다시 연결 화면을 연다(spec-board-pairing 2-4). MOVED면 새 주소로 다시 짠다. */
     private val onStopped: (StopReason) -> Unit = {},
 ) {
     private val lock = Any()
     @Volatile private var worker: Worker? = null
     private var poller: BoardPoller? = null
     @Volatile private var needsReconnect = false
+    @Volatile private var moved = false
 
     /** `onStartCommand`. [restart]는 시스템이 다시 살려 intent가 null인 경우(`START_STICKY`)다. */
     fun onStartCommand(restart: Boolean) {
@@ -77,6 +78,7 @@ class ServiceController(
                 PollerSettingsResult.Unreadable -> return stopLocked(StopReason.UNREADABLE, endService = true)
             }
             needsReconnect = false
+            moved = false
             val created = try {
                 factory.create(loaded, listener)
             } catch (e: RuntimeException) {
@@ -114,17 +116,24 @@ class ServiceController(
         override fun onWorkAvailable() {
             worker?.wake()
         }
+
+        override fun onMoved() {
+            // 폴링 스레드에서 불린다. 루프에 멈추라고만 하고, 멈춘 뒤(onLoopEnded) MOVED로 알린다.
+            moved = true
+            worker?.stop()
+        }
     }
 
     private fun onLoopEnded(ended: BoardPoller) {
         synchronized(lock) {
             if (poller !== ended) return // 이미 멈춘 서비스의 낡은 스레드
-            val reason = if (needsReconnect || ended.status().state == PollerState.NEEDS_RECONNECT) {
-                StopReason.BAD_TOKEN
-            } else {
-                StopReason.LOOP_ENDED
+            val reason = when {
+                needsReconnect || ended.status().state == PollerState.NEEDS_RECONNECT -> StopReason.BAD_TOKEN
+                moved -> StopReason.MOVED
+                else -> StopReason.LOOP_ENDED
             }
-            stopLocked(reason, endService = true)
+            // 옮김이면 서비스(포그라운드)는 그대로 두고 서비스가 새 주소로 다시 짠다(onStopped → onStartCommand)
+            stopLocked(reason, endService = reason != StopReason.MOVED)
         }
     }
 

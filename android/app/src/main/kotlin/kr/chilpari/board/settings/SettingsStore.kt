@@ -53,7 +53,10 @@ class SettingsStore(
             val plain = loadPlain()
             plain.put(KEY_GRADE, grade)
             plain.put(KEY_CLASS, klass)
-            if (newSecret != null) plain.remove(KEY_SCHOOL) // 연결 코드로 바꾸면 QR로 고른 학교 이름은 더 맞지 않는다
+            if (newSecret != null) {
+                plain.remove(KEY_SCHOOL) // 연결 코드로 바꾸면 QR로 고른 학교 이름·코드는 더 맞지 않는다
+                plain.remove(KEY_SCHOOL_CODE)
+            }
             plainFile.write(plain.toString().toByteArray(Charsets.UTF_8))
             SaveResult.Saved
         } catch (e: IOException) {
@@ -64,8 +67,9 @@ class SettingsStore(
     /**
      * 칠판 QR 연결(spec-board-pairing 4장)로 받은 서버 주소·토큰·학년·반과 표시용 학교 이름을 저장한다.
      * 주소·토큰은 연결 코드와 같은 모양 검사를 거쳐 같은 암호화 파일에 둔다(평문 대체 저장 없음).
+     * [schoolCode]는 공개 학교 목록의 NEIS 학교 코드(7자리, 공개 값). 데이터 이전 뒤 다시 찾기(design-handover 5-3)에 쓴다. 모양이 틀리면 두지 않는다.
      */
-    fun savePaired(serverUrl: String, token: String, grade: Long, klass: Long, schoolName: String): SaveResult = synchronized(lock) {
+    fun savePaired(serverUrl: String, token: String, grade: Long, klass: Long, schoolName: String, schoolCode: String = ""): SaveResult = synchronized(lock) {
         if (grade < 1 || klass < 1) return SaveResult.BadClass
         val parsed = ConnectionCode.parse("$serverUrl#$token", allowLocalCleartext) as? ConnectionCodeResult.Ok ?: return SaveResult.BadCode
         val secret = try {
@@ -79,11 +83,48 @@ class SettingsStore(
             plain.put(KEY_GRADE, grade)
             plain.put(KEY_CLASS, klass)
             plain.put(KEY_SCHOOL, schoolName.take(SCHOOL_NAME_MAX))
+            if (SCHOOL_CODE.matches(schoolCode)) plain.put(KEY_SCHOOL_CODE, schoolCode) else plain.remove(KEY_SCHOOL_CODE)
             plainFile.write(plain.toString().toByteArray(Charsets.UTF_8))
             SaveResult.Saved
         } catch (e: IOException) {
             SaveResult.StorageUnavailable
         }
+    }
+
+    /**
+     * 데이터 이전 ②(design-handover 5-1): 옛 서버가 알려 준 새 주소를 boardKnow로 확인한 뒤 주소만 바꾼다.
+     * 토큰·학년·반·순번·학교 이름·코드는 그대로다(새 서버가 같은 토큰과 순번 바닥을 가져왔다).
+     * 새 주소는 연결 코드와 같은 모양 검사를 거친다. 저장된 연결이 없거나 풀 수 없거나 토큰이 [expectedToken]과 다르면 false.
+     */
+    fun saveMovedServer(newUrl: String, expectedToken: String): Boolean = synchronized(lock) {
+        val blob = try {
+            secretFile.read()
+        } catch (e: IOException) {
+            null
+        } ?: return false
+        val secret = try {
+            decodeSecret(cipher.decrypt(blob))
+        } catch (e: CryptoException) {
+            null
+        } ?: return false
+        if (secret.second != expectedToken) return false
+        val parsed = ConnectionCode.parse("$newUrl#${secret.second}", allowLocalCleartext) as? ConnectionCodeResult.Ok ?: return false
+        val next = try {
+            cipher.encrypt(encodeSecret(parsed.serverUrl, parsed.token))
+        } catch (e: CryptoException) {
+            return false
+        }
+        try {
+            secretFile.write(next)
+            true
+        } catch (e: IOException) {
+            false
+        }
+    }
+
+    /** 저장된 NEIS 학교 코드(공개 값). 없으면 null. */
+    fun schoolCode(): String? = synchronized(lock) {
+        loadPlain().optString(KEY_SCHOOL_CODE, "").takeIf { SCHOOL_CODE.matches(it) }
     }
 
     /**
@@ -227,6 +268,8 @@ class SettingsStore(
         const val KEY_CLASS = "class"
         const val KEY_SEQ = "seq"
         const val KEY_SCHOOL = "school"
+        const val KEY_SCHOOL_CODE = "schoolCode"
         const val SCHOOL_NAME_MAX = 40
+        val SCHOOL_CODE = Regex("^[0-9]{7}$")
     }
 }
