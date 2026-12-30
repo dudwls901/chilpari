@@ -4,7 +4,7 @@
 //   node tools/make-app-icons.mjs --check   파일이 이 스크립트의 결과와 같은지만 검사한다(시험이 부른다)
 //
 // 만드는 것:
-//   public-site/icon/chilpari-192.png, chilpari-512.png, chilpari.ico(16·32·48·256)
+//   public-site/icon/chilpari-120.png(구글 OAuth 로고), chilpari-192.png, chilpari-512.png, chilpari.ico(16·32·48·256)
 //     공개 페이지 /icon/에 올라가 교사용 웹·보드 탭 아이콘과 바로가기 아이콘이 된다(server/ScreenUpdate.js의 appIconUrls_).
 //   android/app/src/main/res/drawable/ic_launcher_{background,foreground,monochrome}.xml
 //     앱 적응형 아이콘의 세 층. SVG의 path d를 그대로 옮긴다(안드로이드 pathData와 문법이 같다).
@@ -25,7 +25,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const SVG_PATH = join(ROOT, 'assets', 'icon', 'chilpari.svg');
 export const ICON_DIR = join(ROOT, 'public-site', 'icon');
 export const ANDROID_DRAWABLE_DIR = join(ROOT, 'android', 'app', 'src', 'main', 'res', 'drawable');
-export const PNG_SIZES = [192, 512];
+export const PNG_SIZES = [120, 192, 512]; // 120: 구글 OAuth 동의 화면 로고(docs/oauth-verification.md)
 export const ICO_SIZES = [16, 32, 48, 256];
 export const CANVAS = 108; // 적응형 아이콘 캔버스(dp)
 export const SAFE_RADIUS = 33; // 안전 영역 반지름(dp)
