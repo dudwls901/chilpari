@@ -36,6 +36,14 @@ class SettingsManifestTest {
     }
 
     @Test
+    fun webBoardOpenActivityIsNotExportedAndHasNoIntentFilter() {
+        // 웹으로 열기(2026-12-31): 토큰을 실은 주소를 만드는 화면이라 다른 앱이 열 수 없어야 한다
+        val a = componentBlock(main, "activity", ".ui.WebBoardOpenActivity")
+        assertTrue(a.contains("""android:exported="false""""))
+        assertFalse(a.contains("intent-filter"))
+    }
+
+    @Test
     fun mainManifestHasOnlyTheBootReceiverAndNoDebugEntry() {
         // 부팅 수신기(#64), 감시 알람 수신기(#123), 설치 결과 수신기(새 버전 설치)만 허용한다. 디버그 입구 수신기가 main에 들어오면 실패한다
         assertEquals(3, Regex("<receiver").findAll(main).count())
