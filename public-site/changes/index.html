@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="칠팔이 업데이트: 화면·칠판 앱·학교 서버를 새 버전으로 바꾸는 법과 학교 서버에서 바뀐 것.">
+<title>업데이트 · 칠팔이</title>
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<!--
+  칠팔이 업데이트 안내 (2026-12-30 결정). 서버 업데이트 도구(/update/)와 다른 페이지다: /update/는 시트 메뉴가 학교 정보를 붙여 여는 도구이고,
+  이 페이지는 누구나 읽는 안내다. '바뀐 것'은 빌드가 release/server-changes.md에서 최신 절 몇 개를 읽어 {{SERVER_CHANGES}}에 넣는다.
+-->
+{{SITE_HEADER}}
+<main id="main">
+  <div class="doc-wrap no-toc">
+    <article class="doc">
+      <h1>업데이트</h1>
+      <p>칠팔이는 세 부분이 따로 새 버전이 됩니다. 화면은 저절로 바뀌고, 칠판 앱과 학교 서버는 관리자 선생님이 단추를 한 번 누릅니다. 웹앱 주소는 그대로라 칠판 연결과 교사용 링크는 다시 하지 않습니다.</p>
+
+      <h2 id="what">무엇을 하면 되나요</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">바뀌는 것</th><th scope="col">할 일</th></tr></thead>
+          <tbody>
+            <tr><td>화면(칠판·교사용 웹의 모양, 문구)</td><td><strong>없음.</strong> 개발자 서명을 확인한 새 화면으로 저절로 바뀝니다.</td></tr>
+            <tr><td>칠판 앱</td><td>칠판 앱 설정 화면에 <strong>새 버전 있음</strong>이 보이면 <strong>새 버전 설치</strong>. 칠판마다 한 번 누릅니다. 새로 설치하는 칠판은 <strong>is.gd/chilpari</strong>에서 늘 최신판을 받습니다.</td></tr>
+            <tr><td>학교 서버(시트 안 코드)</td><td>시트를 열 때 오른쪽 아래 <strong>새 버전</strong> 알림이 뜨면 아래 순서대로 합니다.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="server">학교 서버 업데이트</h2>
+      <ol>
+        <li>컴퓨터(크롬·엣지)에서 학교 시트를 열고 메뉴 <strong>칠팔이 → 서버 업데이트</strong>를 누릅니다.</li>
+        <li><strong>업데이트 페이지 열기</strong>를 누르면 새 탭에 새 버전과 바뀐 것이 보입니다. 이 페이지는 시트 메뉴에서 열어야 우리 학교 서버를 알 수 있습니다.</li>
+        <li><strong>업데이트</strong> → 칠팔이 시트를 만든 구글 계정으로 로그인 → 권한 두 개를 모두 체크합니다. 권한은 이번 업데이트에만 쓰고 끝나면 돌려줍니다.</li>
+        <li><strong>업데이트를 마쳤습니다</strong>가 보이면 끝입니다. 칠판·교사용 화면은 1분쯤 뒤부터 새 버전을 씁니다.</li>
+      </ol>
+      <p>처음 한 번은 그 구글 계정의 Apps Script API 설정을 켜야 합니다. 화면에 나오는 경우별 할 일은 <a href="../guide/#서버-업데이트">설치 안내의 서버 업데이트</a>에 있습니다.</p>
+
+      <h2 id="server-changes">학교 서버에서 바뀐 것</h2>
+      <p>최근 버전부터 보입니다. 전체 기록과 칠판 앱 버전은 <a href="https://github.com/dudwls901/chilpari/releases" rel="noopener">GitHub 릴리스</a>에 있습니다.</p>
+      {{SERVER_CHANGES}}
+
+      <h2 id="news">새 소식 받기</h2>
+      <p>새 기능과 알려진 문제는 <a href="../contact/">문의·소식</a>에서 알립니다. 고쳐지는 과정은 <a href="https://github.com/dudwls901/chilpari/issues" rel="noopener">GitHub 이슈</a>에서 볼 수 있습니다.</p>
+    </article>
+  </div>
+</main>
+{{SITE_FOOTER}}
+</body>
+</html>

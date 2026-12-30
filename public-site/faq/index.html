@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="칠팔이 자주 묻는 질문: 가입, 학생 정보, 설치 중 경고 화면, 호출 상태, 소리, 새 학년도, 비용.">
+<title>자주 묻는 질문 · 칠팔이</title>
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<!--
+  칠팔이 자주 묻는 질문 (2026-12-30 결정, docs/decisions.md). 문의(인스타그램 DM 등)로 여러 번 온 질문을 학교·사람이 드러나지 않게 다듬어 모은다.
+  답은 docs/install-guide.md·docs/teacher-guide.md와 맞춘다(안내가 바뀌면 여기도). 질문마다 h3 id를 두어 링크로 보낼 수 있게 한다.
+  학생 이름·학교 이름·주소는 쓰지 않는다. 예시 이름은 가명만.
+-->
+{{SITE_HEADER}}
+<main id="main">
+  <div class="doc-wrap">
+    <nav class="card toc" aria-labelledby="toc-title">
+      <h2 id="toc-title">이 페이지 차례</h2>
+      <ol>
+        <li><a href="#before">쓰기 전에</a></li>
+        <li><a href="#install">설치할 때</a></li>
+        <li><a href="#use">쓸 때</a></li>
+        <li><a href="#manage">관리할 때</a></li>
+        <li><a href="#more">답이 없으면</a></li>
+      </ol>
+    </nav>
+    <article class="doc faq">
+      <h1>자주 묻는 질문</h1>
+      <p>문의로 여러 번 온 질문과 답을 모았습니다. 학교와 사람이 드러나지 않게 다듬었고, 새 질문이 쌓이면 더합니다. 자세한 순서는 <a href="../guide/">설치 안내</a>와 <a href="../guide/teacher/">선생님 안내</a>에 있습니다.</p>
+
+      <h2 id="before">쓰기 전에</h2>
+      <h3 id="q-signup">가입이나 로그인이 필요한가요?</h3>
+      <p>아니요. 선생님은 관리자 선생님이 보내 준 <strong>교사용 링크</strong>를 열기만 하면 되고, 칠판은 연결할 때 선생님이 승인하면 됩니다. 처음 한 번 넣는 <strong>내 이름</strong>은 호출을 받은 칠판에 보낸 사람으로 보이는 이름이고, 그 브라우저에만 저장됩니다.</p>
+      <h3 id="q-data">학생 이름은 어디에 저장되나요? 개발자가 볼 수 있나요?</h3>
+      <p>학생 이름·명단·호출 내용은 학교 관리자 선생님의 구글 계정 안 구글 시트에만 있습니다. 개발자 서버로 가지 않아 개발자는 볼 수 없습니다. 개발자 쪽에는 칠판에서 학교를 고르기 위한 공개 학교 목록(학교 이름·학교 코드·교육청·학교급·학교 서버 주소)만 있습니다. 호출의 이름·메시지·장소는 30일 뒤 학교 시트에서 저절로 비워집니다.</p>
+      <h3 id="q-cost">돈이 드나요?</h3>
+      <p>아니요. 칠팔이는 무료이고 유료 기능·광고가 없습니다. 학교 서버는 관리자 구글 계정의 구글 시트와 Apps Script로 돌아갑니다. 교장·교감 선생님께는 <a href="../intro/">소개서</a>를 인쇄해 드리면 됩니다.</p>
+      <h3 id="q-board">어떤 칠판에서 되나요?</h3>
+      <p>안드로이드 11 이상이고 브라우저로 받은 앱(APK)을 설치할 수 있는 전자칠판입니다. 플레이스토어와 칠판 로그인은 쓰지 않습니다.</p>
+
+      <h2 id="install">설치할 때</h2>
+      <h3 id="q-everyone">배포할 때 ‘모든 사용자’가 목록에 없어요.</h3>
+      <p>학교(교육청) 구글 계정에서 바깥 공개를 막아 둔 경우입니다. 개인 구글 계정(Gmail)으로 시트 사본 만들기부터 다시 하세요. ‘모든 사용자’는 주소를 아는 사람이 화면을 열 수 있다는 뜻이고, 학생 목록과 호출은 교사용 링크 열쇠나 칠판 토큰이 있어야만 보입니다.</p>
+      <h3 id="q-unverified">‘Google에서 확인하지 않은 앱’ 경고가 떠요.</h3>
+      <p>정상입니다. 선생님 계정 안에서 선생님 시트만 쓰는 앱이라 구글의 별도 심사를 받지 않았을 뿐입니다. 왼쪽 아래 <strong>고급</strong> → 맨 아래 <strong>(프로젝트 이름)(으)로 이동</strong>을 누르고, 권한 체크 칸이 보이면 모두 선택해 허용합니다.</p>
+      <h3 id="q-protect">칠판 앱을 설치하는데 Play 프로텍트 경고가 떠요.</h3>
+      <p>처음 보는 앱이라 뜨는 경고입니다. <strong>세부정보 더보기 → 무시하고 설치</strong>를 누르세요. <strong>확인</strong>을 누르면 설치가 막힙니다. 실수로 눌러 설치가 멈춰 있으면 칠판을 껐다 켠 뒤 다시 설치합니다. 칠판 앱은 칠판 브라우저 주소창에 <strong>is.gd/chilpari</strong>를 입력해 받습니다.</p>
+      <h3 id="q-pair">칠판 연결 요청 카드가 교사용 웹에 안 보여요.</h3>
+      <p>교사용 웹의 <strong>칠판 QR 찍기</strong>로 칠판의 QR을 찍어도 같은 카드가 뜹니다. 카드의 숫자와 칠판의 숫자가 같을 때만 <strong>승인</strong>하세요. QR 연결이 아무래도 안 되는 칠판은 시트 메뉴 <strong>칠팔이 → 연결 코드 보기 (예비)</strong>의 코드를 칠판 앱에 넣습니다.</p>
+
+      <h2 id="use">쓸 때</h2>
+      <h3 id="q-shown">‘표시 시도’면 학생이 본 건가요?</h3>
+      <p>아니요. ‘표시 시도’는 학생이 봤다는 뜻이 아니라, 칠판이 화면에 띄웠다는 뜻까지만 압니다. 꼭 알아야 하면 교실에 전화하세요. 같은 호출을 다시 보낼 필요는 없습니다. ‘응답 없음’이나 ‘만료’면 카드를 펼쳐 <strong>다시 호출</strong>하거나 전화합니다.</p>
+      <h3 id="q-sound">칠판에서 소리가 안 나요.</h3>
+      <p>칠판의 <strong>미디어 음량</strong>을 올리세요. 칠판 앱 진단 화면의 소리 시험으로 확인할 수 있습니다.</p>
+      <h3 id="q-close">호출 화면은 언제 닫히나요? 몇 번까지 보낼 수 있나요?</h3>
+      <p>호출 화면은 20초 뒤 저절로 닫힙니다. 장난·실수로 호출이 쏟아지지 않도록 학교 전체에서 1분에 30번까지 보낼 수 있습니다.</p>
+      <h3 id="q-schedule">예약한 호출은 창을 닫아도 가나요?</h3>
+      <p>네. 그 시각이 되면 학교 서버가 칠판으로 보냅니다. 예약은 오늘 안의 앞으로 시각만 되고, 취소는 예약한 선생님만 할 수 있습니다.</p>
+
+      <h2 id="manage">관리할 때</h2>
+      <h3 id="q-leak">교사용 링크가 학생에게 퍼진 것 같아요.</h3>
+      <p>관리자 선생님이 시트 메뉴 <strong>칠팔이 → 교사용 열쇠 새로 만들기</strong>를 누르면 옛 링크는 바로 막힙니다. 새 링크를 선생님들께 다시 보내세요.</p>
+      <h3 id="q-newyear">새 학년도에는 무엇을 해야 하나요?</h3>
+      <p>명단만 새로 넣으면 됩니다. 칠판은 학생이 아니라 ‘1학년 3반’ 같은 학년·반 번호에 연결돼 있습니다. 교실 배치가 바뀐 칠판만 학년·반을 다시 골라 연결합니다.</p>
+      <h3 id="q-update">새 버전은 어떻게 받나요?</h3>
+      <p>칠판·교사용 웹 화면은 저절로 바뀝니다. 칠판 앱은 앱 설정 화면의 <strong>새 버전 설치</strong>, 학교 서버는 시트 메뉴 <strong>칠팔이 → 서버 업데이트</strong>로 바꿉니다. 순서는 <a href="../changes/">업데이트</a>에 있습니다.</p>
+
+      <h2 id="more">답이 없으면</h2>
+      <p><a href="../contact/">문의·소식</a>으로 질문을 보내 주세요. 고장 신고와 개선 제안은 <a href="https://github.com/dudwls901/chilpari/issues" rel="noopener">GitHub 이슈</a>에 공개 기록으로 남습니다. 어디에도 <strong>학생 이름은 쓰지 마세요</strong>.</p>
+    </article>
+  </div>
+</main>
+{{SITE_FOOTER}}
+</body>
+</html>

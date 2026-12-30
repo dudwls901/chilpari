@@ -13,27 +13,14 @@
 <body>
 <!--
   칠팔이 문의·소식 페이지 틀 (2026-12-30 결정, docs/decisions.md). 이 파일을 그대로 올리지 않는다:
-  tools/build-public-pages.mjs가 public-site/contact/config.js의 INSTAGRAM_ID·FORM_URL을 읽어 아래 표시를 풀고 /contact/index.html을 만든다.
-  - 'contact:이름' 여는 주석과 '/contact:이름' 닫는 주석 사이 묶음: instagram(인스타 ID가 있을 때), form(폼 주소가 있을 때),
-    ready(둘 중 하나라도 있을 때), empty(둘 다 없을 때, "준비 중")만 남고 나머지는 빠진다.
-  - {{INSTAGRAM_ID}}·{{INSTAGRAM_URL}}·{{FORM_URL}}은 빌드가 이스케이프해 끼운다. 이 파일에 주소·ID를 쓰지 않는다(절대 규칙 4).
+  tools/build-public-pages.mjs가 public-site/contact/config.js의 INSTAGRAM_ID를 읽어 아래 표시를 풀고 /contact/index.html을 만든다.
+  - 'contact:이름' 여는 주석과 '/contact:이름' 닫는 주석 사이 묶음: instagram·ready(인스타 ID가 있을 때),
+    empty(인스타 ID가 없을 때, "준비 중")만 남고 나머지는 빠진다. 문의 폼은 두지 않는다(2026-12-30 사용자 결정).
+  - {{INSTAGRAM_ID}}·{{INSTAGRAM_URL}}은 빌드가 이스케이프해 끼운다. 위 메뉴·바닥 줄({{SITE_HEADER}}·{{SITE_FOOTER}})은 모든 페이지와 같은 것을 빌드가 넣는다.
+  - 공개 기록(2026-12-30): 고장 신고·개선 제안은 GitHub 이슈에 공개로 모으고, 자주 나온 질문은 /faq/에 답을 모은다. 이 두 절은 설정과 관계없이 늘 보인다. 이 파일에 주소·ID를 쓰지 않는다(절대 규칙 4).
   - 정적 파일만: 스크립트 없음. 바깥 링크는 referrer를 보내지 않는다.
 -->
-<a class="skip" href="#main">본문으로 건너뛰기</a>
-<header class="top">
-  <div class="top-in">
-    <a class="brand" href="../">칠팔이</a>
-    <nav aria-label="사이트">
-      <ul class="nav">
-        <li><a href="../">소개</a></li>
-        <li><a href="../guide/">설치 안내</a></li>
-        <li><a href="../guide/teacher/">선생님 안내</a></li>
-        <li><a href="./" aria-current="page">문의·소식</a></li>
-        <li><a href="https://github.com/dudwls901/chilpari" rel="noopener">GitHub</a></li>
-      </ul>
-    </nav>
-  </div>
-</header>
+{{SITE_HEADER}}
 <main id="main">
   <div class="doc-wrap no-toc">
     <article class="doc">
@@ -50,10 +37,6 @@
         <li><strong>새 소식</strong>(새 기능, 업데이트, 알려진 문제)은 팔로우하면 받아 볼 수 있습니다.</li>
       </ul>
 <!-- /contact:instagram -->
-<!-- contact:form -->
-      <h2 id="form">문의·개선 제안 폼</h2>
-      <p>인스타그램을 쓰지 않으면 폼으로 보내 주세요: <a href="{{FORM_URL}}" rel="noopener noreferrer" referrerpolicy="no-referrer"><strong>문의·개선 제안 폼 열기</strong></a></p>
-<!-- /contact:form -->
 <!-- contact:ready -->
       <h2 id="how">이렇게 보내 주세요</h2>
       <ol>
@@ -67,8 +50,21 @@
       </blockquote>
       <p>칠판의 <strong>진단</strong> 화면에서 <strong>진단 리포트 복사</strong>를 눌러 붙여 보내 주시면 원인을 찾기 쉽습니다. 진단 리포트에는 학년·반, 연결 상태와 응답 시간, 마지막으로 받은 호출 번호(앞 8자리), 소리·음성 상태, 급식·시간표 상태, 학교 서버·화면 코드 버전만 들어 있습니다. 학생 이름, 호출 내용, 연결 코드·토큰, 학교 서버 주소는 들어 있지 않아 그대로 보내도 됩니다.</p>
 <!-- /contact:ready -->
+      <h2 id="answers">답변과 자주 묻는 질문</h2>
+      <p>보내 주신 질문에는 개발자가 하나씩 답합니다. 여러 학교에서 비슷한 질문이 오면 학교와 사람이 드러나지 않게 다듬어 <a href="../faq/">자주 묻는 질문</a>에 모아 둡니다. 보내기 전에 거기서 먼저 찾아보시면 더 빨리 해결될 수 있습니다.</p>
+      <h2 id="archive">공개 기록: GitHub 이슈</h2>
+      <p>고장 신고와 개선 제안은 <a href="https://github.com/dudwls901/chilpari/issues" rel="noopener">GitHub 이슈</a>에 공개로 모읍니다. 어떤 문제가 알려져 있는지, 언제 고쳐졌는지 누구나 볼 수 있습니다.</p>
+      <ul>
+        <li><strong>GitHub 계정이 있으면</strong> 이슈를 직접 올려도 됩니다. 비슷한 이슈가 이미 있으면 거기에 덧붙여 주세요.</li>
+        <li><strong>계정이 없으면</strong> 위 창구로 보내 주세요. 개발자가 학교·사람이 드러나지 않게 정리해 이슈로 남깁니다.</li>
+        <li>새 버전에서 무엇이 바뀌었는지는 <a href="../changes/">업데이트</a>에 있습니다.</li>
+      </ul>
+      <blockquote>
+        <p><strong>이슈는 누구나 보는 공개 글입니다.</strong> 학생 이름, 학교 시트·서버 주소, 교사용 링크, 연결 코드는 쓰지 마세요.</p>
+      </blockquote>
     </article>
   </div>
 </main>
+{{SITE_FOOTER}}
 </body>
 </html>

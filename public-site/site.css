@@ -46,7 +46,7 @@ a:focus-visible, .btn:focus-visible { outline: 3px solid rgba(var(--acc-rgb), .5
 .nav { display: flex; flex-wrap: wrap; gap: 2px 4px; margin: 0; padding: 0; list-style: none; }
 .nav a { display: inline-flex; align-items: center; min-height: 40px; padding: 6px 12px; border-radius: 999px; color: var(--ink2); text-decoration: none; font-weight: 600; font-size: 15px; }
 .nav a:hover { background: var(--g2); color: var(--ink); }
-.nav a[aria-current="page"] { background: rgba(var(--acc-rgb), .12); color: var(--acc-text); }
+.nav a[aria-current] { background: rgba(var(--acc-rgb), .12); color: var(--acc-text); }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .top, .card, .doc { background: var(--gs); } }
 
 main { max-width: 1180px; margin: 0 auto; padding: 24px 20px 56px; }
@@ -171,8 +171,41 @@ main { max-width: 1180px; margin: 0 auto; padding: 24px 20px 56px; }
 .cta p { color: var(--ink2); margin: 0; }
 .cta .btns { justify-content: center; }
 
-footer { max-width: 1180px; margin: 0 auto; padding: 8px 20px 40px; color: var(--ink3); font-size: 15px; }
-footer p { margin: 4px 0; }
+footer.foot { max-width: 1180px; margin: 0 auto; padding: 8px 20px 40px; color: var(--ink3); font-size: 15px; }
+footer.foot p { margin: 4px 0; }
+footer.foot .maker { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+
+/* ---------- 서비스 마스터 페이지 (2026-12-30): 쪽 머리, 바로가기 타일, 설치 단계 ---------- */
+.page-head { padding: 22px 0 4px; }
+.page-head h1 { font-size: clamp(28px, 6vw, 44px); line-height: 1.2; letter-spacing: -1px; margin: 6px 0 10px; font-weight: 800; }
+.tiles { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); margin: 0; padding: 0; list-style: none; }
+.tile { display: flex; flex-direction: column; gap: 4px; height: 100%; text-decoration: none; color: var(--ink2); padding: 18px 20px; transition: border-color .15s, transform .15s; }
+.tile strong { color: var(--ink); font-size: 18px; display: flex; align-items: center; gap: 8px; }
+.tile strong::after { content: "→"; color: var(--acc-text); margin-left: auto; }
+.tile span { font-size: 15px; }
+.tile:hover { border-color: rgba(var(--acc-rgb), .6); transform: translateY(-1px); }
+.steps { display: grid; gap: 14px; margin: 24px 0 0; padding: 0; list-style: none; counter-reset: step; }
+@media (min-width: 900px) { .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.step { counter-increment: step; position: relative; padding-left: 74px; min-width: 0; }
+.step::before { content: counter(step); position: absolute; left: 20px; top: 22px; width: 38px; height: 38px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 800; background: var(--acc-btn); color: var(--acc-ink); }
+.step h2 { margin: 4px 0 8px; font-size: 21px; letter-spacing: -.3px; line-height: 1.35; }
+.step p { margin: 0 0 8px; color: var(--ink2); }
+.step .where, .paper-kicker { display: block; font-size: 14px; font-weight: 800; color: var(--acc-text); letter-spacing: .04em; }
+.step .btns { margin: 10px 0 10px; }
+.step code, .page-head code { font-family: inherit; font-size: .92em; padding: 1px 6px; border-radius: 6px; background: var(--g2); border: 1px solid var(--line); }
+.mini { margin: 0 0 8px; padding-left: 1.1em; color: var(--ink2); font-size: 16px; }
+.url { font-family: var(--mono); font-size: .95em; color: var(--ink); overflow-wrap: anywhere; }
+.faq h3 { font-size: 19px; }
+.print-hint { max-width: 880px; margin: 8px auto 14px; padding: 10px 16px; border-radius: 16px; background: rgba(var(--acc-rgb), .08); border: 1px solid rgba(var(--acc-rgb), .4); color: var(--ink2); font-size: 15px; }
+.paper { margin: 0 auto; }
+.paper-head { border-bottom: 2px solid var(--acc); padding-bottom: 12px; margin-bottom: 6px; }
+.paper-head h1 { margin: 2px 0 8px; }
+.paper-lead { font-size: 18px; }
+.paper .checks li { padding-top: 7px; padding-bottom: 7px; }
+.paper .checks li::before { top: 8px; }
+.paper-foot { margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 15px; color: var(--ink3); }
+.paper-foot p { margin: 0; }
+.paper + .note { max-width: 880px; margin: 14px auto 0; }
 
 /* ---------- 안내 문서 페이지 ---------- */
 .doc-wrap { display: grid; gap: 18px; align-items: start; }
@@ -215,6 +248,36 @@ footer p { margin: 4px 0; }
   .btns .btn { flex: 1 1 100%; }
   .section { margin-top: 44px; }
 }
+@media (max-width: 520px) {
+  .steps .step { padding-left: 18px; padding-top: 66px; }
+  .steps .step::before { left: 18px; top: 18px; }
+}
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
-@media print { body::before, .top, .toc { display: none; } .doc { box-shadow: none; border: 0; } }
+@media print {
+  /* 인쇄는 늘 밝은 종이색으로(기기가 어두운 모드여도). 메뉴·바닥 줄·차례·인쇄 안내는 뺀다 */
+  :root { --base: #fff; --ink: #111; --ink2: #222; --ink3: #444; --line: #bbb; --g: #fff; --g2: #f4f4f4; --gl: #ccc; --acc: #DE4616; --acc-text: #9A2C06; --sh: none; }
+  html, body { background: #fff; color: #111; }
+  body { font-size: 12pt; line-height: 1.5; }
+  body::before, .top, .toc, .skip, footer.foot, .no-print { display: none !important; }
+  main { padding: 0; max-width: none; }
+  .doc, .card { box-shadow: none; border: 0; background: #fff; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .doc { padding: 0; max-width: none; }
+  a { color: #111; text-decoration: none; }
+  h2, h3 { break-after: avoid; }
+  table, tr, li { break-inside: avoid; }
+}
+@media print { .paper { font-size: 10pt; line-height: 1.42; }
+  .paper h1 { font-size: 20pt; margin: 0 0 4px; }
+  .paper h2 { font-size: 12.5pt; margin: 9px 0 3px; padding-top: 0; }
+  .paper .paper-head { padding-bottom: 6px; }
+  .paper .table-wrap { margin-bottom: 4px; }
+  .paper p, .paper li { margin-top: 0; margin-bottom: 3px; }
+  .paper .paper-lead { font-size: 11pt; }
+  .paper .checks li { padding: 2px 0 2px 24px; border: 0; }
+  .paper .checks li::before { top: 3px; width: 16px; height: 16px; font-size: 10px; }
+  .paper .table-wrap { border-radius: 0; }
+  .paper th, .paper td { padding: 3px 8px; font-size: 9.5pt; }
+  .paper-foot { margin-top: 8px; padding-top: 6px; }
+  @page { size: A4; margin: 10mm 13mm; }
+}
 .cta .note { margin-top: 14px; }
