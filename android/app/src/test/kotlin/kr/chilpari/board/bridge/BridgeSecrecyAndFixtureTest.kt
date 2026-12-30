@@ -72,6 +72,8 @@ class BridgeSecrecyAndFixtureTest {
         assertTrue(JSONObject(t.bridge.getSettings()!!).similar(JSONObject(s.getString("configured"))))
         t.screen = kr.chilpari.board.settings.ScreenSettings(2, 5, 7)
         assertTrue(JSONObject(t.bridge.getSettings()!!).similar(JSONObject(s.getString("configuredWithShownSeq"))))
+        t.screen = kr.chilpari.board.settings.ScreenSettings(2, 5, 7, "가명초등학교")
+        assertTrue(JSONObject(t.bridge.getSettings()!!).similar(JSONObject(s.getString("configuredWithSchool"))))
         t.screen = null
         assertTrue(s.isNull("notConfigured"))
         assertEquals(null, t.bridge.getSettings())
@@ -89,6 +91,10 @@ class BridgeSecrecyAndFixtureTest {
         assertTrue(JSONObject(t.bridge.getAppInfo()).similar(JSONObject(a.getString("volumeMuted"))))
         t.info = AppInfo(appVersion = "0.1.0")
         assertTrue(JSONObject(t.bridge.getAppInfo()).similar(JSONObject(a.getString("partial"))))
+        t.info = AppInfo(appVersion = "0.1.0", appUpdate = true)
+        assertTrue(JSONObject(t.bridge.getAppInfo()).similar(JSONObject(a.getString("updateAvailable"))))
+        t.info = AppInfo(appVersion = "0.1.0", appUpdate = false)
+        assertTrue(JSONObject(t.bridge.getAppInfo()).similar(JSONObject(a.getString("updateNone"))))
         t.info = AppInfo()
         assertEquals(a.getString("empty"), t.bridge.getAppInfo())
     }

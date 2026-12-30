@@ -1198,6 +1198,40 @@ test('앱 모드: B4는 getAppInfo의 값을 더 보이고, 값이 없는 항목
   assert.equal(p.els['diag-app'].hidden, true);
 });
 
+test('앱 모드: 앱에 새 버전이 있으면 연결 설정 단추에 새 버전 표시가 붙고, 없어지면 떨어진다(창은 띄우지 않는다)', () => {
+  const p = openApp({ appInfo: FIX.appInfo.updateAvailable });
+  const gear = p.els.gear;
+  assert.equal(gear.className, 'has-update');
+  assert.equal(gear.children.length, 1);
+  assert.equal(gear.children[0].className, 'upd');
+  assert.equal(gear.children[0].textContent, '새 버전');
+  assert.equal(gear.textContent, '연결 설정', '단추 이름은 그대로');
+  assert.equal(p.els.settings.hidden, true, '설정 창을 스스로 열지 않는다');
+  const refresh = named(p, 'refreshUpdateBadge');
+  assert.equal(intervals(p).find((t) => t.fn === refresh).ms, 10 * 60 * 1000);
+  p.bridge.appInfo = FIX.appInfo.updateNone; refresh();
+  assert.equal(gear.className, '');
+  assert.equal(gear.children.length, 0);
+  p.bridge.appInfo = FIX.appInfo.updateAvailable; refresh();
+  assert.equal(gear.children.length, 1);
+  refresh(); // 같은 상태면 다시 붙이지 않는다
+  assert.equal(gear.children.length, 1);
+  // 옛 앱(값 없음)·읽지 못함·참이 아닌 값은 표시하지 않는다
+  for (const v of [FIX.appInfo.partial, FIX.appInfo.empty, null, '{', JSON.stringify({ appUpdate: 'true' }), JSON.stringify({ appUpdate: 1 })]) {
+    const q = openApp({ appInfo: v });
+    assert.equal(q.els.gear.className, '', String(v));
+    assert.equal(q.els.gear.children.length, 0, String(v));
+  }
+  gear.fire('click');
+  assert.equal(p.bridge.of('openSettings').length, 1, '누르면 앱의 연결 설정 화면(업데이트 카드가 맨 위)');
+});
+
+test('웹 모드: 새 버전 표시를 부르지 않는다', () => {
+  const p = openPage({ stored: saved(1, 1) });
+  assert.equal(p.els.gear.className, '');
+  assert.ok(!intervals(p).some((t) => t.fn.name === 'refreshUpdateBadge'));
+});
+
 const TEST_SPEECH_ID = 'ffffffffffffffffffffffffffffffff';
 
 test('앱 모드 B4: 앱 값(API 레벨·배터리·표시 방식 포함)과 권한 안내 한 줄, 설정 화면 버튼', () => {

@@ -139,6 +139,21 @@ class SpeechSecrecyAndToneTest {
         assertEquals("같은 입력이면 같은 소리", pcm.toList(), ToneSynth.pcm().toList())
     }
 
+    /** 업데이트 확인 문구의 알림음: 호출 알림음보다 짧고 작고 낮아 헷갈리지 않는다(2026-12-30). */
+    @Test
+    fun updateChimeIsShorterSofterAndLowerThanCallTone() {
+        val call = ToneSynth.pcm()
+        val upd = ToneSynth.updatePcm()
+        assertEquals(ToneSynth.SAMPLE_RATE * ToneSynth.UPDATE_DURATION_MS / 1000, upd.size)
+        assertTrue(upd.size < call.size)
+        val peak = upd.maxOf { kotlin.math.abs(it.toInt()) }
+        assertTrue("소리가 있다", peak > 3_000)
+        assertTrue("호출 알림음보다 작다", peak < call.maxOf { kotlin.math.abs(it.toInt()) })
+        assertTrue("처음·끝은 0 가까이", kotlin.math.abs(upd.first().toInt()) < 500 && kotlin.math.abs(upd.last().toInt()) < 500)
+        fun crossingsPerSample(p: ShortArray) = (1 until p.size).count { (p[it - 1] < 0) != (p[it] < 0) }.toDouble() / p.size
+        assertTrue("더 낮은 음", crossingsPerSample(upd) < crossingsPerSample(call))
+    }
+
     @Test
     fun toneHasTwoDifferentPitches() {
         val pcm = ToneSynth.pcm()

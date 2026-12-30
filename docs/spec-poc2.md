@@ -71,6 +71,16 @@ server/BoardPage.html   앱 모드 표지와 다리 어댑터가 더해진 같�
 
 판단은 추측이 아니라 **스파이크 이슈(7장 S1 = #84)** 에서 폰과 에뮬레이터로 잰 결과로 한다. 스파이크의 완료 기준(요약): 오버레이 창 속 WebView의 `setInterval` 심장박동이 앱이 뒤에 있을 때, 다른 앱이 앞에 있을 때, 화면을 껐다 켤 때, Doze를 강제로 걸었을 때 얼마나 계속되는가, 서비스를 `am kill`해도 되살아나는가, `postVisualStateCallback`이 오버레이 창에서도 오는가, 다리 객체(`addJavascriptInterface`)가 `HtmlService`처럼 한 겹 감싼 iframe 안의 페이지에서도 보이는가. 결과가 나쁘면 이 구조를 접고 (a)나 (c)를 다시 비교한다(그 결정은 사용자).
 
+### 3-2a. 앱 안에서 구글 안내 줄 닫기 [결정] (2026-12-30 사용자 요청)
+
+보드 화면은 구글 Apps Script가 연 바깥 페이지(script.google.com) 안의 샌드박스 iframe에서 돈다. 바깥 페이지 위쪽에는 구글이 붙이는 안내 줄 `이 애플리케이션은 Google Apps Script 사용자가 만들었습니다`가 있고, 사람이 X를 누를 때까지 자리를 차지한다. 우리 화면(iframe)은 그 줄에 닿을 수 없다. 칠판 앱에서는 WebView를 앱이 쥐고 있으므로, 앱이 **사람이 하는 일 그대로** 그 줄의 닫기 단추를 대신 누른다.
+
+- 언제: WebView가 주 화면을 다 읽었을 때(`onPageFinished`), 그 주소가 **연결된 학교 서버의 보드 화면**(연결 코드 서버 주소와 프로토콜·호스트·경로가 같고 `page=board`, 호스트 script.google.com)일 때만. 다른 이동·다른 페이지에서는 하지 않는다.
+- 무엇을: 바깥 페이지(주 프레임)에서 `evaluateJavascript`로 짧은 스크립트 하나를 돌려 안내 줄(`#warning`, `.warning-banner-bar`) 안의 닫기 단추만 찾아 `click()`한다. 선택자는 여러 개를 차례로 보고(`#warning .warning-banner-close-icon` → `.warning-banner-bar .warning-banner-close-icon` → `#warning [role="button"][aria-label]` → `.warning-banner-bar [role="button"]`), 이미 접혔으면(`warning-banner-bar-hidden`) 누르지 않는다. 구글 스크립트가 줄을 늦게 채우므로 0·0.7·1.5·3·6·10초에 다시 보고, 누르거나 접힌 것을 보면 멈춘다.
+- 하지 않는 것: CSS로 숨기지 않고, 요소를 지우거나 스타일을 바꾸지 않으며, 안내 줄 밖의 구글 화면은 고르지 않는다. 스크립트는 예외를 밖으로 내지 않고 `clicked:<번호>`·`hidden`·`missing`·`error`만 돌려준다. 결과는 앱 로그(`banner dismiss result=… try=… ms=…`)에만 남는다.
+- 구조는 2026-12-30에 테스트 서버의 바깥 페이지와 구글 스크립트를 읽어 확인했다(닫기 단추는 `div.warning-banner-close-icon`, role=button, 누르면 `warning-banner-bar-hidden`이 붙어 접힌다). 구글이 구조를 바꾸면 `missing`이 남고 줄이 그대로 보일 뿐 화면은 깨지지 않는다.
+- 웹 보드(브라우저)에서는 하지 않는다. 규칙은 `host/BannerDismiss.kt`(JVM 시험 `BannerDismissTest`), 스크립트 글은 `tools/fixtures/banner-dismiss.js`와 같아야 하고 Node 시험(`tools/banner-dismiss.test.mjs`)이 가짜 DOM 여러 모양에서 돌려 본다.
+
 ### 3-3. 다리(bridge) 설계 [제안]
 
 **방식: `addJavascriptInterface`로 다리 객체를 심고, 화면이 그 객체를 당겨(pull) 쓴다.** 서비스가 화면으로 밀어 넣지 않는다(`evaluateJavascript`를 쓰지 않는다). 이유:
@@ -86,7 +96,7 @@ server/BoardPage.html   앱 모드 표지와 다리 어댑터가 더해진 같�
 
 | 함수 | 뜻 |
 |---|---|
-| `getSettings()` | JSON 문자열 `{grade, class}`(이어 받을 순번 `shownSeq`를 더해 줄 수 있다. 없으면 0. 선택: QR 연결 때 고른 학교 이름 `schoolName`을 실으면 대기 화면 머리줄 학급 표 앞에 보인다, 2026-12-30) 또는 `null`(연결 설정이 아직 없음). 토큰은 주지 않는다. 화면은 설정이 없으면 같은 주기로 다시 불러 설정이 끝나면 시작한다 |
+| `getSettings()` | JSON 문자열 `{grade, class}`(이어 받을 순번 `shownSeq`를 더해 줄 수 있다. 없으면 0. QR 연결 때 고른 학교 이름 `schoolName`을 머리줄 표시용으로 더해 줄 수 있다: 제어 문자를 뺀 20자 이하, 연결 코드로 연결했으면 없음. 화면은 대기 화면 머리줄 학급 표 앞에 보인다, 2026-12-30) 또는 `null`(연결 설정이 아직 없음). 토큰은 주지 않는다. 화면은 설정이 없으면 같은 주기로 다시 불러 설정이 끝나면 시작한다 |
 | `pageReady(shownSeq)` | 화면이 떴고 이 순번 이후부터 받겠다는 알림. 서비스는 커서를 맞춘다 |
 | `takeEvents()` | 쌓인 사건을 JSON 문자열(배열)로 가져가고 비운다. 화면이 약 250ms마다 부른다(`step()`과 같은 주기) |
 | `reportShown(callId)` | 화면이 이 호출을 **실제로 그렸다**는 알림. 서비스가 화면 가시성을 확인한 뒤에만 `DISPLAYED`를 보고한다(3-9) |
@@ -95,7 +105,7 @@ server/BoardPage.html   앱 모드 표지와 다리 어댑터가 더해진 같�
 | `speak(callId, text, repeat)` | 알림음 한 번 뒤 문장을 `repeat`번 읽는다(3-5). 읽던 것이 있으면 멈추고 새로 시작한다(화면은 새 호출 앞에서 `stopSpeech`를 따로 부르지 않는다). 문장은 화면의 `core/tts-text.js`가 호출 한 건에 한 번 만든다 |
 | `stopSpeech()` | 읽던 음성과 알림음을 멈춘다(터치로 닫을 때) |
 | `setCallVisible(visible)` | 호출 화면이 떴다/닫혔다. 서비스는 창 크기를 바꾼다 |
-| `getAppInfo()` | B4에 보일 값의 JSON 문자열. 화면은 `appVersion`, `androidVersion`, `apiLevel`(짧은 영숫자 글자), `overlayPermission`, `batteryOptimizationExempt`, `notificationPermission`(불리언), `soundState`, `voiceState`(`ok`/`novoice`), `hostMode`(`overlay`/`activity`/`none`)만 읽고 모양이 다른 값과 다른 항목은 보이지 않는다. 값을 모르는 항목은 생략한다(`soundState`는 기기 음량을 알 수 없어 앱이 채우지 않는다). 토큰·주소·이름·메시지·장소 없음. 화면은 권한이 `false`인 항목마다 한 줄 안내와 [권한 허용하기] 버튼(별도 권한 함수 없이 같은 `openSettings()`)을 보인다. 빠진 권한이 있으면 `openSettings()`가 여는 화면이 네이티브 권한 화면(`ui/PermissionSetupActivity`, [연결 설정 열기] 단추 포함)이고, 다 있으면 연결 설정 화면이다(2026-12-24) |
+| `getAppInfo()` | B4에 보일 값의 JSON 문자열. 화면은 `appVersion`, `androidVersion`, `apiLevel`(짧은 영숫자 글자), `overlayPermission`, `batteryOptimizationExempt`, `notificationPermission`(불리언), `soundState`, `voiceState`(`ok`/`novoice`), `hostMode`(`overlay`/`activity`/`none`)만 읽고 모양이 다른 값과 다른 항목은 보이지 않는다. 값을 모르는 항목은 생략한다(`soundState`는 기기 음량을 알 수 없어 앱이 채우지 않는다). 토큰·주소·이름·메시지·장소 없음. 화면은 권한이 `false`인 항목마다 한 줄 안내와 [권한 허용하기] 버튼(별도 권한 함수 없이 같은 `openSettings()`)을 보인다. 빠진 권한이 있으면 `openSettings()`가 여는 화면이 네이티브 권한 화면(`ui/PermissionSetupActivity`, [연결 설정 열기] 단추 포함)이고, 다 있으면 연결 설정 화면이다(2026-12-24). `appUpdate`(불리언, 2026-12-30)는 앱이 하루 한 번 조용히 본 새 앱 판이 있는가이고, 화면은 참일 때만 바닥 줄 `연결 설정` 단추에 `새 버전` 표시를 붙인다(3-10) |
 | `getInfoToken()` | 급식·학사일정(`boardInfo(토큰, 학년, 반, weekOffset)`(weekOffset은 기본 주 기준 정수 -26~26), #92·#131·#138)을 부를 토큰 글자(64자 소문자 16진수) 또는 `null`(연결 코드가 없거나 읽지 못함). 화면은 `google.script.run`으로 웹 보드와 똑같이 `boardInfo`를 직접 부르고(`doPost`는 쓰지 않는다), 토큰은 부르는 자리의 지역 변수로만 쓴다: `localStorage`·진단 화면·복사 보고서·콘솔·`getAppInfo`·다른 다리 호출에 넣지 않는다. 서비스도 로그에 남기지 않고, 부를 때마다 저장소에서 새로 읽어 연결 코드가 바뀌거나 지워지면 바로 따라간다(화면은 `INFO_REFRESH_MS`마다 다시 부르고, `null`이면 급식을 숨긴다). 실패·설정 없음·토큰 거부는 조용히 숨기고 호출 처리에는 영향이 없다. 다리는 보드 화면 주소만 열도록 막혀 있는 WebView(`NavigationPolicy`)에만 심겨 있다 |
 | `openSettings()` | 네이티브 연결 설정(B1)을 연다 |
 
@@ -203,6 +213,9 @@ Kotlin으로 쓰는 순수 로직은 **통신과 보고 쪽 작은 부분뿐**�
   - 설치 방식: PackageInstaller 세션. FileProvider + `ACTION_VIEW`보다 파일을 다른 앱에 내보일 필요가 없고(제공자·URI 권한 없음), 취소·서명 충돌·저장 공간 부족을 상태 값으로 돌려받아 쉬운 말로 보일 수 있으며, `ACTION_INSTALL_PACKAGE`는 API 29부터 쓰지 말라고 된 길이라서다. 결과는 비공개 수신기(`InstallResultReceiver`, exported=false)로 받는다.
   - 조용한 확인: 앱을 켤 때(연결돼 있으면) 하루 한 번 백그라운드에서 확인해 기기 안 기록(`noBackupFilesDir/update_check.json`)만 남기고, 연결 설정 화면이 그 기록으로 `새 버전 있음`을 보인다. 창·알림을 띄우지 않아 호출 표시를 방해하지 않는다. 연결 설정 화면을 열 때도 하루가 지났으면 확인한다.
   - 시험판(디버그 빌드)은 서명이 달라 덮어 설치가 안 되므로 확인만 하고 설치 단추 대신 `정식판으로 직접 바꿔 설치하세요`를 보인다.
+  - **찾기 쉽게·끝난 것을 알게**(2026-12-30 A13 현장, 앱 0.2.3): 조용한 확인이 지금보다 높은 판을 봤으면 다리 `getAppInfo`의 `appUpdate: true`로 알리고, 보드 화면이 바닥 줄 `연결 설정` 단추에 `새 버전` 표시를 붙인다(10분마다 다시 읽음, 창·알림 없음). 그때 연결 설정 화면은 `앱 업데이트` 카드를 맨 위에 둔다. 새 판이 없으면 카드는 제자리이고 위쪽의 [앱 업데이트 ↓]로 내려간다. 칠판은 며칠씩 켜 두므로 서비스가 6시간마다 '하루 한 번' 확인을 부른다.
+  - 업데이트 뒤: 새 판의 코드가 `MY_PACKAGE_REPLACED`를 받으면 기기 안 기록(`noBackupFilesDir/app_version.json`, versionCode·버전 이름·시각만)으로 **versionCode가 정말 올라갔는지** 보고, 올라갔을 때만 칠판 화면 위에 `새 버전으로 업데이트했습니다 (X.Y.Z)`를 6초 띄우고 짧은 알림음(호출 알림음보다 낮고 작고 짧다)을 한 번 낸다. 호출 화면이 떠 있으면 문구와 소리를 미루고, 한 번 보이면 다시 보이지 않으며, 24시간 안에 칠판 화면이 열리지 않으면 버린다. 기록이 없는 첫 판(0.2.2 → 0.2.3)은 패키지 관리자의 `lastUpdateTime`이 `firstInstallTime`보다 뒤이고 10분 안일 때만 업데이트로 본다. 이 앱의 [새 버전 설치]로 바뀐 것(`getInstallSourceInfo`의 설치 시작 앱이 이 앱)이고 연결돼 있으면 칠판 화면을 다시 앞에 띄운다(백그라운드에서 막히면 다음에 열 때 문구가 보인다). 규칙은 `update/PostUpdate.kt`(JVM 표 시험 `PostUpdateTest`).
+  - 에뮬레이터 끝까지 시험: `ANDROID_SERIAL=emulator-<포트> tools/android/update-e2e.sh`. debug 빌드에만 있는 속성(`chilpariReleaseBaseUrl`: 이 Mac의 루프백 가짜 최신판 폴더, `chilpariTestVersionCode`·`Name`: 새 판 번호)으로 같은 debug 서명의 두 APK를 만들어 확인 → 표시 → 설치 → 다시 켜짐 → 문구를 본다. release 빌드에는 이 속성이 들어가지 않는다.
   - 규칙(정보 해석, 버전 비교, sha256 대조, 하루 한 번, 상태 전이)은 `update/`의 Android 없는 Kotlin(`ReleaseInfo.kt`, `UpdateMachine.kt`, `ReleaseHttp.kt`)이고 JVM 표 시험(`ReleaseInfoTest`, `UpdateMachineTest`, `ReleaseHttpTest`)이 있다. 칠판 확인은 `docs/board-check.md` 10장.
 - release 점검 단계가 매니페스트·설정을 검사한다: `allowBackup=false`, 평문 HTTP 없음, debug 입구 없음.
 

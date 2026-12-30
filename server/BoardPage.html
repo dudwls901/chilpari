@@ -236,6 +236,9 @@
   #bottom button#sound-btn { background: var(--acc); color: var(--acc-ink); border-color: transparent; font-weight: 700; flex: none; }
   /* 수업 링크 단추: 그 학급에 링크가 있을 때만 보인다. 포인트 색 테두리로 눈에 띄되 덮지 않는다 */
   #bottom button#link-btn { flex: none; background: rgba(var(--acc-rgb), .16); color: var(--acc-text); border: 2px solid var(--acc); font-weight: 700; }
+  /* 앱에 새 버전이 있을 때 연결 설정 단추의 표시(앱 모드만). 창을 띄우지 않고 단추에만 붙는다 */
+  #bottom button#gear.has-update { border: 2px solid var(--acc); color: var(--acc-text); font-weight: 700; }
+  #gear .upd { display: inline-block; margin-left: 10px; padding: 2px 12px; border-radius: 16px; background: var(--acc); color: var(--acc-ink); font-size: 18px; font-weight: 700; vertical-align: middle; }
 
   /* ===== 배치 A: 히어로 ===== */
   html[data-lay="a"] #canvas { grid-template-columns: 640px 1fr 1fr; grid-template-rows: 232px 1fr 300px 64px; grid-template-areas: "clk strip strip" "now week week" "notice meal ev" "foot foot foot";
@@ -928,6 +931,23 @@
   $('save-btn').addEventListener('click', saveForm);
   $('cancel-btn').addEventListener('click', function () { if (settings) startStandby(); });
   $('gear').addEventListener('click', openSettings);
+  // 연결 설정 단추의 '새 버전' 표시(2026-12-30 현장: 앱 업데이트 카드를 찾지 못했다). 앱이 하루 한 번 조용히 본 새 앱 판이 있으면
+  // 단추에 작은 표시를 붙인다(다리 getAppInfo의 appUpdate). 창·알림은 띄우지 않는다. 웹 모드와 옛 앱(값 없음)에서는 아무것도 붙지 않는다.
+  var UPDATE_BADGE_MS = 10 * 60 * 1000;
+  var updateBadgeOn = false;
+  function refreshUpdateBadge() {
+    var info = bridgeJson(bridgeCall('getAppInfo'));
+    var on = !!(info && typeof info === 'object' && info.appUpdate === true);
+    if (on === updateBadgeOn) return;
+    updateBadgeOn = on;
+    var g = $('gear');
+    g.className = on ? 'has-update' : '';
+    g.textContent = ''; // 붙였던 표시를 떼고
+    g.textContent = '연결 설정';
+    if (on) { var u = document.createElement('span'); u.className = 'upd'; u.textContent = '새 버전'; g.appendChild(u); }
+    try { if (typeof g.setAttribute === 'function') g.setAttribute('aria-label', on ? '설정, 앱 새 버전 있음' : '설정'); } catch (e) { /* 읽어 주는 이름만 */ }
+  }
+  if (appMode) { refreshUpdateBadge(); setInterval(refreshUpdateBadge, UPDATE_BADGE_MS); }
   $('sound-btn').addEventListener('click', startSound);
   $('app-setup-btn').addEventListener('click', function () { bridgeCall('openSettings'); });
 

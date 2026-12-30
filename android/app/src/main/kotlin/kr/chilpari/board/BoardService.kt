@@ -61,6 +61,8 @@ import kr.chilpari.board.signal.SignalEvent
 import kr.chilpari.board.signal.SignalHub
 import kr.chilpari.board.signal.SignalPollerObserver
 import kr.chilpari.board.signal.SystemSignalWatchers
+import kr.chilpari.board.update.AndroidPostUpdate
+import kr.chilpari.board.update.AndroidUpdater
 
 /**
  * 폴링 포그라운드 서비스(spec-poc2 3-4). 시스템 콜백을 [ServiceController]에 넘기기만 하는 얇은 껍데기다.
@@ -75,6 +77,18 @@ class BoardService : Service() {
     private var host: MainThreadHost? = null
     private var speech: AndroidSpeech? = null
     private var watchdog: AndroidWatchdogAlarm? = null
+    private val updateMain = Handler(Looper.getMainLooper())
+
+    /**
+     * 칠판은 며칠씩 켜 두므로 앱 화면이 새로 열릴 때만 확인하면 새 판을 늦게 안다. 몇 시간마다 '하루 한 번' 조용한 확인을 불러
+     * (하루가 안 지났으면 아무것도 하지 않는다) 바닥 줄의 `새 버전` 표시가 따라가게 한다. 창·알림·설치는 없다.
+     */
+    private val quietCheck = object : Runnable {
+        override fun run() {
+            AndroidUpdater.checkQuietlyIfDue(this@BoardService)
+            updateMain.postDelayed(this, QUIET_CHECK_EVERY_MS)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -88,6 +102,8 @@ class BoardService : Service() {
         val alarm = AndroidWatchdogAlarm(this, log).also { watchdog = it }
         val signals = SignalHub.sink(this)
         signals.record(SignalEvent.ServiceStart)
+        AndroidPostUpdate.sync(this) // 업데이트 뒤 첫 실행이면 확인 문구를 남긴다(칠판 화면이 열릴 때 보인다)
+        updateMain.postDelayed(quietCheck, QUIET_CHECK_FIRST_MS)
         watchers = SystemSignalWatchers(this, signals, SignalHub.gate(this), foregroundAllowed = debuggable).also { it.start() }
         val hostParts = buildHost(store, log, main, debuggable)
         host = hostParts?.host
@@ -191,6 +207,7 @@ class BoardService : Service() {
     }
 
     override fun onDestroy() {
+        updateMain.removeCallbacks(quietCheck)
         watchers?.stop()
         watchers = null
         SignalHub.sink(this).record(SignalEvent.ServiceStop)
@@ -206,6 +223,8 @@ class BoardService : Service() {
 
     companion object {
         private const val TAG = "ChilpariService"
+        private const val QUIET_CHECK_FIRST_MS = 60_000L
+        private const val QUIET_CHECK_EVERY_MS = 6L * 60 * 60 * 1000
 
         /** `startForegroundService`로 시작한다. 시스템이 지금 시작을 허락하지 않으면(백그라운드 제한) false. */
         fun start(context: Context): Boolean = try {

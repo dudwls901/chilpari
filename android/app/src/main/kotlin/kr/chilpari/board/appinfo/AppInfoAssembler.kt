@@ -35,6 +35,9 @@ interface AppFacts {
 
     /** 알림 음량(앱이 화면을 못 띄울 때의 알림 소리). 못 읽으면 null. */
     fun notificationVolume(): VolumeLevel?
+
+    /** 조용한 확인이 지금보다 높은 앱 판을 봤는가([kr.chilpari.board.update.UpdateBadge]). 못 읽으면 null. */
+    fun appUpdate(): Boolean? = null
 }
 
 /** 음량 한 단계 값. [current]는 0..[max]. */
@@ -60,6 +63,7 @@ class AppInfoAssembler(private val facts: AppFacts) : AppInfoPort {
         hostMode = safe { facts.hostMode() },
         mediaVolume = safe { facts.mediaVolume()?.wire() },
         notificationVolume = safe { facts.notificationVolume()?.wire() },
+        appUpdate = safe { facts.appUpdate() },
     )
 
     private fun <T> safe(read: () -> T?): T? = try {

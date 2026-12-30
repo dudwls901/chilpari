@@ -29,7 +29,10 @@ class MainThreadHost(private val controller: HostController, private val poster:
         mode = controller.mode()
     }
 
-    override fun setCallVisible(visible: Boolean) = onMain { controller.setCallVisible(visible) }
+    override fun setCallVisible(visible: Boolean) {
+        kr.chilpari.board.update.CallScreen.visible = visible // 업데이트 확인 문구·알림음이 호출 중에 나오지 않게
+        onMain { controller.setCallVisible(visible) }
+    }
 
     override fun openSettings() = onMain { controller.openSettings() }
 
@@ -38,14 +41,20 @@ class MainThreadHost(private val controller: HostController, private val poster:
 
     fun start() = onMain { controller.start() }
 
-    fun stop() = onMain { controller.stop() }
+    fun stop() {
+        kr.chilpari.board.update.CallScreen.visible = false
+        onMain { controller.stop() }
+    }
 
     /** 앱 화면이 앞으로 오거나 벗어났다, 또는 권한이 바뀌었을 수 있다. */
     fun refresh() = onMain { controller.refresh() }
 
     fun onCallArrived() = onMain { controller.onCallArrived() }
 
-    fun onRendererGone() = onMain { controller.onRendererGone() }
+    fun onRendererGone() {
+        kr.chilpari.board.update.CallScreen.visible = false // 화면을 다시 만들면 작은 창(호출 화면 없음)에서 시작한다
+        onMain { controller.onRendererGone() }
+    }
 }
 
 /** 폴러가 새 호출을 받았다고 알리면 호스트에 알린다(화면에 못 띄울 때의 소리·알림용). 호출 내용은 지나가지 않는다. */
