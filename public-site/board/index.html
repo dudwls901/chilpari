@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="칠팔이 칠판 앱을 쓸 수 없을 때 칠판 브라우저에서 바로 쓰는 웹 칠판 화면. 학교를 찾아 누르면 우리 학교 서버의 칠판 화면이 열립니다.">
+<title>앱 없이 웹으로 쓰기 · 칠팔이</title>
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="board.css">
+<script src="config.js" defer></script>
+<script src="board.js" defer></script>
+</head>
+<body>
+<!--
+  웹 칠판 입구 (2026-12-31 결정, docs/decisions.md). 칠판 앱을 쓸 수 없을 때(설치가 막힘, 대기 화면이 안 뜸) 칠판 브라우저에서 연다.
+  - 학교 이름 검색어만 공개 학교 목록(server/Directory.js의 DIRECTORY_URL, 빌드가 config.js로 만든다)에 GET으로 보낸다.
+  - 학교를 누르면 그 학교 서버 주소 + ?page=board로 이 창을 옮긴다. 학년·반 → QR 연결은 학교 서버의 웹 칠판이 한다.
+  - 토큰·열쇠·학생 정보는 없다. 고른 학교(이름·공개 서버 주소)만 이 브라우저의 localStorage에 둔다(다음에 바로 열기).
+-->
+{{SITE_HEADER}}
+<main id="main">
+  <section class="page-head" aria-labelledby="board-title">
+    <span class="kicker">칠판 · 앱을 쓸 수 없을 때</span>
+    <h1 id="board-title">앱 없이 웹으로 칠판 쓰기</h1>
+    <p class="lead">칠판 앱을 설치할 수 없거나 앱 화면이 뜨지 않으면, 칠판 브라우저에서 바로 씁니다. 학교를 찾아 누르면 우리 학교 서버의 칠판 화면이 열리고, <strong>학년 → 반</strong>을 고르면 QR이 뜹니다. 선생님 폰의 교사용 웹에서 <strong>승인</strong>하면 끝입니다.</p>
+  </section>
+
+  <section class="card entry" aria-labelledby="find-title">
+    <h2 id="find-title">우리 학교 찾기</h2>
+    <div id="last" class="last" hidden>
+      <p>지난번에 연 학교: <strong id="last-name"></strong></p>
+      <div class="btns"><a id="last-open" class="btn" href="#find-title">이 학교 칠판 열기</a></div>
+    </div>
+    <form id="find" class="find" autocomplete="off">
+      <label for="q">학교 이름 (두 글자 이상)</label>
+      <div class="row">
+        <input id="q" name="q" type="search" inputmode="search" maxlength="20" placeholder="예: 샘플중" required>
+        <button id="go" class="btn" type="submit">찾기</button>
+      </div>
+    </form>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+    <ul id="results" class="results" aria-label="찾은 학교"></ul>
+    <noscript><p class="status bad">이 브라우저에서 스크립트가 꺼져 있어 학교를 찾을 수 없습니다. 학교 관리자 선생님께 학교 서버 주소를 받아 주소 끝에 <code>?page=board</code>를 붙여 여세요.</p></noscript>
+    <p class="note">학교가 안 나오면 학교 관리자 선생님이 시트 메뉴 <strong>칠팔이 → 처음 설정</strong>의 <strong>학교 등록</strong>을 마쳐야 합니다. 이 페이지는 검색어만 공개 학교 목록에 보냅니다.</p>
+  </section>
+
+  <section class="section" aria-labelledby="diff-title">
+    <h2 id="diff-title">앱과 다른 점</h2>
+    <div class="grid">
+      <article class="card">
+        <h3>브라우저를 켜 두기</h3>
+        <p>호출은 칠판 화면이 브라우저에 열려 있을 때만 뜹니다. 칠판을 켤 때 저절로 열리지 않으니 다시 켜면 이 페이지나 즐겨찾기로 엽니다. 한 번 연결하면 같은 브라우저에서는 다시 승인하지 않아도 됩니다.</p>
+      </article>
+      <article class="card">
+        <h3>소리 켜기</h3>
+        <p>브라우저는 화면을 한 번 눌러야 소리를 냅니다. 칠판 화면 아래의 <strong>시작하기 (소리 켜기)</strong>를 한 번 누르세요.</p>
+      </article>
+      <article class="card">
+        <h3>앱이 있으면</h3>
+        <p>앱이 깔려 있고 연결돼 있으면 앱의 <strong>연결 설정 → 웹으로 열기</strong>(또는 알림창의 <strong>웹으로 열기</strong>)가 다시 연결하지 않고 바로 엽니다. 앱과 브라우저를 함께 켜 두면 호출이 두 번 뜰 수 있습니다.</p>
+      </article>
+    </div>
+  </section>
+</main>
+{{SITE_FOOTER}}
+</body>
+</html>
