@@ -35,6 +35,7 @@
 | `class-link.js` | 수업 링크: 주소 검사·정리(`normalizeLink`, http(s)만·500자·사용자 정보 거부·한글 경로 인코딩), 칠판에 보일 주소(`displayAddress`), 끝 시각(`linkWindow`: 그 교시 뒤 쉬는 시간 끝, 마지막 교시 +10분, 종 시간 없으면 50분, 23:59까지), 저장 글자·키, 보드·교사 응답 모양, 칠판 상태(단추로 켜고 끄기·만료). 화면용 묶음에도 들어간다 | design-class-link.md |
 | `shortcut.js` | 교사용 웹 바로가기 만들기: User-Agent로 기기·브라우저·앱 안 브라우저 판별(`detectDevice`), 바로가기 창인지(`isInstalledMode`), 기기별 안내(`shortcutPlan`), 윈도우 `.url`·맥 `.webloc` 파일 글, 앱 안 브라우저에서 바깥 브라우저로 넘기는 주소(`kakaotalk://`, `intent://`). 화면용 묶음에 들어간다 | design-teacher-shortcut.md |
 | `handover-bundle.js` | 데이터 이전 묶음: 넣는 값(허용 목록)·빼는 값, 모양·버전·크기 검사(`validateBundle`), 미리보기 숫자, 새 서버 쓰기 계획(`planRestore`: 덮어쓰기 확인, 지울 키, 공지 번호, `SEQ_FLOOR`), 백업 알림 판단. 화면용 묶음에 들어간다 | design-handover.md 2-1, 10장 2단계 |
+| `handover.js` | 데이터 이전 ① 담당자 바꾸기: 상황 판단(`judgeSituation`: 주인 바뀜·옮김 상태·보통·모름), 시트를 열 때 알림 판단(시트 주인에게만), 마무리하기 화면 줄, 실행 계정 확인값 `RUN_AS_PROBE`의 모양(메뉴가 적고 웹앱이 같은 확인값에만 한 번 답함), 이메일 대신 쓰는 해시의 입력(스크립트 ID 섞음) | design-handover.md 3장, 10장 1단계 |
 | `backup-crypto.js` | 백업 파일 잠그기·풀기(PBKDF2-SHA256 600,000번 + AES-256-GCM, 머리는 AAD, WebCrypto는 인자), 비밀번호 규칙, 파일 이름. 화면용 묶음에 들어간다(데이터 이전 창) | design-handover.md 6장, 10장 3단계 |
 | `permission.js` | 관리 함수 실행자가 시트 편집자인지(`isSheetEditor`) | 5-4 |
 | `directory-link.js` | 학교 서버와 공개 학교 목록 서비스(`directory/`)가 함께 쓰는 약속: 웹앱 주소·확인값·등록 비밀 모양, `?page=listcheck` 답, 검색어 정리, 메뉴 안내 문구. 목록 서비스의 순수 로직은 `directory/core/directory.js` | spec-board-pairing 8장 |

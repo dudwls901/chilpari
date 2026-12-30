@@ -115,7 +115,12 @@ test('buildUpdateFragment·parseUpdateFragment: 스크립트 ID·배포 ID·버�
   const SID = 'S'.repeat(30) + '_-x';
   const frag = buildUpdateFragment({ scriptId: SID, deploymentIds: [ID], version: '0.2.0' });
   assert.equal(frag, `#s=${SID}&d=${ID}&v=0.2.0`);
-  assert.deepEqual(parseUpdateFragment(frag), { ok: true, scriptId: SID, deploymentIds: [ID], version: '0.2.0' });
+  assert.deepEqual(parseUpdateFragment(frag), { ok: true, scriptId: SID, deploymentIds: [ID], version: '0.2.0', mode: 'update' });
+  // 데이터 이전 ① 담당자 바꾸기: m=owner (docs/design-handover.md 3-2)
+  const owner = buildUpdateFragment({ scriptId: SID, deploymentIds: [ID], version: '0.2.0', mode: 'owner' });
+  assert.equal(owner, `#s=${SID}&d=${ID}&v=0.2.0&m=owner`);
+  assert.deepEqual(parseUpdateFragment(owner), { ok: true, scriptId: SID, deploymentIds: [ID], version: '0.2.0', mode: 'owner' });
+  assert.equal(buildUpdateFragment({ scriptId: SID, version: '0.2.0', mode: 'other' }), null, '모르는 모드');
   assert.equal(buildUpdateFragment({ scriptId: SID, version: '0.2.0' }), `#s=${SID}&v=0.2.0`, '배포 ID를 모르면 넣지 않는다');
   assert.deepEqual(parseUpdateFragment(`#s=${SID}&v=0.2.0`).deploymentIds, []);
   for (const bad of [{ scriptId: 'short', version: '0.2.0' }, { scriptId: SID, version: '1.2' }, { scriptId: SID, version: '0.2.0', deploymentIds: ['a/b'] }, { scriptId: SID + '&x=1', version: '0.2.0' }]) assert.equal(buildUpdateFragment(bad), null, JSON.stringify(bad));
@@ -125,6 +130,7 @@ test('buildUpdateFragment·parseUpdateFragment: 스크립트 ID·배포 ID·버�
     [`#s=${SID}&v=0.2.0&x=1`, 'format'], [`#s=${SID}&s=${SID}&v=0.2.0`, 'format'],
     [`#s=${SID}&v=0.2.0&d=${ID}&d=${ID}`, 'format'], [`#s=${SID}&v=0.2.0&d=<x>`, 'format'],
     [`#s=${SID}&v=0.2.0&d`, 'format'], [`s=${SID}&v=0.2.0`, 'format'], ['#' + 'a'.repeat(2001), 'format'],
+    [`#s=${SID}&v=0.2.0&m=update`, 'format'], [`#s=${SID}&v=0.2.0&m=x`, 'format'], [`#s=${SID}&v=0.2.0&m=owner&m=owner`, 'format'],
     [`#s=${SID}&v=0.2.0&` + [1, 2, 3, 4, 5, 6].map((i) => `d=${ID}${i}`).join('&'), 'format'],
   ];
   for (const [hash, reason] of table) assert.deepEqual(parseUpdateFragment(hash), { ok: false, reason }, String(hash).slice(0, 50));

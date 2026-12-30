@@ -157,21 +157,27 @@ export function deploymentIdFromUrl(url) {
 // 모양: #s=<스크립트 ID>&d=<배포 ID>[&d=<배포 ID>...]&v=<지금 버전>. d는 0~5개(모르면 없음: 페이지가 웹앱 배포가 하나뿐일 때만 그것을 쓴다)
 // 조각은 브라우저가 서버로 보내지 않는다. 그래도 학교를 알아볼 값은 이 셋뿐이다.
 
+// mode: 'update'(서버 업데이트, 기본) | 'owner'(데이터 이전 ① 담당자 바꾸기: 새 주인이 같은 배포를 새 버전으로, docs/design-handover.md 3-2).
+// 'owner'면 끝에 &m=owner를 붙인다. 이 값을 모르는 옛 업데이트 페이지는 링크를 통째로 거절한다(반쯤 믿지 않는다)
+export const UPDATE_MODES = Object.freeze(['update', 'owner']);
+
 // 학교 서버가 만든다. 모양이 틀린 값이 있으면 null
-export function buildUpdateFragment({ scriptId, deploymentIds = [], version }) {
+export function buildUpdateFragment({ scriptId, deploymentIds = [], version, mode = 'update' }) {
   if (typeof scriptId !== 'string' || !SCRIPT_ID_RE.test(scriptId) || !VERSION_RE.test(String(version))) return null;
+  if (UPDATE_MODES.indexOf(mode) < 0) return null;
   const ids = Array.isArray(deploymentIds) ? deploymentIds : [];
   if (ids.length > MAX_FRAGMENT_DEPLOYMENTS || ids.some((d) => typeof d !== 'string' || !DEPLOYMENT_ID_RE.test(d))) return null;
-  return '#' + ['s=' + scriptId, ...ids.map((d) => 'd=' + d), 'v=' + version].join('&');
+  return '#' + ['s=' + scriptId, ...ids.map((d) => 'd=' + d), 'v=' + version, ...(mode === 'owner' ? ['m=owner'] : [])].join('&');
 }
 
-// 업데이트 페이지가 읽는다(location.hash). 결과 { ok: true, scriptId, deploymentIds, version } 또는 { ok: false, reason: 'empty'|'format' }
+// 업데이트 페이지가 읽는다(location.hash). 결과 { ok: true, scriptId, deploymentIds, version, mode } 또는 { ok: false, reason: 'empty'|'format' }
 // 모르는 이름·겹친 이름·모양이 틀린 값이 하나라도 있으면 통째로 거절한다(손으로 고친 링크를 반쯤 믿지 않는다)
 export function parseUpdateFragment(hash) {
   if (typeof hash !== 'string' || hash === '' || hash === '#') return { ok: false, reason: 'empty' };
   if (hash.length > 2000 || hash[0] !== '#') return { ok: false, reason: 'format' };
   let scriptId = null;
   let version = null;
+  let mode = null;
   const deploymentIds = [];
   for (const part of hash.slice(1).split('&')) {
     const i = part.indexOf('=');
@@ -180,9 +186,10 @@ export function parseUpdateFragment(hash) {
     const value = part.slice(i + 1);
     if (key === 's' && scriptId === null && SCRIPT_ID_RE.test(value)) scriptId = value;
     else if (key === 'v' && version === null && VERSION_RE.test(value)) version = value;
+    else if (key === 'm' && mode === null && value === 'owner') mode = value;
     else if (key === 'd' && DEPLOYMENT_ID_RE.test(value) && deploymentIds.indexOf(value) < 0 && deploymentIds.length < MAX_FRAGMENT_DEPLOYMENTS) deploymentIds.push(value);
     else return { ok: false, reason: 'format' };
   }
   if (scriptId === null || version === null) return { ok: false, reason: 'format' };
-  return { ok: true, scriptId, deploymentIds, version };
+  return { ok: true, scriptId, deploymentIds, version, mode: mode ?? 'update' };
 }

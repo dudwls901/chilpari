@@ -3926,6 +3926,128 @@ function readCandidates(res) {
 return { LISTCHECK_PREFIX, LISTCHECK_NONCE_SEC, SEARCH_MIN, SEARCH_MAX, SEARCH_LIMIT, isWebAppUrl, isNonce, isSecret, isSchoolCode, makeNonce, makeSecret, listcheckUrl, listcheckReply, isListcheckOk, normalizeSearchQuery, directoryNotice, schoolLabel, registerConfirmText, readCandidates };
 })();
 
+const handover_ = (() => {
+// 데이터 이전 ① 담당자 바꾸기의 상황 판단 (docs/design-handover.md 3장, 10장 1단계).
+// 같은 시트의 주인이 바뀌면 데이터는 그대로이고, "누구 계정으로 실행되는가" 둘만 새 주인으로 옮기면 된다: 웹앱 배포와 정리 작업 트리거.
+// 이 파일은 그 판단(주인 바뀜 / 옮김 상태 / 보통)과 실행 계정 확인값(RUN_AS_PROBE)의 모양, 화면 문구를 담은 순수 함수다.
+//
+// 규칙 (절대 규칙 2)
+// - 계정은 이메일이 아니라 해시로만 비교한다: SHA-256('chilpari-runas|<스크립트 ID>|<소문자 이메일>')의 16진수.
+//   해시는 이 학교의 Script Properties(RUN_AS_HASH, RUN_AS_PROBE)에만 두고, 응답·창·로그·개발자 쪽 어디에도 내보내지 않는다.
+//   스크립트 ID를 섞어 다른 학교 서버의 해시와 맞대어 볼 수 없게 한다.
+// - 웹앱의 ?page=listcheck&o=1은 시트 메뉴가 먼저 적어 둔 확인값(기한 안, 아직 답이 없음)이 있을 때만 해시를 적는다.
+//   그래서 바깥에서 아무 값으로 불러도 Script Properties가 바뀌지 않는다. 응답 본문은 지금과 같다(해시를 싣지 않는다).
+
+const RUN_AS_PROBE_SEC = 300; // 확인값 기한 5분 (설계 3-4)
+const RUN_AS_SEEN_SEC = 3600; // 웹앱이 자기 실행 계정 해시를 다시 적는 간격(캐시). 바뀐 때만 Script Properties에 쓴다
+const NONCE_RE = /^[0-9a-f]{32}$/;
+const HASH_RE = /^[0-9a-f]{64}$/;
+
+const isRunAsHash = (s) => typeof s === 'string' && HASH_RE.test(s);
+
+// 해시에 넣을 글. 이메일이 비면(단순 트리거 등에서 구글이 이메일을 주지 않을 때) null
+function runAsDigestInput(scriptId, email) {
+  const e = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (e === '' || e.indexOf('@') < 1 || typeof scriptId !== 'string' || scriptId === '') return null;
+  return 'chilpari-runas|' + scriptId + '|' + e;
+}
+
+// ---- 확인값 RUN_AS_PROBE ----
+// 모양: '<확인값 32자>|<기한 ms>' (메뉴가 적음, 답 기다림) → '<확인값>|<기한 ms>|<해시>' (웹앱이 답함)
+
+function probePending(nonce, nowMs) {
+  if (!NONCE_RE.test(String(nonce)) || !Number.isFinite(nowMs)) return null;
+  return nonce + '|' + (nowMs + RUN_AS_PROBE_SEC * 1000);
+}
+
+// 결과 { nonce, exp, hash(답이 없으면 null) } 또는 null(모양 틀림·기한 지남)
+function parseProbe(raw, nowMs) {
+  if (typeof raw !== 'string' || raw.length > 200) return null;
+  const parts = raw.split('|');
+  if (parts.length < 2 || parts.length > 3 || !NONCE_RE.test(parts[0]) || !/^\d{1,16}$/.test(parts[1])) return null;
+  const exp = Number(parts[1]);
+  if (!(nowMs <= exp)) return null;
+  if (parts.length === 3 && !HASH_RE.test(parts[2])) return null;
+  return { nonce: parts[0], exp, hash: parts.length === 3 ? parts[2] : null };
+}
+
+// 웹앱(배포한 사람으로 실행)이 ?page=listcheck&n=…&o=1을 받았을 때 새로 적을 값. 적지 않을 때는 null
+// (기다리는 확인값이 없음, 다른 확인값, 기한 지남, 이미 답함, 해시 모양 틀림)
+function probeAnswer(raw, paramNonce, hash, nowMs) {
+  const p = parseProbe(raw, nowMs);
+  if (p === null || p.hash !== null || typeof paramNonce !== 'string' || paramNonce !== p.nonce || !HASH_RE.test(String(hash))) return null;
+  return p.nonce + '|' + p.exp + '|' + hash;
+}
+
+// ---- 상황 판단 ----
+// facts = {
+//   moved: 옮김 상태(MOVED_TO가 있음, 설계 4-3. 4단계 전에는 늘 false),
+//   ownerKnown: 시트 주인을 알았나(공유 드라이브 파일은 주인이 없다 → false),
+//   isOwner: 지금 이 사람이 시트 주인인가,
+//   myHash: 지금 이 사람의 해시(모르면 null),
+//   runAsHash: 웹앱이 실행되는 계정의 해시(방금 확인했거나 마지막으로 안 값, 모르면 null),
+// }
+// 결과
+//   'moved'          옮김 상태(②의 옛 서버)
+//   'owner_changed'  이 사람이 주인(또는 주인이 없는 공유 드라이브의 편집자)인데 웹앱은 다른 계정으로 돈다 → 마무리하기
+//   'normal'         웹앱이 이 사람 계정으로 돈다, 또는 이 사람은 주인이 아닌 편집자(옛 담당자 등)
+//   'unknown'        웹앱 실행 계정이나 이 사람의 계정을 모른다(웹앱 주소를 확인하지 못함 등)
+function judgeSituation(facts) {
+  const f = facts && typeof facts === 'object' ? facts : {};
+  if (f.moved === true) return 'moved';
+  if (!isRunAsHash(f.myHash) || !isRunAsHash(f.runAsHash)) return 'unknown';
+  if (f.myHash === f.runAsHash) return 'normal';
+  const incharge = f.ownerKnown === true ? f.isOwner === true : f.ownerKnown === false;
+  return incharge ? 'owner_changed' : 'normal';
+}
+
+// 시트를 열 때(단순 트리거 onOpen) 오른쪽 아래 알림을 띄울까. 시트 주인에게만 띄운다(편집자마다 뜨지 않게, 설계 3-4).
+// 공유 드라이브(주인 없음)는 `데이터 이전` 창에서만 보인다. 외부 요청 없이 마지막으로 안 실행 계정 해시(RUN_AS_HASH)만 본다
+function needsOwnerNotice(facts) {
+  const f = facts && typeof facts === 'object' ? facts : {};
+  return f.ownerKnown === true && f.isOwner === true && judgeSituation(f) === 'owner_changed';
+}
+
+const OWNER_NOTICE = Object.freeze({
+  title: '담당자가 바뀌었습니다',
+  message: '칠팔이를 선생님 계정으로 이어서 쓰려면 칠팔이 > 데이터 이전 > [마무리하기]를 눌러 주세요. 이전 담당 선생님이 시트에서 빠지기 전에 해야 합니다.',
+});
+
+// ---- 마무리하기 화면 (설계 3-5, 7장 새 주인 쪽) ----
+// facts = { trigger: 이 사람의 정리 작업 트리거가 있나, runAs: 'mine'|'other'|'unknown', webapp: 웹앱 주소를 확인했나 }
+// 결과 { done, lines: [{ ok, text }], message }
+function ownerFinishView(facts) {
+  const f = facts && typeof facts === 'object' ? facts : {};
+  const lines = [
+    f.trigger === true
+      ? { ok: true, text: '정리 작업을 선생님 계정으로 준비했습니다.' }
+      : { ok: false, text: '정리 작업을 아직 준비하지 못했습니다. 창을 닫고 칠팔이 > 데이터 이전을 다시 열어 주세요.' },
+    f.runAs === 'mine'
+      ? { ok: true, text: '웹앱이 선생님 계정으로 돌아갑니다. 주소는 그대로입니다.' }
+      : f.webapp === false || f.runAs === 'unknown'
+        ? { ok: false, text: '웹앱 주소를 확인하지 못했습니다. 아래 순서로 옮긴 뒤 [확인]을 눌러 주세요.' }
+        : { ok: false, text: '웹앱은 아직 이전 담당 선생님 계정으로 돌아갑니다. [옮기기 페이지 열기]로 옮겨 주세요.' },
+  ];
+  const done = f.trigger === true && f.runAs === 'mine';
+  return {
+    done,
+    lines,
+    message: done ? '모두 선생님 계정으로 옮겨졌습니다. 이제 이전 담당 선생님은 시트에서 빠져도 됩니다.' : '',
+  };
+}
+
+// 업데이트 페이지가 막힐 때 손으로 하는 순서(설계 3-2 (c)). 새 버전을 새 주인이 만들어야 한다
+const OWNER_MANUAL_STEPS = Object.freeze([
+  '시트 메뉴 확장 프로그램 > Apps Script를 엽니다.',
+  '오른쪽 위 배포 > 배포 관리를 누릅니다.',
+  '웹 앱 배포를 고르고 연필(수정) 단추를 누릅니다.',
+  '버전에서 "새 버전"을 고르고 [배포]를 누릅니다. 주소는 바뀌지 않습니다.',
+  '처음이면 구글 권한 승인 창이 뜹니다. 선생님 계정으로 허용해 주세요.',
+]);
+
+return { RUN_AS_PROBE_SEC, RUN_AS_SEEN_SEC, isRunAsHash, runAsDigestInput, probePending, parseProbe, probeAnswer, judgeSituation, needsOwnerNotice, OWNER_NOTICE, ownerFinishView, OWNER_MANUAL_STEPS };
+})();
+
 const teacherKey_ = (() => {
 // 교사용 링크 열쇠 (docs/spec-board-pairing.md 9장, 2026-12-21 결정).
 // 교사용 링크 = <서버주소>?page=teacher&k=<열쇠>. 열쇠를 가진 사람이 교사 화면의 서버 함수를 부를 수 있다.
@@ -6873,21 +6995,27 @@ function deploymentIdFromUrl(url) {
 // 모양: #s=<스크립트 ID>&d=<배포 ID>[&d=<배포 ID>...]&v=<지금 버전>. d는 0~5개(모르면 없음: 페이지가 웹앱 배포가 하나뿐일 때만 그것을 쓴다)
 // 조각은 브라우저가 서버로 보내지 않는다. 그래도 학교를 알아볼 값은 이 셋뿐이다.
 
+// mode: 'update'(서버 업데이트, 기본) | 'owner'(데이터 이전 ① 담당자 바꾸기: 새 주인이 같은 배포를 새 버전으로, docs/design-handover.md 3-2).
+// 'owner'면 끝에 &m=owner를 붙인다. 이 값을 모르는 옛 업데이트 페이지는 링크를 통째로 거절한다(반쯤 믿지 않는다)
+const UPDATE_MODES = Object.freeze(['update', 'owner']);
+
 // 학교 서버가 만든다. 모양이 틀린 값이 있으면 null
-function buildUpdateFragment({ scriptId, deploymentIds = [], version }) {
+function buildUpdateFragment({ scriptId, deploymentIds = [], version, mode = 'update' }) {
   if (typeof scriptId !== 'string' || !SCRIPT_ID_RE.test(scriptId) || !VERSION_RE.test(String(version))) return null;
+  if (UPDATE_MODES.indexOf(mode) < 0) return null;
   const ids = Array.isArray(deploymentIds) ? deploymentIds : [];
   if (ids.length > MAX_FRAGMENT_DEPLOYMENTS || ids.some((d) => typeof d !== 'string' || !DEPLOYMENT_ID_RE.test(d))) return null;
-  return '#' + ['s=' + scriptId, ...ids.map((d) => 'd=' + d), 'v=' + version].join('&');
+  return '#' + ['s=' + scriptId, ...ids.map((d) => 'd=' + d), 'v=' + version, ...(mode === 'owner' ? ['m=owner'] : [])].join('&');
 }
 
-// 업데이트 페이지가 읽는다(location.hash). 결과 { ok: true, scriptId, deploymentIds, version } 또는 { ok: false, reason: 'empty'|'format' }
+// 업데이트 페이지가 읽는다(location.hash). 결과 { ok: true, scriptId, deploymentIds, version, mode } 또는 { ok: false, reason: 'empty'|'format' }
 // 모르는 이름·겹친 이름·모양이 틀린 값이 하나라도 있으면 통째로 거절한다(손으로 고친 링크를 반쯤 믿지 않는다)
 function parseUpdateFragment(hash) {
   if (typeof hash !== 'string' || hash === '' || hash === '#') return { ok: false, reason: 'empty' };
   if (hash.length > 2000 || hash[0] !== '#') return { ok: false, reason: 'format' };
   let scriptId = null;
   let version = null;
+  let mode = null;
   const deploymentIds = [];
   for (const part of hash.slice(1).split('&')) {
     const i = part.indexOf('=');
@@ -6896,14 +7024,15 @@ function parseUpdateFragment(hash) {
     const value = part.slice(i + 1);
     if (key === 's' && scriptId === null && SCRIPT_ID_RE.test(value)) scriptId = value;
     else if (key === 'v' && version === null && VERSION_RE.test(value)) version = value;
+    else if (key === 'm' && mode === null && value === 'owner') mode = value;
     else if (key === 'd' && DEPLOYMENT_ID_RE.test(value) && deploymentIds.indexOf(value) < 0 && deploymentIds.length < MAX_FRAGMENT_DEPLOYMENTS) deploymentIds.push(value);
     else return { ok: false, reason: 'format' };
   }
   if (scriptId === null || version === null) return { ok: false, reason: 'format' };
-  return { ok: true, scriptId, deploymentIds, version };
+  return { ok: true, scriptId, deploymentIds, version, mode: mode ?? 'update' };
 }
 
-return { SERVER_BUNDLE_FORMAT, SERVER_BUNDLE_DIR, SERVER_FILES_NAME, MAX_SERVER_MANIFEST_BYTES, MAX_SERVER_FILES_BYTES, MAX_CHANGES, MAX_CHANGE_CHARS, SCOPE_SPREADSHEETS, SCOPE_EXTERNAL, REQUIRED_SCOPES, MAX_FRAGMENT_DEPLOYMENTS, REQUIRED_FILES, fileEntryOf, orderServerFiles, checkAppsscript, scopesAdded, checkChanges, parseServerManifest, parseServerFiles, deploymentIdFromUrl, buildUpdateFragment, parseUpdateFragment };
+return { SERVER_BUNDLE_FORMAT, SERVER_BUNDLE_DIR, SERVER_FILES_NAME, MAX_SERVER_MANIFEST_BYTES, MAX_SERVER_FILES_BYTES, MAX_CHANGES, MAX_CHANGE_CHARS, SCOPE_SPREADSHEETS, SCOPE_EXTERNAL, REQUIRED_SCOPES, MAX_FRAGMENT_DEPLOYMENTS, REQUIRED_FILES, fileEntryOf, orderServerFiles, checkAppsscript, scopesAdded, checkChanges, parseServerManifest, parseServerFiles, deploymentIdFromUrl, UPDATE_MODES, buildUpdateFragment, parseUpdateFragment };
 })();
 
 const shortcut_ = (() => {
@@ -7755,6 +7884,12 @@ const updatePage_ = (() => {
 //      새 권한이 생기면 버전까지만 만들고 멈춘다(관리자가 시트에서 승인한 뒤 [웹앱 옮기기]). 웹앱은 그때까지 이전 버전으로 돈다.
 //   4. 실패하면 어디까지 했는지(state)를 남겨, 다시 누를 때 끝난 단계는 건너뛴다(내용 바꾸기는 다시 하지 않는다).
 //
+// 모드 (조각의 m, core/server-update.js parseUpdateFragment)
+//   update  서버 업데이트. 묶음이 더 새로울 때만 위 순서를 한다.
+//   owner   데이터 이전 ① 담당자 바꾸기(docs/design-handover.md 3-2). 시트의 새 주인이 로그인해 같은 웹앱 배포를 새 버전으로 옮긴다
+//           (웹앱은 마지막으로 배포한 사람으로 실행된다, 주소는 그대로). 서버 코드가 이미 최신이거나 묶음을 받지 못하면 내용은 바꾸지 않고
+//           새 버전 → 배포만 한다. 더 새 묶음이 있으면 같은 길로 내용까지 바꾼다(새 주인 한 번의 로그인으로 둘 다).
+//
 // 규칙
 // - 구글 API에는 script.googleapis.com의 이 학교 스크립트 경로만 부른다. 토큰은 Authorization 머리말로만 보내고, 쿠키·Referer는 보내지 않는다.
 // - 오류 글은 보이지 않는다. 종류(kind)만 꺼내 고정 문구로 바꾼다. 링크는 정해진 한 곳(Apps Script 사용자 설정)뿐이다.
@@ -7888,7 +8023,37 @@ const API_TEXT = Object.freeze({
   deploy_not_webapp: '시트가 알려 준 배포가 웹앱 배포가 아닙니다. 시트에서 칠팔이 > 교사용 링크 복사를 한 번 누른 뒤 다시 열어 주세요.',
   deploy_list_bad: '배포 목록을 읽지 못했습니다.',
 });
-const apiText = (kind) => API_TEXT[kind] || API_TEXT.other;
+// 담당자 바꾸기 모드에서 바꿔 보일 문구: 로그인할 계정이 "시트를 만든 계정"이 아니라 "시트의 새 주인"이다
+const OWNER_API_TEXT = Object.freeze({
+  permission: '이 구글 계정은 이 시트의 편집자가 아니어서 웹앱을 옮길 수 없습니다. 시트의 새 주인(새 담당 선생님) 계정으로 다시 로그인해 주세요.',
+  not_found: '이 구글 계정으로는 이 시트의 서버 코드가 보이지 않습니다. 시트의 새 주인(새 담당 선생님) 계정으로 다시 로그인하거나, 시트 메뉴 칠팔이 > 데이터 이전에서 이 페이지를 다시 열어 주세요.',
+  not_chilpari: '이 링크가 가리키는 스크립트는 칠팔이 학교 서버가 아니어서 바꾸지 않았습니다. 시트 메뉴 칠팔이 > 데이터 이전에서 다시 열어 주세요.',
+  deploy_ambiguous: '웹앱 배포가 여럿인데 어느 것이 칠판이 쓰는 주소인지 모릅니다. 시트에서 칠팔이 > 교사용 링크 복사를 한 번 누른 뒤, 칠팔이 > 데이터 이전으로 이 페이지를 다시 열어 주세요.',
+});
+const apiText = (kind, mode = 'update') => (mode === 'owner' && OWNER_API_TEXT[kind]) || API_TEXT[kind] || API_TEXT.other;
+
+// 담당자 바꾸기에서 페이지가 막혔을 때 손으로 하는 방법(고정 문구). 새 주인이 새 버전을 만들어야 한다
+const OWNER_MANUAL_DEPLOY_TEXT =
+  '시트의 새 주인 계정으로 시트에서 확장 프로그램 > Apps Script > 배포 > 배포 관리 > 연필 단추 > 버전: 새 버전 > 배포를 누르면 됩니다(웹앱 주소는 그대로입니다). 그 뒤 시트의 데이터 이전 창에서 [확인]을 눌러 주세요.';
+
+// ---------- 모드별 할 일 ----------
+// mode: 'update'|'owner'. bundle: loadServerBundle 결과({ ok, newer, … }, 못 받았으면 { ok: false, reason })
+// 결과 { run: true, content: 내용까지 바꾸나 } 또는 { run: false, reason: 'latest'|'bundle'|'mode' }
+//   update: 묶음이 있고 더 새로울 때만 내용 → 버전 → 배포. 같은 버전이면 할 일 없음, 묶음이 없으면 멈춤
+//   owner : 늘 버전 → 배포. 묶음이 있고 더 새로우면 내용도(받지 못한 묶음 때문에 담당자 바꾸기를 막지 않는다)
+function planRun(mode, bundle) {
+  const ok = Boolean(bundle && bundle.ok === true);
+  const newer = ok && bundle.newer === true;
+  if (mode === 'owner') return { run: true, content: newer };
+  if (mode !== 'update') return { run: false, reason: 'mode' };
+  if (!ok) return { run: false, reason: 'bundle' };
+  return newer ? { run: true, content: true } : { run: false, reason: 'latest' };
+}
+
+// 새 버전 설명(Apps Script 배포 관리에 보인다)
+function versionDescription(mode, version) {
+  return '칠팔이 ' + version + (mode === 'owner' ? ' 담당자 바꾸기' : '');
+}
 
 // 내용은 바뀌었지만 웹앱을 옮기지 못했을 때 손으로 마무리하는 방법(고정 문구)
 const MANUAL_DEPLOY_TEXT =
@@ -7905,13 +8070,14 @@ function checkTarget(content) {
   return { ok: true, appsscript: typeof a.source === 'string' ? a.source : '' };
 }
 
+// bundle: 내용을 바꿀 때의 묶음. 내용을 바꾸지 않으면(담당자 바꾸기만) null → 새 권한 없음
 // 결과 { ok: true, added: [새로 승인할 권한] } 또는 { ok: false, kind }
 async function preflight(api, bundle) {
   const r = await api('GET', '/content');
   if (!r.ok) return r;
   const t = checkTarget(r.json);
   if (!t.ok) return { ok: false, kind: 'not_chilpari' };
-  return { ok: true, added: scopesAdded(t.appsscript, bundle.scopes) };
+  return { ok: true, added: bundle ? scopesAdded(t.appsscript, bundle.scopes) : [] };
 }
 
 // ---------- 3. 바꾸기 ----------
@@ -7944,11 +8110,14 @@ function deploymentUpdateBody(deployment, versionNumber) {
 }
 
 // bundle: loadServerBundle 결과. deploymentIds: 조각의 d(없으면 []). hold: 새 권한이 생겨 웹앱은 옮기지 않음
+// content: false면 내용은 바꾸지 않고 지금 내용 그대로 새 버전 → 배포만(담당자 바꾸기, bundle은 null이어도 된다)
+// description: 새 버전 설명(없으면 '칠팔이 <묶음 버전>')
 // state를 고쳐 가며 진행한다. 결과
 //   { ok: true, done: true, versionNumber }          끝
 //   { ok: true, hold: true, versionNumber }          새 버전까지 만들고 멈춤(관리자 승인 뒤 다시 부른다: hold 없이)
 //   { ok: false, step: 'content'|'version'|'deploy', kind }  실패. step이 'content'면 아무것도 바뀌지 않았다
-async function applyUpdate({ api, scriptId, bundle, deploymentIds, state, hold = false, onStep = () => {} }) {
+async function applyUpdate({ api, scriptId, bundle, deploymentIds, state, hold = false, content = true, description = null, onStep = () => {} }) {
+  if (!content) state.contentDone = true; // 바꿀 내용이 없다(지금 내용 그대로 새 버전)
   if (!state.contentDone) {
     onStep('content');
     const put = await api('PUT', '/content', { scriptId, files: bundle.files.map((f) => ({ name: f.name, type: f.type, source: f.source })) });
@@ -7957,7 +8126,7 @@ async function applyUpdate({ api, scriptId, bundle, deploymentIds, state, hold =
   }
   if (state.versionNumber === null) {
     onStep('version');
-    const made = await api('POST', '/versions', { description: '칠팔이 ' + bundle.version });
+    const made = await api('POST', '/versions', { description: typeof description === 'string' && description !== '' ? description : '칠팔이 ' + bundle.version });
     if (!made.ok) return { ok: false, step: 'version', kind: made.kind };
     if (!Number.isInteger(made.json.versionNumber) || made.json.versionNumber < 1) return { ok: false, step: 'version', kind: 'other' };
     state.versionNumber = made.json.versionNumber;
@@ -7990,5 +8159,5 @@ async function applyUpdate({ api, scriptId, bundle, deploymentIds, state, hold =
   return { ok: true, done: true, versionNumber: state.versionNumber };
 }
 
-return { API_BASE, USER_SETTINGS_URL, UPDATE_SCOPES, TARGET_FILES, loadServerBundle, bundleProblemText, makeScriptApi, classifyApiError, API_TEXT, apiText, MANUAL_DEPLOY_TEXT, checkTarget, preflight, newUpdateState, soleWebAppDeployment, deploymentUpdateBody, applyUpdate };
+return { API_BASE, USER_SETTINGS_URL, UPDATE_SCOPES, TARGET_FILES, loadServerBundle, bundleProblemText, makeScriptApi, classifyApiError, API_TEXT, OWNER_API_TEXT, apiText, OWNER_MANUAL_DEPLOY_TEXT, planRun, versionDescription, MANUAL_DEPLOY_TEXT, checkTarget, preflight, newUpdateState, soleWebAppDeployment, deploymentUpdateBody, applyUpdate };
 })();

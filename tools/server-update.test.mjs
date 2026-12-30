@@ -108,7 +108,7 @@ test('메뉴 `서버 업데이트`: 지금·최신 버전과 업데이트 페이
   assert.equal(d.deploy, 'true');
   assert.ok(d.href.startsWith(BASE + 'update/#'), d.href);
   const frag = parseUpdateFragment(d.href.slice(d.href.indexOf('#')));
-  assert.deepEqual(frag, { ok: true, scriptId: 'TEST_SCRIPT_ID_0123456789', deploymentIds: ['AKfycbTESTDEPLOY01'], version: SERVER_VERSION });
+  assert.deepEqual(frag, { ok: true, scriptId: 'TEST_SCRIPT_ID_0123456789', deploymentIds: ['AKfycbTESTDEPLOY01'], version: SERVER_VERSION, mode: 'update' });
   assert.ok(!d.href.includes('script.google.com'), '웹앱 주소는 넘기지 않는다');
   assert.equal(t.props.RELEASE_LATEST, NEXT, '읽은 최신 번호는 알림용으로도 남긴다');
   // 창: 서버를 부르지 않고, 링크는 새 탭·referrer 없음, 글자는 textContent로만

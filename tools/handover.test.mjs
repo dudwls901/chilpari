@@ -397,3 +397,141 @@ test('창: 받기 → 내려받은 파일을 새 시트 창에서 골라 되살�
   await b.settle(() => b.els.link.value !== '');
   assert.equal(b.els.link.value, NEW_URL + '?page=teacher&k=' + TEST_TEACHER_KEY, '같은 열쇠, 새 주소');
 });
+
+// ---------- ① 담당자 바꾸기 (설계 3장, 10장 1단계) ----------
+// 계정은 가짜(example.org). 웹앱 실행 계정은 fake의 session.runAs, 시트를 연 사람은 session.active, 시트 주인은 session.owner
+const OLD_T = 'old-teacher@example.org';
+const NEW_T = 'new-teacher@example.org';
+const runAsHash = (email) => createHash('sha256').update('chilpari-runas|TEST_SCRIPT_ID_0123456789|' + email).digest('hex');
+
+// 주인을 막 새 담당자에게 넘긴 시트: 옛 담당자는 편집자로 남고, 웹앱·트리거는 아직 옛 담당자 것
+function transferred(opts = {}) {
+  return oldServer({ email: NEW_T, owner: NEW_T, editors: [OLD_T], runAs: OLD_T, ...opts });
+}
+const DEPLOY_ID = 'O'.repeat(40);
+
+test('listcheck o=1: 메뉴가 적어 둔 확인값이 없으면 아무것도 쓰지 않고, 응답 본문은 지금과 같다', () => {
+  const t = oldServer();
+  const before = JSON.stringify(t.props);
+  const out = t.asWebApp(() => t.run(`doGet({ parameter: { page: 'listcheck', n: '${'f'.repeat(32)}', o: '1' } })`));
+  assert.equal(out.text, 'chilpari-listcheck:no');
+  assert.equal(JSON.stringify(t.props), before);
+});
+
+test('owner: 처음부터 한 사람이면 보통 상태, 트리거·웹앱 모두 이 계정이라 끝', () => {
+  const t = oldServer({ email: OLD_T, owner: OLD_T, editors: [] });
+  const res = t.ho({ action: 'owner' });
+  assert.equal(res.ok, true);
+  assert.equal(res.owner.situation, 'normal');
+  assert.equal(res.owner.runAs, 'mine');
+  assert.equal(res.owner.trigger, true, '창을 열면 정리 작업 트리거를 준비한다');
+  assert.equal(res.owner.view.done, true);
+  assert.equal(t.props.RUN_AS_HASH, runAsHash(OLD_T));
+  assert.equal(t.props.RUN_AS_PROBE, undefined, '확인값은 쓰고 지운다');
+});
+
+test('owner: 주인이 바뀌었는데 웹앱은 옛 담당자로 돌면 owner_changed와 m=owner 링크, 새 주인이 다시 배포하면 끝 (이메일·해시·주소는 창에 가지 않는다)', () => {
+  const t = transferred();
+  const res = t.ho({ action: 'owner' });
+  assert.equal(res.owner.situation, 'owner_changed');
+  assert.equal(res.owner.runAs, 'other');
+  assert.equal(res.owner.view.done, false);
+  assert.match(res.owner.view.lines[1].text, /옮기기 페이지 열기/);
+  assert.match(res.owner.pageUrl, new RegExp(`update/#s=TEST_SCRIPT_ID_0123456789&d=${DEPLOY_ID}&v=\\d+\\.\\d+\\.\\d+&m=owner$`));
+  const text = JSON.stringify(res);
+  for (const s of [OLD_T, NEW_T, runAsHash(OLD_T), runAsHash(NEW_T), OLD_URL, TEST_TEACHER_KEY, BOARD_TOKEN]) assert.ok(!text.includes(s), s.slice(0, 12));
+  assert.equal(t.props.RUN_AS_HASH, runAsHash(OLD_T), '마지막으로 안 실행 계정(해시)');
+  assert.ok(!Object.values(t.props).some((v) => String(v).includes('@')), 'Script Properties에도 이메일은 두지 않는다');
+  // 업데이트 페이지(m=owner)로 새 주인이 같은 배포를 새 버전으로 옮겼다
+  t.session.runAs = NEW_T;
+  const after = t.ho({ action: 'owner' });
+  assert.equal(after.owner.situation, 'normal');
+  assert.equal(after.owner.runAs, 'mine');
+  assert.equal(after.owner.view.done, true);
+  assert.match(after.owner.view.message, /이전 담당 선생님은 시트에서 빠져도 됩니다/);
+  assert.equal(t.props.RUN_AS_HASH, runAsHash(NEW_T));
+});
+
+test('owner: 편집자로 남은 옛 담당자가 열면 보통, 웹앱 주소를 모르면 unknown, 공유 드라이브(주인 없음)는 편집자에게 owner_changed (표)', () => {
+  const table = [
+    ['옛 담당자(편집자)', transferred({ email: OLD_T }), 'normal', 'mine'],
+    ['웹앱 주소 모름', transferred({ serverUrl: null, webApps: {} }), 'unknown', 'unknown'],
+    ['공유 드라이브', oldServer({ email: NEW_T, owner: null, editors: [NEW_T, OLD_T], runAs: OLD_T }), 'owner_changed', 'other'],
+    ['옮김 상태', transferred({ props: { ...OLD_PROPS(), MOVED_TO: NEW_URL } }), 'moved', 'other'],
+  ];
+  for (const [name, t, situation, runAs] of table) {
+    const res = t.ho({ action: 'owner' });
+    assert.equal(res.ok, true, name);
+    assert.equal(res.owner.situation, situation, name);
+    assert.equal(res.owner.runAs, runAs, name);
+  }
+});
+
+test('owner: 편집자가 아니면 forbidden', () => {
+  assert.deepEqual(transferred({ email: 'someone@example.org' }).ho({ action: 'owner' }), { ok: false, error: 'forbidden' });
+});
+
+test('onOpen: 시트 주인이 열었고 마지막으로 안 웹앱 실행 계정이 다른 사람이면 담당자 바뀜 알림이 맨 먼저 (주인 아님·모름이면 없음)', () => {
+  const t = transferred({ props: { ...OLD_PROPS(), RUN_AS_HASH: runAsHash(OLD_T) } });
+  t.run('onOpen()');
+  assert.equal(t.toasts.length, 1);
+  assert.equal(t.toasts[0].title, '담당자가 바뀌었습니다');
+  assert.match(t.toasts[0].msg, /데이터 이전 > \[마무리하기\]/);
+  const table = [
+    ['편집자(옛 담당자)', transferred({ email: OLD_T, props: { ...OLD_PROPS(), RUN_AS_HASH: runAsHash(OLD_T) } })],
+    ['실행 계정을 아직 모름', transferred()],
+    ['새 주인으로 옮긴 뒤', transferred({ props: { ...OLD_PROPS(), RUN_AS_HASH: runAsHash(NEW_T) } })],
+    ['단순 트리거에서 이메일을 주지 않음', transferred({ email: '', props: { ...OLD_PROPS(), RUN_AS_HASH: runAsHash(OLD_T) } })],
+  ];
+  for (const [name, u] of table) {
+    u.run('onOpen()');
+    assert.ok(!u.toasts.some((x) => x.title === '담당자가 바뀌었습니다'), name);
+  }
+});
+
+test('웹앱이 칠판 폴링 때 한 시간에 한 번 자기 실행 계정 해시를 맞춘다(바뀐 때만 쓴다)', () => {
+  const t = transferred();
+  const poll = () => t.asWebApp(() => t.run(`doPost({ postData: { contents: JSON.stringify({ action: 'boardPoll', token: '${BOARD_TOKEN}', grade: 1, class: 1, cursor: 0 }) } })`));
+  poll();
+  assert.equal(t.props.RUN_AS_HASH, runAsHash(OLD_T));
+  t.session.runAs = NEW_T;
+  poll();
+  assert.equal(t.props.RUN_AS_HASH, runAsHash(OLD_T), '한 시간 안에는 다시 보지 않는다');
+  delete t.cache.RUN_AS_SEEN;
+  poll();
+  assert.equal(t.props.RUN_AS_HASH, runAsHash(NEW_T));
+});
+
+test('창: 주인이 바뀐 것을 알아채면 바로 마무리하기, [옮기기 페이지 열기]는 m=owner 링크, 다시 배포한 뒤 [확인]이면 끝 (가짜 DOM + 진짜 서버 함수)', async () => {
+  const t = transferred();
+  t.run('menuHandover()');
+  const d = openDialog(t, t.dialogs.at(-1).output.content);
+  await d.settle(() => !d.els['v-finish'].hidden);
+  assert.equal(d.els['v-finish'].hidden, false, d.els.message.textContent);
+  assert.equal(d.els['owner-banner'].hidden, false);
+  assert.equal(d.els['finish-go'].hidden, false);
+  assert.equal(d.els['owner-page'].hidden, false);
+  assert.match(d.els['owner-page'].href, /update\/#s=TEST_SCRIPT_ID_0123456789&d=O+&v=[\d.]+&m=owner$/);
+  assert.deepEqual(d.els['finish-checks'].children.map((c) => c.className), ['ok', '']);
+  d.els['finish-check'].fire('click');
+  await d.settle();
+  assert.match(d.els.message.textContent, /아직 이전 담당 선생님 계정/);
+  t.session.runAs = NEW_T; // 업데이트 페이지에서 웹앱을 옮겼다
+  d.els['finish-check'].fire('click');
+  await d.settle(() => !d.els['finish-done'].hidden);
+  assert.equal(d.els['finish-done'].hidden, false);
+  assert.match(d.els['finish-done'].textContent, /모두 선생님 계정으로 옮겨졌습니다/);
+  assert.equal(d.els['finish-go'].hidden, true);
+});
+
+test('창: 보통 상태에서 ①을 누르면 이전 담당자용 순서(소유권 이전)를 보인다', async () => {
+  const t = oldServer({ email: OLD_T, owner: OLD_T, editors: [] });
+  t.run('menuHandover()');
+  const d = openDialog(t, t.dialogs.at(-1).output.content);
+  await d.settle();
+  assert.equal(d.els['v-home'].hidden, false);
+  assert.equal(d.els['owner-banner'].hidden, true);
+  d.els['go-owner'].fire('click');
+  assert.equal(d.els['v-owner'].hidden, false);
+  assert.match(PAGE, /소유권 이전/);
+});
