@@ -7,10 +7,12 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import kr.chilpari.board.MainActivity
 import kr.chilpari.board.R
 import kr.chilpari.board.net.BoardLog
 import kr.chilpari.board.service.ForegroundEntry
+import kr.chilpari.board.ui.WebBoardOpenActivity
 
 /**
  * 상시 알림 한 개와 알림 채널, `startForeground` 호출(접착 코드). 알림에는 고정 문구만 넣고 호출 내용·학생 정보는 넣지 않는다.
@@ -30,11 +32,19 @@ class ForegroundNotification(
         val open = PendingIntent.getActivity(
             service, 0, Intent(service, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        // 웹으로 열기(2026-12-31): 대기 화면이 그려지지 않아 화면의 ⚙️를 누를 수 없을 때도 알림창에서 브라우저 칠판 화면으로 간다
+        val web = PendingIntent.getActivity(
+            service, 1, WebBoardOpenActivity.intent(service), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val webAction = Notification.Action.Builder(
+            Icon.createWithResource(service, android.R.drawable.ic_menu_view), service.getString(R.string.web_open_button), web,
+        ).build()
         val notification = Notification.Builder(service, CHANNEL_ID)
             .setContentTitle(service.getString(R.string.service_notification_title))
             .setContentText(service.getString(R.string.service_notification_text))
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentIntent(open)
+            .addAction(webAction)
             .setOngoing(true)
             .build()
         when (policy.foregroundType()) {

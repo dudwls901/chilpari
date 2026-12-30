@@ -443,6 +443,16 @@ class SettingsActivity : Activity(), SettingsView {
         connect.addView(noticeText)
         column.addView(connect, cardParams())
 
+        // 앱 대신 웹으로(2026-12-31 결정): 앱 화면이 안 뜰 때 이 칠판의 연결 그대로 브라우저로 칠판 화면을 연다(WebBoardOpener)
+        val web = card()
+        web.addView(label(R.string.web_open_title, TEXT_TITLE_SMALL, bold = true))
+        web.addView(label(R.string.web_open_note, TEXT_SMALL, secondary = true))
+        web.addView(
+            button(R.string.web_open_button, primary = false) { WebBoardOpener.openWithToast(this) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(12), 0, 0) },
+        )
+        column.addView(web, cardParams())
+
         // 권한 안내 카드
         val perms = card()
         perms.addView(label(R.string.permission_title, TEXT_TITLE_SMALL, bold = true))
