@@ -27,7 +27,7 @@
 //   예외는 서버 업데이트 페이지(/update/, 2026-12-27 결정) 하나: 자기 스크립트와 구글 로그인 라이브러리만 쓰고, CSP로 연결할 곳을 좁힌다.
 // - 업데이트 페이지의 서명 확인 공개키는 손으로 옮기지 않고 server/ScreenUpdate.js의 SCREEN_PUBLIC_KEY 한 줄에서 빌드할 때 읽는다.
 //   OAuth 클라이언트 ID는 public-site/update/config.js의 한 줄에만 있다(절대 규칙 4 예외).
-// - 문의·소식 페이지의 인스타그램 ID·폼 주소는 public-site/contact/config.js의 두 줄에만 있다(절대 규칙 4 예외). 빌드가 읽어 정적 페이지에 끼우고,
+// - 문의·소식 페이지의 인스타그램 ID는 public-site/contact/config.js의 한 줄에만 있다(절대 규칙 4 예외). 빌드가 읽어 정적 페이지에 끼우고,
 //   비어 있는 항목은 빼며 둘 다 비면 "준비 중"만 남긴다(페이지에는 스크립트가 없다).
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
@@ -200,29 +200,24 @@ ${siteFooter(out)}
 // ---------- 문의·소식 페이지 (2026-12-30 결정) ----------
 export const CONTACT_OUT = 'contact/index.html';
 const INSTAGRAM_LINE = /^export const INSTAGRAM_ID = '([^'\n]*)';$/m;
-const FORM_LINE = /^export const FORM_URL = '([^'\n]*)';$/m;
 // 인스타그램 계정 ID: 영문·숫자·점·밑줄 30자까지(앞의 @는 떼어 준다)
 const INSTAGRAM_ID_RE = /^[A-Za-z0-9._]{1,30}$/;
-// 구글 폼 주소: 짧은 주소(forms.gle) 또는 응답 화면(viewform)
-const FORM_URL_RE = /^https:\/\/(?:forms\.gle\/[A-Za-z0-9]{5,40}|docs\.google\.com\/forms\/d\/(?:e\/)?[A-Za-z0-9_-]{10,120}\/viewform(?:\?[A-Za-z0-9_=&.-]{0,80})?)$/;
-export const CONTACT_BLOCKS = Object.freeze(['instagram', 'form', 'ready', 'empty']);
+// 문의 폼은 두지 않는다(2026-12-30 사용자 결정): 질문·제안은 인스타그램 DM, 공개 기록은 GitHub 이슈
+export const CONTACT_BLOCKS = Object.freeze(['instagram', 'ready', 'empty']);
 
-// config.js 글 → { instagramId, formUrl } ('' = 그 항목 없음). 줄이 없거나 모양이 틀리면 던진다
+// config.js 글 → { instagramId } ('' = 아직 없음). 줄이 없거나 모양이 틀리면 던진다
 export function readContactConfig(configJs) {
   const ig = INSTAGRAM_LINE.exec(String(configJs));
-  const form = FORM_LINE.exec(String(configJs));
-  if (!ig || !form) throw new Error("public-site/contact/config.js에 `export const INSTAGRAM_ID = '...';`와 `export const FORM_URL = '...';` 줄이 있어야 합니다");
+  if (!ig) throw new Error("public-site/contact/config.js에 `export const INSTAGRAM_ID = '...';` 줄이 있어야 합니다");
   const instagramId = ig[1].trim().replace(/^@/, '');
-  const formUrl = form[1].trim();
   if (instagramId !== '' && (!INSTAGRAM_ID_RE.test(instagramId) || /^\.|\.$|\.\./.test(instagramId))) throw new Error('public-site/contact/config.js의 INSTAGRAM_ID 모양이 틀립니다 (영문·숫자·점·밑줄 30자까지, @ 없이)');
-  if (formUrl !== '' && !FORM_URL_RE.test(formUrl)) throw new Error('public-site/contact/config.js의 FORM_URL 모양이 틀립니다 (https://forms.gle/… 또는 https://docs.google.com/forms/d/…/viewform)');
-  return { instagramId, formUrl };
+  return { instagramId };
 }
 
 // 틀(public-site/contact/index.html) + 값 → 페이지 HTML. 틀의 맨 앞 설명 주석과 쓰지 않는 묶음은 빠진다
-export function buildContactPage(template, { instagramId, formUrl }) {
-  const keep = { instagram: instagramId !== '', form: formUrl !== '' };
-  keep.ready = keep.instagram || keep.form;
+export function buildContactPage(template, { instagramId }) {
+  const keep = { instagram: instagramId !== '' };
+  keep.ready = keep.instagram;
   keep.empty = !keep.ready;
   let html = String(template).replace(/<body>\n<!--[\s\S]*?-->\n/, '<body>\n');
   for (const name of CONTACT_BLOCKS) {
@@ -233,8 +228,7 @@ export function buildContactPage(template, { instagramId, formUrl }) {
   }
   html = html
     .replaceAll('{{INSTAGRAM_URL}}', escapeHtml(`https://www.instagram.com/${instagramId}/`))
-    .replaceAll('{{INSTAGRAM_ID}}', escapeHtml(instagramId))
-    .replaceAll('{{FORM_URL}}', escapeHtml(formUrl));
+    .replaceAll('{{INSTAGRAM_ID}}', escapeHtml(instagramId));
   html = fillPage(html, { out: CONTACT_OUT, nav: 'contact' });
   if (/<!--|\{\{/.test(html)) throw new Error('public-site/contact/index.html에 풀리지 않은 표시가 남았습니다');
   return html;

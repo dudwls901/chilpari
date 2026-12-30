@@ -54,11 +54,11 @@ test('페이지: 스크립트·외부 자원·분석 도구가 없고, CSP와 �
     assert.ok(!/analytics|gtag|googletagmanager|fonts\.googleapis|cdn\./i.test(html), p);
     // 스타일·그림은 자기 파일만
     for (const m of html.matchAll(/<(?:link|img)\b[^>]*(?:href|src)="([^"]+)"/g)) assert.ok(!/^(https?:)?\/\//.test(m[1]), `${p}: 외부 자원 ${m[1]}`);
-    // 바깥 링크는 GitHub 저장소, is.gd 짧은 주소, 템플릿 사본 만들기, 만든 사람 허브 페이지, 문의·소식 설정의 인스타그램·폼뿐
+    // 바깥 링크는 GitHub 저장소, is.gd 짧은 주소, 템플릿 사본 만들기, 만든 사람 허브 페이지, 문의·소식 설정의 인스타그램뿐
     const live = readContactConfig(PUB.contact.config);
     for (const m of html.matchAll(/href="(https?:[^"]+)"/g)) {
       const u = m[1];
-      const contact = (live.instagramId && u === `https://www.instagram.com/${live.instagramId}/`) || (live.formUrl && u === live.formUrl);
+      const contact = live.instagramId && u === `https://www.instagram.com/${live.instagramId}/`;
       assert.ok(u.startsWith('https://github.com/dudwls901/chilpari') || u === 'https://is.gd/chilpari' || u === TEMPLATE || u === HUB_URL || contact, `${p}: 바깥 링크 ${u}`);
     }
     assert.ok(!/\{\{/.test(html), `${p}: 틀 표시가 남지 않는다`);
@@ -190,9 +190,7 @@ test('아이콘: /icon/에 PNG 192·512와 ICO가 있고, public-site/icon/은 t
 
 // ---------- 문의·소식 페이지 (2026-12-30 결정) ----------
 const IG = 'sample_dev.page'; // 시험용 가짜 계정 ID (실제 계정 아님)
-const FORM = 'https://forms' + '.gle/AbCdEf12345'; // 시험용 가짜 폼 주소(조립해서 위생 검사의 '폼 주소는 설정 한 줄에만'에 걸리지 않게)
-const GFORM = 'https://docs.google.com/' + 'forms/d/e/1FAIpQLSc_sample-Form_Id_123/viewform'; // 시험용 가짜(조립)
-const cfg = (ig, form) => `// 설명\nexport const INSTAGRAM_ID = '${ig}';\nexport const FORM_URL = '${form}';\n`;
+const cfg = (ig) => `// 설명\nexport const INSTAGRAM_ID = '${ig}';\n`;
 
 test('문의·소식: 저장소의 설정 값은 모양이 맞고, 사이트에는 설정대로 페이지 하나만 만들어진다', () => {
   const live = readContactConfig(PUB.contact.config);
@@ -200,26 +198,23 @@ test('문의·소식: 저장소의 설정 값은 모양이 맞고, 사이트에�
   const files = buildPublicPages(PUB);
   assert.equal(typeof files[CONTACT_OUT], 'string');
   assert.ok(!Object.keys(files).some((k) => k.startsWith('contact/') && k !== CONTACT_OUT), '설정 파일·틀은 올리지 않는다');
-  if (!live.instagramId && !live.formUrl) assert.match(files[CONTACT_OUT], /준비 중/);
+  if (!live.instagramId) assert.match(files[CONTACT_OUT], /준비 중/);
   else assert.doesNotMatch(files[CONTACT_OUT], /준비 중/);
 });
 
-test('문의·소식: 값마다 보이는 항목 (빈 항목은 빠지고, 둘 다 없으면 "준비 중"만)', () => {
+test('문의·소식: 값마다 보이는 항목 (인스타 ID가 없으면 "준비 중"만, 폼은 없다)', () => {
   const rows = [
-    // [경우, 인스타 ID, 폼 주소, 인스타 보임, 폼 보임, 안내 보임, 준비 중]
-    ['둘 다 없음', '', '', false, false, false, true],
-    ['인스타만', IG, '', true, false, true, false],
-    ['폼만', '', FORM, false, true, true, false],
-    ['둘 다', IG, FORM, true, true, true, false],
-    ['@를 붙여 넣음', `@${IG}`, '', true, false, true, false],
+    // [경우, 인스타 ID, 인스타 보임, 안내 보임, 준비 중]
+    ['없음', '', false, false, true],
+    ['인스타', IG, true, true, false],
+    ['@를 붙여 넣음', `@${IG}`, true, true, false],
   ];
-  for (const [label, ig, form, showIg, showForm, showHow, empty] of rows) {
-    const html = buildContactPage(PUB.contact.template, readContactConfig(cfg(ig, form)));
+  for (const [label, ig, showIg, showHow, empty] of rows) {
+    const html = buildContactPage(PUB.contact.template, readContactConfig(cfg(ig)));
     assert.equal(html.includes('id="instagram"'), showIg, `${label}: 인스타`);
     assert.equal(html.includes(`href="https://www.instagram.com/${IG}/"`), showIg, `${label}: 인스타 링크`);
     assert.equal(html.includes(`@${IG}</strong>`), showIg, `${label}: 계정 ID를 글자로 보인다`);
-    assert.equal(html.includes('id="form"'), showForm, `${label}: 폼`);
-    assert.equal(html.includes(`href="${FORM}"`), showForm, `${label}: 폼 링크`);
+    assert.ok(!/id="form"|forms\.gle|google\.com\/forms/.test(html), `${label}: 문의 폼은 없다(2026-12-30 사용자 결정)`);
     assert.equal(html.includes('id="how"'), showHow, `${label}: 이렇게 보내 주세요`);
     assert.equal(html.includes('준비 중'), empty, `${label}: 준비 중`);
     assert.ok(!/<!--|\{\{|<script/.test(html), `${label}: 표시·주석·스크립트가 남지 않는다`);
@@ -234,7 +229,7 @@ test('문의·소식: 값마다 보이는 항목 (빈 항목은 빠지고, 둘 �
 });
 
 test('문의·소식: 안내는 학생 이름을 쓰지 말라고 하고, 진단 리포트에 든 것만 말한다', () => {
-  const html = buildContactPage(PUB.contact.template, readContactConfig(cfg(IG, '')));
+  const html = buildContactPage(PUB.contact.template, readContactConfig(cfg(IG)));
   for (const want of ['무슨 일', '어느 화면', '언제', '칠판 기종', '학생 이름은 절대 쓰지 마세요', '진단 리포트 복사']) assert.ok(html.includes(want), want);
   // 진단 리포트(core/diag.js buildReport)에 실제로 든 항목만 말한다: 토큰·이름·호출 내용·서버 주소는 없다
   assert.match(html, /학생 이름, 호출 내용, 연결 코드·토큰, 학교 서버 주소는 들어 있지 않아/);
@@ -243,20 +238,15 @@ test('문의·소식: 안내는 학생 이름을 쓰지 말라고 하고, 진단
 test('문의·소식 설정: 모양이 틀리면 빌드를 멈춘다 (표 기반)', () => {
   const bad = [
     ['줄 없음', '// 비어 있음\n'],
-    ['인스타 ID에 공백', cfg('a b', '')],
-    ['인스타 ID가 주소', cfg(['https://www', 'instagram', 'com/x/'].join('.'), '')],
-    ['인스타 ID 31자', cfg('a'.repeat(31), '')],
-    ['인스타 ID가 점으로 끝남', cfg('abc.', '')],
-    ['폼이 http', cfg('', FORM.replace('https:', 'http:'))],
-    ['폼이 다른 사이트', cfg('', 'https://example.org/form')],
-    ['폼이 시트 주소', cfg('', 'https://docs.google.com/spreadsheets/d/SHORT/edit')],
-    ['폼 주소에 따옴표', cfg('', 'https://forms.gle/Ab"x')],
+    ['인스타 ID에 공백', cfg('a b')],
+    ['인스타 ID가 주소', cfg(['https://www', 'instagram', 'com/x/'].join('.'))],
+    ['인스타 ID 31자', cfg('a'.repeat(31))],
+    ['인스타 ID가 점으로 끝남', cfg('abc.')],
   ];
   for (const [label, text] of bad) assert.throws(() => readContactConfig(text), /contact\/config\.js/, label);
   const good = [
-    [cfg('', GFORM), ''],
-    [cfg('', GFORM + '?usp=sf_link'), ''],
-    [cfg('chilpari.dev_1', ''), 'chilpari.dev_1'],
+    [cfg(''), ''],
+    [cfg('chilpari.dev_1'), 'chilpari.dev_1'],
   ];
   for (const [text, ig] of good) assert.equal(readContactConfig(text).instagramId, ig, text);
 });
@@ -390,7 +380,7 @@ test('틀 채우기: 표시가 남으면 멈추고, 맨 앞 설명 주석은 올
 });
 
 test('문의·소식: GitHub 이슈를 공개 기록으로 잇고, 자주 묻는 질문으로 모은다고 알린다 (설정과 관계없이)', () => {
-  for (const config of [cfg('', ''), cfg(IG, '')]) {
+  for (const config of [cfg(''), cfg(IG)]) {
     const html = buildContactPage(PUB.contact.template, readContactConfig(config));
     assert.ok(html.includes('id="archive"') && html.includes('href="https://github.com/dudwls901/chilpari/issues"'), '공개 기록');
     assert.ok(html.includes('id="answers"') && html.includes('href="../faq/"'), '자주 묻는 질문');
