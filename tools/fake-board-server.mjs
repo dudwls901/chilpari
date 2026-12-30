@@ -9,6 +9,7 @@
 //   POST /gas/call              (runShim 옵션을 켰을 때만) 화면의 google.script.run 대역이 부르는 길. boardInfo만 실제 server/Info.js로 돌린다
 //   GET  /directory?q=          가짜 공개 학교 목록 검색 (칠판 QR 연결, tools/fake-pairing.mjs)
 //   /admin/*                    제어용 관리 경로 (루프백에서 온 요청만). QR 연결 승인은 POST /admin/approve
+//                               데이터 이전 ②(옮김)는 POST /admin/handover { movedTo?, selfUrl?, seqFloor? }
 //
 // 규칙: 토큰·호출 본문은 콘솔에 찍지 않는다 (호출 ID 앞 8자와 단계만).
 import http from 'node:http';
@@ -160,7 +161,8 @@ export function createFakeBoardServer(options = {}) {
     const roster = generateRoster(ROSTER_OPTIONS).map((r) => [r.grade, r.class, r.number, r.name, 'Y']);
     const students = fakeSheet('학생', { header: STUDENT_HEADER, data: roster });
     const calls = fakeSheet('호출', { header: CALL_HEADER, data: [], stripQuote: true });
-    const props = { BOARD_TOKEN_HASH: sha256Hex(token), ...(state.neis.configured ? FAKE_NEIS : {}) };
+    // 토큰 평문(BOARD_TOKEN)은 실제 서버처럼 Script Properties에 둔다(QR 연결과 boardKnow가 쓴다). 가짜 값이다
+    const props = { BOARD_TOKEN: token, BOARD_TOKEN_HASH: sha256Hex(token), ...(state.neis.configured ? FAKE_NEIS : {}) };
     // NEIS 요청은 가짜로 답한다(네트워크 없음). 날짜는 서버 시계의 오늘이다.
     const fetchHandler = (url) => {
       const today = ymdKst(nowMs());
@@ -406,6 +408,16 @@ export function createFakeBoardServer(options = {}) {
       case 'POST /admin/pair-mode': { // { classes?: 'roster'|'empty'|'error', directory?: 'ok'|'empty'|'error', directoryLimit?(1~20), notReady?, claimNotReady?, claimBusy?(횟수), unsupported?, autoApprove?, expiresInSec? }
         const m = pairing.setMode(body);
         return m ? json(res, 200, { ok: true, mode: m }) : bad();
+      }
+      case 'POST /admin/handover': { // 데이터 이전 ②: { movedTo?: 새 주소 | null(옮김 풀기), selfUrl?: 이 서버의 웹앱 주소(boardKnow가 확인하는 주소), seqFloor?: 순번 바닥 }
+        const isUrl = (v) => typeof v === 'string' && /^https?:\/\/[^\s?#"'<>\\]{3,380}\/exec$/.test(v);
+        if ((body.movedTo !== undefined && body.movedTo !== null && !isUrl(body.movedTo)) || (body.selfUrl !== undefined && !isUrl(body.selfUrl)) || (body.seqFloor !== undefined && !(Number.isInteger(body.seqFloor) && body.seqFloor >= 0))) return bad();
+        if (body.selfUrl !== undefined) env.props.WEB_APP_URL = body.selfUrl;
+        if (body.seqFloor !== undefined) env.props.SEQ_FLOOR = String(body.seqFloor);
+        if (body.movedTo === null) delete env.props.MOVED_TO;
+        else if (body.movedTo !== undefined) env.props.MOVED_TO = JSON.stringify({ to: body.movedTo, at: nowMs() }); // server/HandoverMove.js의 옮김 상태 모양(core/handover-move.js serializeMoved)
+        log(`handover ${body.movedTo === undefined ? '' : body.movedTo === null ? 'moved-off ' : 'moved-on '}${body.selfUrl === undefined ? '' : 'self '}`.trim());
+        return json(res, 200, { ok: true, moved: env.props.MOVED_TO !== undefined });
       }
       case 'POST /admin/mode': {
         if (typeof body.redirect !== 'boolean') return bad();

@@ -65,6 +65,8 @@ class ServiceRig(
     var factoryCalls = 0
     var factoryFails = false
     var settingsReads = 0
+    var lastListener: kr.chilpari.board.poller.PollerListener? = null
+    val stopReasons = mutableListOf<StopReason>()
     val log = BoardLog { logs.add(it) }
     val waiter = object : PollWaiter {
         override fun await(ms: Long) {
@@ -84,6 +86,7 @@ class ServiceRig(
             factoryCalls++
             journal.add("factory.create")
             if (factoryFails) throw IllegalArgumentException("detail")
+            lastListener = listener
             BoardPoller(PollerConfig(s.grade.toInt(), s.klass.toInt()), server, clock, storage, log, ZeroRandom, listener)
         },
         locks = ServiceLocks(cpu, wifi, log),
@@ -101,6 +104,7 @@ class ServiceRig(
             FakeWorker(PollLoop(poller, waiter, log), onEnded, journal).also { workers.add(it) }
         },
         log = log,
+        onStopped = { stopReasons.add(it) },
     )
 
     val worker: FakeWorker get() = workers.last()

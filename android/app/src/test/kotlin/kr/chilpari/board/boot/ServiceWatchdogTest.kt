@@ -66,7 +66,8 @@ class ServiceWatchdogTest {
     @Test
     fun everyStopReasonHasAnArmingDecision() {
         val keep = StopReason.values().filter { ServiceWatchdog.keepsArmedAfter(it) }.toSet()
-        assertEquals(setOf(StopReason.FOREGROUND_DENIED, StopReason.LOOP_ENDED, StopReason.STOPPED_EXTERNALLY), keep)
+        // MOVED(데이터 이전 ②)는 서비스가 곧바로 새 주소로 다시 짠다. 그 사이 무슨 일이 있어도 알람이 다시 시작한다
+        assertEquals(setOf(StopReason.FOREGROUND_DENIED, StopReason.LOOP_ENDED, StopReason.STOPPED_EXTERNALLY, StopReason.MOVED), keep)
     }
 
     @Test

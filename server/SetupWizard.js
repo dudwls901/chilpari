@@ -152,7 +152,7 @@ function menuHelp() {
 //     search { q }              학교 찾기. q가 비면 저장된 NEIS 학교를 제안한다
 //     register { code, confirmToken }  학교 등록(빠진 교사용 열쇠·칠판 토큰도 만든다)
 //     link { confirm }          교사용 링크 (열쇠가 없으면 confirm 뒤 만든다)
-//     handover                  데이터 이전 창을 백업 파일 되살리기 화면으로 바꿔 연다(쓰던 칠팔이 가져오기)
+//     handover                  데이터 이전 창을 가져오기 화면(이전 코드 또는 백업 파일)으로 바꿔 연다(쓰던 칠팔이 가져오기)
 function setupRun(req) {
   try {
     assertEditor_();
@@ -181,7 +181,7 @@ function setupRun(req) {
       return { ok: true };
     }
     if (action === 'handover') {
-      handoverOpen_('restore'); // 쓰던 칠팔이 가져오기: 데이터 이전 창을 되살리기 화면으로 바꿔 연다(server/Handover.js)
+      handoverOpen_('restore'); // 쓰던 칠팔이 가져오기: 데이터 이전 창을 가져오기 화면(이전 코드·백업 파일)으로 바꿔 연다(server/Handover.js)
       return { ok: true };
     }
     if (action === 'search') return setupSearch_(req.q);

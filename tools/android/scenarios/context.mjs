@@ -4,6 +4,7 @@
 import { createFakeBoardServer, FAKE_TOKEN } from '../../fake-board-server.mjs';
 import { evaluate, CALL_PROBE, INFO_PROBE, STANDBY_PROBE } from '../webview-eval.mjs';
 import { judge } from './judge.mjs';
+import { overlayWindowState, parseRawScreencap } from './screen-truth.mjs';
 
 export const PKG = 'kr.chilpari.board';
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -33,11 +34,11 @@ export async function createContext({ adb, apk, log = () => {} }) {
   const restore = []; // 끝에 되돌릴 일(폰의 설정을 바꿨다면 반드시)
   const forwards = new Map(); // 앱 pid -> 로컬 포트
 
-  async function admin(method, path, body) {
+  async function admin(method, path, body, at = base) {
     let last;
     for (let i = 0; i < 3; i++) {
       try {
-        const r = await fetch(base + path, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
+        const r = await fetch(at + path, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
         return await r.json();
       } catch (e) {
         last = e;
@@ -58,6 +59,41 @@ export async function createContext({ adb, apk, log = () => {} }) {
     deviceHost = `10.0.2.2:${port}`;
   }
   const code = (token = FAKE_TOKEN) => `http://${deviceHost}/exec#${token}`;
+  const deviceUrl = `http://${deviceHost}/exec`; // 기기가 보는 이 서버의 웹앱 주소
+
+  // ---- 데이터 이전 ②: 같은 토큰을 가진 두 번째 가짜 서버(새 계정의 칠팔이 흉내). 한 번만 만든다 ----
+  const extra = [];
+  async function newServer() {
+    const b = createFakeBoardServer({ log: (line) => { serverLog.push('[B] ' + line); }, runShim: true });
+    const bPort = await b.listen(0, '127.0.0.1');
+    const bBase = `http://127.0.0.1:${bPort}`;
+    extra.push(b);
+    let host;
+    if (kind === 'phone') {
+      const r = adb.run(['reverse', `tcp:${bPort}`, `tcp:${bPort}`]);
+      if (r.code !== 0) throw new Error('adb_reverse_failed');
+      restore.push(() => adb.run(['reverse', '--remove', `tcp:${bPort}`]));
+      host = `127.0.0.1:${bPort}`;
+    } else {
+      host = `10.0.2.2:${bPort}`;
+    }
+    const bAdmin = (method, path, body) => admin(method, path, body, bBase);
+    return {
+      port: bPort,
+      deviceUrl: `http://${host}/exec`,
+      admin: bAdmin,
+      pollCount: async () => (await bAdmin('GET', '/admin/state')).pollCount,
+      reports: async () => (await bAdmin('GET', '/admin/reports')).reports,
+      async seed(number, key = `b${number}`) {
+        const res = await bAdmin('POST', '/admin/seed', { grade: 1, class: 1, type: 'STUDENT', number });
+        if (!res.ok) throw new Error('seed_failed');
+        return { key, number, tail: res.call.id.slice(-8), id: res.call.id, seq: res.call.seq, seededAtMs: Date.now() };
+      },
+      async waitStage(call, stage, timeoutMs) {
+        return await until(async () => (await bAdmin('GET', '/admin/reports')).reports.find((r) => r.tail === call.tail && r.stage === stage && String(r.outcome).startsWith('ok:')), timeoutMs, 300);
+      },
+    };
+  }
 
   const pidOf = () => adb.shout('pidof', PKG).split(/\s+/)[0] || '';
   const serviceDump = () => adb.sh('dumpsys', 'activity', 'services', PKG).stdout;
@@ -187,6 +223,9 @@ export async function createContext({ adb, apk, log = () => {} }) {
     if (serverNow) await admin('POST', '/admin/clock', { setIso: serverNow });
     if (bells) await admin('POST', '/admin/bells', bells);
     serverLog.length = 0;
+    // 앞 시나리오가 남긴 화면(예: 설정 앱)을 걷고 홈 화면에서 시작한다. 설정 앱은 다른 앱의 오버레이를 숨겨서
+    // 그 위에서는 호출이 화면에 없고 표시 시도도 보고되지 않는다(#245). 앞 화면이 필요한 시나리오는 setup 뒤에 스스로 정한다.
+    adb.sh('input', 'keyevent', 'KEYCODE_HOME');
     calls.length = 0;
     observations.length = 0;
     adb.sh('dumpsys', 'deviceidle', 'unforce');
@@ -236,6 +275,15 @@ export async function createContext({ adb, apk, log = () => {} }) {
     return true;
   }
 
+  // 우리 오버레이 창이 창 관리자 기준으로 화면에 있는가(#245). WebView 글자 점검은 시스템이 창을 숨겨도 '보인다'고 답한다.
+  function overlayWindow() { return overlayWindowState(adb.sh('dumpsys', 'window', 'windows').stdout, PKG); }
+  // 원본 화면 캡처(픽셀 비교용, 파일로 남기지 않는다). 폰은 개인 화면이 담길 수 있어 찍지 않는다(null).
+  function rawScreen() {
+    if (kind === 'phone') return null;
+    const r = adb.run(['exec-out', 'screencap']);
+    return r.code === 0 ? parseRawScreencap(r.raw) : null;
+  }
+
   async function cleanup() {
     adb.sh('dumpsys', 'deviceidle', 'unforce');
     adb.sh('dumpsys', 'battery', 'reset');
@@ -247,12 +295,13 @@ export async function createContext({ adb, apk, log = () => {} }) {
     for (const [pid, p] of forwards) { adb.run(['forward', '--remove', `tcp:${p}`]); forwards.delete(pid); }
     for (const undo of restore.reverse()) { try { undo(); } catch (e) { /* 되돌리기 실패는 보고서 쪽에서 알린다 */ } }
     if (kind === 'phone') adb.run(['uninstall', PKG]);
+    for (const b of extra) await b.close();
     await fake.close();
   }
 
   return {
-    adb, kind, api, screen, port, admin, code, calls, observations, install, setup, wake, foreignAppFront, tapCenter, seed, observe, watchVisible, untilHidden,
+    adb, kind, api, screen, port, admin, code, deviceUrl, newServer, calls, observations, install, setup, wake, foreignAppFront, tapCenter, seed, observe, watchVisible, untilHidden,
     waitStage, probe, probeInfo, probeStandby, infoCount, serverLog, crashRenderer, reports, pollCount, pidOf, serviceRunning, serviceForeground, focusLine, appInFront, logcat, logLines, wakefulness,
-    judged, screenshot, cleanup, until, sleep, log,
+    judged, screenshot, overlayWindow, rawScreen, cleanup, until, sleep, log,
   };
 }

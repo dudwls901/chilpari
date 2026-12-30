@@ -56,13 +56,14 @@
   [hidden] { display: none !important; }
   main { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; }
   /* 설정·진단 같은 보조 화면도 같은 바탕과 글꼴, 유리 패널과 단추를 쓴다 */
-  main#settings, main#app-setup, main#diag, main#theme { background: radial-gradient(1100px 800px at 6% -6%, rgba(var(--acc-rgb),.14) 0, transparent 62%), radial-gradient(1000px 760px at 100% 104%, var(--glow2) 0, transparent 62%), var(--base); }
+  main#settings, main#app-setup, main#moved, main#diag, main#theme { background: radial-gradient(1100px 800px at 6% -6%, rgba(var(--acc-rgb),.14) 0, transparent 62%), radial-gradient(1000px 760px at 100% 104%, var(--glow2) 0, transparent 62%), var(--base); }
   h1 { font-size: 30px; margin: 0 0 16px; letter-spacing: -.5px; }
   label { display: block; margin: 12px 0 4px; font-size: 18px; text-align: left; color: var(--ink2); }
   input, select, button, textarea { font: inherit; font-size: 22px; padding: 12px 16px; border-radius: 16px; border: 1px solid var(--line); background: var(--g); color: var(--ink); }
   input, select { width: 100%; }
   button { cursor: pointer; margin: 8px 6px 0; font-weight: 600; background: var(--acc); border-color: transparent; color: var(--acc-ink); min-height: 56px; }
   button.secondary { background: var(--g); border-color: var(--line); color: var(--ink); }
+  a.button { display: inline-flex; align-items: center; justify-content: center; margin-top: 12px; padding: 12px 28px; min-height: 56px; border-radius: 16px; font-size: 22px; font-weight: 600; text-decoration: none; background: var(--acc); color: var(--acc-ink); }
   button:disabled { opacity: 0.4; cursor: default; }
   .form { width: min(640px, 100%); padding: 28px 32px; border-radius: 34px; background: var(--g); border: 1px solid var(--gl); box-shadow: var(--sh), inset 0 1px 0 var(--sheen); }
   .row { display: flex; gap: 12px; }
@@ -427,6 +428,17 @@
   </div>
 </main>
 
+<!-- 데이터 이전 ②로 옮겨진 옛 주소(웹 보드): [새 주소로 열기]가 새 주소의 보드를 조각(#t=…&g=…&c=…)으로 연다(docs/design-handover.md 4-3, 5-4) -->
+<main id="moved" hidden>
+  <div class="form">
+    <h1 id="moved-title"></h1>
+    <p id="moved-note"></p>
+    <div>
+      <a id="moved-open" class="button" target="_top" rel="noopener noreferrer" referrerpolicy="no-referrer" href="#"></a>
+    </div>
+  </div>
+</main>
+
 <main id="app-setup" hidden>
   <div class="form">
     <h1>앱에서 연결 설정이 필요합니다</h1>
@@ -619,6 +631,7 @@
     $('diag').hidden = name !== 'diag';
     $('theme').hidden = name !== 'theme';
     $('app-setup').hidden = name !== 'app-setup';
+    $('moved').hidden = name !== 'moved';
     if (name === 'standby' || name === 'call') fitCanvases();
   }
 
@@ -1653,6 +1666,7 @@
     var done = function (ok, result) {
       if (run !== pollRun) return;
       var finishedAt = Date.now();
+      if (ok && result && result.ok && handoverMove_.isMovedUrl(result.moved)) { showMovedBoard(result.moved); return; } // 폴링을 멈춘다
       applyPollOutcome(ok, result, startedAt, finishedAt);
       pollTimer = setTimeout(function () { poll(run); }, boardUi_.nextPollDelayMs({ startedAt: startedAt, finishedAt: finishedAt, intervalSec: POLL_INTERVAL_SEC, failures: failures }));
     };
@@ -1661,6 +1675,39 @@
       .withFailureHandler(function () { done(false, null); })
       .boardPoll(settings.token, settings.grade, settings.class, cursor);
   }
+
+  // 옮겨진 옛 서버(데이터 이전 ②): 폴링을 멈추고 새 주소 안내. 링크는 이 보드의 토큰·학년·반을 조각으로만 싣는다(서버로 가지 않는다)
+  function showMovedBoard(to) {
+    pollRun++;
+    clearTimeout(pollTimer);
+    var href = settings ? handoverMove_.boardForwardUrl(to, settings.token, settings.grade, settings['class']) : null;
+    $('moved-title').textContent = handoverMove_.MOVED_BOARD_TEXT.title;
+    $('moved-note').textContent = handoverMove_.MOVED_BOARD_TEXT.note;
+    $('moved-open').textContent = handoverMove_.MOVED_BOARD_TEXT.open;
+    if (href) $('moved-open').href = href;
+    $('moved-open').hidden = !href;
+    showScreen('moved');
+  }
+
+  // 옛 주소가 넘겨 준 토큰·학년·반(조각 #t=…&g=…&c=…)을 이 보드에 저장하고 주소에서 지운다(설계 5-4). 구글 웹앱 안에서는 google.script.url로 읽는다
+  function takeBoardHandoff(done) {
+    var finished = false;
+    var apply = function (hash) {
+      if (finished) return;
+      finished = true;
+      var h = boardMoveFragment(hash);
+      if (h) {
+        var checked = boardUi_.validateSettings({ code: '', grade: h.grade, klass: h['class'], savedToken: h.token });
+        if (checked.ok) applySettings(checked.settings);
+        try { google.script.history.replace(null, { page: 'board' }, ''); } catch (e) { /* 지우지 못해도 다시 저장할 뿐이다 */ } // 토큰이 든 조각을 주소창에서 지운다
+      }
+      done();
+    };
+    try {
+      google.script.url.getLocation(function (loc) { apply(loc && loc.hash); });
+    } catch (e) { apply(''); } // 웹앱 밖(시험 등): 넘겨받을 것이 없다
+  }
+  function boardMoveFragment(hash) { return handoverMove_.parseBoardFragment(typeof hash === 'string' ? hash : ''); }
 
   // ---- 앱 모드: 서비스가 쌓아 둔 사건을 당겨 온다 ----
   function finiteOr(v, fallback) { return typeof v === 'number' && isFinite(v) ? v : fallback; }
@@ -1901,8 +1948,10 @@
     if (settings) startStandby(); else showScreen('app-setup');
     setInterval(pullEvents, PULL_INTERVAL_MS);
   } else {
-    settings = loadSettings();
-    if (settings) startStandby(); else openPairing();
+    takeBoardHandoff(function () {
+      settings = loadSettings();
+      if (settings) startStandby(); else openPairing();
+    });
   }
 </script>
 <?!= include_('screen_loader') ?>

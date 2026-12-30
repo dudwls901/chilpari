@@ -1,4 +1,4 @@
-// 기기 시나리오 15개 (이슈 #69, docs/spec-poc2.md 5-2·5-3). 각 시나리오는 (ctx, t)를 받아 `t.check(이름, 통과 여부, 설명)`로 확인을 쌓는다.
+// 기기 시나리오 16개 (이슈 #69, docs/spec-poc2.md 5-2·5-3). 각 시나리오는 (ctx, t)를 받아 `t.check(이름, 통과 여부, 설명)`로 확인을 쌓는다.
 // 합격은 가짜 서버의 보고 기록과 화면(WebView 글자) 관찰로 `judge.mjs`가 정한다.
 // 에뮬레이터는 소리가 안 나므로(-no-audio) 소리는 가짜 TTS 엔진이 받은 문장 횟수로만 본다. 실제 소리·HDMI·보드 펌웨어는 보드에서 사람이 본다.
 import { CONFIG } from '../../../core/config.js';
@@ -7,6 +7,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createUi, findText, findTextStarting, findDesc, focusedOn } from './ui.mjs';
+import { changedFraction, CALL_COVERS_FRACTION } from './screen-truth.mjs';
 import { FAKE_TOKEN, FAKE_NEIS_KEY, FAKE_PERIODS_PER_DAY, fakeSubject } from '../../fake-board-server.mjs';
 
 const DISPLAY_WAIT_MS = 20000;
@@ -516,6 +517,53 @@ const SCENARIO_15 = {
   },
 };
 
+// 시나리오 16 (데이터 이전 ② 다른 계정으로 옮기기, docs/design-handover.md 5-1·5-2): 옛 서버가 moved를 주면
+// 칠판(앱)이 새 서버에 토큰을 보내지 않고 boardKnow로 확인한 뒤 주소를 바꾸고, 1분 안에 새 서버의 호출을 띄운다.
+// 두 가짜 서버는 같은 가짜 토큰을 가진다(새 계정이 옛 칠팔이를 가져온 상태). 새 서버의 순번 바닥은 옛 서버의 마지막 순번이다.
+const MOVE_WAIT_MS = 60000;
+const SCENARIO_16 = {
+  id: 16,
+  name: '데이터 이전: 옛 서버가 옮겨졌다고 알리면 1분 안에 새 서버의 호출을 띄움(boardKnow 확인)',
+  async run(ctx, t) {
+    await ctx.setup();
+    const a = await ctx.seed(2, 'before-move');
+    await expectFullDisplay(ctx, t, a, '옮기기 전(옛 서버)');
+    ctx.tapCenter();
+    await ctx.untilHidden(a, 8000, { wasVisible: true });
+
+    const b = await ctx.newServer();
+    await b.admin('POST', '/admin/handover', { selfUrl: b.deviceUrl, seqFloor: 1 });
+    // (a) 모양이 틀린 새 주소(같은 토큰이 없는 곳)는 따라가지 않는다: 토큰이 다른 서버라고 가정해 같은 서버 B를 쓰되 boardKnow가 맞지 않게 selfUrl을 다르게 둔다
+    await b.admin('POST', '/admin/handover', { selfUrl: 'http://10.0.2.2:1/exec' });
+    await ctx.admin('POST', '/admin/handover', { movedTo: b.deviceUrl });
+    const wrong = await until(() => ctx.logLines(/moved know failed/).length > 0, 20000, 500);
+    t.check('(a) 새 서버가 확인(boardKnow)에 맞게 답하지 못하면 옮기지 않는다', !!wrong && ctx.logLines(/moved followed/).length === 0);
+    t.check('(a) 그동안 새 서버에 폴링이 없다', (await b.pollCount()) === 0);
+
+    // (b) 맞게 답하면 1분 안에 옮긴다(실패 뒤 1분 쉼이 있어 이 구간은 최대 2분)
+    await b.admin('POST', '/admin/handover', { selfUrl: b.deviceUrl });
+    const t0 = Date.now();
+    const moved = await until(async () => (await b.pollCount()) > 0, MOVE_WAIT_MS + 30000, 500);
+    t.check('(b) 칠판이 새 서버로 폴링을 옮긴다', !!moved, moved ? `${Math.round((Date.now() - t0) / 1000)}초 뒤` : '90초 안에 옮기지 않음');
+    t.check('(b) 앱 로그에 확인 뒤 옮김(moved followed)이 남는다', ctx.logLines(/moved followed/).length === 1);
+    if (!moved) return;
+    const t1 = Date.now();
+    const c = await b.seed(4, 'after-move');
+    t.check('(b) 새 서버의 첫 호출 순번은 옛 마지막 순번 다음이다', c.seq === 2, `seq ${c.seq}`);
+    const received = await b.waitStage(c, 'RECEIVED', MOVE_WAIT_MS);
+    const displayed = await b.waitStage(c, 'DISPLAYED', MOVE_WAIT_MS);
+    t.check('(b) 새 서버에 RECEIVED·DISPLAYED 보고', !!received && !!displayed);
+    const seen = await until(async () => (await ctx.observe(c)).visible, 10000, 400);
+    t.check('(b) 새 서버의 호출(가명)이 화면에 보인다', !!seen, `${Math.round((Date.now() - t1) / 1000)}초`);
+    t.check('(b) 서비스는 계속 포그라운드다', ctx.serviceForeground());
+    const oldPolls = await ctx.pollCount();
+    await sleep(8000);
+    t.check('(b) 옛 서버에는 더 폴링하지 않는다', (await ctx.pollCount()) === oldPolls);
+    const parts = [FAKE_TOKEN, FAKE_TOKEN.slice(0, 24)];
+    t.check('(b) 토큰이 앱 로그·서버 로그에 없다', !parts.some((p) => ctx.logcat().includes(p) || ctx.serverLog.join('\n').includes(p)));
+  },
+};
+
 export const SCENARIOS = [
   {
     id: 1,
@@ -546,7 +594,9 @@ export const SCENARIOS = [
     id: 2,
     name: '다른 앱이 앞에 있을 때 (오버레이 권한 있음/없음, 앱 화면이 앞이면 권한과 상관없이 앱 화면)',
     async run(ctx, t) {
-      // (a) 권한 있음: 다른 앱이 앞에 있어도 오버레이로 뜨고 보고된다
+      // (a) 권한 있음, 다른 앱이 앞에: 오버레이로 띄운다. 다만 앞의 앱이 다른 앱의 오버레이를 숨기면(에뮬레이터의 설정 앱,
+      // mForceHideNonSystemOverlayWindow) 창은 붙어 있어도 화면에 없다. 그때는 RECEIVED까지만 남아야 한다(#245, 절대 규칙 8).
+      // 화면에 정말 있는지는 WebView 글자 점검이 아니라 창 관리자 상태와 화면 캡처 픽셀로 본다(screen-truth.mjs).
       await ctx.setup({ overlay: 'allow' });
       ctx.foreignAppFront();
       await sleep(2500);
@@ -554,16 +604,55 @@ export const SCENARIOS = [
       // 대기 중 오버레이 창은 1x1이지만 그 안의 페이지는 화면 폭으로 배치돼 있어야 한다(1px 폭으로 배치되면 키운 뒤 확대돼 보였다)
       const idle = await ctx.until(async () => { const p = await ctx.probe(SIZE_PROBE); return fillsScreen(ctx, p) ? p : null; }, 10000, 700);
       t.check('권한 있음: 대기 중(1x1 창)에도 페이지는 화면 폭으로 배치돼 있다', !!idle, sizeText(idle ?? (await ctx.probe(SIZE_PROBE))));
+      const before = ctx.rawScreen();
       const a = await ctx.seed(2, 'allow');
-      await expectFullDisplay(ctx, t, a, '권한 있음');
-      // 1x1 창에서 기다리다 전체 크기로 키운 오버레이가 확대되지 않고 화면 폭에 맞게 그려진다(2026-12-30 A13 칠판 확대 화면)
-      const big = await ctx.probe(SIZE_PROBE);
-      t.check('권한 있음: 오버레이의 호출 화면이 확대되지 않고 화면 폭에 맞는다', fillsScreen(ctx, big), `${sizeText(big)}, 화면 ${ctx.screen.w}x${ctx.screen.h}`);
+      t.check('권한 있음: RECEIVED 보고', !!(await ctx.waitStage(a, 'RECEIVED', DISPLAY_WAIT_MS)));
+      const grown = await ctx.until(() => { const w = ctx.overlayWindow(); return w.full ? w : null; }, 8000, 400);
+      const win = grown ?? ctx.overlayWindow();
+      await sleep(1000); // 확인(그려짐 + 창 초점, 최대 2초)이 끝날 시간
+      const after = ctx.rawScreen();
+      const changed = changedFraction(before, after);
+      const changedText = changed === null ? '캡처 비교 없음' : `화면 ${Math.round(changed * 100)}% 바뀜`;
       await shot(ctx, '2a-overlay-call');
-      a.closedAtMs = Date.now();
-      ctx.tapCenter();
+      t.check('권한 있음: 호출로 오버레이 창이 전체 크기가 됐다', win.found && win.full, JSON.stringify(win));
+      if (win.forceHidden || !win.onScreen) {
+        // 시스템이 오버레이를 숨겼다: 표시 시도를 보고하면 거짓 도달이다
+        a.expect = 'received_only';
+        t.check('숨겨진 오버레이: 화면 캡처에도 호출이 없다', changed === null || changed < CALL_COVERS_FRACTION, changedText);
+        const shown = await ctx.waitStage(a, 'DISPLAYED', 4000);
+        t.check('숨겨진 오버레이: DISPLAYED가 없다(초점이 오지 않아 확인이 거짓)', !shown);
+        t.check('숨겨진 오버레이: 앱이 초점을 못 받아 확인을 거짓으로 끝냈다(host confirm_no_focus)', ctx.logLines(/host confirm_no_focus/).length >= 1);
+        // 숨겨진 창은 터치를 받지 못하므로 누르지 않는다(누르면 앞의 설정 앱이 받는다). 다음 구간의 setup이 앱을 지운다
+      } else {
+        await expectFullDisplay(ctx, t, a, '권한 있음');
+        t.check('권한 있음: 창 관리자 기준 오버레이가 화면에 있다', win.onScreen, JSON.stringify(win));
+        t.check('권한 있음: 화면 캡처에서 호출 화면이 화면을 덮었다', changed === null || changed >= CALL_COVERS_FRACTION, changedText);
+        // 1x1 창에서 기다리다 전체 크기로 키운 오버레이가 확대되지 않고 화면 폭에 맞게 그려진다(2026-12-30 A13 칠판 확대 화면)
+        const big = await ctx.probe(SIZE_PROBE);
+        t.check('권한 있음: 오버레이의 호출 화면이 확대되지 않고 화면 폭에 맞는다', fillsScreen(ctx, big), `${sizeText(big)}, 화면 ${ctx.screen.w}x${ctx.screen.h}`);
+        a.closedAtMs = Date.now();
+        ctx.tapCenter();
+      }
       await sleep(1500);
       await t.judge('권한 있음 구간');
+      // (a2) 에뮬레이터: 홈 화면이 앞이면(오버레이를 숨기지 않음) 같은 오버레이가 보이고 표시 시도를 보고한다. 폰은 (a)가 이미 홈 화면이다.
+      if (ctx.kind !== 'phone') {
+        await ctx.setup({ overlay: 'allow' });
+        ctx.adb.sh('input', 'keyevent', 'KEYCODE_HOME');
+        await sleep(2500);
+        const homeBefore = ctx.rawScreen();
+        const h = await ctx.seed(1, 'allow-home'); // 가짜 명단은 반마다 1~4번
+        await expectFullDisplay(ctx, t, h, '권한 있음·홈 화면');
+        const hw = ctx.overlayWindow();
+        const hc = changedFraction(homeBefore, ctx.rawScreen());
+        t.check('권한 있음·홈 화면: 창 관리자 기준 오버레이가 화면에 있다', hw.found && hw.onScreen && !hw.forceHidden, JSON.stringify(hw));
+        t.check('권한 있음·홈 화면: 화면 캡처에서 호출 화면이 화면을 덮었다', hc === null || hc >= CALL_COVERS_FRACTION, hc === null ? '캡처 비교 없음' : `화면 ${Math.round(hc * 100)}% 바뀜`);
+        await shot(ctx, '2a-home-overlay-call');
+        h.closedAtMs = Date.now();
+        ctx.tapCenter();
+        await sleep(1500);
+        await t.judge('권한 있음·홈 화면 구간');
+      }
       // (b) 권한 없음, 다른 앱이 앞에: 화면에 못 띄우므로 수신까지만 보고한다(표시 시도 없음)
       await ctx.setup({ overlay: 'deny' });
       ctx.foreignAppFront();
@@ -998,4 +1087,5 @@ export const SCENARIOS = [
   SCENARIO_13,
   SCENARIO_14,
   SCENARIO_15,
+  SCENARIO_16,
 ];

@@ -1,6 +1,6 @@
 # 데이터 이전 (학교 서버를 다른 구글 계정으로)
 
-상태: **설계 초안 [제안]** (2026-12-29). 2026-12-30 10장 2·3단계(묶음, 백업 파일)를 구현했고(14장), 같은 날 10장 1단계(① 담당자 바꾸기)도 구현했다(14-2). 나머지(②, 앱, 목록)는 아직 코드가 없다. 12장의 [확인필요]는 사용자가 실제 계정으로 시험한 뒤 정한다.
+상태: **설계 초안 [제안]** (2026-12-29). 2026-12-30 10장 2·3단계(묶음, 백업 파일)를 구현했고(14장), 같은 날 10장 1단계(① 담당자 바꾸기, 14-2)와 4·5단계(② 다른 계정으로 옮기기, 칠판 앱 따라가기, 14-4)도 구현했다. 남은 것은 6단계(5-3 공개 학교 목록으로 다시 찾기)다. 12장의 [확인필요]는 사용자가 실제 계정으로 시험한 뒤 정한다.
 
 ## 0. 왜 필요한가
 
@@ -527,3 +527,34 @@ https://…/exec#mv=…           [복사]
 
 - 이 PR의 작업자는 브라우저·구글 화면을 다루지 않았다. Node에서 가짜 Apps Script 위의 진짜 서버 코드와 진짜 창 스크립트(가짜 DOM), 가짜 Apps Script API 위의 업데이트 페이지로 소유권 이전 → 알림 → 마무리하기 → `m=owner` → [확인]을 돌렸다(`tools/handover.test.mjs`, `tools/update-page.test.mjs`).
 - 12장 1·7~11번은 사용자가 실제 계정 둘로 확인한다(PR의 확인 순서).
+
+## 14-4. 구현 기록 (2026-12-30, 10장 4·5단계 ② 다른 계정으로 옮기기 + 칠판 따라가기)
+
+| 무엇 | 어디 | 설계와 다른 점 |
+|---|---|---|
+| 규칙(순수) | `core/handover-move.js`(+ 표 시험 `core/handover-move.test.js`) | 이전 코드 모양·수명·한 번만·실패 상한, 옮김 상태, 옮김 응답, 넘겨 주기 조각, boardKnow를 한 곳에. 화면(교사용 웹·웹 보드·승인 화면·데이터 이전 창)도 같은 모듈을 쓴다(`CLIENT_MODULES`) |
+| 이전 코드 `<웹앱 주소>#mv=<비밀>` | `server/HandoverMove.js` `handoverMoveCode_`, 창 ② [이전 코드 만들기] | 비밀은 base64url 32자(UUID 둘). 옛 서버에는 SHA-256만 둔다. 저장 모양은 `<SHA-256>|<기한>|<상태>` 글자 대신 JSON `HANDOVER_CODE = {h, exp, state: wait/taken/done, to, takenAt, doneAt}`. 30분, 다시 만들면 앞 코드는 바로 못 씀, 틀린 코드가 10분에 20번을 넘으면 코드를 버린다(캐시 `HANDOVER_FAILS`) |
+| `doPost` `handover` (peek/take/done) | `server/HandoverMove.js` `handoverPost_`, `server/Code.js` | 잠금 안. `peek`는 숫자 미리보기만(학교 이름·학생 수·반 수·칠판 수·버전), `take`는 `kind: 'handover'` 묶음(예약 호출 포함)과 상태 `taken`, `done`은 `taken` 뒤 30분 안. `take`·`done`의 `to`는 구글 웹앱 주소 모양이어야 하고 자기 주소면 `same_server`. **`done`은 옛 서버가 `to?page=listcheck&n=<확인값>`을 불러 새 서버가 그 확인값을 들고 있을 때만** 옮김 상태가 된다(새 서버가 `DIR_NONCE`를 잠깐 적었다 지운다). 코드를 훔친 사람이 다른 주소로 `done`을 보내 칠판을 끌어가는 일을 막는다 |
+| 옮김 상태 `MOVED_TO` | `server/HandoverMove.js` | JSON `{to, at}`. 7일 안 [옮기기 취소](`MOVED_TO`·`HANDOVER_CODE` 지움). 2주 보존 안내는 창 글만(지우는 동작 없음) |
+| 옛 서버의 응답 | `TeacherKey.js` `checkTeacherKey_`, `Pairing.js`, `Board.js`, `Directory.js`, `Setup.js` `onOpen` | 교사 함수 8개(`listClasses`·`listStudents`·`sendCall`·`getCallStatuses`·`listNotices`·`saveNotices`·`pairInfo`·`pairDecide`)는 **열쇠가 맞을 때만** `{ok:false, error:'moved', movedTo}`(틀리면 그대로 `bad_key`, 새 주소를 알리지 않는다). `pairStart`는 `moved`(주소 없음). `boardPoll`은 토큰이 맞을 때만 `{ok:true, calls:[], moved, cursor}`. `boardReport`·`boardInfo`·`pairClasses`·`pairClaim`은 그대로. `학교 등록`은 막고 알림. 시트를 열면 옮김 알림이 맨 먼저 |
+| 교사 이름 넘겨 주기(4-6) | `server/TeacherPage.html` | 교사 화면이 `moved`를 받으면 다른 화면을 숨기고 [새 주소로 열기] 하나만: `<새 주소>?page=teacher&k=<같은 열쇠>#n=<이름>&g=&c=&p=`. 새 주소의 교사용 웹은 `google.script.url.getLocation`으로 맨 위 주소의 조각을 읽어 이름이 아직 없을 때만 기억하고, `google.script.history.replace`로 조각을 지운다(주소창에는 열쇠 링크만). 별도 doGet 안내 화면은 두지 않았다 |
+| 승인 화면 | `server/ApprovePage.html` | `moved`면 "새 주소의 교사용 웹에서 승인해 주세요"만 |
+| 웹 보드(5-4) | `server/BoardPage.html` | 폴링 응답에 `moved`(웹앱 주소 모양)가 오면 폴링을 멈추고 [새 주소로 열기]: `<새 주소>?page=board#t=<토큰>&g=&c=`. 새 주소는 조각을 저장하고 지운다. 토큰은 조각(서버로 가지 않음)과 이 브라우저의 저장소에만 |
+| 새 서버 쪽(가져오기) | `server/HandoverMove.js` `handoverMovePeek_`·`handoverMoveTake_`·`handoverMoveDone_`, `handoverRun`의 `movePeek`·`moveTake`·`moveDone`·`moveCode`·`moveCancel` | 서버가 UrlFetch로 옛 서버에 직접(개발자 쪽 없음). 덮어쓰기 확인은 `take` **전에** 묻는다(묻기만 하면 옛 코드는 그대로 `wait`). 되살리기는 3단계 `handoverRestore_` 그대로. `done`을 놓치면 창의 [이전 칠팔이에 다시 알리기]. 오류는 `move_<코드>`와 한국어 문구(`bad_code`·`expired`·`used`·`bad_to`·`same_server`·`unreachable`·`old_server`·`busy`) |
+| 고르기(4-8) | `server/SetupPage.html`, `server/HandoverPage.html` | `처음 설정` 맨 위 칸 단추는 [이전 코드·백업 파일로 가져오기] 하나, 창에서 [이전 코드]/[백업 파일]을 고른다 |
+| boardKnow(5-2) | `doPost` `boardKnow`, `server/HandoverMove.js` `boardKnowPost_`, `core/handover-move.js` `answerKnow` | 열쇠는 토큰 16진수 글자의 UTF-8. 서버는 자기 주소 후보(`WEB_APP_URL`, `getUrl()`) 각각으로 p를 확인하고 맞는 주소로 q를 만든다. 10분에 60번(캐시 `BOARD_KNOW`), 토큰 평문이 없으면 `not_ready`. 같은 시험 벡터를 `tools/make-board-fixtures.mjs`가 `contract/board-know.json`으로 뽑고 Kotlin이 확인한다 |
+| 앱 따라가기(5-1) | `android/.../logic/BoardKnow.kt`, `net/MoveAwareTransport.kt`, `service/ServiceController.kt`, `BoardService.kt`, `settings/SettingsStore.kt` | 폴링 응답의 `moved`가 구글 웹앱 주소 모양이면(**기관 계정의 `/a/macros/<도메인>/s/…/exec`도 받는다**, 설계의 `script.google.com/macros/s/`만으로는 Workspace 주소를 놓친다. debug는 로컬 가짜 서버 http도) 새 주소에 `{action:'boardKnow', n, p}`(토큰 없음) → q를 직접 계산해 같을 때만 암호화 저장소의 주소만 바꾼다(토큰·학년·반·순번·학교 이름 그대로). 확인 실패 뒤 1분 쉼, 하루 3번까지(프로세스 안). 저장하면 루프를 `MOVED`로 멈추고, 서비스는 **끝내지 않고**(백그라운드 시작 제한을 피함) 호스트·컨트롤러를 새 주소로 다시 짜 곧바로 폴링한다. 감시 알람은 `MOVED` 뒤에도 켜 둔다 |
+| 학교 코드 저장(5-3 준비) | `pairing/PairingWire.kt` `School.code`, `SettingsStore.savePaired(…, schoolCode)`·`schoolCode()` | 학교 목록 검색 결과의 7자리 NEIS 코드를 저장한다(공개 값, 평문 파일). 연결 코드로 바꾸면 지운다 |
+| 5-3 공개 학교 목록으로 다시 찾기 | **하지 않음(6단계)** | 목록 서비스의 `GET ?code=` 조회가 6단계에 들어온다. 그 전까지 옛 서버가 사라진 뒤의 칠판은 QR로 다시 연결한다 |
+| 공개 함수·doPost | `server/Code.js` | 공개 함수 13개 그대로. `doPost` action 5 → 7(`handover`, `boardKnow`) |
+| 서버 버전 | `core/version.js`, `release/` | 0.2.2. 앱 버전은 이 PR에서 올리지 않았다(따라가기는 다음 앱 판부터) |
+
+- take와 done 사이(몇 초)에 옛 서버로 보낸 호출은 새 서버에 없다. 칠판 커서가 새 서버의 순번 바닥과 맞지 않으면 #39의 되감기 규칙으로 처음부터 받는다.
+- 옛 서버는 `moved`를 줄 때 새 주소만 준다. 학생 정보·토큰은 서버 사이(옛 → 새)로만 가고 공개 학교 목록에는 새 공개 주소만 간다(절대 규칙 2).
+
+### 14-5. 4·5단계에서 해 본 것과 못 한 것
+
+- Node: `tools/handover-move.test.mjs`가 가짜 Apps Script 두 개(옛·새)를 서로의 doPost·doGet으로 이어 이전 코드 → peek → take → done → 옛 서버 옮김 → 칠판 폴링 `moved` → boardKnow(Node HMAC) → 새 서버 폴링 → 새 서버 첫 호출(순번 = 옛 마지막 + 1)까지 돌린다. 창(가짜 DOM)으로 옛 [이전 코드 만들기] → 새 [이전 코드] → [가져오기] → 옛 창의 옮긴 상태도 돌린다. 교사용 웹·웹 보드·승인 화면의 `moved`와 조각 넘겨받기는 각 화면 시험에.
+- Android: JVM 시험(`BoardKnowContractTest`, `MoveAwareTransportTest`, `MoveStopTest`, `PairedSaveTest`)과 에뮬레이터 시나리오 16(가짜 서버 둘: 틀린 확인이면 따라가지 않음 → 맞으면 1분 안에 새 서버 호출 표시, 옛 서버 폴링 멈춤).
+- 실제 구글 계정 둘(서로 다른 도메인) 사이, 실제 칠판에서는 아직 못 했다(PR의 `needs-device-test`).
+

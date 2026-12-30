@@ -1,11 +1,11 @@
-// U1 데이터 이전 (docs/design-handover.md). 지금 되는 것은 10장 1단계(① 담당자 바꾸기)와 2·3단계(이전 묶음과 백업 파일).
-//   - 메뉴 `칠팔이 > 데이터 이전`(menuHandover)이 창(HandoverPage.html)을 연다. 창은 세 가지(담당자 바꾸기, 다른 계정으로 옮기기, 백업 파일)를 보이고,
-//     ①과 ③이 된다. ② 다른 계정으로 옮기기는 `준비 중`.
+// U1 데이터 이전 (docs/design-handover.md). 10장 1단계(① 담당자 바꾸기), 2·3단계(이전 묶음과 백업 파일), 4단계(② 다른 계정으로 옮기기)가 된다.
+//   - 메뉴 `칠팔이 > 데이터 이전`(menuHandover)이 창(HandoverPage.html)을 연다. 창은 세 가지(담당자 바꾸기, 다른 계정으로 옮기기, 백업 파일)를 보인다.
+//   - ② 다른 계정으로 옮기기의 이전 코드·서버 사이 가져오기·옮김 상태는 server/HandoverMove.js.
 //   - ① 담당자 바꾸기(설계 3장): 시트 주인이 바뀌어도 웹앱은 마지막으로 배포한 사람으로, 정리 작업 트리거는 만든 사람으로 돈다.
 //     창을 여는 것만으로 새 주인의 트리거가 생기고(ensureSetupQuietly_), 웹앱은 공개 업데이트 페이지의 m=owner 모드로 새 주인이 같은 배포를 새 버전으로 옮긴다.
 //     누구 계정으로 도는지는 자기 웹앱의 ?page=listcheck&o=1(RUN_AS_PROBE)로 확인한다.
 //   - 창은 handoverRun({ action, ... }) 하나로만 서버를 부른다(편집자만). 화면용 공개 함수 13개는 그대로다(설계 8장).
-//   - `처음 설정` 창의 `쓰던 칠팔이 가져오기`도 이 창을 되살리기 화면으로 연다(setupRun의 'handover').
+//   - `처음 설정` 창의 `쓰던 칠팔이 가져오기`도 이 창을 가져오기 화면으로 연다(setupRun의 'handover'). 창이 이전 코드와 백업 파일 중 고르게 한다(설계 4-8).
 //
 // 규칙 (절대 규칙 2)
 // - 백업 파일의 암호화·풀기는 창(브라우저) 안에서만 한다(core/backup-crypto.js). 비밀번호는 서버로 오지 않고, 서버 로그·시트에도 남지 않는다.
@@ -20,7 +20,7 @@ const BACKUP_REMIND_AT_PROP = 'BACKUP_REMIND_AT'; // 마지막으로 백업 알�
 const SEQ_FLOOR_PROP = 'SEQ_FLOOR'; // 가져온 서버의 순번 바닥: 새 호출 순번은 이보다 크다(설계 4-2)
 const RUN_AS_HASH_PROP = 'RUN_AS_HASH'; // 웹앱이 실행되는 계정의 해시(마지막으로 안 값). 시트를 열 때의 알림이 쓴다(설계 3-4)
 const RUN_AS_PROBE_PROP = 'RUN_AS_PROBE'; // 메뉴가 적은 확인값과 웹앱의 답(5분). core/handover.js probePending·probeAnswer
-const MOVED_TO_PROP = 'MOVED_TO'; // ② 옮김 상태(설계 4-3, 4단계). 아직 만드는 곳이 없고 상황 판단만 본다
+const MOVED_TO_PROP = 'MOVED_TO'; // ② 옮김 상태(설계 4-3): { to: 새 주소, at }. server/HandoverMove.js가 done에서 둔다
 const RUN_AS_SEEN_CACHE = 'RUN_AS_SEEN';
 
 // ---- 순번 바닥 (Calls.js appendRecord_, Board.js lastSeqOf_) ----
@@ -37,7 +37,7 @@ function menuHandover() {
   handoverOpen_('home');
 }
 
-// mode: 'home'(세 가지 고르기) | 'restore'(백업 파일로 되살리기, `처음 설정`에서 연다)
+// mode: 'home'(세 가지 고르기) | 'restore'(쓰던 칠팔이 가져오기: 이전 코드 또는 백업 파일, `처음 설정`에서 연다)
 function handoverOpen_(mode) {
   const ui = SpreadsheetApp.getUi();
   try {
@@ -60,6 +60,11 @@ function handoverOpen_(mode) {
 //   reregister               가져온 학교 등록으로 공개 학교 목록의 주소를 이 서버로 바꾼다(같은 등록 비밀)
 //   link                     새 교사용 링크
 //   owner                    ① 담당자 바꾸기 상황: 트리거를 이 사람 것으로 준비하고, 웹앱 실행 계정을 확인한다. 업데이트 페이지 링크(m=owner)
+//   moveCode                 ② 옛 서버: 이전 코드를 새로 낸다(이전 코드는 무효). 코드는 이 응답에만
+//   moveCancel               ② 옛 서버: 옮김 상태를 지운다(7일 안)
+//   movePeek { code }        ② 새 서버: 이전 코드로 옛 서버의 학교 이름·숫자를 본다
+//   moveTake { code, confirm }  ② 새 서버: 옛 서버에서 가져와 이 시트에 쓰고 옛 서버에 끝났다고 알린다
+//   moveDone { code }        ② 새 서버: 끝났다는 알림만 다시
 function handoverRun(req) {
   try {
     assertEditor_();
@@ -78,6 +83,11 @@ function handoverRun(req) {
     if (action === 'reregister') return handoverReregister_();
     if (action === 'link') return setupLink_({});
     if (action === 'owner') return { ok: true, owner: handoverOwnerCheck_() };
+    if (action === 'moveCode') return handoverMoveCode_();
+    if (action === 'moveCancel') return handoverMoveCancel_();
+    if (action === 'movePeek') return handoverMovePeek_(req.code);
+    if (action === 'moveTake') return handoverMoveTake_(req.code, req.confirm === true);
+    if (action === 'moveDone') return handoverMoveDone_(req.code);
     return { ok: false, error: 'bad_request' };
   } catch (e) {
     if (e && e.code === 'forbidden') return { ok: false, error: 'forbidden' };
@@ -86,7 +96,7 @@ function handoverRun(req) {
   }
 }
 
-// 창에 보일 상태: 고정 값과 숫자·학교 이름(공개 값)뿐. 주소·열쇠·토큰 없음
+// 창에 보일 상태: 고정 값과 숫자·학교 이름(공개 값), ②의 옮겨 간 새 주소뿐. 열쇠·토큰·이전 코드 없음
 function handoverState_() {
   const props = PropertiesService.getScriptProperties();
   const counts = setupRosterCounts_();
@@ -98,6 +108,7 @@ function handoverState_() {
     webapp: setupWebAppState_(),
     deploySteps: adminSetup_.WEBAPP_DEPLOY_STEPS,
     directoryReady: directoryReady_(),
+    move: handoverMoveState_(), // ② 이전 코드·옮김 상태(server/HandoverMove.js). 새 주소는 이 학교 서버의 것이라 관리자에게 보여도 된다
   };
 }
 

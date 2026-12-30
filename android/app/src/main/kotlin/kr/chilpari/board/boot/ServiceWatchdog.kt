@@ -97,7 +97,7 @@ class ServiceWatchdog(
          */
         fun keepsArmedAfter(reason: StopReason): Boolean = when (reason) {
             StopReason.BAD_TOKEN, StopReason.NOT_CONFIGURED, StopReason.UNREADABLE, StopReason.START_FAILED -> false
-            StopReason.FOREGROUND_DENIED, StopReason.LOOP_ENDED, StopReason.STOPPED_EXTERNALLY -> true
+            StopReason.FOREGROUND_DENIED, StopReason.LOOP_ENDED, StopReason.STOPPED_EXTERNALLY, StopReason.MOVED -> true
         }
     }
 }
