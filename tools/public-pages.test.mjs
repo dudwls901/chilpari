@@ -49,10 +49,12 @@ test('페이지: 스크립트·외부 자원·분석 도구가 없고, CSP와 �
     assert.ok(!/analytics|gtag|googletagmanager|fonts\.googleapis|cdn\./i.test(html), p);
     // 스타일·그림은 자기 파일만
     for (const m of html.matchAll(/<(?:link|img)\b[^>]*(?:href|src)="([^"]+)"/g)) assert.ok(!/^(https?:)?\/\//.test(m[1]), `${p}: 외부 자원 ${m[1]}`);
-    // 바깥 링크는 GitHub 저장소, is.gd 짧은 주소, 템플릿 사본 만들기뿐
+    // 바깥 링크는 GitHub 저장소, is.gd 짧은 주소, 템플릿 사본 만들기, 문의·소식 설정의 인스타그램·폼뿐
+    const live = readContactConfig(PUB.contact.config);
     for (const m of html.matchAll(/href="(https?:[^"]+)"/g)) {
       const u = m[1];
-      assert.ok(u.startsWith('https://github.com/dudwls901/chilpari') || u === 'https://is.gd/chilpari' || u === TEMPLATE, `${p}: 바깥 링크 ${u}`);
+      const contact = (live.instagramId && u === `https://www.instagram.com/${live.instagramId}/`) || (live.formUrl && u === live.formUrl);
+      assert.ok(u.startsWith('https://github.com/dudwls901/chilpari') || u === 'https://is.gd/chilpari' || u === TEMPLATE || contact, `${p}: 바깥 링크 ${u}`);
     }
     // 그림에는 대체 글
     for (const m of html.matchAll(/<img\b[^>]*>/g)) assert.match(m[0], /alt="[^"]+"/, p);
@@ -177,12 +179,14 @@ const FORM = 'https://forms' + '.gle/AbCdEf12345'; // 시험용 가짜 폼 주�
 const GFORM = 'https://docs.google.com/' + 'forms/d/e/1FAIpQLSc_sample-Form_Id_123/viewform'; // 시험용 가짜(조립)
 const cfg = (ig, form) => `// 설명\nexport const INSTAGRAM_ID = '${ig}';\nexport const FORM_URL = '${form}';\n`;
 
-test('문의·소식: 저장소의 설정은 비어 있고(실제 값은 사용자가 넣는다), 사이트에는 "준비 중" 페이지가 만들어진다', () => {
-  assert.deepEqual(readContactConfig(PUB.contact.config), { instagramId: '', formUrl: '' });
+test('문의·소식: 저장소의 설정 값은 모양이 맞고, 사이트에는 설정대로 페이지 하나만 만들어진다', () => {
+  const live = readContactConfig(PUB.contact.config);
+  assert.ok(live.instagramId === '' || /^[A-Za-z0-9._]{1,30}$/.test(live.instagramId), '인스타 ID 모양');
   const files = buildPublicPages(PUB);
   assert.equal(typeof files[CONTACT_OUT], 'string');
   assert.ok(!Object.keys(files).some((k) => k.startsWith('contact/') && k !== CONTACT_OUT), '설정 파일·틀은 올리지 않는다');
-  assert.match(files[CONTACT_OUT], /준비 중/);
+  if (!live.instagramId && !live.formUrl) assert.match(files[CONTACT_OUT], /준비 중/);
+  else assert.doesNotMatch(files[CONTACT_OUT], /준비 중/);
 });
 
 test('문의·소식: 값마다 보이는 항목 (빈 항목은 빠지고, 둘 다 없으면 "준비 중"만)', () => {
