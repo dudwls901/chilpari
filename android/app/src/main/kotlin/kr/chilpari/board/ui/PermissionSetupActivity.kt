@@ -65,7 +65,9 @@ class PermissionSetupActivity : Activity() {
         permissions = AndroidPermissions(this)
         run = PermissionSetupRun(Build.VERSION.SDK_INT)
         debuggable = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        setContentView(build())
+        val content = build()
+        setContentView(content)
+        SystemBarInsets.apply(content, ime = false) // Android 15+: 상태 표시줄·내비게이션 막대 밑으로 들어가지 않게
         // 이 화면만 새 프로세스로 다시 띄워졌을 때도 서비스를 되살린다(#123). 연결 설정이 없으면 아무것도 하지 않는다.
         ActivityRevive.run(this)
         render(permissions.snapshot())

@@ -143,6 +143,7 @@ class SettingsActivity : Activity(), SettingsView {
         super.onCreate(savedInstanceState)
         setTitle(R.string.settings_title) // 제목 막대는 없지만 최근 앱 목록 이름으로 쓰인다
         setContentView(buildContent())
+        SystemBarInsets.apply(scroll, ime = true) // Android 15+: 상태 표시줄·내비게이션 막대·키보드 밑으로 들어가지 않게
         // 이 화면만 새 프로세스로 다시 띄워졌을 때도 서비스를 되살린다(#123).
         ActivityRevive.run(this)
 

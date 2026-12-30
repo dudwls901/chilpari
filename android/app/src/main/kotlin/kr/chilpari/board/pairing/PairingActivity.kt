@@ -46,6 +46,7 @@ import kr.chilpari.board.ui.PermissionSetupActivity
 import kr.chilpari.board.ui.WrapRow
 import kr.chilpari.board.ui.ServiceStarter
 import kr.chilpari.board.ui.SettingsActivity
+import kr.chilpari.board.ui.SystemBarInsets
 
 /**
  * 칠판 QR 연결 화면(spec-board-pairing 3-1). 일반 Android View만 쓰는 얇은 껍데기이고 규칙은 모두 [PairingPresenter]에 있다(JVM 시험).
@@ -85,6 +86,7 @@ class PairingActivity : Activity() {
         setTitle(R.string.pairing_title)
         root = FrameLayout(this)
         setContentView(root)
+        SystemBarInsets.apply(root, ime = true) // Android 15+: 막대·카메라 구멍·키보드(학교 검색칸) 밑으로 들어가지 않게
         // 이 화면만 새 프로세스로 다시 띄워졌을 때도 서비스를 되살린다(#123). 연결 설정이 없으면 아무것도 하지 않는다.
         ActivityRevive.run(this)
         val app = applicationContext
