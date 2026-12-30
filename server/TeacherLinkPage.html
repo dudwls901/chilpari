@@ -13,6 +13,7 @@
   - 교사 안내 링크(2026-12-27): 관리자가 교사용 링크와 함께 전하도록 개발자 공개 페이지의 정적 교사 안내로 가는 링크를 둔다.
     주소는 서버가 SCREEN_PAGE_URL에서 만들어 끼운다(guideUrls_, 이 파일에 주소 없음). https로 시작할 때만 보이고,
     새 탭·referrer 없이 연다. 교사용 열쇠는 이 링크에 넣지 않는다.
+  - 문의·소식 링크(2026-12-30 결정): 같은 규칙으로 개발자 공개 페이지의 문의·소식 페이지(contact/)로 가는 링크를 교사 안내 옆에 둔다.
   - 디자인은 교사용 웹과 같은 언어(포인트 색 주황 하나, 나머지는 무채색 유리, 라이트는 #FAF3EE 바탕).
 -->
 <style>
@@ -55,6 +56,7 @@
   .qr { flex: none; text-align: center; font-size: 12px; color: var(--ink3); }
   .guide { display: inline-block; margin-top: 10px; font-size: 14px; font-weight: 600; color: var(--acc-text); text-decoration: none; }
   .guide:hover, .guide:focus-visible { text-decoration: underline; }
+  .guide + .guide { margin-left: 16px; }
   #qr { display: block; width: 132px; height: 132px; image-rendering: pixelated; background: #fff; border-radius: 10px; }
 </style>
 </head>
@@ -74,14 +76,17 @@
   <p id="message" role="status" aria-live="polite"></p>
 </div>
 <a class="guide" id="teacher-guide" href="<?= teacherGuide ?>" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>선생님 사용법 안내 ↗ (교사용 링크와 함께 전해 주세요)</a>
+<a class="guide" id="contact-page" href="<?= contactPage ?>" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>문의·소식 ↗</a>
 <p class="hint">선생님들은 이 링크를 즐겨찾기(또는 홈 화면에 추가)해 두고 씁니다. 링크가 새어 나갔으면 메뉴 ‘교사용 열쇠 새로 만들기’로 바꾸세요. 이 창은 메뉴에서 언제든 다시 열 수 있습니다.</p>
 <?!= include_('core_client') ?>
 <script>
 (function () {
   var box = document.getElementById('link');
-  // 교사 안내 링크는 서버가 https 주소를 끼웠을 때만 보인다
-  var guide = document.getElementById('teacher-guide');
-  if (guide && /^https:\/\//.test(guide.getAttribute('href') || '')) guide.hidden = false;
+  // 교사 안내·문의·소식 링크는 서버가 https 주소를 끼웠을 때만 보인다
+  ['teacher-guide', 'contact-page'].forEach(function (id) {
+    var a = document.getElementById(id);
+    if (a && /^https:\/\//.test(a.getAttribute('href') || '')) a.hidden = false;
+  });
   // 링크를 QR로 그린다(창 안에서만). 못 그리면 QR 칸을 숨긴 채 둔다
   try {
     var canvas = document.getElementById('qr');

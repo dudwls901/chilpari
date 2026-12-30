@@ -33,6 +33,7 @@ const GUIDE_LINKS = [
   // [링크 id, 주소, 보이는 글자]
   ['install-guide', SCREEN_BASE + 'guide/', '설치 안내'],
   ['teacher-guide', SCREEN_BASE + 'guide/teacher/', '교사 안내'],
+  ['contact-page', SCREEN_BASE + 'contact/', '문의·소식'], // 2026-12-30 결정
 ];
 const anchorTag = (html, id) => (html.match(new RegExp(`<a [^>]*id="${id}"[^>]*>`)) || [''])[0];
 

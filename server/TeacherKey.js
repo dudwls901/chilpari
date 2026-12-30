@@ -136,6 +136,7 @@ function showTeacherLink_(ui, link, note) {
   page.link = link;
   page.note = note;
   page.teacherGuide = guideUrls_().teacher; // 교사 안내 링크(공개 값, server/ScreenUpdate.js). 열쇠는 넣지 않는다
+  page.contactPage = guideUrls_().contact; // 문의·소식 링크(공개 값, 2026-12-30). 열쇠는 넣지 않는다
   ui.showModalDialog(page.evaluate().setWidth(640).setHeight(480), '교사용 링크');
 }
 

@@ -147,6 +147,29 @@ export function hasForbiddenClientId(path, text) {
   return false;
 }
 
+// 문의·소식 페이지의 연락처(2026-12-30 결정): 공개 값이지만 저장소에는 public-site/contact/config.js에만 쓴다.
+// - 구글 폼 주소는 그 파일의 `export const FORM_URL = '<주소>';` 한 줄에만. 그 밖의 파일·줄, 같은 파일의 다른 줄은 막는다.
+// - 인스타그램 계정은 그 파일의 `export const INSTAGRAM_ID = '<ID>';` 한 줄에 ID만 쓰고, 주소(instagram.com/<ID>)는 빌드가 만든다.
+//   그래서 instagram.com/<ID> 모양의 주소는 저장소 어디에도 두지 않는다.
+const FORM_URL_ANY = new RegExp('forms\\.gle/[A-Za-z0-9]{5,}|docs\\.google\\.com/forms/d/(?:e/)?[A-Za-z0-9_-]{10,}');
+const INSTAGRAM_PROFILE_URL = new RegExp('instagram\\.com/[A-Za-z0-9._]{1,30}');
+export const CONTACT_CONFIG_FILE = 'public-site/contact/config.js';
+const FORM_URL_LINE = /^export const FORM_URL = '[^'\n]*';$/;
+
+// 폼 주소가 있는 줄이 허용된 한 줄 밖에 있으면 true
+export function hasForbiddenFormUrl(path, text) {
+  let allowedUsed = false;
+  for (const line of text.split('\n')) {
+    if (!FORM_URL_ANY.test(line)) continue;
+    if (path === CONTACT_CONFIG_FILE && !allowedUsed && FORM_URL_LINE.test(line)) {
+      allowedUsed = true;
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
 export function findContentViolations(files) {
   const violations = [];
   const screenFile = files.find((f) => f.path.replace(/\\/g, '/') === SCREEN_URL_FILE);
@@ -161,6 +184,8 @@ export function findContentViolations(files) {
     else if (hasForbiddenSheetUrl(p, text)) violations.push({ path: p, reason: `구글 시트 주소가 들어 있다 (허용: ${TEMPLATE_URL_FILE}의 '템플릿 사본 만들기' 한 줄뿐)` });
     else if (OAUTH_CLIENT_SECRET.test(text)) violations.push({ path: p, reason: '구글 OAuth 클라이언트 보안 비밀이 들어 있다 (업데이트 페이지는 쓰지 않는다)' });
     else if (hasForbiddenClientId(p, text)) violations.push({ path: p, reason: `구글 OAuth 클라이언트 ID가 들어 있다 (허용: ${CLIENT_ID_FILE}의 OAUTH_CLIENT_ID 한 줄뿐)` });
+    else if (hasForbiddenFormUrl(p, text)) violations.push({ path: p, reason: `구글 폼 주소가 들어 있다 (허용: ${CONTACT_CONFIG_FILE}의 FORM_URL 한 줄뿐)` });
+    else if (INSTAGRAM_PROFILE_URL.test(text)) violations.push({ path: p, reason: `인스타그램 계정 주소가 들어 있다 (계정은 ${CONTACT_CONFIG_FILE}의 INSTAGRAM_ID 한 줄에 ID만 쓴다)` });
     else if (hasForbiddenScreenUrl(p, text, screenHost)) violations.push({ path: p, reason: `화면 코드 공개 페이지 주소가 들어 있다 (허용: ${SCREEN_URL_FILE}의 SCREEN_PAGE_URL 한 줄뿐)` });
   }
   return violations;

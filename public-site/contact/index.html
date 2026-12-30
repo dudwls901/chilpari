@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="칠팔이 문의·소식: 고장 신고·질문·개선 제안을 보내고 새 소식을 받는 곳.">
+<title>문의·소식 · 칠팔이</title>
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<!--
+  칠팔이 문의·소식 페이지 틀 (2026-12-30 결정, docs/decisions.md). 이 파일을 그대로 올리지 않는다:
+  tools/build-public-pages.mjs가 public-site/contact/config.js의 INSTAGRAM_ID·FORM_URL을 읽어 아래 표시를 풀고 /contact/index.html을 만든다.
+  - 'contact:이름' 여는 주석과 '/contact:이름' 닫는 주석 사이 묶음: instagram(인스타 ID가 있을 때), form(폼 주소가 있을 때),
+    ready(둘 중 하나라도 있을 때), empty(둘 다 없을 때, "준비 중")만 남고 나머지는 빠진다.
+  - {{INSTAGRAM_ID}}·{{INSTAGRAM_URL}}·{{FORM_URL}}은 빌드가 이스케이프해 끼운다. 이 파일에 주소·ID를 쓰지 않는다(절대 규칙 4).
+  - 정적 파일만: 스크립트 없음. 바깥 링크는 referrer를 보내지 않는다.
+-->
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../">칠팔이</a>
+    <nav aria-label="사이트">
+      <ul class="nav">
+        <li><a href="../">소개</a></li>
+        <li><a href="../guide/">설치 안내</a></li>
+        <li><a href="../guide/teacher/">선생님 안내</a></li>
+        <li><a href="./" aria-current="page">문의·소식</a></li>
+        <li><a href="https://github.com/dudwls901/chilpari" rel="noopener">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+<main id="main">
+  <div class="doc-wrap no-toc">
+    <article class="doc">
+      <h1>칠팔이 문의·소식</h1>
+      <p>칠팔이를 쓰다가 막히거나 이상한 점, 궁금한 점, 바라는 점이 있으면 알려 주세요. 칠판에서 생긴 문제는 학교에서 알려 주시지 않으면 개발자가 알 수 없습니다. 짧게라도 큰 도움이 됩니다.</p>
+<!-- contact:empty -->
+      <p class="card"><strong>준비 중입니다.</strong> 문의·소식 창구를 곧 이 페이지에 열겠습니다.</p>
+<!-- /contact:empty -->
+<!-- contact:instagram -->
+      <h2 id="instagram">인스타그램</h2>
+      <p>개발자 인스타그램: <a href="{{INSTAGRAM_URL}}" rel="noopener noreferrer" referrerpolicy="no-referrer"><strong>@{{INSTAGRAM_ID}}</strong></a></p>
+      <ul>
+        <li><strong>질문·개선 제안</strong>은 DM(메시지)으로 보내 주세요.</li>
+        <li><strong>새 소식</strong>(새 기능, 업데이트, 알려진 문제)은 팔로우하면 받아 볼 수 있습니다.</li>
+      </ul>
+<!-- /contact:instagram -->
+<!-- contact:form -->
+      <h2 id="form">문의·개선 제안 폼</h2>
+      <p>인스타그램을 쓰지 않으면 폼으로 보내 주세요: <a href="{{FORM_URL}}" rel="noopener noreferrer" referrerpolicy="no-referrer"><strong>문의·개선 제안 폼 열기</strong></a></p>
+<!-- /contact:form -->
+<!-- contact:ready -->
+      <h2 id="how">이렇게 보내 주세요</h2>
+      <ol>
+        <li><strong>무슨 일이 있었나요?</strong> 예: 호출을 보냈는데 칠판에 안 떴어요, 소리가 안 나요.</li>
+        <li><strong>어느 화면이었나요?</strong> 교사용 웹, 칠판 대기 화면, 칠판 호출 화면, 칠판 연결, 시트 메뉴(메뉴 이름) 등.</li>
+        <li><strong>언제였나요?</strong> 날짜와 대략의 시각. 계속 그러는지, 한 번만 그랬는지도.</li>
+        <li><strong>칠판 기종</strong>(제조사·모델 이름, 알면 안드로이드 버전)과 칠판 앱으로 쓰는지 브라우저로 쓰는지.</li>
+      </ol>
+      <blockquote>
+        <p><strong>학생 이름은 절대 쓰지 마세요.</strong> 화면을 찍어 보낼 때도 학생 이름·명단이 보이면 가려 주세요. 교사용 링크(주소), 연결 코드, 학교 시트 주소도 보내지 마세요.</p>
+      </blockquote>
+      <p>칠판의 <strong>진단</strong> 화면에서 <strong>진단 리포트 복사</strong>를 눌러 붙여 보내 주시면 원인을 찾기 쉽습니다. 진단 리포트에는 학년·반, 연결 상태와 응답 시간, 마지막으로 받은 호출 번호(앞 8자리), 소리·음성 상태, 급식·시간표 상태, 학교 서버·화면 코드 버전만 들어 있습니다. 학생 이름, 호출 내용, 연결 코드·토큰, 학교 서버 주소는 들어 있지 않아 그대로 보내도 됩니다.</p>
+<!-- /contact:ready -->
+    </article>
+  </div>
+</main>
+</body>
+</html>

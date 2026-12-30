@@ -177,6 +177,7 @@ footer p { margin: 4px 0; }
 /* ---------- 안내 문서 페이지 ---------- */
 .doc-wrap { display: grid; gap: 18px; align-items: start; }
 @media (min-width: 1040px) { .doc-wrap { grid-template-columns: 250px minmax(0, 1fr); } .toc { position: sticky; top: 84px; } }
+@media (min-width: 1040px) { .doc-wrap.no-toc { grid-template-columns: minmax(0, 880px); justify-content: center; } } /* 차례가 없는 페이지(문의·소식 등)는 본문 한 칸 */
 .toc { padding: 16px 18px; font-size: 15px; }
 .toc h2 { font-size: 14px; letter-spacing: .06em; color: var(--ink3); margin: 0 0 6px; }
 .toc ol { margin: 0; padding: 0; list-style: none; }

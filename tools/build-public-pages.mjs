@@ -5,6 +5,7 @@
 //   /guide/teacher/  선생님 안내            ← docs/teacher-guide.md를 변환
 //   /guide/images/   설치 안내 그림         ← docs/images/install/에서 안내가 쓰는 것만 복사
 //   /icon/           칠팔이 아이콘(교사용 웹·보드 탭 아이콘, 바로가기 아이콘) ← public-site/icon/ 그대로(tools/make-app-icons.mjs가 만듦)
+//   /contact/        문의·소식 페이지       ← public-site/contact/index.html 틀 + public-site/contact/config.js의 값(빌드할 때 끼운다, 2026-12-30 결정)
 //   /update/         서버 업데이트 페이지   ← public-site/update/ 그대로 + key.js(공개키, server/ScreenUpdate.js에서) + core/(core/update-page.js와 그 import)
 // 화면 코드 묶음(/api<N>/)은 tools/build-screen-site.mjs가 만들고, 이 파일은 그 옆에 페이지만 더한다(묶음은 건드리지 않는다).
 //
@@ -16,6 +17,8 @@
 //   예외는 서버 업데이트 페이지(/update/, 2026-12-27 결정) 하나: 자기 스크립트와 구글 로그인 라이브러리만 쓰고, CSP로 연결할 곳을 좁힌다.
 // - 업데이트 페이지의 서명 확인 공개키는 손으로 옮기지 않고 server/ScreenUpdate.js의 SCREEN_PUBLIC_KEY 한 줄에서 빌드할 때 읽는다.
 //   OAuth 클라이언트 ID는 public-site/update/config.js의 한 줄에만 있다(절대 규칙 4 예외).
+// - 문의·소식 페이지의 인스타그램 ID·폼 주소는 public-site/contact/config.js의 두 줄에만 있다(절대 규칙 4 예외). 빌드가 읽어 정적 페이지에 끼우고,
+//   비어 있는 항목은 빼며 둘 다 비면 "준비 중"만 남긴다(페이지에는 스크립트가 없다).
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,6 +64,7 @@ export function makeLinkRewriter({ out, templateUrl }) {
     const repoPath = posix.normalize(posix.join('docs', path));
     if (repoPath.startsWith('..')) return null;
     if (repoPath === 'server/README.md') return templateUrl; // 템플릿 사본 만들기 링크
+    if (repoPath === 'public-site/contact/index.html') return relUrl(out, CONTACT_OUT); // 문의·소식 페이지
     const guide = GUIDES.find((g) => `docs/${g.md}` === repoPath);
     if (guide) return relUrl(out, guide.out) + (hash ? `#${hash}` : '');
     return REPO_BLOB + repoPath + (hash ? `#${hash}` : '');
@@ -82,6 +86,7 @@ const NAV = [
   { key: 'home', label: '소개', to: 'index.html' },
   { key: 'guide', label: '설치 안내', to: 'guide/index.html' },
   { key: 'teacher', label: '선생님 안내', to: 'guide/teacher/index.html' },
+  { key: 'contact', label: '문의·소식', to: 'contact/index.html' },
 ];
 
 // 안내 페이지 HTML. bodyHtml·titleHtml은 변환기가 이스케이프한 HTML이다
@@ -127,13 +132,55 @@ export function guidePage({ out, nav, titleHtml, bodyHtml, headings }) {
     ${toc}
     <article class="doc">
 ${bodyHtml}
-      <p class="doc-foot">이 안내의 원본은 저장소의 <a href="${REPO_BLOB}docs/${escapeHtml(GUIDES.find((g) => g.out === out).md)}" rel="noopener">docs/${escapeHtml(GUIDES.find((g) => g.out === out).md)}</a>입니다. 질문·문제는 <a href="${REPO_URL}/issues" rel="noopener">GitHub 이슈</a>로 알려 주세요(공개되므로 학생 이름·학교 주소·교사용 링크는 쓰지 마세요).</p>
+      <p class="doc-foot">이 안내의 원본은 저장소의 <a href="${REPO_BLOB}docs/${escapeHtml(GUIDES.find((g) => g.out === out).md)}" rel="noopener">docs/${escapeHtml(GUIDES.find((g) => g.out === out).md)}</a>입니다. 질문·문제는 <a href="${r('contact/index.html')}">문의·소식</a>으로 알려 주세요(학생 이름·학교 주소·교사용 링크는 쓰지 마세요).</p>
     </article>
   </div>
 </main>
 </body>
 </html>
 `;
+}
+
+// ---------- 문의·소식 페이지 (2026-12-30 결정) ----------
+export const CONTACT_OUT = 'contact/index.html';
+const INSTAGRAM_LINE = /^export const INSTAGRAM_ID = '([^'\n]*)';$/m;
+const FORM_LINE = /^export const FORM_URL = '([^'\n]*)';$/m;
+// 인스타그램 계정 ID: 영문·숫자·점·밑줄 30자까지(앞의 @는 떼어 준다)
+const INSTAGRAM_ID_RE = /^[A-Za-z0-9._]{1,30}$/;
+// 구글 폼 주소: 짧은 주소(forms.gle) 또는 응답 화면(viewform)
+const FORM_URL_RE = /^https:\/\/(?:forms\.gle\/[A-Za-z0-9]{5,40}|docs\.google\.com\/forms\/d\/(?:e\/)?[A-Za-z0-9_-]{10,120}\/viewform(?:\?[A-Za-z0-9_=&.-]{0,80})?)$/;
+export const CONTACT_BLOCKS = Object.freeze(['instagram', 'form', 'ready', 'empty']);
+
+// config.js 글 → { instagramId, formUrl } ('' = 그 항목 없음). 줄이 없거나 모양이 틀리면 던진다
+export function readContactConfig(configJs) {
+  const ig = INSTAGRAM_LINE.exec(String(configJs));
+  const form = FORM_LINE.exec(String(configJs));
+  if (!ig || !form) throw new Error("public-site/contact/config.js에 `export const INSTAGRAM_ID = '...';`와 `export const FORM_URL = '...';` 줄이 있어야 합니다");
+  const instagramId = ig[1].trim().replace(/^@/, '');
+  const formUrl = form[1].trim();
+  if (instagramId !== '' && (!INSTAGRAM_ID_RE.test(instagramId) || /^\.|\.$|\.\./.test(instagramId))) throw new Error('public-site/contact/config.js의 INSTAGRAM_ID 모양이 틀립니다 (영문·숫자·점·밑줄 30자까지, @ 없이)');
+  if (formUrl !== '' && !FORM_URL_RE.test(formUrl)) throw new Error('public-site/contact/config.js의 FORM_URL 모양이 틀립니다 (https://forms.gle/… 또는 https://docs.google.com/forms/d/…/viewform)');
+  return { instagramId, formUrl };
+}
+
+// 틀(public-site/contact/index.html) + 값 → 페이지 HTML. 틀의 맨 앞 설명 주석과 쓰지 않는 묶음은 빠진다
+export function buildContactPage(template, { instagramId, formUrl }) {
+  const keep = { instagram: instagramId !== '', form: formUrl !== '' };
+  keep.ready = keep.instagram || keep.form;
+  keep.empty = !keep.ready;
+  let html = String(template).replace(/<body>\n<!--[\s\S]*?-->\n/, '<body>\n');
+  for (const name of CONTACT_BLOCKS) {
+    const re = new RegExp(`<!-- contact:${name} -->\\n([\\s\\S]*?)<!-- /contact:${name} -->\\n`);
+    const m = re.exec(html);
+    if (!m) throw new Error(`public-site/contact/index.html에 contact:${name} 묶음이 없습니다`);
+    html = html.replace(re, () => (keep[name] ? m[1] : ''));
+  }
+  html = html
+    .replaceAll('{{INSTAGRAM_URL}}', escapeHtml(`https://www.instagram.com/${instagramId}/`))
+    .replaceAll('{{INSTAGRAM_ID}}', escapeHtml(instagramId))
+    .replaceAll('{{FORM_URL}}', escapeHtml(formUrl));
+  if (/<!--|\{\{/.test(html)) throw new Error('public-site/contact/index.html에 풀리지 않은 표시가 남았습니다');
+  return html;
 }
 
 // ---------- 서버 업데이트 페이지 ----------
@@ -189,7 +236,7 @@ export function buildUpdatePage({ update, coreSources, publicKey }) {
 
 // 저장소 원본 → { '사이트 경로': 글 또는 Buffer }
 // updatePublicKey: 업데이트 페이지에 넣을 공개키(없으면 screenUpdateJs의 SCREEN_PUBLIC_KEY). 로컬 시험 서버가 일회용 키를 넣을 때만 준다
-export function buildPublicPages({ landing, css, guides, images, icons, serverReadme, update, coreSources, screenUpdateJs, updatePublicKey = null }) {
+export function buildPublicPages({ landing, css, guides, images, icons, serverReadme, update, contact, coreSources, screenUpdateJs, updatePublicKey = null }) {
   const templateUrl = readTemplateUrl(serverReadme);
   const files = { 'index.html': landing, 'site.css': css };
   for (const name of ICON_FILES) {
@@ -211,6 +258,8 @@ export function buildPublicPages({ landing, css, guides, images, icons, serverRe
     if (!images[name]) throw new Error(`안내 그림이 없습니다: docs/${IMAGE_SRC_DIR}${name}`);
     files[IMAGE_OUT_DIR + name] = images[name];
   }
+  if (!contact || typeof contact.template !== 'string' || typeof contact.config !== 'string') throw new Error('public-site/contact/의 index.html·config.js가 없습니다');
+  files[CONTACT_OUT] = buildContactPage(contact.template, readContactConfig(contact.config));
   Object.assign(files, buildUpdatePage({ update, coreSources, publicKey: updatePublicKey ?? readPublicKey(screenUpdateJs) }));
   return files;
 }
@@ -233,10 +282,15 @@ export function readPublicSources(root = ROOT) {
   for (const name of ICON_FILES) icons[name] = readFileSync(join(root, 'public-site', 'icon', name));
   const update = {};
   for (const name of UPDATE_FILES) update[name] = readFileSync(join(root, 'public-site', 'update', name), 'utf8');
+  const contact = {
+    template: readFileSync(join(root, 'public-site', 'contact', 'index.html'), 'utf8'),
+    config: readFileSync(join(root, 'public-site', 'contact', 'config.js'), 'utf8'),
+  };
   const coreSources = {};
   for (const n of readdirSync(join(root, 'core'))) if (n.endsWith('.js') && !n.endsWith('.test.js')) coreSources[n.slice(0, -3)] = readFileSync(join(root, 'core', n), 'utf8');
   return {
     update,
+    contact,
     icons,
     coreSources,
     screenUpdateJs: readFileSync(join(root, 'server', 'ScreenUpdate.js'), 'utf8'),

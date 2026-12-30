@@ -3284,3 +3284,52 @@ test('수업 링크: 링크를 여는 요소·글자 HTML이 없다 (칠판은 �
   const section = PAGE.slice(PAGE.indexOf('<main id="standby"'), PAGE.indexOf('<main id="theme"'));
   for (const id of ['link-btn', 'link-layer', 'link-qr', 'link-close-btn']) assert.ok(section.includes(`id="${id}"`), `${id}는 대기 화면 안`);
 });
+
+// ---------- 문의·소식 (2026-12-30 결정): 학생이 보는 대기 화면에는 없고, 진단 화면에만 QR과 주소 글자 ----------
+const CONTACT = setup().run('SCREEN_PAGE_URL') + 'contact/'; // 주소는 SCREEN_PAGE_URL에서 만든다(절대 규칙 4)
+function contactPage(contactLine) {
+  const pageScript = contactLine === undefined ? PAGE_SCRIPT : PAGE_SCRIPT.replace(/^  var CONTACT_URL = .*$/m, contactLine);
+  const p = openPage({ stored: saved(2, 5), pageScript });
+  p.contactOps = [];
+  p.els['diag-contact-qr'].getContext = () => ({ fillStyle: '', fillRect(x, y, w, h) { p.contactOps.push([this.fillStyle, x, y, w, h]); } });
+  return p;
+}
+
+test('문의·소식: 서버가 SCREEN_PAGE_URL에서 만든 주소를 끼우고, 화면 파일에는 주소가 없다', () => {
+  assert.ok(EXPANDED.includes(`var CONTACT_URL = '${CONTACT}';`), 'doGet이 문의·소식 주소를 끼운다');
+  assert.ok(PAGE.includes("var CONTACT_URL = '<?= contactPage ?>';"));
+});
+
+test('문의·소식: 대기 화면에는 없고 진단 화면 안에만 있다', () => {
+  const standby = PAGE.slice(PAGE.indexOf('<main id="standby"'), PAGE.indexOf('<main id="theme"'));
+  assert.ok(!standby.includes('contact'), '대기 화면에 문의·소식이 없다');
+  const diagSection = PAGE.slice(PAGE.indexOf('<main id="diag"'), PAGE.indexOf('</main>', PAGE.indexOf('<main id="diag"')));
+  for (const id of ['diag-contact', 'diag-contact-qr', 'diag-contact-url']) assert.ok(diagSection.includes(`id="${id}"`), `${id}는 진단 화면 안`);
+  const p = contactPage();
+  assert.equal(p.els['diag-contact'].hidden, true, '진단을 열기 전에는 숨어 있다');
+});
+
+test('문의·소식: 진단을 열면 QR과 주소 글자가 보인다(옛 서버·https가 아닌 값이면 숨긴다)', () => {
+  const rows = [
+    // [경우, 끼운 줄, 보이나]
+    ['지금 서버', undefined, true],
+    ['옛 서버(값 없음)', '', false],
+    ['빈 값', "  var CONTACT_URL = '';", false],
+    ['https가 아닌 값', "  var CONTACT_URL = 'javascript:alert(1)';", false],
+  ];
+  for (const [label, line, shown] of rows) {
+    const p = contactPage(line);
+    openDiag(p);
+    assert.equal(p.els['diag-contact'].hidden, !shown, label);
+    if (!shown) { assert.equal(p.contactOps.length, 0, `${label}: QR을 그리지 않는다`); continue; }
+    assert.equal(p.els['diag-contact-url'].textContent, CONTACT.replace(/^https:\/\//, ''), label);
+    assert.ok(p.contactOps.length > 0 && p.els['diag-contact-qr'].width > 0, `${label}: QR을 그린다`);
+    const qr = vm.runInContext(`qr_.encodeText(${JSON.stringify(CONTACT)}, 'M')`, p.sandbox);
+    assert.equal(p.contactOps.length, 1 + qr.modules.flat().filter(Boolean).length, `${label}: 그 주소의 QR`);
+    // 다시 열어도 같은 주소면 다시 그리지 않는다
+    const n = p.contactOps.length;
+    p.els['diag-close-btn'].fire('click');
+    openDiag(p);
+    assert.equal(p.contactOps.length, n, `${label}: 다시 그리지 않는다`);
+  }
+});

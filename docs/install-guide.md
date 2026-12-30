@@ -194,4 +194,4 @@
 
 - 칠판 앱(항상 최신판): [is.gd/chilpari](https://is.gd/chilpari) (주소창에 그대로 입력. 공개 GitHub Release의 최신 `chilpari-board.apk`로 갑니다)
 - 템플릿 시트: [템플릿 사본 만들기](../server/README.md)
-- 질문·문제 알리기: [GitHub 이슈](https://github.com/dudwls901/chilpari/issues)
+- 질문·문제 알리기, 새 소식: [문의·소식](../public-site/contact/index.html) (시트 메뉴 `도움말`, `교사용 링크 복사` 창, 교사용 웹 바닥, 칠판 진단 화면에서도 갑니다. 학생 이름은 쓰지 마세요)
