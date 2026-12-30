@@ -223,6 +223,9 @@ export async function createContext({ adb, apk, log = () => {} }) {
     if (serverNow) await admin('POST', '/admin/clock', { setIso: serverNow });
     if (bells) await admin('POST', '/admin/bells', bells);
     serverLog.length = 0;
+    // 앞 시나리오가 남긴 화면(예: 설정 앱)을 걷고 홈 화면에서 시작한다. 설정 앱은 다른 앱의 오버레이를 숨겨서
+    // 그 위에서는 호출이 화면에 없고 표시 시도도 보고되지 않는다(#245). 앞 화면이 필요한 시나리오는 setup 뒤에 스스로 정한다.
+    adb.sh('input', 'keyevent', 'KEYCODE_HOME');
     calls.length = 0;
     observations.length = 0;
     adb.sh('dumpsys', 'deviceidle', 'unforce');
