@@ -1,5 +1,7 @@
 // 칠팔이 서버 업데이트 페이지의 화면과 구글 로그인 (이슈 #180, docs/design-server-update.md, 2026-12-27 결정).
 // 무엇을 어떤 순서로 부를지는 core/update-page.js(빌드가 ./core/로 복사)가 정한다. 이 파일은 화면 글자·단추와 구글 로그인 라이브러리만 다룬다.
+// 조각에 m=owner가 있으면 데이터 이전 ① 담당자 바꾸기 모드다(docs/design-handover.md 3-2): 시트의 새 주인이 로그인해 같은 웹앱 배포를
+// 새 버전으로 옮긴다(주소 그대로). 서버 코드가 이미 최신이면 내용은 바꾸지 않는다(planRun).
 //
 // 규칙
 // - 학교 값(스크립트 ID·배포 ID·지금 버전)은 주소의 조각(#)에서만 읽고, 읽자마자 주소창에서 지운다(history.replaceState).
@@ -10,8 +12,8 @@ import { OAUTH_CLIENT_ID } from './config.js';
 import { PUBLIC_KEY } from './key.js';
 import { parseUpdateFragment } from './core/server-update.js';
 import {
-  UPDATE_SCOPES, USER_SETTINGS_URL, MANUAL_DEPLOY_TEXT,
-  loadServerBundle, bundleProblemText, makeScriptApi, preflight, applyUpdate, newUpdateState, apiText,
+  UPDATE_SCOPES, USER_SETTINGS_URL, MANUAL_DEPLOY_TEXT, OWNER_MANUAL_DEPLOY_TEXT,
+  loadServerBundle, bundleProblemText, makeScriptApi, preflight, applyUpdate, newUpdateState, apiText, planRun, versionDescription,
 } from './core/update-page.js';
 
 const GIS_SRC = 'https://accounts.google.com/gsi/client';
@@ -40,7 +42,22 @@ export function start(env) {
   }
 
   $('settings-link').href = USER_SETTINGS_URL;
-  const ctx = { target, bundle: null, token: null, tokenExp: 0, oauth2: null, client: null, waiter: null, state: newUpdateState(), hold: false, busy: false };
+  const owner = target.mode === 'owner';
+  const text = (kind) => apiText(kind, target.mode);
+  const manualText = owner ? OWNER_MANUAL_DEPLOY_TEXT : MANUAL_DEPLOY_TEXT;
+  if (owner) {
+    // 담당자 바꾸기 모드의 글자(설계 3-2, 7장). 단추와 안내는 같은 자리를 쓴다
+    $('title').textContent = '담당자 바꾸기: 웹앱을 내 계정으로';
+    $('lead').textContent = '이 시트의 새 주인(새 담당 선생님) 계정으로 웹앱을 다시 배포합니다. 웹앱 주소는 그대로라 칠판·교사용 링크·바탕화면 아이콘이 모두 그대로입니다.';
+    $('go-title').textContent = '웹앱 옮기기';
+    $('update-btn').textContent = '웹앱 옮기기';
+    show('how-update', false);
+    show('how-owner');
+    $('step-version').textContent = '지금 서버 코드로 새 버전 만들기';
+    $('step-deploy').textContent = '웹앱을 내 계정의 새 버전으로 옮기기';
+    $('done-title').textContent = '웹앱을 선생님 계정으로 옮겼습니다';
+  }
+  const ctx = { target, bundle: null, content: true, token: null, tokenExp: 0, oauth2: null, client: null, waiter: null, state: newUpdateState(), hold: false, busy: false };
   const gis = env.loadGis().then((o) => { ctx.oauth2 = o; }, () => { ctx.oauth2 = null; });
 
   // ---- 구글 로그인 ----
@@ -104,7 +121,7 @@ export function start(env) {
   function fail(text, { manual = false, retry = false } = {}) {
     $('error').textContent = text;
     show('error');
-    $('manual').textContent = manual ? '손으로 마무리하려면: ' + MANUAL_DEPLOY_TEXT : '';
+    $('manual').textContent = manual ? '손으로 마무리하려면: ' + manualText : '';
     show('manual', manual);
     show('retry-btn', retry);
     setBusy(false);
@@ -117,14 +134,19 @@ export function start(env) {
     mark('deploy', 'ok');
     revoke();
     show('c-go', false);
-    $('done-text').textContent = '이 학교 서버는 이제 ' + ctx.bundle.version + '입니다. 웹앱 주소는 그대로이고, 칠판·교사용 화면은 1분쯤 뒤부터 새 버전을 씁니다.';
+    $('done-text').textContent = owner
+      ? '웹앱이 이제 선생님 계정으로 돌아갑니다(주소는 그대로). 학교 시트로 돌아가 데이터 이전 창의 [확인]을 눌러 주세요.' + (ctx.content ? ' 서버 코드도 ' + ctx.bundle.version + '로 바꿨습니다.' : '')
+      : '이 학교 서버는 이제 ' + ctx.bundle.version + '입니다. 웹앱 주소는 그대로이고, 칠판·교사용 화면은 1분쯤 뒤부터 새 버전을 씁니다.';
     show('c-done');
     status('');
   }
 
   // 바꾸기(내용 → 버전 → 배포). 실패하면 어디까지 했는지 ctx.state에 남는다
   async function runApply(api) {
-    const r = await applyUpdate({ api, scriptId: target.scriptId, bundle: ctx.bundle, deploymentIds: target.deploymentIds, state: ctx.state, hold: ctx.hold, onStep: (s) => mark(s, 'now') });
+    const r = await applyUpdate({
+      api, scriptId: target.scriptId, bundle: ctx.bundle, deploymentIds: target.deploymentIds, state: ctx.state, hold: ctx.hold,
+      content: ctx.content, description: versionDescription(target.mode, ctx.content ? ctx.bundle.version : target.version), onStep: (s) => mark(s, 'now'),
+    });
     if (r.ok && r.done) return done();
     if (r.ok && r.hold) {
       mark('deploy', 'now');
@@ -139,7 +161,12 @@ export function start(env) {
     mark(r.step, 'fail');
     if (r.kind === 'auth') { ctx.token = null; ctx.tokenExp = 0; }
     const changed = ctx.state.contentDone;
-    const why = apiText(r.kind) + (r.kind === 'user_disabled' ? ' (위의 Apps Script 설정 열기)' : '');
+    const why = text(r.kind) + (r.kind === 'user_disabled' ? ' (위의 Apps Script 설정 열기)' : '');
+    if (owner && !ctx.content) {
+      // 내용은 바꾸지 않았다. 새 버전까지 만들었으면 남은 단계만 다시 한다
+      if (ctx.state.versionNumber === null) return fail(why + '\n아무것도 바뀌지 않았습니다. 웹앱은 아직 이전 담당 선생님 계정으로 돌아갑니다.', { retry: false });
+      return fail(why + '\n새 버전은 만들었지만 웹앱은 아직 옮기지 못했습니다(칠판은 그대로 동작합니다). [남은 단계 다시 하기]를 눌러 주세요.', { manual: true, retry: true });
+    }
     if (!changed) return fail(why + '\n아무것도 바뀌지 않았습니다. 지금 버전 그대로입니다.', { retry: false });
     return fail(why + '\n서버 코드는 새 버전으로 바뀌었지만 웹앱은 아직 이전 버전입니다(칠판은 그대로 동작합니다). [남은 단계 다시 하기]를 눌러 주세요.', { manual: true, retry: true });
   }
@@ -150,18 +177,19 @@ export function start(env) {
       clearError();
       setBusy(true);
       const tokenP = getToken(Date.now()); // 누른 그 순간에 로그인 창을 연다
-      tokenP.then((token) => handler(makeScriptApi({ fetch: env.fetch, token, scriptId: target.scriptId })), (kind) => fail(TOKEN_TEXT[kind] || TOKEN_TEXT.denied, { retry: ctx.state.contentDone, manual: ctx.state.contentDone }))
-        .catch(() => fail(apiText('other'), { retry: ctx.state.contentDone, manual: ctx.state.contentDone }));
+      const started = () => (ctx.content ? ctx.state.contentDone : ctx.state.versionNumber !== null);
+      tokenP.then((token) => handler(makeScriptApi({ fetch: env.fetch, token, scriptId: target.scriptId })), (kind) => fail(TOKEN_TEXT[kind] || TOKEN_TEXT.denied, { retry: started(), manual: started() }))
+        .catch(() => fail(text('other'), { retry: started(), manual: started() }));
     };
   }
 
   $('update-btn').addEventListener('click', onClick(async (api) => {
     mark('check', 'now');
-    const pre = await preflight(api, ctx.bundle);
+    const pre = await preflight(api, ctx.content ? ctx.bundle : null);
     if (!pre.ok) {
       mark('check', 'fail');
       if (pre.kind === 'auth') { ctx.token = null; ctx.tokenExp = 0; }
-      return fail(apiText(pre.kind) + (pre.kind === 'user_disabled' ? ' (위의 Apps Script 설정 열기)' : '') + '\n아무것도 바뀌지 않았습니다.');
+      return fail(text(pre.kind) + (pre.kind === 'user_disabled' ? ' (위의 Apps Script 설정 열기)' : '') + '\n아무것도 바뀌지 않았습니다.');
     }
     show('update-btn', false);
     if (pre.added.length > 0) {
@@ -179,7 +207,17 @@ export function start(env) {
   $('deploy-btn').addEventListener('click', onClick(async (api) => { ctx.hold = false; show('deploy-btn', false); show('scopes-warn', false); return runApply(api); }));
   $('retry-btn').addEventListener('click', onClick(async (api) => { show('retry-btn', false); return runApply(api); }));
 
-  // 2. 서명된 묶음을 받아 확인한다
+  function fillChanges(lines) {
+    const ul = $('changes');
+    while (ul.firstChild) ul.removeChild(ul.firstChild);
+    for (const line of lines) {
+      const li = doc.createElement('li');
+      li.textContent = line;
+      ul.appendChild(li);
+    }
+  }
+
+  // 2. 서명된 묶음을 받아 확인한다(담당자 바꾸기 모드에서는 못 받아도 멈추지 않는다)
   const ready = loadServerBundle({
     fetchBytes: async (url) => {
       const res = await env.fetch(url, { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
@@ -192,6 +230,24 @@ export function start(env) {
     dir: new URL('../server1/', env.location.href).href,
     currentVersion: target.version,
   }).then((b) => {
+    const plan = planRun(target.mode, b);
+    if (owner) {
+      // 담당자 바꾸기: 묶음은 더 새로울 때만 쓴다. 못 받았거나 이미 최신이면 지금 내용 그대로 새 버전 → 배포
+      ctx.content = plan.content;
+      ctx.bundle = plan.content ? b : null;
+      show('step-content', plan.content);
+      if (plan.content) {
+        $('current').textContent = target.version;
+        $('latest').textContent = b.version;
+        fillChanges(b.changes);
+        show('c-version');
+        status('새 서버 코드(' + b.version + ')도 있어 함께 바꿉니다. 바뀐 것을 확인한 뒤 [웹앱 옮기기]를 눌러 주세요.');
+      } else {
+        status('');
+      }
+      show('c-go');
+      return { state: 'ready', content: plan.content };
+    }
     if (!b.ok) {
       status(bundleProblemText(b.reason), true);
       return { state: 'bundle_' + b.reason };
@@ -199,15 +255,9 @@ export function start(env) {
     ctx.bundle = b;
     $('current').textContent = target.version;
     $('latest').textContent = b.version;
-    const ul = $('changes');
-    while (ul.firstChild) ul.removeChild(ul.firstChild);
-    for (const line of b.changes) {
-      const li = doc.createElement('li');
-      li.textContent = line;
-      ul.appendChild(li);
-    }
+    fillChanges(b.changes);
     show('c-version');
-    if (!b.newer) {
+    if (!plan.run) {
       status('이 학교 서버는 이미 최신 버전입니다. 할 일이 없습니다.');
       return { state: 'latest' };
     }

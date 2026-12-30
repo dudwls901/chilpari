@@ -9,6 +9,12 @@
 //      새 권한이 생기면 버전까지만 만들고 멈춘다(관리자가 시트에서 승인한 뒤 [웹앱 옮기기]). 웹앱은 그때까지 이전 버전으로 돈다.
 //   4. 실패하면 어디까지 했는지(state)를 남겨, 다시 누를 때 끝난 단계는 건너뛴다(내용 바꾸기는 다시 하지 않는다).
 //
+// 모드 (조각의 m, core/server-update.js parseUpdateFragment)
+//   update  서버 업데이트. 묶음이 더 새로울 때만 위 순서를 한다.
+//   owner   데이터 이전 ① 담당자 바꾸기(docs/design-handover.md 3-2). 시트의 새 주인이 로그인해 같은 웹앱 배포를 새 버전으로 옮긴다
+//           (웹앱은 마지막으로 배포한 사람으로 실행된다, 주소는 그대로). 서버 코드가 이미 최신이거나 묶음을 받지 못하면 내용은 바꾸지 않고
+//           새 버전 → 배포만 한다. 더 새 묶음이 있으면 같은 길로 내용까지 바꾼다(새 주인 한 번의 로그인으로 둘 다).
+//
 // 규칙
 // - 구글 API에는 script.googleapis.com의 이 학교 스크립트 경로만 부른다. 토큰은 Authorization 머리말로만 보내고, 쿠키·Referer는 보내지 않는다.
 // - 오류 글은 보이지 않는다. 종류(kind)만 꺼내 고정 문구로 바꾼다. 링크는 정해진 한 곳(Apps Script 사용자 설정)뿐이다.
@@ -142,7 +148,37 @@ export const API_TEXT = Object.freeze({
   deploy_not_webapp: '시트가 알려 준 배포가 웹앱 배포가 아닙니다. 시트에서 칠팔이 > 교사용 링크 복사를 한 번 누른 뒤 다시 열어 주세요.',
   deploy_list_bad: '배포 목록을 읽지 못했습니다.',
 });
-export const apiText = (kind) => API_TEXT[kind] || API_TEXT.other;
+// 담당자 바꾸기 모드에서 바꿔 보일 문구: 로그인할 계정이 "시트를 만든 계정"이 아니라 "시트의 새 주인"이다
+export const OWNER_API_TEXT = Object.freeze({
+  permission: '이 구글 계정은 이 시트의 편집자가 아니어서 웹앱을 옮길 수 없습니다. 시트의 새 주인(새 담당 선생님) 계정으로 다시 로그인해 주세요.',
+  not_found: '이 구글 계정으로는 이 시트의 서버 코드가 보이지 않습니다. 시트의 새 주인(새 담당 선생님) 계정으로 다시 로그인하거나, 시트 메뉴 칠팔이 > 데이터 이전에서 이 페이지를 다시 열어 주세요.',
+  not_chilpari: '이 링크가 가리키는 스크립트는 칠팔이 학교 서버가 아니어서 바꾸지 않았습니다. 시트 메뉴 칠팔이 > 데이터 이전에서 다시 열어 주세요.',
+  deploy_ambiguous: '웹앱 배포가 여럿인데 어느 것이 칠판이 쓰는 주소인지 모릅니다. 시트에서 칠팔이 > 교사용 링크 복사를 한 번 누른 뒤, 칠팔이 > 데이터 이전으로 이 페이지를 다시 열어 주세요.',
+});
+export const apiText = (kind, mode = 'update') => (mode === 'owner' && OWNER_API_TEXT[kind]) || API_TEXT[kind] || API_TEXT.other;
+
+// 담당자 바꾸기에서 페이지가 막혔을 때 손으로 하는 방법(고정 문구). 새 주인이 새 버전을 만들어야 한다
+export const OWNER_MANUAL_DEPLOY_TEXT =
+  '시트의 새 주인 계정으로 시트에서 확장 프로그램 > Apps Script > 배포 > 배포 관리 > 연필 단추 > 버전: 새 버전 > 배포를 누르면 됩니다(웹앱 주소는 그대로입니다). 그 뒤 시트의 데이터 이전 창에서 [확인]을 눌러 주세요.';
+
+// ---------- 모드별 할 일 ----------
+// mode: 'update'|'owner'. bundle: loadServerBundle 결과({ ok, newer, … }, 못 받았으면 { ok: false, reason })
+// 결과 { run: true, content: 내용까지 바꾸나 } 또는 { run: false, reason: 'latest'|'bundle'|'mode' }
+//   update: 묶음이 있고 더 새로울 때만 내용 → 버전 → 배포. 같은 버전이면 할 일 없음, 묶음이 없으면 멈춤
+//   owner : 늘 버전 → 배포. 묶음이 있고 더 새로우면 내용도(받지 못한 묶음 때문에 담당자 바꾸기를 막지 않는다)
+export function planRun(mode, bundle) {
+  const ok = Boolean(bundle && bundle.ok === true);
+  const newer = ok && bundle.newer === true;
+  if (mode === 'owner') return { run: true, content: newer };
+  if (mode !== 'update') return { run: false, reason: 'mode' };
+  if (!ok) return { run: false, reason: 'bundle' };
+  return newer ? { run: true, content: true } : { run: false, reason: 'latest' };
+}
+
+// 새 버전 설명(Apps Script 배포 관리에 보인다)
+export function versionDescription(mode, version) {
+  return '칠팔이 ' + version + (mode === 'owner' ? ' 담당자 바꾸기' : '');
+}
 
 // 내용은 바뀌었지만 웹앱을 옮기지 못했을 때 손으로 마무리하는 방법(고정 문구)
 export const MANUAL_DEPLOY_TEXT =
@@ -159,13 +195,14 @@ export function checkTarget(content) {
   return { ok: true, appsscript: typeof a.source === 'string' ? a.source : '' };
 }
 
+// bundle: 내용을 바꿀 때의 묶음. 내용을 바꾸지 않으면(담당자 바꾸기만) null → 새 권한 없음
 // 결과 { ok: true, added: [새로 승인할 권한] } 또는 { ok: false, kind }
 export async function preflight(api, bundle) {
   const r = await api('GET', '/content');
   if (!r.ok) return r;
   const t = checkTarget(r.json);
   if (!t.ok) return { ok: false, kind: 'not_chilpari' };
-  return { ok: true, added: scopesAdded(t.appsscript, bundle.scopes) };
+  return { ok: true, added: bundle ? scopesAdded(t.appsscript, bundle.scopes) : [] };
 }
 
 // ---------- 3. 바꾸기 ----------
@@ -198,11 +235,14 @@ export function deploymentUpdateBody(deployment, versionNumber) {
 }
 
 // bundle: loadServerBundle 결과. deploymentIds: 조각의 d(없으면 []). hold: 새 권한이 생겨 웹앱은 옮기지 않음
+// content: false면 내용은 바꾸지 않고 지금 내용 그대로 새 버전 → 배포만(담당자 바꾸기, bundle은 null이어도 된다)
+// description: 새 버전 설명(없으면 '칠팔이 <묶음 버전>')
 // state를 고쳐 가며 진행한다. 결과
 //   { ok: true, done: true, versionNumber }          끝
 //   { ok: true, hold: true, versionNumber }          새 버전까지 만들고 멈춤(관리자 승인 뒤 다시 부른다: hold 없이)
 //   { ok: false, step: 'content'|'version'|'deploy', kind }  실패. step이 'content'면 아무것도 바뀌지 않았다
-export async function applyUpdate({ api, scriptId, bundle, deploymentIds, state, hold = false, onStep = () => {} }) {
+export async function applyUpdate({ api, scriptId, bundle, deploymentIds, state, hold = false, content = true, description = null, onStep = () => {} }) {
+  if (!content) state.contentDone = true; // 바꿀 내용이 없다(지금 내용 그대로 새 버전)
   if (!state.contentDone) {
     onStep('content');
     const put = await api('PUT', '/content', { scriptId, files: bundle.files.map((f) => ({ name: f.name, type: f.type, source: f.source })) });
@@ -211,7 +251,7 @@ export async function applyUpdate({ api, scriptId, bundle, deploymentIds, state,
   }
   if (state.versionNumber === null) {
     onStep('version');
-    const made = await api('POST', '/versions', { description: '칠팔이 ' + bundle.version });
+    const made = await api('POST', '/versions', { description: typeof description === 'string' && description !== '' ? description : '칠팔이 ' + bundle.version });
     if (!made.ok) return { ok: false, step: 'version', kind: made.kind };
     if (!Number.isInteger(made.json.versionNumber) || made.json.versionNumber < 1) return { ok: false, step: 'version', kind: 'other' };
     state.versionNumber = made.json.versionNumber;

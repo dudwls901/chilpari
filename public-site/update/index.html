@@ -6,6 +6,7 @@
 <!--
   칠팔이 서버 업데이트 페이지 (이슈 #180, docs/design-server-update.md, 2026-12-27 결정).
   학교 시트 메뉴 `칠팔이 > 서버 업데이트`가 주소의 조각(#s=스크립트 ID&d=배포 ID&v=지금 버전)을 붙여 새 탭으로 연다.
+  `칠팔이 > 데이터 이전`의 ① 담당자 바꾸기는 조각 끝에 &m=owner를 붙여 연다(docs/design-handover.md 3-2): 새 주인 계정으로 같은 웹앱 배포를 새 버전으로 옮긴다.
   - 스크립트는 이 사이트의 파일과 구글 로그인 라이브러리(accounts.google.com/gsi/client)만. 분석 도구 없음.
   - 연결은 이 사이트(서명된 서버 묶음), 구글 로그인, Apps Script API(script.googleapis.com), 토큰 돌려주기(oauth2.googleapis.com)뿐.
   - 접근 토큰은 이 페이지 메모리에만 있고, 끝나면 돌려준다(revoke). 어디에도 저장하거나 보내지 않는다.
@@ -36,8 +37,8 @@
 </header>
 
 <main id="main" class="upd">
-  <h1>학교 서버 업데이트</h1>
-  <p class="lead-s">학교 시트의 칠팔이 서버 코드를 새 버전으로 바꿉니다. 웹앱 주소는 그대로라 칠판·교사용 링크는 다시 보내지 않아도 됩니다.</p>
+  <h1 id="title">학교 서버 업데이트</h1>
+  <p class="lead-s" id="lead">학교 시트의 칠팔이 서버 코드를 새 버전으로 바꿉니다. 웹앱 주소는 그대로라 칠판·교사용 링크는 다시 보내지 않아도 됩니다.</p>
 
   <p id="status" class="status" role="status" aria-live="polite">불러오는 중…</p>
 
@@ -50,10 +51,16 @@
 
   <section class="card" id="c-go" hidden aria-labelledby="go-title">
     <h2 id="go-title">업데이트</h2>
-    <ol class="how">
+    <ol class="how" id="how-update">
       <li>[업데이트]를 누르면 구글 로그인 창이 뜹니다. <strong>칠팔이 시트를 만든(웹앱을 배포한) 구글 계정</strong>을 고릅니다.</li>
       <li>"Google에서 확인하지 않은 앱" 화면이 나오면 <strong>고급 → 칠팔이 업데이트(으)로 이동</strong>을 누릅니다.</li>
       <li>권한 두 개(Apps Script 프로젝트·배포 관리)를 <strong>모두 체크</strong>하고 허용합니다. 이 권한은 이번 업데이트에만 쓰고, 끝나면 돌려줍니다.</li>
+    </ol>
+    <ol class="how" id="how-owner" hidden>
+      <li>[웹앱 옮기기]를 누르면 구글 로그인 창이 뜹니다. <strong>이 시트의 새 주인(새 담당 선생님) 구글 계정</strong>을 고릅니다. 이전 담당 선생님 계정이 아닙니다.</li>
+      <li>"Google에서 확인하지 않은 앱" 화면이 나오면 <strong>고급 → 칠팔이 업데이트(으)로 이동</strong>을 누릅니다.</li>
+      <li>권한 두 개(Apps Script 프로젝트·배포 관리)를 <strong>모두 체크</strong>하고 허용합니다. 이 권한은 지금만 쓰고, 끝나면 돌려줍니다.</li>
+      <li>끝나면 학교 시트로 돌아가 데이터 이전 창의 <strong>[확인]</strong>을 누릅니다.</li>
     </ol>
     <p class="note">처음 한 번은 이 구글 계정의 <strong>Apps Script API 설정</strong>을 켜야 합니다. <a id="settings-link" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Apps Script 설정 열기</a> → "Google Apps Script API"를 사용으로. 꺼져 있으면 업데이트 도중 이 안내가 다시 나옵니다.</p>
     <p class="warn" id="scopes-warn" hidden></p>
