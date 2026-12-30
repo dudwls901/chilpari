@@ -57,6 +57,15 @@ class OverlayWebViewHost(
      * 앱 화면으로 옮길 때는 이 틀에서 WebView만 곧바로 뺀다(창을 떼는 일은 늦게 끝날 수 있어 WebView를 창의 뿌리로 쓰지 않는다).
      */
     private var box: FrameLayout? = null
+
+    /** 창 초점이 바뀌면 알려 주는 틀. 창의 뿌리라 시스템이 초점 변화를 곧바로 건넨다(#245). */
+    private class FocusBox(context: Context, private val onFocus: (Boolean) -> Unit) : FrameLayout(context) {
+        override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+            super.onWindowFocusChanged(hasWindowFocus)
+            onFocus(hasWindowFocus)
+        }
+    }
+
     private var attached = false
 
     /** 앱 화면이 앞에 있을 때 WebView를 붙여 둔 그 화면의 틀(없으면 null). 오버레이와 겹치지 않는다. */
@@ -71,7 +80,7 @@ class OverlayWebViewHost(
 
     override fun attach(spec: WindowSpec): Boolean {
         val wv = webView ?: createWebView()
-        val b = box ?: FrameLayout(context).also { box = it }
+        val b = box ?: FocusBox(context) { onBoxFocus(it) }.also { box = it }
         return try {
             if (wv.parent !== b) {
                 unparent(wv) // 앱 화면의 틀에 남아 있으면 먼저 뗀다(부모가 있으면 addView가 실패한다)
@@ -114,6 +123,7 @@ class OverlayWebViewHost(
     override fun removeWindow() {
         if (!attached) return
         val b = box ?: return
+        focusWaiters.clear()
         webView?.let { if (it.parent === b) b.removeView(it) }
         try { wm.removeViewImmediate(b) } catch (_: Exception) {}
         attached = false
@@ -183,6 +193,24 @@ class OverlayWebViewHost(
         wv.postVisualStateCallback(id, object : WebView.VisualStateCallback() {
             override fun onComplete(requestId: Long) = onDrawn()
         })
+    }
+
+    /** 초점을 기다리는 확인들. 초점이 오면 모두 부르고 비운다. 창을 떼면 버린다(컨트롤러의 시간 초과가 거짓을 준다). */
+    private val focusWaiters = mutableListOf<() -> Unit>()
+
+    override fun awaitFocus(onFocused: () -> Unit) {
+        val b = box ?: return
+        if (!attached) return
+        if (b.hasWindowFocus()) return onFocused()
+        focusWaiters.add(onFocused)
+    }
+
+    /** 틀(창의 뿌리)이 창 초점을 받았다. 기다리던 확인을 모두 부른다. */
+    private fun onBoxFocus(hasFocus: Boolean) {
+        if (!hasFocus || focusWaiters.isEmpty()) return
+        val waiting = focusWaiters.toList()
+        focusWaiters.clear()
+        waiting.forEach { it() }
     }
 
     /**
@@ -278,7 +306,10 @@ class OverlayWebViewHost(
     private fun blocked() = WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), "".byteInputStream())
 
     private fun params(spec: WindowSpec): WindowManager.LayoutParams {
-        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        // 전체 화면(호출 중)일 때만 초점을 받는다: 시스템이 숨긴 창에는 초점을 주지 않아 '정말 보이는가'의 신호가 된다(#245).
+        // 평소 1x1 창은 다른 앱의 키 입력을 빼앗지 않게 초점을 받지 않는다.
+        var flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        if (!spec.focusable) flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         if (!spec.touchable) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         val lp = WindowManager.LayoutParams(
             spec.width, spec.height, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, flags, PixelFormat.TRANSLUCENT,
