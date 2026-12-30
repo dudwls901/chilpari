@@ -4,6 +4,7 @@
 import { createFakeBoardServer, FAKE_TOKEN } from '../../fake-board-server.mjs';
 import { evaluate, CALL_PROBE, INFO_PROBE, STANDBY_PROBE } from '../webview-eval.mjs';
 import { judge } from './judge.mjs';
+import { overlayWindowState, parseRawScreencap } from './screen-truth.mjs';
 
 export const PKG = 'kr.chilpari.board';
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -271,6 +272,15 @@ export async function createContext({ adb, apk, log = () => {} }) {
     return true;
   }
 
+  // 우리 오버레이 창이 창 관리자 기준으로 화면에 있는가(#245). WebView 글자 점검은 시스템이 창을 숨겨도 '보인다'고 답한다.
+  function overlayWindow() { return overlayWindowState(adb.sh('dumpsys', 'window', 'windows').stdout, PKG); }
+  // 원본 화면 캡처(픽셀 비교용, 파일로 남기지 않는다). 폰은 개인 화면이 담길 수 있어 찍지 않는다(null).
+  function rawScreen() {
+    if (kind === 'phone') return null;
+    const r = adb.run(['exec-out', 'screencap']);
+    return r.code === 0 ? parseRawScreencap(r.raw) : null;
+  }
+
   async function cleanup() {
     adb.sh('dumpsys', 'deviceidle', 'unforce');
     adb.sh('dumpsys', 'battery', 'reset');
@@ -289,6 +299,6 @@ export async function createContext({ adb, apk, log = () => {} }) {
   return {
     adb, kind, api, screen, port, admin, code, deviceUrl, newServer, calls, observations, install, setup, wake, foreignAppFront, tapCenter, seed, observe, watchVisible, untilHidden,
     waitStage, probe, probeInfo, probeStandby, infoCount, serverLog, crashRenderer, reports, pollCount, pidOf, serviceRunning, serviceForeground, focusLine, appInFront, logcat, logLines, wakefulness,
-    judged, screenshot, cleanup, until, sleep, log,
+    judged, screenshot, overlayWindow, rawScreen, cleanup, until, sleep, log,
   };
 }
