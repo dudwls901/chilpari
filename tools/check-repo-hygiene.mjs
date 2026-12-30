@@ -89,13 +89,22 @@ export function screenPageHost(text) {
   return null;
 }
 
-// 공개 페이지 호스트가 있는 줄이 허용된 한 줄 밖에 있으면 true
+// 만든 사람의 허브 페이지 주소(2026-12-30 결정): 같은 호스트의 맨 위(https://<호스트>/)다. 공개 값이고
+// tools/build-public-pages.mjs의 `export const HUB_URL = '<주소>';` 한 줄에만 쓴다(그 파일의 다른 줄은 막는다).
+export const HUB_URL_FILE = 'tools/build-public-pages.mjs';
+const HUB_URL_LINE = /^export const HUB_URL = 'https:\/\/[a-z0-9.-]+\/';$/;
+
+// 공개 페이지 호스트가 있는 줄이 허용된 한 줄(파일마다) 밖에 있으면 true
 export function hasForbiddenScreenUrl(path, text, host) {
   if (!host) return false;
   let allowedUsed = false;
   for (const line of text.split('\n')) {
     if (!line.toLowerCase().includes(host)) continue;
     if (path === SCREEN_URL_FILE && !allowedUsed && SCREEN_URL_LINE.test(line)) {
+      allowedUsed = true;
+      continue;
+    }
+    if (path === HUB_URL_FILE && !allowedUsed && HUB_URL_LINE.test(line)) {
       allowedUsed = true;
       continue;
     }
@@ -186,7 +195,7 @@ export function findContentViolations(files) {
     else if (hasForbiddenClientId(p, text)) violations.push({ path: p, reason: `구글 OAuth 클라이언트 ID가 들어 있다 (허용: ${CLIENT_ID_FILE}의 OAUTH_CLIENT_ID 한 줄뿐)` });
     else if (hasForbiddenFormUrl(p, text)) violations.push({ path: p, reason: `구글 폼 주소가 들어 있다 (허용: ${CONTACT_CONFIG_FILE}의 FORM_URL 한 줄뿐)` });
     else if (INSTAGRAM_PROFILE_URL.test(text)) violations.push({ path: p, reason: `인스타그램 계정 주소가 들어 있다 (계정은 ${CONTACT_CONFIG_FILE}의 INSTAGRAM_ID 한 줄에 ID만 쓴다)` });
-    else if (hasForbiddenScreenUrl(p, text, screenHost)) violations.push({ path: p, reason: `화면 코드 공개 페이지 주소가 들어 있다 (허용: ${SCREEN_URL_FILE}의 SCREEN_PAGE_URL 한 줄뿐)` });
+    else if (hasForbiddenScreenUrl(p, text, screenHost)) violations.push({ path: p, reason: `화면 코드 공개 페이지 주소가 들어 있다 (허용: ${SCREEN_URL_FILE}의 SCREEN_PAGE_URL 한 줄, ${HUB_URL_FILE}의 HUB_URL 한 줄뿐)` });
   }
   return violations;
 }

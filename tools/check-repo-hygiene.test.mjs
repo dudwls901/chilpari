@@ -78,6 +78,11 @@ test('화면 코드 공개 페이지 주소: ScreenUpdate.js의 SCREEN_PAGE_URL 
     [[screen, { path: 'docs/a.md', text: '`<계정>.github.io`는 괜찮다\n' }], 0],
     [[{ path: 'server/ScreenUpdate.js', text: 'const SCREEN_PAGE_URL = PAGE;\n' }], 1], // 한 줄을 찾지 못함
     [[{ path: 'docs/a.md', text: `https://${host}/\n` }], 0], // ScreenUpdate.js가 없는 목록(다른 시험)
+    // 만든 사람 허브 주소(2026-12-30): tools/build-public-pages.mjs의 HUB_URL 한 줄만
+    [[screen, { path: 'tools/build-public-pages.mjs', text: `// 설명\nexport const HUB_URL = 'https://${host}/';\n` }], 0],
+    [[screen, { path: 'tools/build-public-pages.mjs', text: `export const HUB_URL = 'https://${host}/';\nconst X = 'https://${host}/';\n` }], 1], // 같은 파일의 다른 줄
+    [[screen, { path: 'tools/build-public-pages.mjs', text: `export const HUB_URL = 'https://${host}/chilpari/';\n` }], 1], // 허브는 맨 위 주소만
+    [[screen, { path: 'tools/other.mjs', text: `export const HUB_URL = 'https://${host}/';\n` }], 1], // 다른 파일
   ];
   for (const [files, want] of rows) assert.equal(findContentViolations(files).length, want, JSON.stringify(files).slice(0, 160));
 });

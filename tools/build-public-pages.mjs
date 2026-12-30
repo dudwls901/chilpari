@@ -1,5 +1,11 @@
 // 개발자 공개 페이지(GitHub Pages)에 올릴 사람용 페이지를 만든다 (2026-12-26 사용자 결정, docs/decisions.md).
-//   /                소개(랜딩) 페이지      ← public-site/index.html 그대로
+// 2026-12-30 결정: 공개 페이지는 칠팔이 서비스 마스터 페이지다(소개·설치·가이드·FAQ·문의·소식·업데이트를 한곳에, 위 메뉴는 NAV 하나).
+//   /                소개(랜딩) 페이지      ← public-site/index.html 틀
+//   /install/        설치(네 단계 한눈에)   ← public-site/install/index.html 틀
+//   /guides/         가이드 모음            ← public-site/guides/index.html 틀
+//   /intro/          소개서(인쇄용 한 장)   ← public-site/intro/index.html 틀
+//   /faq/            자주 묻는 질문         ← public-site/faq/index.html 틀
+//   /changes/        업데이트(방법·바뀐 것) ← public-site/changes/index.html 틀 + release/server-changes.md
 //   /site.css        공통 스타일            ← public-site/site.css 그대로
 //   /guide/          설치 안내(관리자용)    ← docs/install-guide.md를 변환
 //   /guide/teacher/  선생님 안내            ← docs/teacher-guide.md를 변환
@@ -8,6 +14,10 @@
 //   /contact/        문의·소식 페이지       ← public-site/contact/index.html 틀 + public-site/contact/config.js의 값(빌드할 때 끼운다, 2026-12-30 결정)
 //   /update/         서버 업데이트 페이지   ← public-site/update/ 그대로 + key.js(공개키, server/ScreenUpdate.js에서) + core/(core/update-page.js와 그 import)
 // 화면 코드 묶음(/api<N>/)은 tools/build-screen-site.mjs가 만들고, 이 파일은 그 옆에 페이지만 더한다(묶음은 건드리지 않는다).
+//
+// 틀(손으로 쓴 페이지)의 표시: {{SITE_HEADER}}(건너뛰기 링크와 위 메뉴), {{SITE_FOOTER}}(바닥 줄과 만든 사람), {{TEMPLATE_URL}}(템플릿 사본 만들기),
+// {{SITE_URL}}(공개 페이지 주소, server/ScreenUpdate.js의 SCREEN_PAGE_URL에서 읽음, 소개서 인쇄용), {{SERVER_CHANGES}}(서버 바뀐 것). 빌드가 모두 풀고, 남으면 멈춘다.
+// 바뀌지 않는 경로: /update/, /api<N>/, /server1/, /icon/, /contact/, /guide/, /guide/teacher/ (학교 서버·앱이 가리킨다)
 //
 // 규칙
 // - 원본은 md 하나(GitHub에서도 읽힌다). 변환은 tools/md-to-html.mjs(외부 패키지 없음).
@@ -27,12 +37,14 @@ import { isPublicKeyText } from '../core/screen-update.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const REPO_URL = 'https://github.com/dudwls901/chilpari';
+// 만든 사람의 서비스 모음(허브) 페이지 (2026-12-30 결정). 공개 값이고 저장소에는 이 한 줄에만 쓴다(tools/check-repo-hygiene.mjs가 확인한다)
+export const HUB_URL = 'https://dudwls901.github.io/';
 const REPO_BLOB = `${REPO_URL}/blob/main/`;
 
 // 안내 문서: 저장소 docs/ 안의 md → 사이트 경로
 export const GUIDES = Object.freeze([
-  { md: 'install-guide.md', out: 'guide/index.html', nav: 'guide' },
-  { md: 'teacher-guide.md', out: 'guide/teacher/index.html', nav: 'teacher' },
+  { md: 'install-guide.md', out: 'guide/index.html', nav: 'guides' },
+  { md: 'teacher-guide.md', out: 'guide/teacher/index.html', nav: 'guides' },
 ]);
 const IMAGE_SRC_DIR = 'images/install/'; // docs/ 기준
 const IMAGE_OUT_DIR = 'guide/images/';
@@ -82,17 +94,71 @@ export function makeImageRewriter({ out, used }) {
   };
 }
 
-const NAV = [
+// 위 메뉴 (2026-12-30: 서비스 마스터 페이지). 모든 사람용 페이지가 이 목록 하나로 같은 메뉴를 쓴다(/update/는 그 파일에 같은 순서로 손으로 쓴다)
+export const NAV = Object.freeze([
   { key: 'home', label: '소개', to: 'index.html' },
-  { key: 'guide', label: '설치 안내', to: 'guide/index.html' },
-  { key: 'teacher', label: '선생님 안내', to: 'guide/teacher/index.html' },
+  { key: 'install', label: '설치', to: 'install/index.html' },
+  { key: 'guides', label: '가이드', to: 'guides/index.html' },
+  { key: 'faq', label: 'FAQ', to: 'faq/index.html' },
   { key: 'contact', label: '문의·소식', to: 'contact/index.html' },
-];
+  { key: 'changes', label: '업데이트', to: 'changes/index.html' },
+]);
+
+// 손으로 쓴 페이지(public-site/ 안의 틀) → 사이트 경로와 메뉴 칸. 문의·소식(contact/)은 설정을 끼우는 따로 된 빌드가 있다
+export const HAND_PAGES = Object.freeze([
+  { src: 'index.html', nav: 'home' },
+  { src: 'install/index.html', nav: 'install' },
+  { src: 'guides/index.html', nav: 'guides' },
+  { src: 'intro/index.html', nav: 'guides' },
+  { src: 'faq/index.html', nav: 'faq' },
+  { src: 'changes/index.html', nav: 'changes' },
+]);
+
+// 건너뛰기 링크와 위 메뉴. 지금 페이지는 aria-current="page", 같은 칸에 속한 하위 페이지는 aria-current="true"
+export function siteHeader(out, current) {
+  const r = (to) => escapeHtml(relUrl(out, to));
+  const items = NAV.map((n) => {
+    const cur = n.to === out ? ' aria-current="page"' : n.key === current ? ' aria-current="true"' : '';
+    return `<li><a href="${r(n.to)}"${cur}>${n.label}</a></li>`;
+  }).join('\n        ');
+  return `<a class="skip" href="#main">본문으로 건너뛰기</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="${r('index.html')}">칠팔이</a>
+    <nav aria-label="사이트">
+      <ul class="nav">
+        ${items}
+        <li><a href="${REPO_URL}" rel="noopener">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>`;
+}
+
+// 바닥 줄: 코드 공개, 문의, 만든 사람(허브 페이지)
+export function siteFooter(out) {
+  const r = (to) => escapeHtml(relUrl(out, to));
+  return `<footer class="foot">
+  <p>칠팔이 · 학생 이름은 학교 구글 시트에만 둡니다 · 코드는 <a href="${REPO_URL}" rel="noopener">GitHub</a>에 공개 · 질문·제안은 <a href="${r('contact/index.html')}">문의·소식</a></p>
+  <p class="maker">만든 사람: 칠팔이를 만든 교사 개발자의 다른 서비스는 <a href="${escapeHtml(HUB_URL)}" rel="noopener noreferrer" referrerpolicy="no-referrer">개발자 홈</a>에 있습니다.</p>
+</footer>`;
+}
+
+// 틀 + 값 → 페이지. 표시가 남으면 던진다
+export function fillPage(template, { out, nav, values = {} }) {
+  let html = String(template)
+    .replace(/<body>\n<!--[\s\S]*?-->\n/, '<body>\n') // 틀 맨 앞의 설명 주석은 올리지 않는다
+    .replace('{{SITE_HEADER}}', () => siteHeader(out, nav))
+    .replace('{{SITE_FOOTER}}', () => siteFooter(out));
+  for (const [k, v] of Object.entries(values)) html = html.replaceAll(`{{${k}}}`, () => v);
+  const left = /\{\{[A-Z_]+\}\}/.exec(html);
+  if (left) throw new Error(`public-site/${out}에 풀리지 않은 표시가 남았습니다: ${left[0]}`);
+  return html;
+}
 
 // 안내 페이지 HTML. bodyHtml·titleHtml은 변환기가 이스케이프한 HTML이다
 export function guidePage({ out, nav, titleHtml, bodyHtml, headings }) {
   const r = (to) => escapeHtml(relUrl(out, to));
-  const navHtml = NAV.map((n) => `<li><a href="${r(n.to)}"${n.key === nav ? ' aria-current="page"' : ''}>${n.label}</a></li>`).join('\n        ');
   const h2 = headings.filter((h) => h.level === 2);
   const toc = h2.length >= 3
     ? `<nav class="card toc" aria-labelledby="toc-title">
@@ -115,18 +181,7 @@ export function guidePage({ out, nav, titleHtml, bodyHtml, headings }) {
 <link rel="stylesheet" href="${r('site.css')}">
 </head>
 <body>
-<a class="skip" href="#main">본문으로 건너뛰기</a>
-<header class="top">
-  <div class="top-in">
-    <a class="brand" href="${r('index.html')}">칠팔이</a>
-    <nav aria-label="사이트">
-      <ul class="nav">
-        ${navHtml}
-        <li><a href="${REPO_URL}" rel="noopener">GitHub</a></li>
-      </ul>
-    </nav>
-  </div>
-</header>
+${siteHeader(out, nav)}
 <main id="main">
   <div class="doc-wrap${toc ? '' : ' no-toc'}">
     ${toc}
@@ -136,6 +191,7 @@ ${bodyHtml}
     </article>
   </div>
 </main>
+${siteFooter(out)}
 </body>
 </html>
 `;
@@ -179,8 +235,39 @@ export function buildContactPage(template, { instagramId, formUrl }) {
     .replaceAll('{{INSTAGRAM_URL}}', escapeHtml(`https://www.instagram.com/${instagramId}/`))
     .replaceAll('{{INSTAGRAM_ID}}', escapeHtml(instagramId))
     .replaceAll('{{FORM_URL}}', escapeHtml(formUrl));
+  html = fillPage(html, { out: CONTACT_OUT, nav: 'contact' });
   if (/<!--|\{\{/.test(html)) throw new Error('public-site/contact/index.html에 풀리지 않은 표시가 남았습니다');
   return html;
+}
+
+// ---------- 업데이트 페이지(/changes/)의 서버 바뀐 것 ----------
+// release/server-changes.md의 `## 주.부.수` 절과 그 `- ` 줄 → 최신 limit개 절의 HTML(h3 + 목록). `코드`는 <code>로
+export function serverChangesHtml(md, limit = 5) {
+  const sections = [];
+  let cur = null;
+  for (const line of String(md).split('\n')) {
+    const h = /^## (\d+\.\d+\.\d+)\s*$/.exec(line);
+    if (h) {
+      cur = { version: h[1], items: [] };
+      sections.push(cur);
+    } else if (cur && line.startsWith('- ')) {
+      cur.items.push(line.slice(2).trim());
+    }
+  }
+  const shown = sections.filter((s) => s.items.length > 0).slice(0, limit);
+  if (shown.length === 0) throw new Error('release/server-changes.md에 `## 주.부.수` 절이 없습니다');
+  const inline = (t) => escapeHtml(t).replace(/`([^`]+)`/g, '<code>$1</code>');
+  return shown.map((s) => `<h3 id="server-${s.version.replaceAll('.', '-')}">서버 ${s.version}</h3>
+      <ul>
+        ${s.items.map((i) => `<li>${inline(i)}</li>`).join('\n        ')}
+      </ul>`).join('\n      ');
+}
+
+// server/ScreenUpdate.js 글 → 공개 페이지 주소(소개서에 글자로 찍는다. 저장소의 다른 곳에 쓰지 않는다)
+export function readSiteUrl(screenUpdateJs) {
+  const m = /^const SCREEN_PAGE_URL = '(https:\/\/[a-z0-9.-]+\/[^'\n]*)';$/m.exec(String(screenUpdateJs));
+  if (!m) throw new Error('server/ScreenUpdate.js에서 SCREEN_PAGE_URL을 읽지 못했습니다');
+  return m[1];
 }
 
 // ---------- 서버 업데이트 페이지 ----------
@@ -236,9 +323,14 @@ export function buildUpdatePage({ update, coreSources, publicKey }) {
 
 // 저장소 원본 → { '사이트 경로': 글 또는 Buffer }
 // updatePublicKey: 업데이트 페이지에 넣을 공개키(없으면 screenUpdateJs의 SCREEN_PUBLIC_KEY). 로컬 시험 서버가 일회용 키를 넣을 때만 준다
-export function buildPublicPages({ landing, css, guides, images, icons, serverReadme, update, contact, coreSources, screenUpdateJs, updatePublicKey = null }) {
+export function buildPublicPages({ hand, css, guides, images, icons, serverReadme, serverChanges, update, contact, coreSources, screenUpdateJs, updatePublicKey = null }) {
   const templateUrl = readTemplateUrl(serverReadme);
-  const files = { 'index.html': landing, 'site.css': css };
+  const files = { 'site.css': css };
+  const values = { TEMPLATE_URL: escapeHtml(templateUrl), SITE_URL: escapeHtml(readSiteUrl(screenUpdateJs)), SERVER_CHANGES: serverChangesHtml(serverChanges) };
+  for (const page of HAND_PAGES) {
+    if (!hand || typeof hand[page.src] !== 'string') throw new Error(`public-site/${page.src}가 없습니다`);
+    files[page.src] = fillPage(hand[page.src], { out: page.src, nav: page.nav, values });
+  }
   for (const name of ICON_FILES) {
     if (!icons || !Buffer.isBuffer(icons[name])) throw new Error(`public-site/icon/${name}가 없습니다 (node tools/make-app-icons.mjs)`);
     files[ICON_OUT_DIR + name] = icons[name];
@@ -294,7 +386,8 @@ export function readPublicSources(root = ROOT) {
     icons,
     coreSources,
     screenUpdateJs: readFileSync(join(root, 'server', 'ScreenUpdate.js'), 'utf8'),
-    landing: readFileSync(join(root, 'public-site', 'index.html'), 'utf8'),
+    hand: Object.fromEntries(HAND_PAGES.map((p) => [p.src, readFileSync(join(root, 'public-site', ...p.src.split('/')), 'utf8')])),
+    serverChanges: readFileSync(join(root, 'release', 'server-changes.md'), 'utf8'),
     css: readFileSync(join(root, 'public-site', 'site.css'), 'utf8'),
     guides,
     images,
