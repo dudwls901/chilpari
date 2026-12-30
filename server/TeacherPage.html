@@ -44,6 +44,8 @@
     둘 중 하나라도 없으면 위 요청 카드로 승인하라는 안내만 보인다(외부 QR 해독 코드는 넣지 않는다). 카메라는 찾으면, 닫으면, 60초가 지나면 끈다.
   - 머리줄 `사용법`: 교사 안내(개발자 공개 페이지의 정적 안내)로 가는 링크. 주소는 서버가 SCREEN_PAGE_URL에서 만들어 끼우고(TEACHER_GUIDE_URL, 이 파일에 주소 없음),
     새 탭(target="_blank")으로 열며 referrer를 보내지 않는다(rel="noopener noreferrer", referrerpolicy="no-referrer"). 이 화면 주소의 열쇠(&k=)가 개발자 쪽으로 가지 않게.
+  - 바닥 `문의·소식 ↗`(2026-12-30 결정): 개발자 공개 페이지의 문의·소식 페이지(contact/)로 가는 작은 링크. 주소는 서버가 SCREEN_PAGE_URL에서 만들어 끼우고(CONTACT_URL),
+    `사용법`과 같이 새 탭·opener 없음·referrer 없음으로 연다. 옛 서버(값 없음)나 https가 아닌 값이면 숨긴다.
   - 바로가기 만들기(2026-12-28 사용자 요청, docs/design-teacher-shortcut.md): 머리줄 `바로가기 만들기`가 기기에 맞는 카드를 연다(논리는 core/shortcut.js).
     PC(윈도우·맥)는 교사용 링크를 담은 바로가기 파일(.url/.webloc)을 이 브라우저 안에서 만들어 내려받게 하고(어디로도 보내지 않음), 브라우저 메뉴 순서도 함께 보인다.
     폰은 `홈 화면에 추가` 순서. 앱 안 브라우저(카카오톡 등)는 바로가기를 만들 수 없다고 알리고 카카오톡·안드로이드는 운영체제 주소 형식(kakaotalk://, intent://)으로
@@ -198,6 +200,10 @@
   #shortcut-sub { margin: 12px 0 0; font-weight: 600; color: var(--ink3); font-size: 15px; }
   #shortcut-link-text { margin-top: 10px; font-size: 14px; }
   #shortcut-foot { max-width: 1180px; margin: 0 auto; padding: 0 16px 28px; text-align: center; }
+  #contact-foot { max-width: 1180px; margin: 0 auto; padding: 0 16px 28px; text-align: center; }
+  #contact-link { color: var(--ink3); font-size: 14px; font-weight: 600; text-decoration: none; padding: 6px 10px; }
+  #contact-link:hover { text-decoration: underline; }
+  #contact-link:focus-visible { outline: 3px solid rgba(var(--acc-rgb), .45); outline-offset: 2px; border-radius: 6px; }
   #shortcut-foot button { background: none; border: none; box-shadow: none; color: var(--ink3); font-size: 15px; font-weight: 600; min-height: 40px; padding: 6px 10px; text-decoration: underline; }
   #pair-video { display: block; width: 100%; max-width: 420px; aspect-ratio: 1 / 1; object-fit: cover; margin: 8px auto; border-radius: 20px; background: #000; }
   #key-note { max-width: 1180px; margin: 0 auto 14px; padding: 12px 16px; border-radius: 18px; border: 1px solid rgba(var(--acc-rgb), .55); background: rgba(var(--acc-rgb), .09); color: var(--ink); font-weight: 600; }
@@ -496,6 +502,7 @@
   </div>
 </main>
 <p id="shortcut-foot" hidden><button id="shortcut-foot-btn" type="button">바탕화면에 아이콘 만들기</button></p>
+<p id="contact-foot" hidden><a id="contact-link" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">문의·소식 ↗</a></p>
 
 <template id="chilpari-screen-end"></template>
 <script>
@@ -505,6 +512,7 @@
   var APPROVE_BASE = '<?= approveBase ?>';  // 승인 화면 주소(옛 화면 코드의 `이어서 승인` 카드용으로 남긴 약속, 2026-12-24부터 쓰지 않음)
   var APP_ICON_URL = '<?= appIcon ?>';      // 윈도우 바로가기 파일 아이콘(.ico, 공개 값, 없으면 ''). 2026-12-28에 더함: 옛 서버에는 없으니 화면은 typeof로 읽는다
   var TEACHER_GUIDE_URL = '<?= teacherGuide ?>'; // 교사 안내(개발자 공개 페이지의 정적 안내) 주소. 2026-12-26에 더함: 옛 서버에는 없으니 화면은 없으면 링크를 숨긴다
+  var CONTACT_URL = '<?= contactPage ?>';   // 문의·소식 페이지(개발자 공개 페이지) 주소. 2026-12-30에 더함: 옛 서버에는 없으니 화면은 typeof로 읽고 없으면 숨긴다
 </script>
 <?!= includeBuiltin_('core_client') ?>
 <script type="text/x-chilpari-builtin" data-part="page">
@@ -2322,6 +2330,13 @@
     $('guide-link').href = url;
     $('guide-link').hidden = false;
   }
+  // 바닥 `문의·소식 ↗` 링크: 같은 규칙(https일 때만, 새 탭, referrer 없음). 열쇠가 없어 멈춘 화면에서도 보인다
+  function showContactLink() {
+    var url = typeof CONTACT_URL === 'string' ? CONTACT_URL : '';
+    if (url.indexOf('https:') !== 0) return;
+    $('contact-link').href = url;
+    $('contact-foot').hidden = false;
+  }
 
   // ---- 바로가기 만들기 (docs/design-teacher-shortcut.md, 논리는 core/shortcut.js) ----
   var shortcutKeyFromUrl = false; // 이 창 주소에 열쇠가 있었나(없으면 브라우저 메뉴로 만든 바로가기에 열쇠가 빠진다)
@@ -2471,6 +2486,7 @@
   (function start() {
     $('school').textContent = config_.CONFIG.SCHOOL_NAME;
     showGuideLink();
+    showContactLink();
     var keyPick = teacherKey_.resolvePageKey(URL_KEY, loadStoredKey(), KEY_REQUIRED);
     if (keyPick.state !== 'ok') {
       showKeyBox(teacherKey_.KEY_MISSING_TEXT);

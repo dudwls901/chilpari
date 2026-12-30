@@ -132,7 +132,8 @@ function menuHelp() {
     const urls = guideUrls_();
     tpl.installGuide = urls.install;
     tpl.teacherGuide = urls.teacher;
-    ui.showModalDialog(tpl.evaluate().setWidth(460).setHeight(300), '칠팔이 도움말');
+    tpl.contactPage = urls.contact; // 문의·소식 페이지(공개 값, 2026-12-30)
+    ui.showModalDialog(tpl.evaluate().setWidth(460).setHeight(380), '칠팔이 도움말');
   } catch (e) {
     ui.alert('도움말을 열지 못했습니다', e && e.code === 'forbidden' ? String(e.message) : '알 수 없는 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.', ui.ButtonSet.OK);
   }

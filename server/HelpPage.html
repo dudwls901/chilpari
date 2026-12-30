@@ -7,7 +7,7 @@
 <!--
   U1 도움말 창. 시트 메뉴 `칠팔이 > 도움말 (설치 안내)`가 연다 (server/SetupWizard.js menuHelp).
   규칙
-  - 이 창은 서버 함수를 부르지 않는다(스크립트 없음). 링크 두 개만 있다.
+  - 이 창은 서버 함수를 부르지 않는다(스크립트 없음). 링크 세 개(설치 안내·교사 안내·문의·소식, 2026-12-30)만 있다.
   - 링크 주소는 서버가 SCREEN_PAGE_URL에서 만들어 끼운다(guideUrls_, server/ScreenUpdate.js). 이 파일에 주소를 쓰지 않는다(절대 규칙 4).
   - 링크는 새 탭으로 열고 referrer를 보내지 않는다(target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer").
   - 디자인은 교사용 링크 창과 같은 언어(포인트 색 주황 하나).
@@ -50,6 +50,10 @@
   <a class="go" id="teacher-guide" href="<?= teacherGuide ?>" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">
     <strong>교사 안내 (선생님용)</strong>
     <span>호출 보내기, 공지, 칠판 연결 승인. 선생님들께 이 안내를 함께 보내 주세요</span>
+  </a>
+  <a class="go" id="contact-page" href="<?= contactPage ?>" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">
+    <strong>문의·소식 ↗</strong>
+    <span>고장 신고·질문·개선 제안 보내기, 새 소식 보기 (학생 이름은 쓰지 마세요)</span>
   </a>
 </div>
 <p class="hint">남은 설치 단계는 메뉴 칠팔이 &gt; 처음 설정에서 차례로 안내합니다.</p>

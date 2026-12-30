@@ -304,3 +304,35 @@ test('링크 창: 교사 안내 링크를 함께 보인다(공개 페이지 주�
   assert.equal(shown('http://example.test/'), false);
   assert.equal(shown('javascript:alert(1)'), false);
 });
+
+test('링크 창: 교사 안내 옆에 문의·소식 링크도 보인다(공개 페이지 주소, 새 탭·referrer 없음, 열쇠 없음)', () => {
+  const t = env();
+  t.run('menuTeacherLink()');
+  const html = t.dialogs.at(-1).output.content;
+  const a = html.match(/<a [^>]*id="contact-page"[^>]*>문의·소식 ↗<\/a>/);
+  assert.ok(a, '문의·소식 링크가 있다');
+  assert.ok(html.indexOf(a[0]) > html.indexOf('id="teacher-guide"'), '교사 안내 바로 뒤');
+  const href = a[0].match(/href="([^"]*)"/)[1];
+  assert.equal(href, t.run('SCREEN_PAGE_URL') + 'contact/', '서버가 guideUrls_().contact를 끼운다');
+  assert.ok(!a[0].includes(TK), '열쇠는 링크에 들어가지 않는다');
+  for (const want of ['target="_blank"', 'rel="noopener noreferrer"', 'referrerpolicy="no-referrer"', 'hidden']) assert.ok(a[0].includes(want), want);
+  assert.ok(LINK_PAGE.includes('href="<?= contactPage ?>"'), '창 파일에는 주소를 쓰지 않는다');
+
+  // https로 시작할 때만 보인다
+  const shown = (hrefValue) => {
+    const els = {};
+    const el = (id, init = {}) => (els[id] = { id, hidden: false, value: '', textContent: '', className: '', listeners: {}, addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }, ...init });
+    el('link', { value: `${URL_}?page=teacher&k=${TK}` });
+    el('message'); el('copy'); el('close'); el('qr-box', { hidden: true }); el('qr');
+    el('teacher-guide', { hidden: true, getAttribute: () => '' });
+    el('contact-page', { hidden: true, getAttribute: (n) => (n === 'href' ? hrefValue : null) });
+    const sandbox = { document: { getElementById: (id) => els[id] }, navigator: {}, google: { script: { host: { close() {} } } } };
+    vm.createContext(sandbox);
+    for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) vm.runInContext(m[1], sandbox);
+    return !els['contact-page'].hidden;
+  };
+  assert.equal(shown(href), true);
+  assert.equal(shown(''), false);
+  assert.equal(shown('http://example.test/'), false);
+  assert.equal(shown('javascript:alert(1)'), false);
+});
