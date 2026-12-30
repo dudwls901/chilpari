@@ -317,6 +317,13 @@
     <p class="hint">교사용 링크는 학교 관리자가 시트 메뉴 ‘교사용 링크 복사’로 보내 줍니다. 받은 링크를 즐겨찾기해 두면 다음부터 바로 열립니다.</p>
   </section>
 
+  <!-- 데이터 이전 ②로 옮겨진 옛 주소: 새 주소로 안내(docs/design-handover.md 4-3, 4-6). 글자는 core/handover-move.js의 고정 문구 -->
+  <section id="moved-box" hidden>
+    <h2 id="moved-title"></h2>
+    <p><a id="moved-open" class="btn" target="_top" rel="noopener noreferrer" referrerpolicy="no-referrer" href="#"></a></p>
+    <p class="hint" id="moved-shortcut"></p>
+  </section>
+
   <div id="key-note" class="msg" role="status" hidden></div>
 
   <div id="server-update" class="msg bad" role="status" hidden></div>
@@ -611,8 +618,23 @@
     setConnected(null);
   }
 
-  // 서버 응답이 bad_key이면 기억한 열쇠를 지우고 안내로 바꾼다. 그랬으면 true (응답 처리를 멈춘다)
+  // 데이터 이전 ②로 옮겨진 옛 서버(moved, 열쇠가 맞을 때만 새 주소가 온다): 다른 화면을 숨기고 [새 주소로 열기]만 보인다.
+  // 새 주소 링크는 같은 열쇠(k=)와 이 브라우저에 기억한 이름·학년·반·장소(조각 #, 서버로 가지 않는다)를 싣는다(설계 4-6)
+  function showMoved(to) {
+    showKeyBox('');
+    $('key-box').hidden = true;
+    var href = handoverMove_.teacherForwardUrl(to, teacherKey, loadTeacher());
+    $('moved-title').textContent = handoverMove_.MOVED_TEACHER_TEXT.title;
+    $('moved-open').textContent = handoverMove_.MOVED_TEACHER_TEXT.open;
+    $('moved-shortcut').textContent = handoverMove_.MOVED_TEACHER_TEXT.shortcut;
+    if (href) $('moved-open').href = href;
+    $('moved-open').hidden = !href;
+    $('moved-box').hidden = false;
+  }
+
+  // 서버 응답이 bad_key이면 기억한 열쇠를 지우고 안내로 바꾼다. 옮겨진 옛 서버(moved)면 새 주소 안내로 바꾼다. 그랬으면 true (응답 처리를 멈춘다)
   function keyRejected(result) {
+    if (handoverMove_.isMovedResult(result)) { showMoved(result.movedTo); return true; }
     if (!teacherKey_.isBadKeyResult(result)) return false;
     forgetKey();
     teacherKey = '';
@@ -2072,6 +2094,7 @@
       pairBusy = false;
       if (keyLocked) return;
       if (!ok) { pairFailures++; schedulePairPoll(); return; }
+      if (handoverMove_.isMovedResult(res)) { keyRejected(res); return; }
       var read = pairing_.readPendingList(res);
       if (read.kind === 'bad_key') { keyRejected({ ok: false, error: 'bad_key' }); return; }
       if (read.kind === 'unsupported') { pairListOn = false; return; } // 이전 서버: 목록은 그만 묻는다(QR 찍기는 그대로)
@@ -2501,6 +2524,36 @@
       $('key-note').hidden = false;
     }
     startPairing();
+    takeHandoff(function () { startWork(); });
+  })();
+
+  // 옛 주소의 [새 주소로 열기]가 넘겨 준 이름·학년·반·장소(조각 #n=…&g=…&c=…&p=…)를 이 브라우저에 기억하고 주소에서 지운다(설계 4-6).
+  // 이미 이름이 기억돼 있으면 그대로 둔다. 조각은 서버로 가지 않는다. 구글 웹앱 안에서는 google.script.url로 맨 위 주소의 조각을 읽는다
+  function takeHandoff(done) {
+    var finished = false;
+    var apply = function (hash) {
+      if (finished) return;
+      finished = true;
+      var t = handoverMove_.parseTeacherFragment(typeof hash === 'string' ? hash : '', SENDER_MAX, CONFIG.PLACE_MAX_LEN);
+      if (t) {
+        if (!loadTeacher()) {
+          try { localStorage.setItem(STORAGE_KEY, teacherUi_.serializeTeacher({ name: t.name, grade: t.grade, class: t['class'], place: t.place })); } catch (e) { /* 기억하지 못하면 이름을 한 번 다시 넣는다 */ }
+        }
+        clearHandoffHash();
+      }
+      done();
+    };
+    try {
+      google.script.url.getLocation(function (loc) { apply(loc && loc.hash); });
+    } catch (e) { apply(''); } // 웹앱 밖(시험 등): 넘겨받을 것이 없다
+  }
+
+  // 맨 위 주소의 조각을 지운다. 주소창에는 같은 열쇠 링크(?page=teacher&k=)만 남는다
+  function clearHandoffHash() {
+    try { google.script.history.replace(null, { page: 'teacher', k: teacherKey }, ''); } catch (e) { /* 지우지 못해도 다시 읽을 뿐이다 */ }
+  }
+
+  function startWork() {
     var stored = loadTeacher();
     if (stored) {
       teacher = { name: stored.name };
@@ -2515,7 +2568,7 @@
     cards = loadCards();
     renderCards();
     ensurePolling(0); // 새로 고친 뒤에도 이어서 상태를 본다
-  })();
+  }
 </script>
 <?!= include_('screen_loader') ?>
 <script>
