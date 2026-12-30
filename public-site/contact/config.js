@@ -4,5 +4,5 @@
 // - INSTAGRAM_ID: 개발자 인스타그램 계정 ID(@ 없이, 영문·숫자·점·밑줄 30자까지). DM으로 질문·개선 제안, 팔로우로 새 소식.
 // - FORM_URL: 문의·개선 제안 구글 폼 주소(https://forms.gle/… 또는 https://docs.google.com/forms/d/…/viewform). 없어도 된다.
 // 비어 있으면('') 그 항목은 페이지에서 빠지고, 둘 다 비어 있으면 페이지는 "준비 중"만 보인다.
-export const INSTAGRAM_ID = '';
+export const INSTAGRAM_ID = 'ongveloper';
 export const FORM_URL = '';
