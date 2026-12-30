@@ -336,14 +336,15 @@ function openDialog(t, html) {
   vm.createContext(sandbox);
   vm.runInContext(CORE_CLIENT, sandbox);
   vm.runInContext([...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).at(-1), sandbox);
-  // 쌓인 요청과 비동기(암호화·파일 읽기)를 다 끝낼 때까지 돌린다
-  const settle = async () => {
-    for (let i = 0; i < 50; i++) {
+  // 쌓인 요청과 비동기(암호화·파일 읽기)를 처리한다. until()이 참이 될 때까지(없으면 잠깐) 기다린다. 느린 CI에서도 되게 최대 60초
+  const settle = async (until = null) => {
+    const end = Date.now() + (until ? 60000 : 300);
+    while (Date.now() < end) {
       while (calls.length > 0) { const c = calls.shift(); assert.equal(c.name, 'handoverRun'); c.ok(plain(t.sandbox.handoverRun(...c.args))); }
-      await new Promise((r) => setImmediate(r));
+      if (until && until() && calls.length === 0) return;
       await new Promise((r) => setTimeout(r, 20));
-      if (calls.length === 0 && i > 3) { await new Promise((r) => setTimeout(r, 50)); if (calls.length === 0) return; }
     }
+    while (calls.length > 0) { const c = calls.shift(); c.ok(plain(t.sandbox.handoverRun(...c.args))); }
   };
   return { els, calls, downloads, settle };
 }
@@ -362,7 +363,7 @@ test('창: 받기 → 내려받은 파일을 새 시트 창에서 골라 되살�
   a.els.pw1.value = 'sample-pass-2026';
   a.els.pw2.value = 'sample-pass-2026';
   a.els['backup-btn'].fire('click');
-  await a.settle();
+  await a.settle(() => a.downloads.length > 0 && Boolean(old.props.LAST_BACKUP_AT));
   assert.equal(a.downloads.length, 1, a.els.message.textContent);
   assert.match(a.downloads[0].name, /^칠팔이 백업 샘플중학교 2026-12-30\.chilpari$/);
   const fileText = a.downloads[0].text;
@@ -378,21 +379,21 @@ test('창: 받기 → 내려받은 파일을 새 시트 창에서 골라 되살�
   b.els.file.files = [{ size: fileText.length, text: fileText }];
   b.els.rpw.value = 'wrong-pass-0000';
   b.els['open-btn'].fire('click');
-  await b.settle();
+  await b.settle(() => /비밀번호가 틀렸거나/.test(b.els.message.textContent));
   assert.match(b.els.message.textContent, /비밀번호가 틀렸거나/);
   assert.equal(b.els['r-preview'].hidden, true);
   b.els.rpw.value = 'sample-pass-2026';
   b.els['open-btn'].fire('click');
-  await b.settle();
+  await b.settle(() => !b.els['r-preview'].hidden);
   assert.equal(b.els['r-preview'].hidden, false, b.els.message.textContent);
   assert.equal(b.els['pv-title'].textContent, '샘플중학교 칠팔이를 찾았습니다.');
   b.els['import-btn'].fire('click');
-  await b.settle();
+  await b.settle(() => !b.els['r-done'].hidden && b.els['done-dir'].textContent !== '');
   assert.equal(b.els['r-done'].hidden, false, b.els.message.textContent);
   assert.equal(t.props.TEACHER_KEY, TEST_TEACHER_KEY);
   assert.equal(t.props.SEQ_FLOOR, '57');
   assert.equal(t.list.find((s) => s.getName() === '학생').getLastRow(), 4);
   b.els['link-btn'].fire('click');
-  await b.settle();
+  await b.settle(() => b.els.link.value !== '');
   assert.equal(b.els.link.value, NEW_URL + '?page=teacher&k=' + TEST_TEACHER_KEY, '같은 열쇠, 새 주소');
 });
