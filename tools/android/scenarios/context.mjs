@@ -33,11 +33,11 @@ export async function createContext({ adb, apk, log = () => {} }) {
   const restore = []; // 끝에 되돌릴 일(폰의 설정을 바꿨다면 반드시)
   const forwards = new Map(); // 앱 pid -> 로컬 포트
 
-  async function admin(method, path, body) {
+  async function admin(method, path, body, at = base) {
     let last;
     for (let i = 0; i < 3; i++) {
       try {
-        const r = await fetch(base + path, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
+        const r = await fetch(at + path, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
         return await r.json();
       } catch (e) {
         last = e;
@@ -58,6 +58,41 @@ export async function createContext({ adb, apk, log = () => {} }) {
     deviceHost = `10.0.2.2:${port}`;
   }
   const code = (token = FAKE_TOKEN) => `http://${deviceHost}/exec#${token}`;
+  const deviceUrl = `http://${deviceHost}/exec`; // 기기가 보는 이 서버의 웹앱 주소
+
+  // ---- 데이터 이전 ②: 같은 토큰을 가진 두 번째 가짜 서버(새 계정의 칠팔이 흉내). 한 번만 만든다 ----
+  const extra = [];
+  async function newServer() {
+    const b = createFakeBoardServer({ log: (line) => { serverLog.push('[B] ' + line); }, runShim: true });
+    const bPort = await b.listen(0, '127.0.0.1');
+    const bBase = `http://127.0.0.1:${bPort}`;
+    extra.push(b);
+    let host;
+    if (kind === 'phone') {
+      const r = adb.run(['reverse', `tcp:${bPort}`, `tcp:${bPort}`]);
+      if (r.code !== 0) throw new Error('adb_reverse_failed');
+      restore.push(() => adb.run(['reverse', '--remove', `tcp:${bPort}`]));
+      host = `127.0.0.1:${bPort}`;
+    } else {
+      host = `10.0.2.2:${bPort}`;
+    }
+    const bAdmin = (method, path, body) => admin(method, path, body, bBase);
+    return {
+      port: bPort,
+      deviceUrl: `http://${host}/exec`,
+      admin: bAdmin,
+      pollCount: async () => (await bAdmin('GET', '/admin/state')).pollCount,
+      reports: async () => (await bAdmin('GET', '/admin/reports')).reports,
+      async seed(number, key = `b${number}`) {
+        const res = await bAdmin('POST', '/admin/seed', { grade: 1, class: 1, type: 'STUDENT', number });
+        if (!res.ok) throw new Error('seed_failed');
+        return { key, number, tail: res.call.id.slice(-8), id: res.call.id, seq: res.call.seq, seededAtMs: Date.now() };
+      },
+      async waitStage(call, stage, timeoutMs) {
+        return await until(async () => (await bAdmin('GET', '/admin/reports')).reports.find((r) => r.tail === call.tail && r.stage === stage && String(r.outcome).startsWith('ok:')), timeoutMs, 300);
+      },
+    };
+  }
 
   const pidOf = () => adb.shout('pidof', PKG).split(/\s+/)[0] || '';
   const serviceDump = () => adb.sh('dumpsys', 'activity', 'services', PKG).stdout;
@@ -247,11 +282,12 @@ export async function createContext({ adb, apk, log = () => {} }) {
     for (const [pid, p] of forwards) { adb.run(['forward', '--remove', `tcp:${p}`]); forwards.delete(pid); }
     for (const undo of restore.reverse()) { try { undo(); } catch (e) { /* 되돌리기 실패는 보고서 쪽에서 알린다 */ } }
     if (kind === 'phone') adb.run(['uninstall', PKG]);
+    for (const b of extra) await b.close();
     await fake.close();
   }
 
   return {
-    adb, kind, api, screen, port, admin, code, calls, observations, install, setup, wake, foreignAppFront, tapCenter, seed, observe, watchVisible, untilHidden,
+    adb, kind, api, screen, port, admin, code, deviceUrl, newServer, calls, observations, install, setup, wake, foreignAppFront, tapCenter, seed, observe, watchVisible, untilHidden,
     waitStage, probe, probeInfo, probeStandby, infoCount, serverLog, crashRenderer, reports, pollCount, pidOf, serviceRunning, serviceForeground, focusLine, appInFront, logcat, logLines, wakefulness,
     judged, screenshot, cleanup, until, sleep, log,
   };
