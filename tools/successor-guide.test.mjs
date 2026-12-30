@@ -60,7 +60,7 @@ test('담당 선생님 안내: `칠팔이 > …`로 쓴 것은 시트 메뉴의 
   }
 });
 
-test('담당 선생님 안내: 꼭 들어갈 내용 (모든 사용자 막힘, Play 프로텍트, 데이터 이전, 학생 이름 금지)', () => {
+test('담당 선생님 안내: 꼭 들어갈 내용 (모든 사용자 막힘, Play 프로텍트, 데이터 이전 ①②③, 학생 이름 금지)', () => {
   assert.match(GUIDE, /^# 칠팔이 담당 선생님 안내 \(인수인계\)$/m);
   assert.match(GUIDE, /모든 사용자"가 없고[^\n]*멈추고 개발자에게 연락/);
   assert.match(GUIDE, /is\.gd\/chilpari/);
@@ -70,7 +70,10 @@ test('담당 선생님 안내: 꼭 들어갈 내용 (모든 사용자 막힘, Pl
   assert.match(GUIDE, /`칠팔이 > 서버 업데이트`/);
   assert.match(GUIDE, /시험 사용자/);
   assert.match(GUIDE, /`칠팔이 > 데이터 이전`/);
-  assert.match(GUIDE, /② 다른 계정으로 옮기기[^\n]*아직 준비 중/);
+  assert.ok(!/아직 준비 중/.test(GUIDE), '② 다른 계정으로 옮기기도 된다(2026-12-30, 설계 10장 4·5단계)');
+  assert.match(GUIDE, /### ② 다른 계정으로 옮기기/);
+  assert.match(GUIDE, /`이전 코드 만들기`/);
+  assert.match(GUIDE, /2주 이상/);
   assert.match(GUIDE, /칠판은 다시 QR 연결/);
   assert.match(GUIDE, /학생 이름은 절대 보내지 마세요/);
   assert.match(GUIDE, /\.\.\/public-site\/contact\/index\.html/, '문의·소식 페이지를 가리킨다(아이디를 쓰지 않는다)');
