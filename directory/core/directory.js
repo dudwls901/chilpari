@@ -6,6 +6,7 @@
 import { isWebAppUrl, isNonce, isSecret, isSchoolCode, normalizeSearchQuery, SEARCH_LIMIT } from '../../core/directory-link.js';
 import { constantTimeEqual } from '../../core/token.js';
 import { parseSchoolResponse, buildSchoolSearchUrl } from '../../core/neis.js';
+import { relayRateKeys } from '../../core/neis-relay.js';
 
 export const SHEET_NAME = '학교';
 export const COLUMNS = Object.freeze(['NEIS 학교 코드', '학교명', '교육청', '학교급', '서버 주소', '상태', '등록 시각', '마지막 확인 시각', '등록 비밀 해시']);
@@ -29,6 +30,9 @@ export function kstIso(ms) {
 
 // 한국 날짜 YYYYMMDD (빈도 제한의 하루)
 export const kstYmd = (ms) => kstIso(ms).slice(0, 10).replace(/-/g, '');
+
+// 한국 시간 YYYYMMDDHH (시간표 중계 빈도 제한의 한 시간)
+export const kstYmdh = (ms) => kstIso(ms).slice(0, 13).replace(/[-T]/g, '');
 
 // 빈도 제한 열쇠 중 오늘 것이 아닌 것(지울 것)
 export const staleRateKeys = (keys, ymd) => keys.filter((k) => /^RATE_[WN]_\d{8}/.test(k) && k.slice(7, 15) !== ymd);
@@ -264,4 +268,21 @@ export const toCandidate = (s) => ({ code: s.school, name: s.name, region: s.off
 export function parseNeisSchools(json) {
   const r = parseSchoolResponse(json);
   return { status: r.status, schools: r.schools.map(toCandidate) };
+}
+
+// ---------- 주간 시간표 중계 (2026-12-31 결정, core/neis-relay.js) ----------
+// 공개 항목인 학교만 중계한다. index: buildIndex 결과. 결과: { code, kind } 또는 null(목록에 공개 등록돼 있지 않음)
+export function publicSchool(index, code) {
+  const t = Array.isArray(index) ? index.find((x) => Array.isArray(x) && x[0] === code) : null;
+  return t ? { code: t[0], kind: String(t[3] ?? '') } : null;
+}
+
+// 시간표 중계 빈도 제한 열쇠(한 시간 단위, 캐시 계수). ms: 지금 시각
+export const timetableRateKeys = (code, ms) => relayRateKeys(code, kstYmdh(ms));
+
+// 학교기본정보 응답에서 그 학교의 교육청 코드. 못 찾으면 null
+export function officeFromSchoolInfo(json, code) {
+  const r = parseSchoolResponse(json);
+  const s = r.status === 'ok' ? r.schools.find((x) => x.school === code) : null;
+  return s ? s.office : null;
 }

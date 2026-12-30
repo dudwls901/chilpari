@@ -39,15 +39,19 @@ export function responseStats(diag) {
   return { count: s.length, avg: s.reduce((a, b) => a + b, 0) / s.length, max: Math.max(...s) };
 }
 
-// 시간표 상태 한 줄 (이슈 #93). t: { status, code } 또는 null(아직 받지 못했거나 NEIS 설정이 없다)
+// 시간표를 어느 키로 가져왔나 (2026-12-31 결정, core/neis.js TIMETABLE_SOURCES)
+const SOURCE_TEXT = { school: '학교 인증키로 가져옴', operator: '개발자 공용 키로 가져옴' };
+const sourceSuffix = (t) => (Object.prototype.hasOwnProperty.call(SOURCE_TEXT, t.source) ? ` (${SOURCE_TEXT[t.source]})` : '');
+
+// 시간표 상태 한 줄 (이슈 #93). t: { status, code, source? } 또는 null(아직 받지 못했거나 NEIS 설정이 없다)
 export function timetableLabel(t) {
   if (!t || typeof t !== 'object') return '확인 못 함 (NEIS 설정이 없거나 아직 받지 못함)';
   switch (t.status) {
-    case 'ok': return '표시 중';
-    case 'empty': return '내용 없음 (이번 주 데이터 없음)';
+    case 'ok': return `표시 중${sourceSuffix(t)}`;
+    case 'empty': return `내용 없음 (이번 주 데이터 없음)${sourceSuffix(t)}`;
     case 'unsupported': return '학교급 미지원';
     case 'none': return '설정 없음 (학년·반 확인 불가)';
-    case 'no_key': return '인증키 필요 (시트 메뉴 `NEIS 인증키 넣기`, 선택)';
+    case 'no_key': return '학교 등록 필요 (시트 메뉴 `처음 설정`의 학교 등록. 인증키는 보통 필요 없음)';
     case 'error': return `오류${typeof t.code === 'string' && /^(INFO|ERROR)-\d{3}$/.test(t.code) ? ` (${t.code})` : ''}`;
     default: return '확인 못 함 (NEIS 설정이 없거나 아직 받지 못함)';
   }

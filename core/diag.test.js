@@ -114,9 +114,13 @@ test('리포트: 시간표 상태 한 줄 (env.timetable이 있을 때만)', () 
   assert.ok(!buildReport(createDiag(), ENV).includes('시간표'), '값을 안 주면 줄이 없다');
   for (const [t, want] of [
     [{ status: 'ok', code: null }, '표시 중'],
+    [{ status: 'ok', code: null, source: 'operator' }, '표시 중 (개발자 공용 키로 가져옴)'],
+    [{ status: 'ok', code: null, source: 'school' }, '표시 중 (학교 인증키로 가져옴)'],
+    [{ status: 'ok', code: null, source: '별하율' }, '표시 중'],
+    [{ status: 'empty', code: null, source: 'operator' }, '내용 없음 (이번 주 데이터 없음) (개발자 공용 키로 가져옴)'],
     [{ status: 'none', code: null }, '설정 없음 (학년·반 확인 불가)'],
     [{ status: 'unsupported', code: null }, '학교급 미지원'],
-    [{ status: 'no_key', code: null }, '인증키 필요 (시트 메뉴 `NEIS 인증키 넣기`, 선택)'],
+    [{ status: 'no_key', code: null }, '학교 등록 필요 (시트 메뉴 `처음 설정`의 학교 등록. 인증키는 보통 필요 없음)'],
     [{ status: 'empty', code: null }, '내용 없음 (이번 주 데이터 없음)'],
     [{ status: 'error', code: 'ERROR-336' }, '오류 (ERROR-336)'],
     [{ status: 'error', code: null }, '오류'],

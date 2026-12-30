@@ -48,7 +48,8 @@ test('선택 항목은 체크리스트 완료와 상관없다', () => {
   const extras = setupExtras({});
   assert.deepEqual(extras.map((x) => x.id), ['bells', 'neisKey']);
   assert.ok(extras.every((x) => !x.done));
-  assert.match(extras[1].detail, /급식·학사일정은 키 없이 나옵니다/);
+  assert.match(extras[1].detail, /보통 필요 없습니다. 급식·학사일정·주간 시간표가 키 없이 나옵니다/);
+  assert.match(extras[1].title, /보통 필요 없음/);
   assert.ok(setupExtras({ bells: true, neisKey: true }).every((x) => x.done));
   assert.equal(nextStep(setupSteps(ALL_DONE)), null, '선택 항목이 없어도 끝');
 });

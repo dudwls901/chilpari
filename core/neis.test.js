@@ -6,7 +6,7 @@ import {
   buildSchoolSearchUrl, normalizeSchoolQuery, parseSchoolResponse, schoolCandidateLine, schoolCandidateText, parseSchoolChoice,
   SCHOOL_SEARCH_NOTICE, MAX_SCHOOL_CANDIDATES, infoOutcome, probeStatus, neisStatusText,
   isGradeClass, hmKst, isWeekendYmd, timetableEndpoint, buildTimetableUrl, buildSchoolKindUrl, parseTimetableResponse, parseSchoolKind,
-  buildTimetable, timetableState, timetableNote, MAX_PERIODS,
+  buildTimetable, timetableState, timetableNote, MAX_PERIODS, collectWeekTimetable, timetableSourceLine, NEIS_KEY_MENU,
   weekStartYmd, isMondayYmd, normalizeWeekOffset, MAX_WEEK_OFFSET, weekStartFor, weekRangeLabel, dayMark, timetableGrid, buildWeekTimetable, timetableNeedsNextPage,
   TIMETABLE_PAGE_SIZE, TIMETABLE_MAX_PAGES,
   KEYLESS_MAX_ROWS, hasNeisKey, buildSchoolByCodeUrl, keylessSearchTruncated, parseScheduleChunk, collectKeylessSchedule, KEYLESS_SCHEDULE_MAX_REQUESTS, MAX_UPCOMING,
@@ -448,11 +448,14 @@ test('buildInfo: 시간표를 더하고 보드로 가는 값에 키·학교 코�
 
 test('timetableState: 진단 화면용 상태', () => {
   for (const [t, want] of [
-    [WEEK, { status: 'ok', code: null }],
-    [{ status: 'ok', days: [] }, { status: 'empty', code: null }],
-    [{ status: 'error', days: [], code: 'ERROR-336' }, { status: 'error', code: 'ERROR-336' }],
-    [{ status: 'unsupported', days: [] }, { status: 'unsupported', code: null }],
-    [{ status: 'none', days: [] }, { status: 'none', code: null }],
+    [WEEK, { status: 'ok', code: null, source: null }],
+    [{ ...WEEK, source: 'operator' }, { status: 'ok', code: null, source: 'operator' }],
+    [{ ...WEEK, source: 'school' }, { status: 'ok', code: null, source: 'school' }],
+    [{ ...WEEK, source: 'x' }, { status: 'ok', code: null, source: null }],
+    [{ status: 'ok', days: [] }, { status: 'empty', code: null, source: null }],
+    [{ status: 'error', days: [], code: 'ERROR-336', source: 'operator' }, { status: 'error', code: 'ERROR-336', source: null }],
+    [{ status: 'unsupported', days: [] }, { status: 'unsupported', code: null, source: null }],
+    [{ status: 'none', days: [] }, { status: 'none', code: null, source: null }],
     [{ status: 'hacked' }, null], [null, null], ['x', null],
   ]) assert.deepEqual(timetableState({ timetable: t }), want, JSON.stringify(t));
   for (const info of [null, undefined, 'x', {}, []]) assert.equal(timetableState(info), null);
@@ -565,8 +568,10 @@ test('neisStatusText: 설정·요청 결과·캐시를 보인다 (표)', () => {
   const rows = [
     ['모두 정상', { ...READY, meal: OK, schedule: OK, cacheHit: true }, [/인증키: 저장됨 \(모양 맞음\)/, /교육청 코드: 저장됨 \(모양 맞음\)/, /급식 요청: 정상/, /학사일정 요청: 정상/, /캐시에 있음/, /서버 쪽은 정상/]],
     ['아무 설정 없음', { ...READY, keySaved: false, keyShapeOk: false, officeSaved: false, officeShapeOk: false, schoolSaved: false, schoolShapeOk: false, meal: null, schedule: null }, [/인증키: 없음 \(선택/, /교육청 코드: 없음/, /학교 코드: 없음/, /NEIS 요청: 하지 않음.*처음 설정/, /급식 요청: 요청하지 않음/]],
-    ['키 없이 학교만 (이슈 #187)', { ...READY, keySaved: false, keyShapeOk: false, meal: OK, schedule: OK }, [/인증키: 없음 \(선택: 주간 시간표에만/, /급식 요청: 정상/, /주간 시간표: 인증키가 있어야 나옵니다/, /서버 쪽은 정상/]],
-    ['키 있음이면 시간표도', { ...READY, meal: OK, schedule: OK }, [/주간 시간표: 인증키로 가져옴/]],
+    ['키 없이 학교만, 등록됨 (2026-12-31 중계)', { ...READY, keySaved: false, keyShapeOk: false, meal: OK, schedule: OK, relay: 'ready' }, [/인증키: 없음 \(선택: 보통 필요 없습니다/, /급식 요청: 정상/, /주간 시간표: 개발자 공용 키로 가져옴/, /서버 쪽은 정상/]],
+    ['키 없이 학교만, 등록 안 됨', { ...READY, keySaved: false, keyShapeOk: false, meal: OK, schedule: OK, relay: 'not_registered' }, [/주간 시간표: 나오지 않음 \(학교 등록이 필요합니다/]],
+    ['키 없이 학교만, 목록 서비스 없음', { ...READY, keySaved: false, keyShapeOk: false, meal: OK, schedule: OK, relay: 'off' }, [/주간 시간표: 나오지 않음 \(목록 서비스 준비 전.*NEIS 인증키 넣기 \(선택, 보통 필요 없음\)/]],
+    ['키 있음이면 학교 키로 (등록돼 있어도)', { ...READY, meal: OK, schedule: OK, relay: 'ready' }, [/주간 시간표: 학교 인증키로 가져옴/]],
     ['코드 모양이 틀림', { ...READY, officeShapeOk: false, meal: null, schedule: null }, [/교육청 코드: 저장됨 \(모양이 맞지 않음\)/, /NEIS 요청: 하지 않음/]],
     ['키 거부', { ...READY, meal: { kind: 'bad_key', code: 'ERROR-290' }, schedule: { kind: 'bad_key', code: 'ERROR-290' } }, [/급식 요청: 키 거부됨.*\[ERROR-290\]/, /학사일정 요청: 키 거부됨/]],
     ['한도와 통신', { ...READY, meal: { kind: 'limit', code: null }, schedule: { kind: 'network', code: null } }, [/급식 요청: 요청 한도 초과/, /학사일정 요청: 통신 오류/]],
@@ -740,5 +745,42 @@ test('키 없는 학사일정: 실패 처리 (첫 요청 실패는 error, 나중
 
 test('시간표 상태 no_key: 보드에 그대로 가고 날짜 칸은 비운다 (이전 화면은 none으로 읽어 숨긴다)', () => {
   assert.deepEqual(buildTimetable({ status: 'no_key', days: [{ ymd: T0, periods: [{ period: 1, subject: 'x' }] }] }), { status: 'no_key', days: [] });
-  assert.deepEqual(timetableState({ timetable: { status: 'no_key' } }), { status: 'no_key', code: null });
+  assert.deepEqual(timetableState({ timetable: { status: 'no_key' } }), { status: 'no_key', code: null, source: null });
+});
+
+// ---------- 시간표 가져온 곳 (2026-12-31 결정: 학교 키 / 개발자 공용 키 중계) ----------
+test('buildTimetable: source는 school·operator만, ok·empty일 때만 싣는다 (표)', () => {
+  const ok = { status: 'ok', days: [{ ymd: '20261207', periods: [{ period: 1, subject: '가명국어' }] }], weekStartYmd: '20261207' };
+  for (const [t, want] of [
+    [{ ...ok, source: 'school' }, 'school'],
+    [{ ...ok, source: 'operator' }, 'operator'],
+    [{ ...ok, source: 'board' }, undefined],
+    [{ ...ok }, undefined],
+    [{ status: 'empty', days: [], source: 'operator' }, 'operator'],
+    [{ status: 'error', code: 'ERROR-336', source: 'operator' }, undefined],
+    [{ status: 'no_key', source: 'operator' }, undefined],
+  ]) assert.equal(buildTimetable(t).source, want, JSON.stringify(t));
+});
+
+test('collectWeekTimetable: 쪽을 넘겨 모으고, 첫 쪽 결과 종류·코드를 그대로, 중간 쪽 실패는 통째로 error', () => {
+  const cfg = { key: null, office: 'X99', school: '7654321' };
+  const W = '20261207';
+  const page = (n, count, total) => ({ hisTimetable: [{ head: [{ list_total_count: total }, { RESULT: { CODE: 'INFO-000' } }] }, { row: Array.from({ length: count }, (_, i) => ({ ALL_TI_YMD: '20261208', PERIO: '1', ITRT_CNTNT: `가명${n}-${i}` })) }] });
+  const urls = [];
+  const run = (respond) => collectWeekTimetable((url, parse) => { urls.push(url); return parse(respond(new URL(url).searchParams.get('pIndex'))); }, cfg, '고등학교', W, 2, 3);
+  const two = run((p) => (p === '1' ? page(1, 200, 205) : page(2, 5, 205)));
+  assert.equal(two.status, 'ok');
+  assert.equal(urls.length, 2);
+  assert.ok(urls.every((u) => !new URL(u).searchParams.has('KEY')), '키가 없으면 주소에도 없다');
+  assert.deepEqual(run(() => ({ RESULT: { CODE: 'INFO-200' } })), { status: 'empty', code: undefined });
+  assert.deepEqual(run(() => ({ RESULT: { CODE: 'ERROR-336' } })), { status: 'error', code: 'ERROR-336' });
+  assert.deepEqual(run((p) => (p === '1' ? page(1, 200, 205) : null)), { status: 'error' });
+  assert.deepEqual(collectWeekTimetable(() => { throw new Error('부르면 안 됨'); }, cfg, '대학교', W, 2, 3), { status: 'error' }, '지원 밖 학교급은 부르지 않는다');
+});
+
+test('timetableSourceLine: 학교 키 > 중계(등록됨) > 등록 필요 > 목록 서비스 없음', () => {
+  assert.match(timetableSourceLine(true, 'off'), /학교 인증키로 가져옴/);
+  assert.match(timetableSourceLine(false, 'ready'), /개발자 공용 키로 가져옴/);
+  assert.match(timetableSourceLine(false, 'not_registered'), /학교 등록이 필요합니다/);
+  assert.match(timetableSourceLine(false, 'off'), new RegExp(NEIS_KEY_MENU.replace(/[()]/g, '\\$&')));
 });

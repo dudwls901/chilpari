@@ -21,7 +21,7 @@ function onOpen() {
     .addItem('학교 등록', 'menuDirectoryRegister')
     .addItem('교사용 링크 복사', 'menuTeacherLink')
     .addItem('교시 시간 설정', 'menuBellSchedule')
-    .addItem('NEIS 인증키 넣기 (선택, 시간표용)', 'menuNeisSetup')
+    .addItem('NEIS 인증키 넣기 (선택, 보통 필요 없음)', 'menuNeisSetup')
     .addSeparator()
     .addItem('칠판 연결 기록 보기', 'menuPairLog')
     .addItem('NEIS 상태 확인', 'menuNeisStatus')
