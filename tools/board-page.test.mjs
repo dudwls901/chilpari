@@ -161,7 +161,7 @@ function openPage({ stored = null, storageFails = false, shown = null, theme = n
     speechSynthesis: speech.synth,
     SpeechSynthesisUtterance: FakeUtterance,
     CSS: { supports: () => blur },
-    document: { documentElement: root, getElementById: (id) => els[id], createElement: (tag) => ({ tag, className: '', _text: '', get textContent() { return this._text; }, set textContent(v) { this._text = v; if (v === '') this.children = []; }, children: [], appendChild(c) { this.children.push(c); }, listeners: {}, addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }, fire(type, evt = {}) { (this.listeners[type] ?? []).forEach((fn) => fn(evt)); } }) },
+    document: { documentElement: root, getElementById: (id) => els[id], createElement: (tag) => ({ tag, className: '', style: {}, _text: '', get textContent() { return this._text; }, set textContent(v) { this._text = v; if (v === '') this.children = []; }, children: [], appendChild(c) { this.children.push(c); }, listeners: {}, addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }, fire(type, evt = {}) { (this.listeners[type] ?? []).forEach((fn) => fn(evt)); } }) },
     localStorage: {
       getItem: (k) => (k in storage ? storage[k] : null),
       setItem: (k, v) => { if (storageFails) throw new Error('quota'); storage[k] = v; },
@@ -1653,7 +1653,7 @@ test('레이아웃: 터치 단추는 64px 이상이고, 글꼴은 시스템 글�
   assert.match(ruleOf(css, '#theme-close-btn'), /min-height: 72px/);
   assert.ok(!/@font-face|url\(|@import/.test(css), '외부 글꼴·이미지·가져오기 없음');
   assert.match(css, /--font: -apple-system[^;]*system-ui, sans-serif;/);
-  assert.match(css, /html\[data-lay="a"\] #clock \{ font-size: 190px; \}/);
+  assert.match(css, /html\[data-lay="a"\] #clock \{ font-size: 172px; \}/, '맨 위 오늘 하루 막대가 들어갈 자리만큼 줄였다 (2026-12-31)');
   assert.match(ruleOf(css, '#call-title'), /font-size: 280px/);
   for (const sel of ['#meal-list li', '#notices li', '.p .s']) assert.ok(/font-size: (\d+)px/.test(ruleOf(css, sel)) && Number(ruleOf(css, sel).match(/font-size: (\d+)px/)[1]) >= 22, `${sel} 글자 22px 이상`);
 });
@@ -1666,7 +1666,9 @@ const layoutOf = (css, lay) => {
   const sizes = rule.match(/grid-template-rows: ([^;]*);/)[1].trim().split(/\s+/);
   const base = ruleOf(css, '#canvas');
   const gap = Number(base.match(/gap: (\d+)px/)[1]);
-  const [pt, , pb] = base.match(/padding: (\d+)px (\d+)px (\d+)px/).slice(1).map(Number);
+  const [pt0, , pb] = base.match(/padding: (\d+)px (\d+)px (\d+)px/).slice(1).map(Number);
+  // 맨 위 오늘 하루 막대가 보이면 위 여백이 커진다 (2026-12-31): 늘 더 좁은 쪽으로 센다
+  const pt = Math.max(pt0, Number(ruleOf(css, '#canvas.withbar').match(/padding-top: (\d+)px/)[1]));
   const fixed = sizes.filter((x) => x !== '1fr').reduce((a, x) => a + parseInt(x, 10), 0);
   const fr = 1080 - pt - pb - gap * (sizes.length - 1) - fixed;
   const rowPx = sizes.map((x) => (x === '1fr' ? fr : parseInt(x, 10)));
@@ -3382,4 +3384,187 @@ test('옮김: 새 주소가 조각(#t=…&g=…&c=…)으로 열리면 저장하
 
   const none = openPage({ stored: saved(1, 1), hash: '' });
   assert.deepEqual(JSON.parse(none.storage['chilpari.board']).grade, 1, '조각이 없으면 저장한 그대로');
+});
+
+// =====================================================================
+// 쪽 넘기기 (2026-12-31 결정, docs/design-board-pages.md): [시험 시간표] ← [대기] → [D-day 방울], 맨 위 오늘 하루 막대
+// 시험 시간표는 boardInfo의 exam, D-day 방울은 boardInfo의 yearEvents. 서버 함수는 그대로(boardInfo 하나).
+// =====================================================================
+const EXAM_IN = { grade: 2, title: '기말고사', days: [{ ymd: '20261210', items: [{ period: 1, subject: '국어', start: '09:00', end: '09:45' }, { period: 2, subject: '수학', start: '10:00', end: '10:45' }] }, { ymd: '20261211', items: [{ period: 1, subject: '영어', start: '09:00', end: '09:45' }] }] };
+const YEAR_IN = [{ ymd: '20261215', end: '20261215', title: '가명 소풍' }, { ymd: '20261228', end: '20270105', title: '가명 겨울방학' }, { ymd: '20270302', end: '20270302', title: '가명 입학식' }];
+const pagesInfo = (extra = {}) => ({ ...withTimetable(TT7), exam: EXAM_IN, yearEvents: YEAR_IN, ...extra });
+const pageState = (p) => ({
+  exam: !p.els['page-exam'].hidden, dday: !p.els['page-dday'].hidden,
+  offset: p.els.pages.style.transform,
+  dots: p.els['dots-main'].children.map((b) => b.children[1].textContent + (b.className === 'on' ? '*' : '')),
+});
+const pointer = (p, type, x, y, target = {}) => p.els.standby.fire(type, { pointerId: 1, clientX: x, clientY: y, target });
+
+test('쪽: 시험 시간표·학사일정이 없으면 대기 화면 하나 (점·손잡이 없음)', () => {
+  const p = infoAt('10:37');
+  p.infos[0].ok(withTimetable(TT7));
+  assert.deepEqual(pageState(p), { exam: false, dday: false, offset: 'translate3d(0px,0,0)', dots: [] });
+  assert.equal(p.els['hand-main-l'].hidden, true);
+  assert.equal(p.els['hand-main-r'].hidden, true);
+});
+
+test('쪽: exam·yearEvents가 오면 [시험] ← [대기] → [D-day], 대기 화면이 가운데이고 손잡이로 넘긴다', () => {
+  const p = infoAt('10:37');
+  p.infos[0].ok(pagesInfo());
+  assert.deepEqual(pageState(p), { exam: true, dday: true, offset: 'translate3d(-1920px,0,0)', dots: ['시험', '대기*', 'D-day'] });
+  assert.deepEqual([p.els['hand-main-l'].hidden, p.els['hand-main-l-t'].textContent, p.els['hand-main-r'].hidden, p.els['hand-main-r-t'].textContent], [false, '시험', false, 'D-day']);
+  assert.equal(p.els['page-exam'].style.left, '0%');
+  assert.equal(p.els['page-dday'].style.left, '200%');
+  p.els['hand-main-r'].fire('click');
+  assert.equal(pageState(p).offset, 'translate3d(-3840px,0,0)');
+  assert.equal(p.els.pages.className, 'anim');
+  p.els['hand-dday-l'].fire('click');
+  p.els['hand-main-l'].fire('click');
+  assert.deepEqual(pageState(p).dots, ['시험*', '대기', 'D-day']);
+  assert.equal(pageState(p).offset, 'translate3d(0px,0,0)');
+  p.els['dots-exam'].children[2].fire('click');
+  assert.deepEqual(pageState(p).dots, ['시험', '대기', 'D-day*'], '아래 점으로 바로');
+});
+
+test('쪽: 화면을 가로로 끌면 따라오고 놓으면 넘어간다. 세로·짧은 끌기·시간표 카드 위 끌기는 넘기지 않는다', () => {
+  const p = infoAt('10:37');
+  p.infos[0].ok(pagesInfo());
+  pointer(p, 'pointerdown', 1000, 500);
+  pointer(p, 'pointermove', 800, 505);
+  assert.equal(pageState(p).offset, 'translate3d(-2120px,0,0)', '손가락을 따라온다');
+  p.clock.now += 400;
+  pointer(p, 'pointerup', 500, 505);
+  assert.deepEqual(pageState(p).dots, ['시험', '대기', 'D-day*']);
+  // 끝 쪽에서 더 끌면 고무줄(1/3)만 따라오고 제자리
+  pointer(p, 'pointerdown', 1000, 500);
+  pointer(p, 'pointermove', 700, 500);
+  assert.equal(pageState(p).offset, 'translate3d(-3940px,0,0)');
+  p.clock.now += 400;
+  pointer(p, 'pointerup', 400, 500);
+  assert.equal(pageState(p).offset, 'translate3d(-3840px,0,0)');
+  // 세로 끌기
+  pointer(p, 'pointerdown', 1000, 200);
+  pointer(p, 'pointermove', 1010, 600);
+  p.clock.now += 400;
+  pointer(p, 'pointerup', 400, 700);
+  assert.deepEqual(pageState(p).dots, ['시험', '대기', 'D-day*']);
+  // 짧게 천천히
+  pointer(p, 'pointerdown', 1000, 500);
+  pointer(p, 'pointermove', 1100, 500);
+  p.clock.now += 2000;
+  pointer(p, 'pointerup', 1100, 500);
+  assert.deepEqual(pageState(p).dots, ['시험', '대기', 'D-day*']);
+  // 시간표·단추·방울 위에서 시작하면 쪽 넘기기가 아니다
+  const inside = { closest: (sel) => (sel.includes('#timetable') ? {} : null) };
+  pointer(p, 'pointerdown', 1000, 500, inside);
+  pointer(p, 'pointermove', 1600, 500, inside);
+  p.clock.now += 300;
+  pointer(p, 'pointerup', 1700, 500, inside);
+  assert.deepEqual(pageState(p).dots, ['시험', '대기', 'D-day*']);
+  // 빠르게 튕기기는 짧아도 넘긴다
+  pointer(p, 'pointerdown', 1000, 500);
+  pointer(p, 'pointermove', 1100, 500);
+  p.clock.now += 100;
+  pointer(p, 'pointerup', 1100, 500);
+  assert.deepEqual(pageState(p).dots, ['시험', '대기*', 'D-day']);
+});
+
+test('쪽: 옆 쪽에서 2분 동안 만지지 않으면 대기 화면으로. 만지면 다시 센다', () => {
+  const p = infoAt('10:37');
+  p.infos[0].ok(pagesInfo());
+  p.els['hand-main-r'].fire('click');
+  p.clock.now += 100000; tickNow(p);
+  pointer(p, 'pointerdown', 10, 10); pointer(p, 'pointerup', 10, 10);
+  p.clock.now += 100000; tickNow(p);
+  assert.deepEqual(pageState(p).dots, ['시험', '대기', 'D-day*'], '만진 뒤로 2분이 안 됐다');
+  p.clock.now += 21000; tickNow(p);
+  assert.deepEqual(pageState(p).dots, ['시험', '대기*', 'D-day']);
+});
+
+test('쪽: 호출이 오면 어느 쪽에 있든 호출 화면이 덮고, 호출이 닫히면 대기 화면이다', () => {
+  const p = openPage({ stored: saved(2, 5), clock: { now: localAt(10, 37) } });
+  p.infos[0].ok(pagesInfo());
+  p.els['hand-main-l'].fire('click');
+  assert.deepEqual(pageState(p).dots, ['시험*', '대기', 'D-day']);
+  answer(p, [callOf(1, { expiresAt: iso(p.clock.now + 600000) })]);
+  assert.equal(p.els.call.hidden, false);
+  assert.equal(p.els.standby.hidden, true);
+  assert.deepEqual(pageState(p).dots, ['시험', '대기*', 'D-day']);
+  p.els.call.fire('click');
+  assert.equal(p.els.standby.hidden, false);
+  assert.equal(pageState(p).offset, 'translate3d(-1920px,0,0)');
+});
+
+test('쪽: 시험 시간표 쪽은 examView 그대로 그리고, 시험이 지나거나 사라지면 빠진다(그 쪽에 있었으면 대기 화면으로)', () => {
+  const p = infoAt('10:20');
+  p.infos[0].ok(pagesInfo());
+  assert.equal(p.els['exam-title'].textContent, '기말고사');
+  assert.equal(p.els['exam-range'].textContent, '12월 10일(목)~12월 11일(금)');
+  assert.equal(p.els['exam-head'].className, 'g accent', '시험 중이면 강조');
+  assert.equal(p.els['exam-head-main'].textContent, '2교시 수학');
+  const days = p.els['exam-days'].children;
+  assert.deepEqual(days.map((d) => d.className), ['g xday today', 'g xday']);
+  assert.deepEqual(days[0].children.slice(1).map((r) => [r.className, r.children[0].textContent, r.children[1].textContent]), [['xi past', '국어', '1교시 · 09:00–09:45'], ['xi now', '수학', '2교시 · 10:00–10:45']]);
+  p.els['hand-main-l'].fire('click');
+  p.clock.now += 31 * 60000; tickNow(p);
+  p.infos.at(-1).ok(pagesInfo({ exam: undefined }));
+  assert.deepEqual(pageState(p), { exam: false, dday: true, offset: 'translate3d(0px,0,0)', dots: ['대기*', 'D-day'] });
+});
+
+test('쪽: D-day 방울은 가까운 학사일정부터, 14일 안은 주황(soon). 톡 누르면 크게(이 보드 localStorage), 다시 누르면 작게', () => {
+  const p = infoAt('10:37');
+  p.infos[0].ok(pagesInfo());
+  const bubbles = p.els.bubbles.children;
+  assert.deepEqual(bubbles.map((b) => [b.className, b.children.map((c) => c.textContent)]), [
+    ['bubble soon', ['D-5', '가명 소풍', '12월 15일']],
+    ['bubble', ['D-18', '가명 겨울방학', '12월 28일~1월 5일']],
+    ['bubble', ['D-82', '가명 입학식', '3월 2일']],
+  ]);
+  const b = bubbles[0];
+  const ev = (x, y) => ({ pointerId: 7, clientX: x, clientY: y });
+  b.fire('pointerdown', ev(300, 300)); b.fire('pointerup', ev(302, 301));
+  assert.deepEqual(JSON.parse(p.storage['chilpari.board.bubbles']), { v: 1, big: ['20261215|가명 소풍'] });
+  b.fire('pointerdown', ev(300, 300)); b.fire('pointerup', ev(300, 300));
+  assert.deepEqual(JSON.parse(p.storage['chilpari.board.bubbles']), { v: 1, big: [] });
+  // 끌기는 크기를 바꾸지 않는다
+  b.fire('pointerdown', ev(300, 300)); b.fire('pointermove', ev(500, 420)); b.fire('pointerup', ev(520, 430));
+  assert.deepEqual(JSON.parse(p.storage['chilpari.board.bubbles']), { v: 1, big: [] });
+});
+
+test('쪽: 지난 학사일정만 있으면 D-day 쪽이 없다. 깨진 exam·yearEvents는 없는 것으로 본다', () => {
+  const p = infoAt('10:37');
+  p.infos[0].ok(pagesInfo({ exam: { grade: 2, days: 'x' }, yearEvents: [{ ymd: '20261201', end: '20261201', title: '지난 행사' }, null, 'x'] }));
+  assert.deepEqual(pageState(p), { exam: false, dday: false, offset: 'translate3d(0px,0,0)', dots: [] });
+  const q = infoAt('10:37');
+  q.infos[0].ok(pagesInfo({ exam: 'x', yearEvents: 'x' }));
+  assert.equal(pageState(q).dots.length, 0);
+});
+
+test('쪽: 앱 모드에서도 같다 (boardInfo 응답으로 쪽이 생기고, 서버 함수·다리 함수는 늘지 않는다)', () => {
+  const p = openApp({ infoToken: APP_TOKEN }, { clock: { now: localAt(10, 37) } });
+  p.infos[0].ok({ ...pagesInfo(), ok: true });
+  assert.deepEqual(pageState(p).dots, ['시험', '대기*', 'D-day']);
+  p.els['hand-main-r'].fire('click');
+  assert.deepEqual(pageState(p).dots, ['시험', '대기', 'D-day*']);
+  assert.deepEqual(p.storage, {}, '보기만 해서는 localStorage를 쓰지 않는다');
+  assert.ok(!/google\.script\.run[\s\S]{0,400}\.(listNotices|saveNotices|sendCall)\(/.test(PAGE_SCRIPT), '교사용 함수는 부르지 않는다');
+});
+
+test('맨 위 오늘 하루 막대: 종 시간이 있을 때만, 시작 전 0%·수업 중 비율·끝난 뒤 하교', () => {
+  const at = (hm) => { const p = withBells(hm); return p; };
+  const before = at('08:30');
+  assert.equal(before.els.daybar.hidden, false);
+  assert.equal(before.els.canvas.className, 'canvas withbar');
+  assert.deepEqual([before.els['db-pct'].textContent, before.els['db-start'].textContent, before.els['db-end'].textContent, before.els['db-rem'].textContent], ['0%', '09:00', '16:05', '시작까지 30분']);
+  const mid = at('12:32');
+  assert.equal(mid.els['db-pct'].textContent, '49%', '09:00~16:05의 212분째');
+  assert.match(mid.els['db-rem'].textContent, /^하교까지 3시간 33분$/);
+  const kinds = mid.els['db-track'].children.map((i) => i.className);
+  assert.deepEqual(kinds, ['class', 'break', 'class', 'break', 'class', 'break', 'class', 'lunch', 'class', 'break', 'class', 'break', 'class']);
+  const after = at('17:00');
+  assert.deepEqual([after.els['db-pct'].textContent, after.els['db-rem'].textContent], ['100%', '오늘 수업 끝 · 하교']);
+  const none = infoAt('10:37');
+  none.infos[0].ok(withTimetable(TT7));
+  assert.equal(none.els.daybar.hidden, true, '종 시간이 없으면 없다');
+  assert.equal(none.els.canvas.className, 'canvas');
 });
