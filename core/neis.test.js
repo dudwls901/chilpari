@@ -7,7 +7,7 @@ import {
   SCHOOL_SEARCH_NOTICE, MAX_SCHOOL_CANDIDATES, infoOutcome, probeStatus, neisStatusText,
   isGradeClass, hmKst, isWeekendYmd, timetableEndpoint, buildTimetableUrl, buildSchoolKindUrl, parseTimetableResponse, parseSchoolKind,
   buildTimetable, timetableState, timetableNote, MAX_PERIODS, collectWeekTimetable, timetableSourceLine, NEIS_KEY_MENU,
-  weekStartYmd, isMondayYmd, normalizeWeekOffset, MAX_WEEK_OFFSET, weekStartFor, weekRangeLabel, dayMark, timetableGrid, buildWeekTimetable, timetableNeedsNextPage,
+  weekStartYmd, isMondayYmd, normalizeWeekOffset, MAX_WEEK_OFFSET, weekStartFor, weekRangeLabel, dayMark, timetableGrid, holidayName, buildWeekTimetable, timetableNeedsNextPage,
   TIMETABLE_PAGE_SIZE, TIMETABLE_MAX_PAGES,
   KEYLESS_MAX_ROWS, hasNeisKey, buildSchoolByCodeUrl, keylessSearchTruncated, parseScheduleChunk, collectKeylessSchedule, KEYLESS_SCHEDULE_MAX_REQUESTS, MAX_UPCOMING,
 } from './neis.js';
@@ -486,8 +486,8 @@ test('dayMark: 오늘이 그 주 월~금 안에 있을 때만 오늘/지난/앞�
 test('timetableGrid: 요일 열과 교시 행으로 만들고 오늘을 표시한다', () => {
   const g = timetableGrid(WEEK, '20261216');
   assert.deepEqual(g.days, [
-    { ymd: '20261214', label: '월', md: '12/14', mark: 'past' }, { ymd: '20261215', label: '화', md: '12/15', mark: 'past' }, { ymd: '20261216', label: '수', md: '12/16', mark: 'today' },
-    { ymd: '20261217', label: '목', md: '12/17', mark: 'future' }, { ymd: '20261218', label: '금', md: '12/18', mark: 'future' },
+    { ymd: '20261214', label: '월', md: '12/14', mark: 'past', holiday: '' }, { ymd: '20261215', label: '화', md: '12/15', mark: 'past', holiday: '' }, { ymd: '20261216', label: '수', md: '12/16', mark: 'today', holiday: '' },
+    { ymd: '20261217', label: '목', md: '12/17', mark: 'future', holiday: '' }, { ymd: '20261218', label: '금', md: '12/18', mark: 'future', holiday: '' },
   ]);
   assert.deepEqual(g.rows, [
     { period: 1, cells: ['가명국어', '가명영어', '가명과학', '', ''] },
@@ -504,6 +504,48 @@ test('timetableGrid: 요일 열과 교시 행으로 만들고 오늘을 표시�
   assert.equal(one.days.length, 5);
   assert.deepEqual(one.rows.map((r) => r.period), [1, 2, 3, 4]);
   assert.equal(one.days[3].mark, 'today');
+});
+
+// ---------- 휴일 (2026-12-31 현장 사진: 1/1 열에 '신정'이 1~6교시마다 되풀이됨) ----------
+const same = (text, n) => Array.from({ length: n }, (_, i) => ({ period: i + 1, subject: text }));
+// [이름, 그날 교시, 기대 휴일 이름]
+const HOLIDAY_TABLE = [
+  ['신정이 6교시 모두', same('신정', 6), '신정'],
+  ['설날 하나뿐', same('설날', 1), '설날'],
+  ['대체공휴일', same('대체공휴일', 4), '대체공휴일'],
+  ['개교기념일', same('개교기념일', 7), '개교기념일'],
+  ['재량휴업일', same('재량휴업일', 6), '재량휴업일'],
+  ['겨울방학', same('겨울방학', 6), '겨울방학'],
+  ['부처님 오신 날(띄어쓰기)', same('부처님 오신 날', 6), '부처님 오신 날'],
+  ['3·1절', same('3·1절', 6), '3·1절'],
+  ['앞뒤 공백은 같은 글자로 본다', [{ period: 1, subject: '추석 ' }, { period: 2, subject: '추석' }], '추석'],
+  ['교시마다 다르면 휴일 아님', [{ period: 1, subject: '신정' }, { period: 2, subject: '국어' }], ''],
+  ['과목이 모두 같아도 휴일 낱말이 없으면 아님(현장체험학습)', same('현장체험학습', 6), ''],
+  ['방학식은 학교에 오는 날', same('방학식', 4), ''],
+  ['재량활동은 과목', same('재량활동', 2), ''],
+  ['학생회 선거는 활동', same('학생회 선거', 2), ''],
+  ['같은 과목 두 시간', same('국어', 2), ''],
+  ['교시가 없으면 아님', [], ''],
+  ['모양이 틀리면 아님', null, ''],
+  ['과목이 글자가 아니면 아님', [{ period: 1, subject: 3 }], ''],
+];
+for (const [name, periods, want] of HOLIDAY_TABLE) test(`holidayName: ${name}`, () => assert.equal(holidayName(periods), want));
+
+test('timetableGrid: 휴일 열은 칸을 비우고 이름을 days[].holiday에 한 번만 둔다', () => {
+  const week = { status: 'ok', weekStartYmd: '20261228', days: [
+    { ymd: '20261228', periods: [{ period: 1, subject: '가명국어' }, { period: 2, subject: '가명수학' }] },
+    { ymd: '20261231', periods: same('가명과학', 1).concat([{ period: 7, subject: '가명체육' }]) },
+    { ymd: '20270101', periods: same('신정', 6) },
+  ] };
+  const g = timetableGrid(week, '20261231');
+  assert.deepEqual(g.days.map((d) => d.holiday), ['', '', '', '', '신정']);
+  assert.equal(g.days[4].mark, 'future');
+  assert.equal(g.rows.length, 7, '다른 날의 가장 늦은 교시까지');
+  assert.ok(g.rows.every((r) => r.cells[4] === ''), '휴일 열의 칸은 모두 빈 글자');
+  assert.deepEqual(g.rows[0].cells, ['가명국어', '', '', '가명과학', '']);
+  // 한 주가 모두 휴일이어도 표는 만든다(열마다 휴일 이름)
+  const all = timetableGrid({ status: 'ok', days: ['20261228', '20261229', '20261230', '20261231', '20270101'].map((ymd) => ({ ymd, periods: same('겨울방학', 6) })) }, '20261228');
+  assert.deepEqual(all.days.map((d) => d.holiday), ['겨울방학', '겨울방학', '겨울방학', '겨울방학', '겨울방학']);
 });
 
 test('timetableGrid: 과목 글자에 태그가 와도 글자로만 (꺾쇠는 읽을 때 이미 지운다)', () => {

@@ -2162,8 +2162,23 @@ function dayMark(dayYmd, weekStart, todayYmd) {
   return c === 0 ? 'today' : c < 0 ? 'past' : 'future';
 }
 
+// ---------- 휴일 (2026-12-31 현장 사진) ----------
+// 공휴일·휴업일에 NEIS 시간표는 그날 교시마다 과목 자리에 휴일 이름('신정' 등)을 넣어 준다. 그대로 그리면 휴일 이름이 과목처럼 1~6교시에 되풀이된다.
+// 규칙: 그날 교시가 하나 이상이고 모든 교시의 글자가 같으며, 그 글자에 휴일 낱말이 들어 있으면 휴일로 본다.
+// 낱말은 공휴일 이름과 휴업·방학·연휴 같은 말이다. '방학식'·'졸업식'처럼 학교에 오는 날의 행사, '재량활동' 같은 과목, '학생회 선거' 같은 활동은 휴일이 아니다.
+// 모든 교시가 같은 '현장체험학습'처럼 휴일 낱말이 없는 하루 행사는 휴일로 보지 않고 교시마다 그대로 둔다(학사일정만으로는 쉬는 날인지 알 수 없다).
+const HOLIDAY_RE = /(휴업|휴일|공휴|방학(?!식)|연휴|신정|설날|추석|삼일절|3[.·]1절|어린이날|석가탄신|부처님\s*오신\s*날|현충일|광복절|개천절|한글날|성탄절|기독탄신|선거일|개교기념일)/;
+function holidayName(periods) {
+  const list = Array.isArray(periods) ? periods : [];
+  if (list.length === 0) return '';
+  const first = list[0] && typeof list[0].subject === 'string' ? list[0].subject.trim() : '';
+  if (first === '' || !list.every((p) => p && typeof p.subject === 'string' && p.subject.trim() === first)) return '';
+  return HOLIDAY_RE.test(first) ? first : '';
+}
+
 // 표로 그릴 모델. tt.status가 ok가 아니면 null.
-// { days: [{ ymd, label: '월', md: '12/14', mark }], rows: [{ period, cells: ['국어', '', ...] }] }  (rows는 1교시부터 가장 늦은 교시까지 빈 교시도 포함)
+// { days: [{ ymd, label: '월', md: '12/14', mark, holiday }], rows: [{ period, cells: ['국어', '', ...] }] }  (rows는 1교시부터 가장 늦은 교시까지 빈 교시도 포함)
+// holiday: 그날이 휴일(holidayName)이면 그 이름, 아니면 ''. 휴일 열의 칸은 모두 ''이고 화면이 열 전체를 한 칸으로 합쳐 이름을 한 번만 쓴다.
 function timetableGrid(timetable, todayYmd) {
   const tt = buildTimetable(timetable);
   if (tt.status !== 'ok') return null;
@@ -2173,12 +2188,13 @@ function timetableGrid(timetable, todayYmd) {
   for (let i = 0; i < WEEK_DAYS; i++) {
     const ymd = addDaysYmd(start, i);
     const found = tt.days.find((d) => d.ymd === ymd);
-    days.push({ ymd, label: DOW_LABELS[i], md: mdText(ymd), mark: dayMark(ymd, start, todayYmd), periods: found ? found.periods : [] });
+    const periods = found ? found.periods : [];
+    days.push({ ymd, label: DOW_LABELS[i], md: mdText(ymd), mark: dayMark(ymd, start, todayYmd), holiday: holidayName(periods), periods });
   }
   const last = Math.max(...days.flatMap((d) => d.periods.map((p) => p.period)));
   const rows = [];
-  for (let period = 1; period <= last; period++) rows.push({ period, cells: days.map((d) => (d.periods.find((p) => p.period === period) || { subject: '' }).subject) });
-  return { days: days.map(({ ymd, label, md, mark }) => ({ ymd, label, md, mark })), rows };
+  for (let period = 1; period <= last; period++) rows.push({ period, cells: days.map((d) => (d.holiday !== '' ? '' : (d.periods.find((p) => p.period === period) || { subject: '' }).subject)) });
+  return { days: days.map(({ ymd, label, md, mark, holiday }) => ({ ymd, label, md, mark, holiday })), rows };
 }
 
 // 진단 화면에 보일 시간표 상태 (info가 없거나 모양이 틀리면 null)
@@ -2335,7 +2351,7 @@ function neisStatusText(s) {
   return lines.join('\n');
 }
 
-return { MAX_SCHOOL_CANDIDATES, MAX_SCHOOL_QUERY, UPCOMING_DAYS, MAX_PERIODS, TIMETABLE_PAGE_SIZE, TIMETABLE_MAX_PAGES, WEEK_DAYS, MAX_GRADE, MAX_CLASS, TIMETABLE_ENDPOINTS, MAX_UPCOMING, ALLERGENS, isOfficeCode, isSchoolCode, isNeisKey, ymdKst, addDaysYmd, daysBetween, weekStartYmd, isMondayYmd, MAX_WEEK_OFFSET, normalizeWeekOffset, weekStartFor, isGradeClass, hmKst, isWeekendYmd, KEYLESS_MAX_ROWS, hasNeisKey, buildMealUrl, buildScheduleUrl, timetableEndpoint, buildTimetableUrl, timetableNeedsNextPage, buildSchoolKindUrl, buildSchoolByCodeUrl, buildSchoolSearchUrl, keylessSearchTruncated, normalizeSchoolQuery, parseDish, parseMealResponse, parseScheduleResponse, parseScheduleChunk, KEYLESS_SCHEDULE_MAX_REQUESTS, collectKeylessSchedule, parseTimetableResponse, buildWeekTimetable, collectWeekTimetable, parseSchoolKind, parseSchoolResponse, schoolCandidateLine, schoolCandidateText, parseSchoolChoice, SCHOOL_SEARCH_NOTICE, summarizeEvents, usablePart, buildInfo, TIMETABLE_STATUSES, TIMETABLE_SOURCES, buildTimetable, weekRangeLabel, dayMark, timetableGrid, timetableState, timetableNote, formatDday, allergenNames, mealText, infoLines, infoOutcome, probeStatus, timetableSourceLine, NEIS_KEY_MENU, neisStatusText };
+return { MAX_SCHOOL_CANDIDATES, MAX_SCHOOL_QUERY, UPCOMING_DAYS, MAX_PERIODS, TIMETABLE_PAGE_SIZE, TIMETABLE_MAX_PAGES, WEEK_DAYS, MAX_GRADE, MAX_CLASS, TIMETABLE_ENDPOINTS, MAX_UPCOMING, ALLERGENS, isOfficeCode, isSchoolCode, isNeisKey, ymdKst, addDaysYmd, daysBetween, weekStartYmd, isMondayYmd, MAX_WEEK_OFFSET, normalizeWeekOffset, weekStartFor, isGradeClass, hmKst, isWeekendYmd, KEYLESS_MAX_ROWS, hasNeisKey, buildMealUrl, buildScheduleUrl, timetableEndpoint, buildTimetableUrl, timetableNeedsNextPage, buildSchoolKindUrl, buildSchoolByCodeUrl, buildSchoolSearchUrl, keylessSearchTruncated, normalizeSchoolQuery, parseDish, parseMealResponse, parseScheduleResponse, parseScheduleChunk, KEYLESS_SCHEDULE_MAX_REQUESTS, collectKeylessSchedule, parseTimetableResponse, buildWeekTimetable, collectWeekTimetable, parseSchoolKind, parseSchoolResponse, schoolCandidateLine, schoolCandidateText, parseSchoolChoice, SCHOOL_SEARCH_NOTICE, summarizeEvents, usablePart, buildInfo, TIMETABLE_STATUSES, TIMETABLE_SOURCES, buildTimetable, weekRangeLabel, dayMark, holidayName, timetableGrid, timetableState, timetableNote, formatDday, allergenNames, mealText, infoLines, infoOutcome, probeStatus, timetableSourceLine, NEIS_KEY_MENU, neisStatusText };
 })();
 
 const boardView_ = (() => {
@@ -2343,7 +2359,7 @@ const boardView_ = (() => {
 // - 현재 교시 계산(종 시간이 있을 때만): currentPeriod. 종 시간이 없으면 null이고 화면은 "오늘 N교시" 모양으로 동작한다.
 // - 오늘 교시 수와 과목: todayPlan. 시간표가 없어도(NEIS 인증키 없음 등) 종 시간이 있으면 평일에는 종 시간의 교시 수로 만든다.
 // - "지금 카드", 오늘 하루 카드, 급식·학사일정 보이기.
-const { buildTimetable, formatDday, addDaysYmd } = neis_;
+const { buildTimetable, formatDday, addDaysYmd, holidayName } = neis_;
 
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -2412,11 +2428,14 @@ function currentPeriod(bells, nowMin, count) {
 // ---------- 오늘 수업 ----------
 // 이번(기본) 주 시간표(boardInfo의 timetable)에서 오늘 날짜의 교시 과목을 뽑는다.
 // 돌려주는 값: { count, subjects: ['과학', '', ...] }  count는 가장 늦은 교시 번호(수업이 없으면 0), subjects[i]는 i+1교시(빈 칸은 '')
+// 오늘이 휴일(neis.holidayName: 모든 교시가 '신정' 같은 휴일 이름)이면 수업이 없는 날로 보고 { count: 0, subjects: [], holiday: '신정' }을 돌려준다.
 function todaySubjects(timetable, todayYmd) {
   const tt = buildTimetable(timetable);
   if (tt.status !== 'ok' || typeof todayYmd !== 'string') return { count: 0, subjects: [] };
   const day = tt.days.find((d) => d.ymd === todayYmd);
   if (!day || day.periods.length === 0) return { count: 0, subjects: [] };
+  const holiday = holidayName(day.periods);
+  if (holiday !== '') return { count: 0, subjects: [], holiday };
   const count = Math.max(...day.periods.map((p) => p.period));
   const subjects = [];
   for (let i = 1; i <= count; i++) subjects.push((day.periods.find((p) => p.period === i) || { subject: '' }).subject);
@@ -2429,7 +2448,7 @@ function todaySubjects(timetable, todayYmd) {
 // - 그 밖(인증키 없음 no_key, 학급 모름, 미지원, 오류, 아직 못 받음)이고 종 시간이 있으면, 평일(월~금)에 한해
 //   종 시간의 교시 수만큼 과목 없는 교시를 만든다. 그래야 인증키가 없는 학교도 "지금 N교시"·진행 막대가 나온다.
 // input: { timetable (buildTimetable 모양 또는 null), todayYmd ('YYYYMMDD' 또는 ''), bells, dow (기기 시계 요일 0~6, todayYmd가 없을 때만 쓴다) }
-// 돌려주는 값: { count, subjects, source: 'timetable' | 'bells' | 'none' }
+// 돌려주는 값: { count, subjects, source: 'timetable' | 'bells' | 'none', holiday? }  holiday는 시간표로 오늘이 휴일일 때만(todaySubjects)
 function todayPlan({ timetable, todayYmd, bells, dow }) {
   const none = { count: 0, subjects: [], source: 'none' };
   const st = timetable && typeof timetable === 'object' ? timetable.status : null;
@@ -2453,10 +2472,12 @@ function dateParts(date) {
 // input: { state (currentPeriod의 결과 또는 null), count, subjects, todayEvent (오늘 일정 이름 또는 ''), date: {md, dow}, offline }
 // 돌려주는 값: { tone: 'accent' | 'neutral' | 'bad', lab, sub, rem, frac, bar }  bar: 진행 막대를 보일지
 // fromBells: 교시 수를 종 시간에서 만들었을 때(todayPlan의 source 'bells') true. 그날 실제 수업 수를 모르니 끝 문구에 교시 수를 쓰지 않는다.
-function nowCard({ state, count, subjects, todayEvent, date, offline, fromBells }) {
+// holiday: 오늘이 휴일이면 그 이름(todayPlan의 holiday). 교시·과목 대신 "오늘은 휴일 · 신정"을 보인다.
+function nowCard({ state, count, subjects, todayEvent, date, offline, fromBells, holiday }) {
   const subj = (i) => (subjects && subjects[i]) || '';
   const withSubj = (i) => (subj(i) ? `${i + 1}교시 ${subj(i)}` : `${i + 1}교시`);
   if (offline) return { tone: 'bad', lab: '연결 확인 중', sub: '연결이 끊겼습니다', rem: '와이파이를 확인해 주세요', frac: 0, bar: false };
+  if (typeof holiday === 'string' && holiday !== '') return { tone: 'neutral', lab: '오늘은 휴일', sub: holiday, rem: `${date.md} ${date.dow}`, frac: 0, bar: false };
   if (state && count > 0) {
     switch (state.k) {
       case 'class': return { tone: 'accent', lab: `지금 · ${state.i + 1}교시`, sub: subj(state.i) || `${state.i + 1}교시`, rem: `종료까지 ${state.remain}분 남음`, frac: state.frac, bar: true };
@@ -2476,6 +2497,9 @@ function nowCard({ state, count, subjects, todayEvent, date, offline, fromBells 
 }
 
 // ---------- 오늘 하루 카드(가로 카드 / 세로 타임라인) ----------
+// 교시 카드가 하나도 없을 때의 안내 글. 휴일이면 그 이름을 쓴다.
+const noClassText = (holiday) => (typeof holiday === 'string' && holiday !== '' ? `오늘은 휴일입니다 · ${holiday}` : '오늘은 수업 정보가 없습니다');
+
 const mmText = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 
 // 교시 카드 목록. 종 시간(bells)이 없거나 state가 없으면 시간 없이 모두 같은 보통 카드('')다.
@@ -2573,7 +2597,7 @@ function eventItems(info, todayYmd) {
     });
 }
 
-return { parseBells, lunchAfter, currentPeriod, todaySubjects, todayPlan, dateParts, nowCard, periodCards, sizeClass, nowSizeClass, callSize, mealView, EVENT_DAYS, EVENT_MAX, eventItems };
+return { parseBells, lunchAfter, currentPeriod, todaySubjects, todayPlan, dateParts, nowCard, noClassText, periodCards, sizeClass, nowSizeClass, callSize, mealView, EVENT_DAYS, EVENT_MAX, eventItems };
 })();
 
 const bubblePhysics_ = (() => {

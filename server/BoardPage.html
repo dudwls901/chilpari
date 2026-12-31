@@ -202,6 +202,9 @@
   #tt-table th.today { color: var(--acc-text); font-weight: 700; border-radius: 18px 18px 0 0; }
   #tt-table td.today { color: var(--ink); font-weight: 700; }
   #tt-table tr:last-child td.today { border-radius: 0 0 18px 18px; }
+  #tt-table td.hol { vertical-align: middle; white-space: normal; color: var(--ink3); }
+  #tt-table td.hol .hn { display: block; } #tt-table td.hol .hl { display: block; margin-top: 6px; font-size: calc(var(--fs) * .6); font-weight: 500; }
+  #tt-table td.today.hol { border-radius: 0 0 18px 18px; color: var(--ink); }
   #tt-table td.cur { background: var(--acc); color: var(--acc-ink); border-radius: 14px; border-top-color: transparent; }
   #tt-msg { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 30px; font-weight: 600; color: var(--ink3); padding: 0 24px; }
   #tt-msg[hidden] { display: none; }
@@ -1687,14 +1690,13 @@
 
   // 지금 카드와 오늘 하루 카드(가로 A·C, 세로 타임라인 B). 종 시간(bells)이 없으면 시계로 "지금"을 가르지 않는다.
   // 시간표가 없어도(NEIS 인증키 없음 등) 종 시간이 있으면 평일에는 종 시간의 교시 수로 "지금 N교시"·진행 막대를 보인다(과목은 비운다).
-  var NO_CLASS_TEXT = '오늘은 수업 정보가 없습니다';
   function renderToday() {
     try {
       var base = ttWeeks[0] && ttWeeks[0].tt;
       var ts = boardView_.todayPlan({ timetable: base || null, todayYmd: todayYmd, bells: bells, dow: new Date().getDay() });
       try { renderDayBar(ts.count); } catch (e) { $('daybar').hidden = true; /* 막대만 숨는다 */ }
       var state = bells && ts.count > 0 ? boardView_.currentPeriod(bells, nowMinutes(), ts.count) : null;
-      var card = boardView_.nowCard({ state: state, count: ts.count, subjects: ts.subjects, todayEvent: todayEventName, date: boardView_.dateParts(new Date()), offline: isOffline(), fromBells: ts.source === 'bells' });
+      var card = boardView_.nowCard({ state: state, count: ts.count, subjects: ts.subjects, todayEvent: todayEventName, date: boardView_.dateParts(new Date()), offline: isOffline(), fromBells: ts.source === 'bells', holiday: ts.holiday });
       $('now').className = 'g ' + card.tone;
       $('now-lab').textContent = card.lab;
       $('now-sub').textContent = card.sub;
@@ -1708,8 +1710,8 @@
       clearEl(strip); clearEl(tl);
       strip.className = state ? 'bell' : '';
       if (items.length === 0) {
-        strip.appendChild(el('div', 'empty', NO_CLASS_TEXT));
-        tl.appendChild(el('div', 'empty', NO_CLASS_TEXT));
+        strip.appendChild(el('div', 'empty', boardView_.noClassText(ts.holiday)));
+        tl.appendChild(el('div', 'empty', boardView_.noClassText(ts.holiday)));
         return;
       }
       items.forEach(function (it) {
@@ -1782,10 +1784,21 @@
           head.appendChild(th);
         });
         table.appendChild(head);
-        grid.rows.forEach(function (r) {
+        grid.rows.forEach(function (r, ri) {
           var tr = el('tr');
           tr.appendChild(el('th', 'period', String(r.period)));
           r.cells.forEach(function (c, i) {
+            var hol = grid.days[i].holiday;
+            if (hol) {
+              // 휴일 열은 교시마다 이름을 되풀이하지 않고 첫 줄에 열 전체를 덮는 한 칸만 둔다
+              if (ri !== 0) return;
+              var hd = el('td', grid.days[i].mark + ' hol');
+              hd.rowSpan = grid.rows.length;
+              hd.appendChild(el('span', 'hn', hol));
+              if (grid.rows.length > 1) hd.appendChild(el('span', 'hl', '휴일'));
+              tr.appendChild(hd);
+              return;
+            }
             var sz = boardView_.sizeClass(c);
             var cls = grid.days[i].mark + (sz ? ' ' + sz : '') + (curRow === r.period - 1 && grid.days[i].mark === 'today' && c !== '' ? ' cur' : '');
             var td;
