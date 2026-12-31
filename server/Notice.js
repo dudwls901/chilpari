@@ -30,7 +30,7 @@ function listNotices(key) {
     const auth = checkTeacherKey_(key);
     if (!auth.ok) return auth;
     const now = Date.parse(nowIso_());
-    return { ok: true, notices: notice_.listForTeacher(readNotices_(), now), ...classLinksField_(now), ...examsField_(now), ...apiVersionField_() };
+    return { ok: true, notices: notice_.listForTeacher(readNotices_(), now), ...classLinksField_(now), ...examsField_(now), ...attendanceField_(now), ...apiVersionField_() };
   } catch (e) {
     console.error('listNotices 실패');
     return { ok: false, error: 'server_error' };
@@ -39,18 +39,21 @@ function listNotices(key) {
 
 // req: { action: 'add', text, grade?, class?, until? } 또는 { action: 'remove', id }
 //      수업 링크(2026-12-24 결정, server/ClassLink.js): { action: 'link', grade, class, url, title? } 또는 { action: 'unlink', grade, class }
-//      시험 시간표(2026-12-31 결정, server/Exam.js): { action: 'exam', grade, title?, days: [{ ymd, items: [{ period, subject, start, end }] }] } 또는 { action: 'unexam', grade }
-// 응답: { ok: true, notices, links, exams, apiVersion } (바뀐 뒤의 목록) 또는 { ok: false, error: bad_key | bad_action | bad_text | too_long | bad_target | bad_until | full | too_big | bad_id | not_found | bad_link | bad_scheme
-//   | bad_exam_day | bad_exam_item | bad_exam_time | exam_too_long | exam_past | exam_too_far | busy | server_error }
+//      시험 시간표(2026-12-31 결정, server/Exam.js): { action: 'exam', grade, title?, rules?, footer?, days: [{ ymd, items: [{ period, subject, start, end }] }] } 또는 { action: 'unexam', grade }
+//      시험 응시 현황(2026-12-31 현장 요구, server/Exam.js): { action: 'attend', grade, class, ymd, enrolled, missing, absent: [{ number, reason }] } 또는 { action: 'unattend', grade, class, ymd }
+// 응답: { ok: true, notices, links, exams, attendance, apiVersion } (바뀐 뒤의 목록) 또는 { ok: false, error: bad_key | bad_action | bad_text | too_long | bad_target | bad_until | full | too_big | bad_id | not_found | bad_link | bad_scheme
+//   | bad_exam_day | bad_exam_item | bad_exam_time | exam_too_long | exam_past | exam_too_far | bad_exam_rules | exam_rule_too_long
+//   | att_no_exam | bad_enrolled | bad_missing | bad_absent | att_reason_too_long | bad_student | not_ready | busy | server_error }
 function saveNotices(key, req) {
   try {
     const auth = checkTeacherKey_(key);
     if (!auth.ok) return auth;
     const r = req && typeof req === 'object' ? req : {};
-    if (['add', 'remove', 'link', 'unlink', 'exam', 'unexam'].indexOf(r.action) < 0) return { ok: false, error: 'bad_action' };
+    if (['add', 'remove', 'link', 'unlink', 'exam', 'unexam', 'attend', 'unattend'].indexOf(r.action) < 0) return { ok: false, error: 'bad_action' };
     const now = Date.parse(nowIso_());
     const isLink = r.action === 'link' || r.action === 'unlink';
     const isExam = r.action === 'exam' || r.action === 'unexam';
+    const isAttend = r.action === 'attend' || r.action === 'unattend'; // 검사는 잠금 안에서(그 학년 시험 시간표·명단을 읽어야 한다)
     let value = null;
     if (r.action === 'add') {
       const checked = notice_.validateNewNotice(r, now);
@@ -72,10 +75,10 @@ function saveNotices(key, req) {
       return { ok: false, error: 'busy' };
     }
     try {
-      if (isLink || isExam) {
-        const done = isLink ? saveClassLink_(r, value, now) : saveExam_(r, value, now);
+      if (isLink || isExam || isAttend) {
+        const done = isLink ? saveClassLink_(r, value, now) : isExam ? saveExam_(r, value, now) : saveAttendance_(r, now);
         if (!done.ok) return done;
-        return { ok: true, notices: notice_.listForTeacher(readNotices_(), now), ...classLinksField_(now), ...examsField_(now), ...apiVersionField_() };
+        return { ok: true, notices: notice_.listForTeacher(readNotices_(), now), ...classLinksField_(now), ...examsField_(now), ...attendanceField_(now), ...apiVersionField_() };
       }
       const list = readNotices_();
       const changed = r.action === 'add' ? notice_.addNotice(list, value, notice_.makeNoticeId(Utilities.getUuid()), now) : notice_.removeNotice(list, r.id, now);
@@ -84,7 +87,7 @@ function saveNotices(key, req) {
       if (text === null) return { ok: false, error: 'too_big' };
       PropertiesService.getScriptProperties().setProperty(NOTICES_KEY, text);
       bumpNoticeRev_(now);
-      return { ok: true, notices: notice_.listForTeacher(changed.list, now), ...classLinksField_(now), ...examsField_(now), ...apiVersionField_() };
+      return { ok: true, notices: notice_.listForTeacher(changed.list, now), ...classLinksField_(now), ...examsField_(now), ...attendanceField_(now), ...apiVersionField_() };
     } finally {
       lock.releaseLock();
     }

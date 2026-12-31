@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { plain, setup, TEST_TEACHER_KEY } from './fake-apps-script.mjs';
+import { fakeSheet, plain, setup, TEST_TEACHER_KEY } from './fake-apps-script.mjs';
 
 const TOKEN = 'a1'.repeat(32);
 const HASH = createHash('sha256').update(TOKEN).digest('hex');
@@ -19,8 +19,12 @@ const EXAM = {
   ],
 };
 
+const STUDENT_HEADER = ['학년', '반', '번호', '이름', '표시여부'];
+const ROSTER = [[2, 5, 1, '별하늘', 'Y'], [2, 5, 2, '숲바다', 'Y'], [2, 5, 4, '봄여름', 'Y'], [2, 6, 1, '달빛나', 'Y']];
+
 function open(opts = {}) {
-  const t = setup({ ...opts, props: { BOARD_TOKEN_HASH: HASH, ...(opts.props ?? {}) } });
+  const sheets = opts.roster === false ? [] : [fakeSheet('학생', { header: STUDENT_HEADER, data: opts.roster ?? ROSTER, stripQuote: true })];
+  const t = setup({ sheets, ...opts, props: { BOARD_TOKEN_HASH: HASH, ...(opts.props ?? {}) } });
   t.clock = { now: at('23', '10:15') };
   t.sandbox.__clock = t.clock;
   t.run('nowIso_ = () => __clock.now');
@@ -37,7 +41,7 @@ test('시험 시간표 저장: 학년 키 하나에 두고, 목록(exams)과 공
   assert.equal(r.ok, true);
   assert.deepEqual(r.notices, []);
   assert.deepEqual(r.exams, [{
-    grade: 2, title: '기말고사', rangeText: '12월 29일(화)~12월 30일(수)',
+    grade: 2, title: '기말고사', rules: [], footer: '', rangeText: '12월 29일(화)~12월 30일(수)',
     days: [
       { ymd: '20261229', items: [{ period: 1, subject: '국어', start: '09:00', end: '09:45' }, { period: 2, subject: '수학', start: '10:00', end: '10:45' }] },
       { ymd: '20261230', items: [{ period: 1, subject: '영어', start: '09:00', end: '09:45' }] },
@@ -46,7 +50,7 @@ test('시험 시간표 저장: 학년 키 하나에 두고, 목록(exams)과 공
   assert.deepEqual(t.examKeys(), ['EXAM_2']);
   assert.ok('NOTICE_REV' in t.props, '칠판이 곧 다시 받는다');
   assert.deepEqual(t.fetched, []);
-  assert.deepEqual(Object.keys(JSON.parse(t.props.EXAM_2)).sort(), ['days', 'grade', 'savedAt', 'title', 'v']);
+  assert.deepEqual(Object.keys(JSON.parse(t.props.EXAM_2)).sort(), ['days', 'footer', 'grade', 'rules', 'savedAt', 'title', 'v']);
   assert.deepEqual(t.list().exams, r.exams);
 });
 
@@ -91,7 +95,7 @@ test('boardInfo: 그 학년의 지나지 않은 시험 시간표만 exam으로 �
   t.save({ ...EXAM, grade: 3, days: [{ ymd: '2026-12-24', items: [item(1, '과학', '09:00', '09:45')] }] });
   const two = t.info(2, 5);
   assert.equal(two.configured, false);
-  assert.deepEqual(two.exam, { grade: 2, title: '기말고사', days: t.list().exams.find((e) => e.grade === 2).days });
+  assert.deepEqual(two.exam, { grade: 2, title: '기말고사', rules: [], footer: '', days: t.list().exams.find((e) => e.grade === 2).days });
   assert.equal(t.info(1, 1).exam, undefined);
   assert.equal(t.info(3, 1).exam.days[0].ymd, '20261224');
   t.clock.now = at('25', '08:00');
@@ -120,4 +124,70 @@ test('옛 교사용 웹(시험 시간표를 모름)의 공지·링크 저장은 
   assert.equal(r.ok, true);
   assert.equal(r.notices.length, 1);
   assert.deepEqual(r.exams, []);
+});
+
+// ---------- 시험 응시 현황 (시험 화면 2판, docs/design-board-pages.md 7장) ----------
+const ATT = { action: 'attend', grade: 2, class: 5, ymd: '2026-12-29', enrolled: 3, missing: '3', absent: [{ number: 4, reason: '질병' }] };
+
+test('응시 현황: 담임이 넣으면 학년·반·날짜 키 하나에 두고, 이름은 서버가 명단에서 붙인다', () => {
+  const t = open();
+  t.save({ ...EXAM, rules: ['예비마킹 금지'], footer: '시험 끝나면 청소 후 귀가' });
+  const rev = t.props.NOTICE_REV;
+  t.clock.now = at('23', '10:20');
+  const r = t.save({ ...ATT, absent: [{ number: 4, name: '가짜이름', reason: '질병' }] });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.attendance, [{ grade: 2, class: 5, ymd: '20261229', enrolled: 3, missing: [3], absent: [{ number: 4, name: '봄여름', reason: '질병' }] }]);
+  assert.deepEqual(Object.keys(t.props).filter((k) => k.startsWith('XATT_')), ['XATT_2_5_20261229']);
+  assert.notEqual(t.props.NOTICE_REV, rev, '칠판이 곧 다시 받는다');
+  assert.deepEqual(t.list().attendance, r.attendance);
+  assert.deepEqual(t.fetched, [], '바깥으로 아무것도 보내지 않는다');
+  assert.ok(!/감독/.test(t.props.XATT_2_5_20261229));
+});
+
+test('응시 현황: 틀린 요청 (표)', () => {
+  const t = open();
+  t.save(EXAM);
+  const table = [
+    [{ ...ATT, ymd: '2026-12-31' }, 'att_no_exam'],
+    [{ ...ATT, grade: 1 }, 'att_no_exam'],
+    [{ ...ATT, absent: [{ number: 9, reason: '' }] }, 'bad_student'],
+    [{ ...ATT, absent: [{ number: 3, reason: '' }] }, 'bad_absent'],
+    [{ ...ATT, enrolled: 'x' }, 'bad_enrolled'],
+    [{ action: 'unattend', grade: 2, class: 5, ymd: '2026-12-29' }, 'not_found'],
+  ];
+  for (const [req, error] of table) assert.deepEqual(t.save(req), { ok: false, error }, JSON.stringify(req).slice(0, 60));
+  assert.deepEqual(Object.keys(t.props).filter((k) => k.startsWith('XATT_')), []);
+  const n = open({ roster: false });
+  n.save(EXAM);
+  assert.deepEqual(n.save(ATT), { ok: false, error: 'not_ready' }, '명단이 없으면');
+  assert.equal(n.save({ ...ATT, absent: [] }).ok, true, '결시생이 없으면 명단 없이도 넣는다');
+});
+
+test('boardInfo: 그 반의 오늘 응시 현황만 examAttendance로 준다', () => {
+  const t = open();
+  t.save(EXAM);
+  t.save(ATT);
+  t.save({ ...ATT, ymd: '2026-12-30', absent: [] });
+  t.clock.now = at('29', '08:30');
+  assert.deepEqual(t.info(2, 5).examAttendance, { grade: 2, class: 5, ymd: '20261229', enrolled: 3, missing: [3], absent: [{ number: 4, name: '봄여름', reason: '질병' }] });
+  assert.equal(t.info(2, 6).examAttendance, undefined, '다른 반 것은 주지 않는다');
+  t.clock.now = at('30', '08:30');
+  assert.deepEqual(t.info(2, 5).examAttendance.absent, [], '다음 날은 그날 것');
+  t.props.XATT_2_5_20261230 = '{깨짐';
+  assert.equal(t.info(2, 5).examAttendance, undefined);
+  assert.equal(t.info(2, 5).ok, true);
+});
+
+test('응시 현황: 정리 작업이 그날이 지난 것을 지우고, 시험 시간표를 지우면 그 학년 것도 지운다. unattend로 지운다', () => {
+  const t = open();
+  t.save(EXAM);
+  t.save(ATT);
+  t.save({ ...ATT, ymd: '2026-12-30' });
+  t.clock.now = at('30', '08:00');
+  t.run('purgeExams_()');
+  assert.deepEqual(Object.keys(t.props).filter((k) => k.startsWith('XATT_')), ['XATT_2_5_20261230']);
+  assert.equal(t.save({ action: 'unattend', grade: 2, class: 5, ymd: '20261230' }).ok, true);
+  t.save(ATT.ymd ? { ...ATT, ymd: '2026-12-30' } : ATT);
+  t.save({ action: 'unexam', grade: 2 });
+  assert.deepEqual(Object.keys(t.props).filter((k) => k.startsWith('XATT_')), []);
 });
