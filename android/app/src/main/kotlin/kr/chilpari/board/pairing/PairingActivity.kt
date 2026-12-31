@@ -16,7 +16,6 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -41,6 +40,7 @@ import kr.chilpari.board.speech.AudioTrackTone
 import kr.chilpari.board.ui.FitButton
 import kr.chilpari.board.ui.FitMath
 import kr.chilpari.board.ui.FitTextView
+import kr.chilpari.board.ui.ImeInput
 import kr.chilpari.board.ui.LayoutAudit
 import kr.chilpari.board.ui.PermissionSetupActivity
 import kr.chilpari.board.ui.WrapRow
@@ -205,7 +205,6 @@ class PairingActivity : Activity() {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            imeOptions = EditorInfo.IME_ACTION_SEARCH
             setSingleLine(true)
             hint = getString(R.string.pairing_school_hint)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(28f))
@@ -223,18 +222,12 @@ class PairingActivity : Activity() {
 
                 override fun afterTextChanged(e: Editable?) = presenter.onQueryChanged(e?.toString() ?: "")
             })
-            setOnEditorActionListener { _, action, event ->
-                if (action == EditorInfo.IME_ACTION_SEARCH || event?.keyCode == KeyEvent.KEYCODE_ENTER) {
-                    presenter.onSearch()
-                    true
-                } else {
-                    false
-                }
-            }
+            // 칠판(가로 큰 화면)에서 키보드가 전체 화면 편집 모드로 바뀌어 결과를 가리지 않게 한다(ImeInput). 검색 키는 [찾기]와 같다.
+            ImeInput.setUp(this, EditorInfo.IME_ACTION_SEARCH) { presenter.onSearch() }
         }
         queryInput = input
         row.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(button(getString(R.string.pairing_school_find), primary = true) { presenter.onSearch() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(12), 0, 0, 0) })
+        row.addView(button(getString(R.string.pairing_school_find), primary = true) { presenter.onSearch(); ImeInput.hide(input) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(12), 0, 0, 0) })
         col.addView(row, matchWrap(top = 16))
         searchStatus = body("", secondary = true)
         col.addView(searchStatus, matchWrap(top = 8))
