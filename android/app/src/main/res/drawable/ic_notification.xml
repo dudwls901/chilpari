@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 칠팔이 알림 작은 아이콘(상태 표시줄). 앞 그림만 잘라 24dp에 채우고 시스템이 알파만 쓴다.
+     tools/make-app-icons.mjs가 assets/icon/chilpari.svg에서 만든 파일이다. 손으로 고치지 말고 SVG를 고친 뒤 다시 만든다. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="57"
+    android:viewportHeight="57">
+    <group
+        android:translateX="-25"
+        android:translateY="-26">
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M32,32.5 H76 A5.5,5.5 0 0,1 81.5,38 V66 A5.5,5.5 0 0,1 76,71.5 H32 A5.5,5.5 0 0,1 26.5,66 V38 A5.5,5.5 0 0,1 32,32.5 Z M32,35.5 H76 A2.5,2.5 0 0,1 78.5,38 V66 A2.5,2.5 0 0,1 76,68.5 H32 A2.5,2.5 0 0,1 29.5,66 V38 A2.5,2.5 0 0,1 32,35.5 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M37.5,74.5 H70.5 A1.5,1.5 0 0,1 70.5,77.5 H37.5 A1.5,1.5 0 0,1 37.5,74.5 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M54,38.2 C48.83,38.2 45.95,42.23 45.95,47.4 V54.3 L43.08,58.33 V59.48 H64.92 V58.33 L62.05,54.3 V47.4 C62.05,42.23 59.17,38.2 54,38.2 Z M51.3,63.6 A2.7,2.7 0 1,0 56.7,63.6 A2.7,2.7 0 1,0 51.3,63.6 Z" />
+    </group>
+</vector>

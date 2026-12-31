@@ -1,4 +1,4 @@
-// 칠팔이 아이콘을 하나의 SVG(assets/icon/chilpari.svg)에서 만든다 (2026-12-28, 그림은 2026-12-30 바꿈).
+// 칠팔이 아이콘을 하나의 SVG(assets/icon/chilpari.svg)에서 만든다 (2026-12-28, 그림은 2026-12-30·2026-12-31 바꿈).
 // 사용:
 //   node tools/make-app-icons.mjs           아래 파일을 모두 다시 만든다
 //   node tools/make-app-icons.mjs --check   파일이 이 스크립트의 결과와 같은지만 검사한다(시험이 부른다)
@@ -8,6 +8,8 @@
 //     공개 페이지 /icon/에 올라가 교사용 웹·보드 탭 아이콘과 바로가기 아이콘이 된다(server/ScreenUpdate.js의 appIconUrls_).
 //   android/app/src/main/res/drawable/ic_launcher_{background,foreground,monochrome}.xml
 //     앱 적응형 아이콘의 세 층. SVG의 path d를 그대로 옮긴다(안드로이드 pathData와 문법이 같다).
+//   android/app/src/main/res/drawable/ic_notification.xml
+//     알림 작은 아이콘(상시 알림 등). 단색 층과 같은 모양을 앞 그림 크기로 잘라 24dp에 채운다.
 //
 // SVG는 안드로이드 적응형 아이콘 캔버스(108x108) 좌표로 그린다. viewBox는 보이는 영역 72x72(18~90)이다.
 //   <rect id="background" .../>     웹 아이콘의 둥근 네모 바탕. 앱에서는 이 색으로 108 캔버스 전체를 칠한다(런처가 모양을 자른다).
@@ -333,7 +335,7 @@ export function encodeIco(pngs) {
 const XML_HEAD = '<?xml version="1.0" encoding="utf-8"?>\n';
 const GENERATED = 'tools/make-app-icons.mjs가 assets/icon/chilpari.svg에서 만든 파일이다. 손으로 고치지 말고 SVG를 고친 뒤 다시 만든다.';
 
-function vector(comment, paths) {
+function vector(comment, paths, { size = CANVAS, viewport = [0, 0, CANVAS] } = {}) {
   const body = paths
     .map((p) => {
       const attrs = [`android:fillColor="${p.fill}"`];
@@ -343,7 +345,26 @@ function vector(comment, paths) {
       return `    <path\n        ${attrs.join('\n        ')} />`;
     })
     .join('\n');
-  return `${XML_HEAD}<!-- ${comment}\n     ${GENERATED} -->\n<vector xmlns:android="http://schemas.android.com/apk/res/android"\n    android:width="${CANVAS}dp"\n    android:height="${CANVAS}dp"\n    android:viewportWidth="${CANVAS}"\n    android:viewportHeight="${CANVAS}">\n${body}\n</vector>\n`;
+  const [vx, vy, vs] = viewport;
+  const inner = vx || vy
+    ? `    <group\n        android:translateX="${-vx}"\n        android:translateY="${-vy}">\n${body.replace(/^/gm, '    ')}\n    </group>`
+    : body;
+  return `${XML_HEAD}<!-- ${comment}\n     ${GENERATED} -->\n<vector xmlns:android="http://schemas.android.com/apk/res/android"\n    android:width="${size}dp"\n    android:height="${size}dp"\n    android:viewportWidth="${vs}"\n    android:viewportHeight="${vs}">\n${inner}\n</vector>\n`;
+}
+
+export const NOTIFICATION_DP = 24; // 알림 작은 아이콘 크기(dp)
+
+// 앞 그림을 꼭 감싸는 정사각형 [x, y, 한 변] (108 캔버스 좌표, 정수로 바깥쪽 올림, 둘레 1 여백).
+// 알림 작은 아이콘은 적응형 아이콘처럼 안전 여백이 없어 앞 그림만 잘라 24dp에 채운다.
+export function foregroundBox(icon = loadIcon()) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of icon.foreground) {
+    for (const poly of flattenPath(p.d)) {
+      for (const [x, y] of poly) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    }
+  }
+  const side = Math.ceil(Math.max(x1 - x0, y1 - y0)) + 2;
+  return [Math.floor((x0 + x1) / 2 - side / 2), Math.floor((y0 + y1) / 2 - side / 2), side];
 }
 
 // { 파일 이름: 문자열 } (res/drawable/ 아래)
@@ -355,6 +376,9 @@ export function buildAndroidDrawables(icon = loadIcon()) {
     ]),
     'ic_launcher_foreground.xml': vector('칠팔이 앱 아이콘의 앞 층. 안전 영역(가운데 지름 66dp) 안에 그린다.', fg),
     'ic_launcher_monochrome.xml': vector('칠팔이 앱 아이콘의 단색 층(테마 아이콘). 앞 층과 같은 모양이고 런처가 알파만 쓴다.', fg.map((p) => ({ ...p, fill: '#FFFFFF' }))),
+    'ic_notification.xml': vector('칠팔이 알림 작은 아이콘(상태 표시줄). 앞 그림만 잘라 24dp에 채우고 시스템이 알파만 쓴다.', fg.map((p) => ({ ...p, fill: '#FFFFFF' })), {
+      size: NOTIFICATION_DP, viewport: foregroundBox(icon),
+    }),
   };
 }
 
