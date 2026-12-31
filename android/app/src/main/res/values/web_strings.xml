@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 웹으로 열기 (2026-12-31 결정): 앱 대신 칠판 브라우저로 같은 칠판 화면을 연다 -->
+    <string name="web_open_title">앱 대신 웹으로</string>
+    <string name="web_open_note">앱 화면이 안 뜨거나 앱을 쓸 수 없을 때, 이 칠판의 연결을 그대로 실어 브라우저로 칠판 화면을 엽니다. 다시 연결하지 않아도 됩니다. 브라우저로 쓰는 동안 앱도 켜져 있으면 호출이 두 번 뜰 수 있습니다.</string>
+    <string name="web_open_button">웹으로 열기</string>
+    <string name="web_open_not_connected">이 칠판에 연결이 없어 웹으로 열 수 없습니다. 칠판 브라우저에서 칠팔이 공개 페이지의 ‘앱 없이 웹으로 쓰기’로 학교를 찾으세요.</string>
+    <string name="web_open_no_browser">이 칠판에서 브라우저를 열 수 없습니다.</string>
+</resources>

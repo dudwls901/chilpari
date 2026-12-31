@@ -15,6 +15,7 @@
 //   /terms/          이용 약관              ← public-site/terms/index.html 틀 (같은 이유)
 //   /contact/        문의·소식 페이지       ← public-site/contact/index.html 틀 + public-site/contact/config.js의 값(빌드할 때 끼운다, 2026-12-30 결정)
 //   /update/         서버 업데이트 페이지   ← public-site/update/ 그대로 + key.js(공개키, server/ScreenUpdate.js에서) + core/(core/update-page.js와 그 import)
+//   /board/          앱 없이 웹으로 쓰기    ← public-site/board/ 틀·스크립트 + config.js(공개 학교 목록 주소, server/Directory.js의 DIRECTORY_URL에서, 2026-12-31 결정)
 // 화면 코드 묶음(/api<N>/)은 tools/build-screen-site.mjs가 만들고, 이 파일은 그 옆에 페이지만 더한다(묶음은 건드리지 않는다).
 //
 // 틀(손으로 쓴 페이지)의 표시: {{SITE_HEADER}}(건너뛰기 링크와 위 메뉴), {{SITE_FOOTER}}(바닥 줄과 만든 사람), {{TEMPLATE_URL}}(템플릿 사본 만들기),
@@ -26,7 +27,9 @@
 // - 템플릿 사본 만들기 주소는 server/README.md의 그 한 줄에서 빌드할 때 읽는다(저장소에 새로 쓰지 않는다, 절대 규칙 4).
 // - 공개 페이지 주소(github.io)도 저장소에 쓰지 않는다. 페이지끼리는 상대 주소로 잇는다.
 // - 정적 파일만: 스크립트·외부 글꼴·분석 도구 없음. 페이지마다 CSP로 자기 파일만 받게 한다.
-//   예외는 서버 업데이트 페이지(/update/, 2026-12-27 결정) 하나: 자기 스크립트와 구글 로그인 라이브러리만 쓰고, CSP로 연결할 곳을 좁힌다.
+//   예외는 서버 업데이트 페이지(/update/, 2026-12-27 결정): 자기 스크립트와 구글 로그인 라이브러리만 쓰고, CSP로 연결할 곳을 좁힌다.
+//   그리고 웹 칠판 입구(/board/, 2026-12-31 결정): 자기 스크립트만 쓰고, 연결은 공개 학교 목록(구글 웹앱) 검색 GET 하나뿐이다.
+// - 공개 학교 목록 주소는 손으로 옮기지 않고 server/Directory.js의 DIRECTORY_URL 한 줄에서 빌드할 때 읽는다(앱 빌드와 같은 줄, 절대 규칙 4 예외).
 // - 업데이트 페이지의 서명 확인 공개키는 손으로 옮기지 않고 server/ScreenUpdate.js의 SCREEN_PUBLIC_KEY 한 줄에서 빌드할 때 읽는다.
 //   OAuth 클라이언트 ID는 public-site/update/config.js의 한 줄에만 있다(절대 규칙 4 예외).
 // - 문의·소식 페이지의 인스타그램 ID는 public-site/contact/config.js의 한 줄에만 있다(절대 규칙 4 예외). 빌드가 읽어 정적 페이지에 끼우고,
@@ -80,6 +83,7 @@ export function makeLinkRewriter({ out, templateUrl }) {
     if (repoPath.startsWith('..')) return null;
     if (repoPath === 'server/README.md') return templateUrl; // 템플릿 사본 만들기 링크
     if (repoPath === 'public-site/contact/index.html') return relUrl(out, CONTACT_OUT); // 문의·소식 페이지
+    if (repoPath === 'public-site/board/index.html') return relUrl(out, BOARD_OUT); // 앱 없이 웹으로 쓰기(2026-12-31)
     const guide = GUIDES.find((g) => `docs/${g.md}` === repoPath);
     if (guide) return relUrl(out, guide.out) + (hash ? `#${hash}` : '');
     return REPO_BLOB + repoPath + (hash ? `#${hash}` : '');
@@ -321,9 +325,37 @@ export function buildUpdatePage({ update, coreSources, publicKey }) {
   return files;
 }
 
+// ---------- 웹 칠판 입구 (/board/, 2026-12-31 결정) ----------
+export const BOARD_DIR = 'board/';
+export const BOARD_OUT = 'board/index.html';
+export const BOARD_FILES = Object.freeze(['index.html', 'board.js', 'board.css']); // public-site/board/ 안의 손으로 쓴 파일
+const DIRECTORY_LINE = /^const DIRECTORY_URL = '([^'\n]*)';/m;
+// core/directory-link.js isWebAppUrl과 같은 모양(구글 웹앱 배포 주소)
+const DIRECTORY_URL_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[A-Za-z0-9.-]{1,100}\/|macros\/)s\/[A-Za-z0-9_-]{10,200}\/exec$/;
+
+// server/Directory.js 글 → 공개 학교 목록 주소('' = 준비 중). 줄이 없거나 모양이 틀리면 던진다
+export function readDirectoryUrl(directoryJs) {
+  const m = DIRECTORY_LINE.exec(String(directoryJs));
+  if (!m) throw new Error('server/Directory.js에서 DIRECTORY_URL 줄을 읽지 못했습니다');
+  if (m[1] !== '' && !DIRECTORY_URL_RE.test(m[1])) throw new Error('server/Directory.js의 DIRECTORY_URL이 구글 웹앱 주소 모양이 아닙니다');
+  return m[1];
+}
+
+// { board: { 파일 이름: 글 }, directoryUrl } → { 'board/…': 글 }
+export function buildBoardEntry({ board, directoryUrl }) {
+  for (const name of BOARD_FILES) if (!board || typeof board[name] !== 'string') throw new Error(`public-site/board/${name}가 없습니다`);
+  if (directoryUrl !== '' && !DIRECTORY_URL_RE.test(directoryUrl)) throw new Error('공개 학교 목록 주소 모양이 틀립니다');
+  return {
+    [BOARD_OUT]: fillPage(board['index.html'], { out: BOARD_OUT, nav: 'install' }),
+    [`${BOARD_DIR}board.js`]: board['board.js'],
+    [`${BOARD_DIR}board.css`]: board['board.css'],
+    [`${BOARD_DIR}config.js`]: `// 빌드가 server/Directory.js의 DIRECTORY_URL에서 만든 파일입니다(공개 학교 목록 주소, 공개 값). 비어 있으면 "준비 중".\nvar CHILPARI_DIRECTORY_URL = '${directoryUrl}';\n`,
+  };
+}
+
 // 저장소 원본 → { '사이트 경로': 글 또는 Buffer }
 // updatePublicKey: 업데이트 페이지에 넣을 공개키(없으면 screenUpdateJs의 SCREEN_PUBLIC_KEY). 로컬 시험 서버가 일회용 키를 넣을 때만 준다
-export function buildPublicPages({ hand, css, guides, images, icons, serverReadme, serverChanges, update, contact, coreSources, screenUpdateJs, updatePublicKey = null }) {
+export function buildPublicPages({ hand, css, guides, images, icons, serverReadme, serverChanges, update, contact, board, directoryJs, coreSources, screenUpdateJs, updatePublicKey = null }) {
   const templateUrl = readTemplateUrl(serverReadme);
   const files = { 'site.css': css };
   const values = { TEMPLATE_URL: escapeHtml(templateUrl), SITE_URL: escapeHtml(readSiteUrl(screenUpdateJs)), SERVER_CHANGES: serverChangesHtml(serverChanges) };
@@ -353,6 +385,7 @@ export function buildPublicPages({ hand, css, guides, images, icons, serverReadm
   if (!contact || typeof contact.template !== 'string' || typeof contact.config !== 'string') throw new Error('public-site/contact/의 index.html·config.js가 없습니다');
   files[CONTACT_OUT] = buildContactPage(contact.template, readContactConfig(contact.config));
   Object.assign(files, buildUpdatePage({ update, coreSources, publicKey: updatePublicKey ?? readPublicKey(screenUpdateJs) }));
+  Object.assign(files, buildBoardEntry({ board, directoryUrl: readDirectoryUrl(directoryJs) }));
   return files;
 }
 
@@ -378,11 +411,15 @@ export function readPublicSources(root = ROOT) {
     template: readFileSync(join(root, 'public-site', 'contact', 'index.html'), 'utf8'),
     config: readFileSync(join(root, 'public-site', 'contact', 'config.js'), 'utf8'),
   };
+  const board = {};
+  for (const name of BOARD_FILES) board[name] = readFileSync(join(root, 'public-site', 'board', name), 'utf8');
   const coreSources = {};
   for (const n of readdirSync(join(root, 'core'))) if (n.endsWith('.js') && !n.endsWith('.test.js')) coreSources[n.slice(0, -3)] = readFileSync(join(root, 'core', n), 'utf8');
   return {
     update,
     contact,
+    board,
+    directoryJs: readFileSync(join(root, 'server', 'Directory.js'), 'utf8'),
     icons,
     coreSources,
     screenUpdateJs: readFileSync(join(root, 'server', 'ScreenUpdate.js'), 'utf8'),
