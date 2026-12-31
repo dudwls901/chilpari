@@ -2968,7 +2968,7 @@ test('시험 시간표: 날짜·시험을 더해 저장하면 학년·이름·�
   typeIn(examDay(p, 1).children[0].children[0], '2026-03-10');
   typeIn(examRowInputs(p, 1, 0)[1], '영어');
   p.els['exam-save-btn'].fire('click');
-  assert.deepEqual(plainArgs(p.last('saveNotices')), [{ action: 'exam', grade: 2, title: '1학기 기말', days: [
+  assert.deepEqual(plainArgs(p.last('saveNotices')), [{ action: 'exam', grade: 2, title: '1학기 기말', rules: [], footer: '', days: [
     { ymd: '20260309', items: [{ period: 1, subject: '국어', start: '09:00', end: '09:45' }, { period: 2, subject: '수학', start: '10:00', end: '10:45' }] },
     { ymd: '20260310', items: [{ period: 1, subject: '영어', start: '09:00', end: '09:45' }] },
   ] }]);
@@ -3001,4 +3001,63 @@ test('시험 시간표: 불러와 고치기, 지우기, 서버 오류 문구', (
   p.last('saveNotices').ok({ ok: true, notices: [], links: [], exams: [] });
   assert.match(p.els['exam-msg'].textContent, /지웠습니다/);
   assert.equal(p.els['exam-empty'].hidden, false);
+});
+
+// ---------- 시험 화면 2판: 지킬 것·아래 안내, 담임의 응시 현황 (docs/design-board-pages.md 7장) ----------
+test('시험 시간표 2판: 지킬 것(줄마다)·아래 안내를 함께 보내고, 불러와 고치기에 채운다', () => {
+  const p = openLinks();
+  p.els['exam-open-btn'].fire('click');
+  p.last('listNotices').ok({ ok: true, notices: [], links: [], exams: [{ ...EXAM_ROW, rules: ['예비마킹 금지'], footer: '끝나면 귀가' }] });
+  p.els['exam-list'].children[0].children[2].children[0].fire('click');
+  assert.equal(p.els['exam-rules'].value, '예비마킹 금지');
+  assert.equal(p.els['exam-footer'].value, '끝나면 귀가');
+  p.els['exam-rules'].value = '예비마킹 금지\n\n전자기기 소지 시 0점 처리';
+  p.els['exam-save-btn'].fire('click');
+  const req = plainArgs(p.last('saveNotices'))[0];
+  assert.deepEqual([req.rules, req.footer], [['예비마킹 금지', '전자기기 소지 시 0점 처리'], '끝나면 귀가']);
+});
+
+const TODAY_YMD = (() => { const d = new Date(); return '' + d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0'); })();
+const EXAM_TODAY = { grade: 1, title: '기말고사', rangeText: '오늘', rules: [], footer: '', days: [{ ymd: TODAY_YMD, items: [{ period: 1, subject: '국어', start: '09:00', end: '09:45' }] }] };
+
+test('응시 현황(담임): 고른 학급이 미리 채워지고, 명단을 불러오면 재적·결번을 채운다. 결시생은 번호·사유만 보낸다', () => {
+  const p = openLinks();
+  chip(p, '1학년 2반').fire('click');
+  p.els['att-open-btn'].fire('click');
+  assert.equal(p.els['att-grade'].value, '1');
+  assert.equal(p.els['att-class'].value, '2');
+  p.last('listNotices').ok({ ok: true, notices: [], links: [], exams: [EXAM_TODAY], attendance: [] });
+  assert.equal(p.els['att-date'].children.length, 1);
+  assert.equal(p.els['att-date'].value, TODAY_YMD);
+  p.els['att-load-btn'].fire('click');
+  assert.deepEqual(plainArgs(p.last('listStudents')), [1, 2]);
+  p.last('listStudents').ok({ ok: true, students: [{ number: 1, name: '별하늘' }, { number: 2, name: '숲바다' }, { number: 4, name: '봄여름' }] });
+  assert.equal(p.els['att-edit'].hidden, false);
+  assert.equal(p.els['att-enrolled'].value, '3');
+  assert.equal(p.els['att-missing'].value, '3');
+  assert.equal(p.els['att-present'].textContent, '3명');
+  assert.deepEqual(p.els['att-student'].children.map((o) => o.textContent), ['학생 고르기', '1번 별하늘', '2번 숲바다', '4번 봄여름']);
+  p.els['att-student'].value = '4';
+  p.els['att-reason'].value = '질병';
+  p.els['att-add-btn'].fire('click');
+  assert.equal(p.els['att-present'].textContent, '2명', '응시 = 재적 − 결시');
+  assert.equal(p.els['att-list'].children[0].children[0].textContent, '10204 봄여름 · 질병');
+  p.els['att-save-btn'].fire('click');
+  assert.deepEqual(plainArgs(p.last('saveNotices')), [{ action: 'attend', grade: 1, class: 2, ymd: TODAY_YMD, enrolled: '3', missing: '3', absent: [{ number: 4, reason: '질병' }] }]);
+  assert.ok(!JSON.stringify(plainArgs(p.last('saveNotices'))).includes('봄여름'), '이름은 보내지 않는다(서버가 명단에서 붙인다)');
+  p.last('saveNotices').ok({ ok: true, notices: [], links: [], exams: [EXAM_TODAY], attendance: [{ grade: 1, class: 2, ymd: TODAY_YMD, enrolled: 3, missing: [3], absent: [{ number: 4, name: '봄여름', reason: '질병' }] }] });
+  assert.match(p.els['att-msg'].textContent, /1학년 2반 칠판 시험 화면/);
+  assert.equal(p.els['att-clear-btn'].hidden, false);
+  p.els['att-clear-btn'].fire('click');
+  assert.deepEqual(plainArgs(p.last('saveNotices')), [{ action: 'unattend', grade: 1, class: 2, ymd: TODAY_YMD }]);
+  p.last('saveNotices').ok({ ok: false, error: 'bad_student' });
+  assert.match(p.els['att-msg'].textContent, /명단에 없는 번호/);
+});
+
+test('응시 현황(담임): 그 학년 시험 시간표가 없으면 안내, 옛 서버(attendance 없음)면 저장 뒤 업데이트 안내', () => {
+  const p = openLinks();
+  p.els['att-open-btn'].fire('click');
+  p.last('listNotices').ok({ ok: true, notices: [], links: [], exams: [] });
+  assert.equal(p.els['att-load-btn'].disabled, true);
+  assert.match(p.els['att-msg'].textContent, /시험 시간표가 없습니다/);
 });

@@ -18,6 +18,13 @@ export const MAX_AHEAD_DAYS = 366; // 오늘부터 이만큼 뒤 날짜까지 �
 export const BOARD_DAYS = 5; // 칠판 한 화면에 보이는 날짜 수
 export const DEFAULT_MINUTES = 45; // 교사용 웹에서 줄을 더할 때 미리 채우는 시험 길이
 export const DEFAULT_BREAK = 15; // 와 다음 시험까지의 쉬는 시간
+// 시험 화면 2판(2026-12-31 현장 요구, docs/design-board-pages.md 7장): 시험 전체에 붙는 안내
+export const RULES_MAX = 6; // 지킬 것 줄 수 (예: 예비마킹 금지)
+export const RULE_MAX = 40; // 한 줄 글자 수
+export const FOOTER_MAX = 80; // 아래 안내 한 줄 (예: 시험 끝난 뒤 할 일)
+// 시험 날 첫 화면(집) 창: 첫 시험 시작 HOME_BEFORE_MIN분 전부터 마지막 시험 끝 HOME_AFTER_MIN분 뒤까지 ([제안])
+export const HOME_BEFORE_MIN = 120;
+export const HOME_AFTER_MIN = 30;
 
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 const isYmd = (s) => typeof s === 'string' && /^\d{8}$/.test(s);
@@ -64,15 +71,30 @@ function checkItem(it) {
   return { ok: true, item: { period, subject, start: minToHm(s), end: minToHm(e) } };
 }
 
-// 교사용 웹의 저장 요청을 검사한다. req: { grade, title?, days: [{ ymd (또는 date), items: [{ period, subject, start, end }] }] }
-// 성공: { ok: true, value: { grade, title, days (날짜순, 시험은 시작 순) } }
-// 실패: { ok: false, error: 'bad_target' | 'bad_exam_day' | 'bad_exam_item' | 'bad_exam_time' | 'exam_too_long' | 'exam_past' | 'exam_too_far' }
+// 지킬 것 줄들: 글자 배열(또는 줄바꿈으로 나눈 글 하나). 빈 줄은 버린다. 성공: { ok, rules } 실패: { ok: false, error }
+export function cleanRules(v) {
+  const raw = Array.isArray(v) ? v : typeof v === 'string' ? v.split(/\r?\n/) : v === undefined || v === null ? [] : null;
+  if (raw === null) return { ok: false, error: 'bad_exam_rules' };
+  const rules = raw.map((x) => cleanNoticeText(typeof x === 'string' ? x : '')).filter((x) => x !== '');
+  if (rules.length > RULES_MAX) return { ok: false, error: 'bad_exam_rules' };
+  if (rules.some((x) => [...x].length > RULE_MAX)) return { ok: false, error: 'exam_rule_too_long' };
+  return { ok: true, rules };
+}
+
+// 교사용 웹의 저장 요청을 검사한다. req: { grade, title?, rules?, footer?, days: [{ ymd (또는 date), items: [{ period, subject, start, end }] }] }
+// 성공: { ok: true, value: { grade, title, rules, footer, days (날짜순, 시험은 시작 순) } }
+// 실패: { ok: false, error: 'bad_target' | 'bad_exam_day' | 'bad_exam_item' | 'bad_exam_time' | 'exam_too_long' | 'exam_past' | 'exam_too_far'
+//   | 'bad_exam_rules' | 'exam_rule_too_long' }
 export function validateExamRequest(req, todayYmd) {
   const r = req && typeof req === 'object' ? req : {};
   const grade = toInt(r.grade);
   if (grade === null || grade < 1 || grade > MAX_GRADE) return { ok: false, error: 'bad_target' };
   const title = cleanNoticeText(r.title);
   if (title.length > TITLE_MAX) return { ok: false, error: 'exam_too_long' };
+  const rc = cleanRules(r.rules);
+  if (!rc.ok) return rc;
+  const footer = cleanNoticeText(r.footer);
+  if ([...footer].length > FOOTER_MAX) return { ok: false, error: 'exam_rule_too_long' };
   if (!Array.isArray(r.days) || r.days.length < 1 || r.days.length > MAX_DAYS) return { ok: false, error: 'bad_exam_day' };
   const days = [];
   const seen = {};
@@ -95,7 +117,7 @@ export function validateExamRequest(req, todayYmd) {
     if (days[days.length - 1].ymd < todayYmd) return { ok: false, error: 'exam_past' };
     if (days[days.length - 1].ymd > addDaysYmd(todayYmd, MAX_AHEAD_DAYS)) return { ok: false, error: 'exam_too_far' };
   }
-  return { ok: true, value: { grade, title, days } };
+  return { ok: true, value: { grade, title, rules: rc.rules, footer, days } };
 }
 
 // 지우기 요청: { grade } → { ok, grade } | { ok: false, error: 'bad_target' }
@@ -112,9 +134,9 @@ export function parseExamKey(key) {
   return g >= 1 && g <= MAX_GRADE ? g : null;
 }
 
-// 저장 모양: { v: 1, grade, title, days, savedAt }
+// 저장 모양: { v: 1, grade, title, rules, footer, days, savedAt } (rules·footer는 2판에서 더함. 옛 값은 빈 것으로 읽는다)
 export function makeStoredExam(value, nowMs) {
-  return { v: 1, grade: value.grade, title: value.title, days: value.days, savedAt: Math.floor(nowMs) };
+  return { v: 1, grade: value.grade, title: value.title, rules: value.rules || [], footer: value.footer || '', days: value.days, savedAt: Math.floor(nowMs) };
 }
 export const serializeExam = (exam) => JSON.stringify(exam);
 
@@ -125,17 +147,17 @@ export function parseStoredExam(raw) {
     try { o = JSON.parse(raw); } catch (e) { return null; }
   }
   if (!o || typeof o !== 'object') return null;
-  const c = validateExamRequest({ grade: o.grade, title: typeof o.title === 'string' ? o.title : '', days: o.days }, null);
+  const c = validateExamRequest({ grade: o.grade, title: typeof o.title === 'string' ? o.title : '', rules: Array.isArray(o.rules) ? o.rules : [], footer: typeof o.footer === 'string' ? o.footer : '', days: o.days }, null);
   if (!c.ok) return null;
-  return { v: 1, grade: c.value.grade, title: c.value.title, days: c.value.days, savedAt: Number.isFinite(o.savedAt) ? o.savedAt : 0 };
+  return { v: 1, grade: c.value.grade, title: c.value.title, rules: c.value.rules, footer: c.value.footer, days: c.value.days, savedAt: Number.isFinite(o.savedAt) ? o.savedAt : 0 };
 }
 
 export const lastDay = (exam) => exam.days[exam.days.length - 1].ymd;
 export const isActiveExam = (exam, todayYmd) => Boolean(exam) && isYmd(todayYmd) && lastDay(exam) >= todayYmd;
 
-// 칠판에 보낼 값: { grade, title, days } (지났으면 null)
+// 칠판에 보낼 값: { grade, title, rules, footer, days } (지났으면 null)
 export function boardExam(exam, todayYmd) {
-  return isActiveExam(exam, todayYmd) ? { grade: exam.grade, title: exam.title, days: exam.days } : null;
+  return isActiveExam(exam, todayYmd) ? { grade: exam.grade, title: exam.title, rules: exam.rules || [], footer: exam.footer || '', days: exam.days } : null;
 }
 
 // 날짜 범위 글자: '12월 7일(월)~12월 9일(수)' 또는 하루면 '12월 7일(월)'
@@ -150,7 +172,7 @@ export function listForTeacher(entries, todayYmd) {
   return (Array.isArray(entries) ? entries : [])
     .filter((e) => e && isActiveExam(e.exam, todayYmd))
     .sort((a, b) => a.grade - b.grade)
-    .map((e) => ({ grade: e.grade, title: e.exam.title, days: e.exam.days, rangeText: examRangeText(e.exam.days) }));
+    .map((e) => ({ grade: e.grade, title: e.exam.title, rules: e.exam.rules || [], footer: e.exam.footer || '', days: e.exam.days, rangeText: examRangeText(e.exam.days) }));
 }
 
 // 교사용 웹에서 줄을 더할 때 미리 채울 값: 앞 줄 다음 교시, 끝 + 15분에 시작, 45분
@@ -208,8 +230,27 @@ export function examView(examIn, todayYmd, nowMin) {
   // 한 화면에 BOARD_DAYS일: 오늘(또는 다음 시험 날)부터 보이되 끝에서는 앞으로 당긴다
   let from = all.findIndex((d) => d.ymd >= todayYmd);
   if (from < 0) from = 0;
+  // 2판 왼쪽 시간표: 한 날짜를 크게(오늘이 시험 날이면 오늘, 아니면 다음 시험 날). 다른 날짜는 아래에 한 줄씩
+  const focusIdx = from;
+  const focusDay = all[focusIdx];
+  const otherDays = all.filter((d, i) => i !== focusIdx).map((d) => ({ md: d.md, dow: d.dow, past: d.past, subjects: d.items.map((x) => x.subject).join(' · ') }));
   from = Math.max(0, Math.min(from, all.length - BOARD_DAYS));
-  return { title: exam.title || `${exam.grade}학년 시험 시간표`, rangeText: examRangeText(exam.days), head, days: all.slice(from, from + BOARD_DAYS) };
+  return {
+    title: exam.title || `${exam.grade}학년 시험 시간표`, rangeText: examRangeText(exam.days), head, days: all.slice(from, from + BOARD_DAYS),
+    rules: exam.rules, footer: exam.footer, focusDay, otherDays,
+  };
+}
+
+// 시험 날 첫 화면(집)을 시험 화면으로 할 때인가 ([제안] 2026-12-31): 오늘이 이 학년의 시험 날이고
+// 첫 시험 시작 HOME_BEFORE_MIN분 전 ~ 마지막 시험 끝 HOME_AFTER_MIN분 뒤 사이. 그 밖에는 대기 화면이 집이다.
+export function examIsHome(examIn, todayYmd, nowMin) {
+  const exam = parseStoredExam(examIn);
+  if (!exam || !isYmd(todayYmd) || typeof nowMin !== 'number' || !Number.isFinite(nowMin)) return false;
+  const day = exam.days.find((d) => d.ymd === todayYmd);
+  if (!day) return false;
+  const first = Math.min(...day.items.map((x) => hmToMin(x.start)));
+  const last = Math.max(...day.items.map((x) => hmToMin(x.end)));
+  return nowMin >= first - HOME_BEFORE_MIN && nowMin < last + HOME_AFTER_MIN;
 }
 
 export const EXAM_ERROR_TEXT = Object.freeze({
@@ -223,6 +264,8 @@ export const EXAM_ERROR_TEXT = Object.freeze({
   not_found: '이미 지워졌거나 끝난 시험 시간표입니다. 목록을 새로 불러왔습니다.',
   too_big: '시험 시간표가 너무 큽니다. 날짜나 시험 수를 줄이세요.',
   busy: '다른 선생님이 저장하는 중입니다. 잠시 뒤 다시 누르세요.',
+  bad_exam_rules: '지킬 것은 6줄까지 넣을 수 있습니다.',
+  exam_rule_too_long: '지킬 것은 한 줄에 40자, 아래 안내는 80자까지 쓸 수 있습니다.',
   bad_action: '이 학교 서버는 아직 시험 시간표를 지원하지 않습니다. 학교 관리자에게 서버 업데이트를 부탁하세요.',
   server_error: '서버 오류로 저장하지 못했습니다. 잠시 뒤 다시 시도하세요.',
 });

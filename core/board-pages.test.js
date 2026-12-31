@@ -107,3 +107,19 @@ test('dragOffset: 끝 쪽에서 더 나갈 곳이 없으면 1/3만 따라간다'
   assert.equal(dragOffset(['main', 'dday'], 'dday', -90), -30);
   assert.equal(dragOffset(['exam', 'main', 'dday'], 'main', 90), 90);
 });
+
+test('집 인자(시험 날 시험 화면이 집): goHome·autoReturn·normalizeNav가 그 집으로 (표)', () => {
+  assert.deepEqual(goHome({ page: 'main', actAt: 1 }, 50, 'exam'), { page: 'exam', actAt: 50 });
+  assert.deepEqual(goHome({ page: 'main', actAt: 1 }, 50, '모름'), { page: 'main', actAt: 50 });
+  const table = [
+    // [상태, 지금, 집, 바뀐 쪽]
+    [{ page: 'main', actAt: 0 }, 119999, 'exam', 'main'],
+    [{ page: 'main', actAt: 0 }, 120000, 'exam', 'exam'],
+    [{ page: 'dday', actAt: 0 }, 120000, 'exam', 'exam'],
+    [{ page: 'exam', actAt: 0 }, 999999, 'exam', 'exam'],
+    [{ page: 'exam', actAt: 0 }, 120000, 'main', 'main'],
+  ];
+  for (const [s, now, home, want] of table) assert.equal(autoReturn(s, now, home).page, want, `${s.page} ${now} ${home}`);
+  assert.deepEqual(normalizeNav({ page: 'dday', actAt: 3 }, ['exam', 'main'], 'exam'), { page: 'exam', actAt: 3 });
+  assert.deepEqual(normalizeNav({ page: 'dday', actAt: 3 }, ['main'], 'exam'), { page: 'main', actAt: 3 }, '집 쪽이 없으면 대기');
+});

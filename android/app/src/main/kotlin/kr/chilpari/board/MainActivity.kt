@@ -36,6 +36,7 @@ class MainActivity : Activity() {
     private lateinit var frame: FrameLayout
     private lateinit var notice: TextView
     private lateinit var stuck: kr.chilpari.board.ui.PageStuckPanel
+    private lateinit var offlineExam: kr.chilpari.board.ui.OfflineExamView
     private val main = Handler(Looper.getMainLooper())
     private var tone: AudioTrackTone? = null
     private val announceTick = Runnable { announceIfDue() }
@@ -57,6 +58,16 @@ class MainActivity : Activity() {
             onSettings = { startActivity(PairingActivity.setupIntent(this)) },
         )
         root.addView(stuck, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // 시험 날 인터넷을 꺼서 보드 화면이 뜨지 않으면, 저장해 둔 시험 화면을 안내 대신 보인다(시험 화면 2판, design-board-pages 7-5)
+        offlineExam = kr.chilpari.board.ui.OfflineExamView(
+            this,
+            onRetry = {
+                offlineExam.hide()
+                kr.chilpari.board.host.PageHealthSlot.retry?.invoke()
+            },
+            onSettings = { startActivity(PairingActivity.setupIntent(this)) },
+        )
+        root.addView(offlineExam, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         notice = buildNotice()
         root.addView(notice, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(40) })
         setContentView(root)
@@ -89,11 +100,39 @@ class MainActivity : Activity() {
         kr.chilpari.board.host.PageHealthSlot.setListener { showPageHealth(it) }
     }
 
-    /** 보드 화면이 뜨지 않았으면(STUCK) 안내를 덮고, 뜨면 걷는다. */
+    /**
+     * 보드 화면이 뜨지 않았으면(STUCK) 안내를 덮고, 뜨면 걷는다. 이 칠판의 시험 화면 스냅숏이 오늘 쓸 만하면 안내 대신
+     * 오프라인 시험 화면을 보인다(인터넷을 끈 시험 시간). 학교 서버 화면은 뒤에서 계속 다시 읽고(LoadRetry), 뜨면 둘 다 걷는다.
+     */
     private fun showPageHealth(state: kr.chilpari.board.host.PageHealth) {
-        if (state != kr.chilpari.board.host.PageHealth.STUCK) return stuck.hide()
+        if (state != kr.chilpari.board.host.PageHealth.STUCK) {
+            offlineExam.hide()
+            return stuck.hide()
+        }
         val s = try { SettingsStores.create(applicationContext).readForScreen() } catch (e: Exception) { null }
+        val html = offlineExamHtml(s?.grade, s?.klass)
+        if (html != null) {
+            stuck.hide()
+            offlineExam.show(html)
+            return
+        }
+        offlineExam.hide()
         stuck.show(s?.grade, s?.klass, kr.chilpari.board.host.currentWebViewPackage(), kr.chilpari.board.host.currentWebViewVersion())
+    }
+
+    /** 오늘 보일 시험 화면 스냅숏이 있으면 APK 안 페이지에 끼운 HTML, 없으면 null. 실패는 모두 null(안내 화면으로). */
+    private fun offlineExamHtml(grade: Long?, klass: Long?): String? = try {
+        val c = java.util.Calendar.getInstance()
+        val today = kr.chilpari.board.host.OfflineExamPage.ymd(c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH) + 1, c.get(java.util.Calendar.DAY_OF_MONTH))
+        val snap = kr.chilpari.board.settings.ExamSnapshotStores.create(applicationContext).read()
+        if (!kr.chilpari.board.bridge.ExamSnapshotRules.usable(snap, grade, klass, today)) {
+            null
+        } else {
+            val template = assets.open(kr.chilpari.board.host.OfflineExamPage.ASSET).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            kr.chilpari.board.host.OfflineExamPage.html(template, snap!!)
+        }
+    } catch (e: Exception) {
+        null
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -110,6 +149,7 @@ class MainActivity : Activity() {
         main.removeCallbacks(announceTick)
         ActivitySlot.onPaused(frame)
         kr.chilpari.board.host.PageHealthSlot.setListener(null)
+        offlineExam.hide()
         super.onPause()
     }
 

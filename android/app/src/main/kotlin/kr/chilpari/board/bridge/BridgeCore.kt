@@ -7,7 +7,7 @@ import org.json.JSONObject
 
 /**
  * 다리의 규칙과 안전을 한 곳에 둔 순수 Kotlin 로직(spec-poc2 3-3, 3-9). Android 클래스를 쓰지 않아 JVM에서 시험한다.
- * 화면이 부르는 12개 함수의 본체이고, [BoardBridge]가 `@JavascriptInterface`로 얇게 감싸 연다.
+ * 화면이 부르는 13개 함수의 본체이고, [BoardBridge]가 `@JavascriptInterface`로 얇게 감싸 연다.
  *
  * - 인자는 모두 검사하고 잘못된 것은 조용히 무시한다(호출 ID는 32자 소문자 16진수, `repeat` 1..5, 문장 길이 상한).
  * - 토큰·주소는 어떤 응답에도 없다. 설정은 학년·반·순번 타입만 받는다. 단 하나, [getInfoToken]만 급식·학사일정용 토큰을 주고
@@ -26,6 +26,7 @@ class BridgeCore(
     private val settings: ScreenSettingsSource,
     private val log: BoardLog,
     private val infoToken: InfoTokenSource = InfoTokenSource { null },
+    private val examSnapshot: ExamSnapshotPort = ExamSnapshotPort { },
 ) {
     private val lock = Any()
     private var generation = 0L
@@ -143,6 +144,19 @@ class BridgeCore(
 
     fun openSettings() {
         guarded("openSettings") { host.openSettings() }
+    }
+
+    /**
+     * 시험 화면 스냅숏(시험 화면 2판)을 앱 전용 저장소에 둔다. 빈 글자면 지운다. 이 칠판 학년·반의 것만 받는다([ExamSnapshotRules]).
+     * 결시생 이름이 들어 있으므로 내용은 로그에 남기지 않는다(버렸다는 것만).
+     */
+    fun saveExamSnapshot(text: String?) {
+        val screen = guarded("saveExamSnapshot") { settings.read() }
+        when (ExamSnapshotRules.judge(text, screen)) {
+            ExamSnapshotRules.Verdict.STORE -> guarded("saveExamSnapshot") { examSnapshot.save(text) }
+            ExamSnapshotRules.Verdict.CLEAR -> guarded("saveExamSnapshot") { examSnapshot.save(null) }
+            ExamSnapshotRules.Verdict.REJECT -> bad("saveExamSnapshot")
+        }
     }
 
     // ---- 음성 이슈(#67)가 부르는 접점 ----
