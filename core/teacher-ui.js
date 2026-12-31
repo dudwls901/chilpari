@@ -107,7 +107,7 @@ const LIST_ERRORS = {
 // 목록 응답이 실패했을 때 사람이 읽을 안내. 서버 문구는 그대로 내보내지 않고 코드만 본다.
 export function describeListError(result) {
   if (!result || typeof result !== 'object') return '서버에서 알 수 없는 응답이 왔습니다.';
-  return LIST_ERRORS[result.error] ?? '목록을 불러오지 못했습니다.';
+  return LIST_ERRORS[result.error] != null ? LIST_ERRORS[result.error] : '목록을 불러오지 못했습니다.';
 }
 
 export const NETWORK_ERROR_TEXT = '서버에 닿지 않았습니다. 인터넷 연결을 확인하세요.';

@@ -72,8 +72,22 @@ class OverlayWebViewHost(
     private var hosting: ViewGroup? = null
     private var vsId = 0L
 
+    /** 화면이 정말 떴는지 지켜보는 것([PageWatch]). 서비스가 건다. 없으면 지켜보지 않는다. */
+    var pageWatch: PageWatch? = null
+
     /** 보드 화면이 떴다(`pageReady`). 로드 재시도를 처음으로 되돌린다. 메인 스레드에서 부른다. */
-    fun pageLoaded() = retry.onLoaded()
+    fun pageLoaded() {
+        retry.onLoaded()
+        pageWatch?.onReady()
+    }
+
+    /** 같은 보드 주소를 다시 읽는다(앱 화면 안내의 [다시 시도]). WebView가 없으면(아무 데도 붙지 않음) 할 일이 없다. */
+    fun reloadBoard() {
+        val wv = webView ?: return
+        retry.onLoaded()
+        pageWatch?.restart()
+        wv.loadUrl(boardUrl)
+    }
 
     /** 렌더러 종료를 알릴 곳. [HostController.onRendererGone]을 건다. */
     var onRendererGone: () -> Unit = {}
@@ -116,6 +130,7 @@ class OverlayWebViewHost(
         val wv = webView ?: return
         unparent(wv)
         retry.onLoaded()
+        pageWatch?.stop()
         wv.destroy()
         webView = null
     }
@@ -251,6 +266,11 @@ class OverlayWebViewHost(
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 if (gate.allowsRequest(request.url.toString(), request.method, request.isForMainFrame)) null else blocked()
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                // 바깥 프레임을 새로 읽기 시작했다: 화면이 pageReady를 부를 때까지 시간을 잰다(PageWatch)
+                if (view === webView) pageWatch?.onLoadStarted()
+            }
 
             override fun onPageFinished(view: WebView, url: String?) {
                 // 오류 페이지도 onPageFinished가 오므로 성공 판정은 onReceivedError가 없을 때만이다.

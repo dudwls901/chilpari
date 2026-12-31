@@ -279,5 +279,5 @@ export const LINK_ERROR_TEXT = Object.freeze({
 });
 
 export function describeLinkError(error) {
-  return Object.hasOwn(LINK_ERROR_TEXT, error) ? LINK_ERROR_TEXT[error] : LINK_ERROR_TEXT.server_error;
+  return Object.prototype.hasOwnProperty.call(LINK_ERROR_TEXT, error) ? LINK_ERROR_TEXT[error] : LINK_ERROR_TEXT.server_error;
 }

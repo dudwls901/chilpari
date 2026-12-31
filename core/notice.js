@@ -205,7 +205,7 @@ export const NOTICE_ERROR_TEXT = Object.freeze({
 });
 
 export function describeNoticeError(error) {
-  return Object.hasOwn(NOTICE_ERROR_TEXT, error) ? NOTICE_ERROR_TEXT[error] : NOTICE_ERROR_TEXT.server_error;
+  return Object.prototype.hasOwnProperty.call(NOTICE_ERROR_TEXT, error) ? NOTICE_ERROR_TEXT[error] : NOTICE_ERROR_TEXT.server_error;
 }
 
 // ---- 공지 번호 (이슈 #139): 공지가 바뀔 때마다 달라지는 짧은 글자. 내용이 아니다 (공지 글자는 번호에 들어가지 않는다) ----

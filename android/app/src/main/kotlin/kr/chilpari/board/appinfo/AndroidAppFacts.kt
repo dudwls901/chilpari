@@ -37,6 +37,10 @@ class AndroidAppFacts(
 
     override fun appUpdate(): Boolean? = UpdateBadge.show(AndroidUpdater.currentCode, AndroidUpdater.readMemo(context))
 
+    override fun webViewVersion(): String? = kr.chilpari.board.host.currentWebViewVersion()
+
+    override fun webViewPackage(): String? = kr.chilpari.board.host.currentWebViewPackage()
+
     private fun volume(stream: Int): VolumeLevel? {
         val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
         return VolumeLevel(audio.getStreamVolume(stream), audio.getStreamMaxVolume(stream))

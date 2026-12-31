@@ -35,6 +35,7 @@ import kr.chilpari.board.update.PostUpdateRules
 class MainActivity : Activity() {
     private lateinit var frame: FrameLayout
     private lateinit var notice: TextView
+    private lateinit var stuck: kr.chilpari.board.ui.PageStuckPanel
     private val main = Handler(Looper.getMainLooper())
     private var tone: AudioTrackTone? = null
     private val announceTick = Runnable { announceIfDue() }
@@ -46,6 +47,16 @@ class MainActivity : Activity() {
         val root = FrameLayout(this)
         frame = FrameLayout(this)
         root.addView(frame, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // 보드 화면이 15초 안에 뜨지 않으면 빈 화면 대신 보이는 안내(PageWatch). WebView 위, 업데이트 문구 아래
+        stuck = kr.chilpari.board.ui.PageStuckPanel(
+            this,
+            onRetry = {
+                stuck.hide()
+                kr.chilpari.board.host.PageHealthSlot.retry?.invoke()
+            },
+            onSettings = { startActivity(PairingActivity.setupIntent(this)) },
+        )
+        root.addView(stuck, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         notice = buildNotice()
         root.addView(notice, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(40) })
         setContentView(root)
@@ -75,6 +86,14 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         ActivitySlot.onResumed(frame)
+        kr.chilpari.board.host.PageHealthSlot.setListener { showPageHealth(it) }
+    }
+
+    /** 보드 화면이 뜨지 않았으면(STUCK) 안내를 덮고, 뜨면 걷는다. */
+    private fun showPageHealth(state: kr.chilpari.board.host.PageHealth) {
+        if (state != kr.chilpari.board.host.PageHealth.STUCK) return stuck.hide()
+        val s = try { SettingsStores.create(applicationContext).readForScreen() } catch (e: Exception) { null }
+        stuck.show(s?.grade, s?.klass, kr.chilpari.board.host.currentWebViewPackage(), kr.chilpari.board.host.currentWebViewVersion())
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -90,6 +109,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         main.removeCallbacks(announceTick)
         ActivitySlot.onPaused(frame)
+        kr.chilpari.board.host.PageHealthSlot.setListener(null)
         super.onPause()
     }
 

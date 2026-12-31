@@ -78,7 +78,7 @@ export function parseXml(xml) {
       const m = inner.match(/^([^\s/>]+)([\s\S]*)$/);
       if (m === null) throw fail('태그 이름이 없습니다');
       const attrs = {};
-      for (const a of m[2].matchAll(/([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs[local(a[1])] = decodeEntities(a[2] ?? a[3] ?? '');
+      for (const a of m[2].matchAll(/([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs[local(a[1])] = decodeEntities(a[2] != null ? a[2] : a[3] != null ? a[3] : '');
       if (++nodes > XML_LIMITS.MAX_NODES) throw fail('요소가 너무 많습니다');
       const el = { name: local(m[1]), attrs, children: [], text: '' };
       stack[stack.length - 1].children.push(el);
@@ -96,7 +96,7 @@ export function parseXml(xml) {
 
 // 도우미
 export const childrenOf = (el, name) => el.children.filter((c) => c.name === name);
-export const firstChild = (el, name) => el.children.find((c) => c.name === name) ?? null;
+export const firstChild = (el, name) => el.children.find((c) => c.name === name) || null;
 // 요소 아래의 모든 <name> 글자를 이어 붙인다 (공유 문자열의 <r><t>…</t></r> 조각을 잇는 데 쓴다). skip에 든 이름의 하위는 건너뛴다.
 export function joinedText(el, name, skip = []) {
   let out = '';

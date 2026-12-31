@@ -29,7 +29,7 @@ const GUIDANCE = Object.freeze({
 });
 
 export function guidanceFor(kind) {
-  return GUIDANCE[kind] ?? '';
+  return GUIDANCE[kind] != null ? GUIDANCE[kind] : '';
 }
 
 // 표시 상태(서버가 처음 보고한 값)를 사람이 읽을 말로. 모르는 값은 말하지 않는다.

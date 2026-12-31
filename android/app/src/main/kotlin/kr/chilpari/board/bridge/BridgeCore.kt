@@ -110,7 +110,7 @@ class BridgeCore(
         guarded("setCallVisible") { host.setCallVisible(visible) }
     }
 
-    /** B4와 바닥 줄에 보일 값(JSON 문자열). 정해 둔 12개 항목만, 모양이 맞는 값만 싣는다. 없으면 `{}`. */
+    /** B4와 바닥 줄에 보일 값(JSON 문자열). 정해 둔 14개 항목만(2026-12-31 WebView 버전·패키지 더함), 모양이 맞는 값만 싣는다. 없으면 `{}`. */
     fun getAppInfo(): String {
         val info = guarded("getAppInfo") { appInfo.info() } ?: return "{}"
         val o = JSONObject()
@@ -126,6 +126,8 @@ class BridgeCore(
         info.mediaVolume?.takeIf { VOLUME_RE.matches(it) }?.let { o.put("mediaVolume", it) }
         info.notificationVolume?.takeIf { VOLUME_RE.matches(it) }?.let { o.put("notificationVolume", it) }
         info.appUpdate?.let { o.put("appUpdate", it) }
+        info.webViewVersion?.takeIf(::validInfoText)?.let { o.put("webViewVersion", it) }
+        info.webViewPackage?.takeIf(::validInfoText)?.let { o.put("webViewPackage", it) }
         return o.toString()
     }
 
