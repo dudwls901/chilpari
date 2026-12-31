@@ -23,7 +23,7 @@ export function decodeBytes(bytes) {
 
 // 글 → 줄마다 칸 배열. 칸 앞뒤 공백은 그대로 둔다(정리는 명단 파서가 한다).
 export function parseDelimited(text) {
-  const src = String(text ?? '').replace(new RegExp("^" + String.fromCharCode(0xFEFF)), '');
+  const src = (text == null ? '' : String(text)).replace(new RegExp("^" + String.fromCharCode(0xFEFF)), '');
   const probe = src.split(/\r\n|\n|\r/).slice(0, 30).join('\n');
   const delimiter = probe.includes('\t') ? '\t' : probe.includes(',') ? ',' : null;
   const rows = [];

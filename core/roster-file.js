@@ -22,9 +22,9 @@ export const FILE_LIMITS = Object.freeze({
 });
 
 const fail = (code, message) => Object.assign(new Error(message), { code });
-const compact = (s) => String(s ?? '').replace(/\s+/g, '').toLowerCase();
-const squash = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
-const cell = (row, i) => squash(row[i] ?? '');
+const compact = (s) => (s == null ? '' : String(s)).replace(/\s+/g, '').toLowerCase();
+const squash = (s) => (s == null ? '' : String(s)).replace(/\s+/g, ' ').trim();
+const cell = (row, i) => squash(row[i] == null ? '' : row[i]);
 const isBlankRow = (row) => row.every((c) => squash(c) === '');
 
 const NUM_HEADERS = new Set(['번호', '번', '학번', '연번', '순번', '출석번호', 'no', 'no.']);
@@ -40,8 +40,8 @@ function target(g, c) {
 
 // 탭 이름·파일 이름에서 학년·반을 찾는다
 export function classFromName(name) {
-  const s = String(name ?? '');
-  const m = GC_TITLE_RE.exec(s) ?? GC_NAME_RE.exec(s);
+  const s = (name == null ? '' : String(name));
+  const m = GC_TITLE_RE.exec(s) || GC_NAME_RE.exec(s);
   return m === null ? null : target(m[1], m[2]);
 }
 
@@ -110,7 +110,7 @@ function detectSheet(sheet, nameSource) {
         continue;
       }
       if (g !== '') curG = Number(g.match(/^\d+/)[0]);
-      if (k !== '') curC = Number(k.match(/^\d+/)?.[0] ?? NaN);
+      if (k !== '') { const cm = k.match(/^\d+/); curC = cm === null ? NaN : Number(cm[0]); }
       const t = curG === null || curC === null ? null : target(curG, curC);
       if (t === null) { dropped++; continue; }
       const key = `${t.grade}-${t.class}`;
@@ -159,7 +159,7 @@ function detectSheet(sheet, nameSource) {
 
   // 4. 탭 이름 / 파일 이름, 5. 못 찾음
   const t = classFromName(sheet.name);
-  return { groups: [{ grade: t?.grade ?? null, class: t?.class ?? null, source: t === null ? null : nameSource, table }], dropped: 0 };
+  return { groups: [{ grade: t === null ? null : t.grade, class: t === null ? null : t.class, source: t === null ? null : nameSource, table }], dropped: 0 };
 }
 
 // sheets: [{ name, rows }] → { groups, notes }. 번호·이름 줄이 하나도 없는 묶음은 뺀다.
@@ -191,7 +191,8 @@ export function detectGroups(sheets, nameSource = 'sheetName') {
     if (found.dropped > 0) notes.push(`'${sheet.name}'에서 학년·반이나 학번을 해석하지 못한 ${found.dropped}줄은 뺐습니다.`);
     if (sheet.truncated) notes.push(`'${sheet.name}'이(가) 너무 커서 일부만 읽었습니다.`);
   }
-  groups.sort((a, b) => (a.grade ?? 99) - (b.grade ?? 99) || (a.class ?? 99) - (b.class ?? 99));
+  const orderOf = (v) => (v == null ? 99 : v);
+  groups.sort((a, b) => orderOf(a.grade) - orderOf(b.grade) || orderOf(a.class) - orderOf(b.class));
   groups.forEach((g, i) => { g.id = i; });
   if (groups.length > FILE_LIMITS.MAX_GROUPS) {
     notes.push(`학급이 ${groups.length}개라 앞의 ${FILE_LIMITS.MAX_GROUPS}개만 보여 줍니다.`);
@@ -200,7 +201,7 @@ export function detectGroups(sheets, nameSource = 'sheetName') {
   return { groups, notes };
 }
 
-const baseName = (fileName) => String(fileName ?? '').replace(/^.*[\\/]/, '').replace(/\.[^.]*$/, '');
+const baseName = (fileName) => (fileName == null ? '' : String(fileName)).replace(/^.*[\\/]/, '').replace(/\.[^.]*$/, '');
 
 // 파일 바이트를 읽는다. inflate는 xlsx 안의 압축을 푸는 함수(브라우저: DecompressionStream, 시험: node:zlib).
 // 돌려주는 값: { kind: 'xlsx' | 'text', encoding, sheetCount, groups, notes }

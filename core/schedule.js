@@ -212,7 +212,7 @@ export function describeScheduleError(error) {
     bad_id: '예약을 알 수 없습니다. 화면을 새로 고치세요.',
     not_owner: '예약한 선생님만 취소할 수 있습니다.',
   };
-  return texts[error] ?? null;
+  return texts[error] != null ? texts[error] : null;
 }
 
 // 교사용 웹 예약 목록 한 줄: { title: '10:30 · 1학년 2반 3번 별하율', meta: '가명교사 선생님 예약' }

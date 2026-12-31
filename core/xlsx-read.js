@@ -19,7 +19,7 @@ const fail = (code, message) => Object.assign(new Error(message), { code });
 
 // 'AB12' → { row: 11, col: 27 } (0부터). 모양이 아니면 null
 export function parseCellRef(ref) {
-  const m = /^([A-Za-z]{1,3})(\d{1,7})$/.exec(String(ref ?? ''));
+  const m = /^([A-Za-z]{1,3})(\d{1,7})$/.exec((ref == null ? '' : String(ref)));
   if (m === null) return null;
   let col = 0;
   for (const ch of m[1].toUpperCase()) col = col * 26 + (ch.charCodeAt(0) - 64);
@@ -28,7 +28,7 @@ export function parseCellRef(ref) {
 
 // 'A2:A27' → { r1, c1, r2, c2 }. 칸 하나('B3')도 받는다
 export function parseRange(ref) {
-  const [a, b = a] = String(ref ?? '').split(':');
+  const [a, b = a] = (ref == null ? '' : String(ref)).split(':');
   const p = parseCellRef(a);
   const q = parseCellRef(b);
   if (p === null || q === null) return null;
@@ -40,7 +40,7 @@ const unescapeX = (s) => (s.includes('_x') ? s.replace(/_x([0-9a-fA-F]{4})_/g, (
 
 // 숫자 칸의 글자: 정수는 군더더기 없이 ('10101', '3'), 소수는 읽은 그대로
 function numberText(v) {
-  const t = String(v ?? '').trim();
+  const t = (v == null ? '' : String(v)).trim();
   if (t === '') return '';
   const n = Number(t);
   return Number.isFinite(n) && Number.isInteger(n) && Math.abs(n) < 1e15 ? String(n) : t;
@@ -61,6 +61,12 @@ function readSheet(root, shared) {
     while (row.length <= c) row.push('');
     row[c] = text;
   };
+  // 그 칸의 글자. 없는 줄·칸은 ''
+  const cellAt = (r, c) => {
+    const row = rows[r];
+    const v = row === undefined ? undefined : row[c];
+    return v == null ? '' : v;
+  };
   if (data !== null) {
     let seqRow = -1;
     for (const rowEl of childrenOf(data, 'row')) {
@@ -71,15 +77,16 @@ function readSheet(root, shared) {
         const pos = parseCellRef(c.attrs.r);
         const col = pos === null ? seqCol + 1 : pos.col;
         seqCol = col;
-        const type = c.attrs.t ?? 'n';
+        const type = c.attrs.t == null ? 'n' : c.attrs.t;
         const v = firstChild(c, 'v');
         let text = '';
-        if (type === 's') text = shared[Number(v?.text)] ?? '';
-        else if (type === 'inlineStr') text = unescapeX(joinedText(firstChild(c, 'is') ?? { children: [] }, 't', ['rPh']));
-        else if (type === 'str' || type === 'd') text = unescapeX(v?.text ?? '');
-        else if (type === 'b') text = v?.text.trim() === '1' ? 'TRUE' : 'FALSE';
+        const vText = v === null ? undefined : v.text;
+        if (type === 's') { const sv = shared[Number(vText)]; text = sv == null ? '' : sv; }
+        else if (type === 'inlineStr') text = unescapeX(joinedText(firstChild(c, 'is') || { children: [] }, 't', ['rPh']));
+        else if (type === 'str' || type === 'd') text = unescapeX(vText == null ? '' : vText);
+        else if (type === 'b') text = vText !== undefined && vText.trim() === '1' ? 'TRUE' : 'FALSE';
         else if (type === 'e') text = '';
-        else text = numberText(v?.text);
+        else text = numberText(vText);
         put(pos === null ? seqRow : pos.row, col, text);
       }
     }
@@ -93,11 +100,11 @@ function readSheet(root, shared) {
       if (r === null) continue;
       merges.push(r);
       if (r.r2 === r.r1) continue;
-      const top = rows[r.r1]?.[r.c1] ?? '';
+      const top = cellAt(r.r1, r.c1);
       if (top === '') continue;
       for (let rr = r.r1; rr <= Math.min(r.r2, XLSX_LIMITS.MAX_ROWS - 1); rr++) {
         for (let cc = r.c1; cc <= Math.min(r.c2, XLSX_LIMITS.MAX_COLS - 1); cc++) {
-          if ((rows[rr]?.[cc] ?? '') === '') put(rr, cc, top);
+          if (cellAt(rr, cc) === '') put(rr, cc, top);
         }
       }
     }
@@ -108,7 +115,7 @@ function readSheet(root, shared) {
 
 // 'xl/' 아래 상대 경로를 풀어 정규화한다 ('/xl/worksheets/a.xml', 'worksheets/a.xml')
 function resolveTarget(target) {
-  const t = String(target ?? '');
+  const t = (target == null ? '' : String(target));
   return t.startsWith('/') ? t.slice(1) : 'xl/' + t;
 }
 
@@ -128,15 +135,15 @@ export async function readXlsx(bytes, inflate) {
   }
   const shared = byName.has('xl/sharedStrings.xml') ? readSharedStrings(parseXml(await text('xl/sharedStrings.xml'))) : [];
 
-  const sheetEls = childrenOf(firstChild(workbook, 'sheets') ?? { children: [] }, 'sheet').slice(0, XLSX_LIMITS.MAX_SHEETS);
+  const sheetEls = childrenOf(firstChild(workbook, 'sheets') || { children: [] }, 'sheet').slice(0, XLSX_LIMITS.MAX_SHEETS);
   const sheets = [];
   for (const [i, s] of sheetEls.entries()) {
     if (s.attrs.state === 'hidden' || s.attrs.state === 'veryHidden') continue;
-    const target = rels.get(s.attrs.id) ?? `worksheets/sheet${i + 1}.xml`;
+    const target = rels.has(s.attrs.id) && rels.get(s.attrs.id) != null ? rels.get(s.attrs.id) : `worksheets/sheet${i + 1}.xml`;
     const path = resolveTarget(target);
     if (!byName.has(path)) continue;
     const parsed = readSheet(parseXml(await text(path)), shared);
-    sheets.push({ name: s.attrs.name ?? `Sheet${i + 1}`, ...parsed });
+    sheets.push({ name: s.attrs.name == null ? `Sheet${i + 1}` : s.attrs.name, ...parsed });
   }
   return { sheets };
 }

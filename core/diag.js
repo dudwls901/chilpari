@@ -67,7 +67,7 @@ export function infoDiagText(state) {
   if (kind === 'server_error') return `서버가 오류 응답 (${safeError(state.code)})`;
   if (kind === 'network') return '요청 실패 (통신)';
   if (kind === 'no_token') return '토큰 없음 (연결 코드를 확인)';
-  if (kind === 'empty') return `받았으나 오늘 표시할 내용 없음 (급식 ${PART_TEXT[state.meals] ?? '?'}, 일정 ${PART_TEXT[state.events] ?? '?'})`;
+  if (kind === 'empty') return `받았으나 오늘 표시할 내용 없음 (급식 ${PART_TEXT[state.meals] || '?'}, 일정 ${PART_TEXT[state.events] || '?'})`;
   return '아직 확인 전';
 }
 
@@ -105,7 +105,7 @@ export function buildReport(diag, env) {
     `마지막 실패: ${diag.lastFail ? `${clock(diag.lastFail.at)}, ${diag.lastFail.error}` : '없음'}`,
     `응답 시간(최근 ${stats.count}번): ${stats.count === 0 ? '기록 없음' : `평균 ${seconds(stats.avg)}, 최대 ${seconds(stats.max)}`}`,
     `폴링 횟수: 성공 ${diag.okCount}번, 실패 ${diag.failCount}번`,
-    `마지막 수신 호출ID: ${diag.lastCallId ?? '없음'}`,
+    `마지막 수신 호출ID: ${diag.lastCallId == null ? '없음' : diag.lastCallId}`,
     `소리: ${env.soundOn ? '켜짐' : '꺼짐 ([시작하기]를 누르기 전)'}`,
     `음성 엔진: ${env.hasSynth ? '있음' : '없음'}`,
     `한국어 기기 음성: ${env.voiceLang ? `있음 (${/^[A-Za-z_-]{2,12}$/.test(env.voiceLang) ? env.voiceLang : '?'})` : '없음 (알림음만 낸다)'}`,

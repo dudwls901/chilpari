@@ -1623,7 +1623,7 @@ const ruleOf = (css, sel) => { const m = css.match(new RegExp(`(?:^|\\n)\\s*${se
 test('레이아웃: 1920x1080 캔버스에 3배치가 모두 바닥 줄(foot) 행을 갖고, 그리드 칸이 겹치거나 빠지지 않는다', () => {
   const css = cssOf();
   assert.match(ruleOf(css, '.canvas'), /width: 1920px;[^}]*height: 1080px/);
-  assert.match(ruleOf(css, '#standby, #call'), /position: fixed; inset: 0/);
+  assert.match(ruleOf(css, '#standby, #call'), /position: fixed; top: 0; right: 0; bottom: 0; left: 0/); // inset은 Chromium 87부터라 쓰지 않는다(2026-12-31, tools/client-compat.mjs)
   const AREAS = { a: ['clk', 'strip', 'now', 'week', 'notice', 'meal', 'ev', 'foot'], b: ['clk', 'tl', 'week', 'now', 'meal', 'ev', 'notice', 'foot'], c: ['clk', 'now', 'strip', 'week', 'meal', 'ev', 'notice', 'foot'] };
   for (const [lay, want] of Object.entries(AREAS)) {
     const rule = css.match(new RegExp(`html\\[data-lay="${lay}"\\] #canvas \\{([^}]*)\\}`))[1];

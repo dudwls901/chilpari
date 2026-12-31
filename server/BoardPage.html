@@ -65,17 +65,17 @@
   button.secondary { background: var(--g); border-color: var(--line); color: var(--ink); }
   a.button { display: inline-flex; align-items: center; justify-content: center; margin-top: 12px; padding: 12px 28px; min-height: 56px; border-radius: 16px; font-size: 22px; font-weight: 600; text-decoration: none; background: var(--acc); color: var(--acc-ink); }
   button:disabled { opacity: 0.4; cursor: default; }
-  .form { width: min(640px, 100%); padding: 28px 32px; border-radius: 34px; background: var(--g); border: 1px solid var(--gl); box-shadow: var(--sh), inset 0 1px 0 var(--sheen); }
+  .form { width: 640px; max-width: 100%; padding: 28px 32px; border-radius: 34px; background: var(--g); border: 1px solid var(--gl); box-shadow: var(--sh), inset 0 1px 0 var(--sheen); }
   .row { display: flex; gap: 12px; }
   .row > div { flex: 1; }
   #message { min-height: 2.4em; margin-top: 12px; font-size: 20px; }
   /* 칠판 QR 연결: 큰 숫자 단추(멀리서 누르기 쉽게), QR은 화면 높이의 60% 안팎, 늘 흰 바탕(다크에서도 폰 카메라가 읽게) */
-  #pair-panel.wide { width: min(1400px, 100%); }
+  #pair-panel.wide { width: 1400px; max-width: 100%; }
   #pair-sub { font-size: 26px; font-weight: 700; margin: 0 0 16px; }
   .pair-grid { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
   .pair-grid button { margin: 0; min-width: 132px; min-height: 88px; font-size: 34px; }
   #pair-qr-box { display: flex; gap: 40px; align-items: center; justify-content: center; }
-  #pair-qr { width: min(60vh, 620px); height: min(60vh, 620px); image-rendering: pixelated; background: #fff; border-radius: 18px; flex: none; }
+  #pair-qr { width: 60vh; max-width: 620px; height: 60vh; max-height: 620px; image-rendering: pixelated; background: #fff; border-radius: 18px; flex: none; }
   #pair-side { text-align: left; max-width: 520px; }
   #pair-side .lab { font-size: 24px; color: var(--ink2); font-weight: 700; }
   #pair-check { font-size: 120px; font-weight: 800; letter-spacing: 6px; line-height: 1.1; color: var(--acc-text); font-variant-numeric: tabular-nums; }
@@ -88,7 +88,7 @@
 
   /* ===== 유리 카드 ===== */
   .g { position: relative; background: var(--g); border: 1px solid var(--gl); border-radius: 34px; box-shadow: var(--sh), inset 0 1px 0 var(--sheen); -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6); overflow: hidden; }
-  .g::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: linear-gradient(135deg, var(--sheen), transparent 38%); }
+  .g::before { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit; pointer-events: none; background: linear-gradient(135deg, var(--sheen), transparent 38%); }
   .g > * { position: relative; }
   /* blur를 못 쓰는 기기(느린 보드)는 반투명 대신 불투명에 가까운 단색 카드 */
   html.noblur .g, html.noblur .p, html.noblur main#diag textarea { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--gs); }
@@ -100,7 +100,7 @@
   .empty { color: var(--ink3); font-size: 28px; font-weight: 600; }
 
   /* ===== 대기 화면(B2)·호출 화면(B3): 1920x1080 캔버스를 화면에 맞춘다 ===== */
-  #standby, #call { position: fixed; inset: 0; display: block; padding: 0; min-height: 0; overflow: hidden; text-align: left; }
+  #standby, #call { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: block; padding: 0; min-height: 0; overflow: hidden; text-align: left; }
   .canvas { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; overflow: hidden; }
   #canvas { display: grid; gap: 14px; padding: 24px 44px 14px;
     background: radial-gradient(1100px 800px at 6% -6%, rgba(var(--acc-rgb),.30) 0, transparent 62%), radial-gradient(1000px 760px at 100% 104%, var(--glow2) 0, transparent 62%), var(--base); }
@@ -333,7 +333,7 @@
   #call .hint { margin-top: 4px; font-size: 24px; color: var(--ink3); }
 
   /* ===== 수업 링크 카드: 대기 화면 위에 켜고 끄는 큰 QR + 주소 (호출이 오면 대기 화면째 가려진다) ===== */
-  #link-layer { position: absolute; inset: 0; z-index: 5; background: var(--scrim); cursor: pointer; }
+  #link-layer { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 5; background: var(--scrim); cursor: pointer; }
   #link-canvas { display: flex; align-items: center; justify-content: center; }
   #link-card { width: 1800px; height: 1000px; display: flex; gap: 64px; align-items: center; padding: 50px 64px; border-radius: 64px; }
   #link-qr { flex: none; width: 880px; height: 880px; image-rendering: pixelated; background: #fff; border-radius: 28px; }
@@ -363,7 +363,7 @@
   #diag-contact-text { font-size: 1.8vw; color: var(--ink2); line-height: 1.4; }
   #diag-contact-text b { color: var(--ink); }
   #diag-contact-url { font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Roboto Mono", "Noto Sans Mono", monospace; overflow-wrap: anywhere; color: var(--ink); }
-  #theme .form { width: min(1100px, 100%); }
+  #theme .form { width: 1100px; max-width: 100%; }
   #theme h1 { font-size: 40px; }
   #theme .grp { text-align: left; font-size: 26px; font-weight: 700; color: var(--ink2); margin: 22px 0 10px; }
   #theme .opts { display: flex; gap: 16px; }
@@ -709,6 +709,70 @@
   $('theme-close-btn').addEventListener('click', function () { showScreen('standby'); });
   applyTheme();
   detectBlur();
+
+  // ---- 오래된 WebView: flex 상자의 gap (2026-12-31 현장 결함, tools/client-compat.mjs) ----
+  // Chromium 84 전에는 flex 상자의 gap을 읽기만 하고 간격을 두지 않는다(Android 11 기본 WebView는 83). 그런 기기에서만
+  // gap 값만큼 자식에 margin을 붙인다. 화면이 바뀔 때(목록 다시 그림, 배치 바꿈) 다시 맞춘다. 새 WebView에서는 아무것도 하지 않는다.
+  function flexGapSupported() {
+    try {
+      var box = document.createElement('div');
+      box.style.cssText = 'display:flex;flex-direction:column;row-gap:1px;position:absolute;visibility:hidden';
+      box.appendChild(document.createElement('div'));
+      box.appendChild(document.createElement('div'));
+      document.body.appendChild(box);
+      var ok = box.scrollHeight === 1;
+      box.parentNode.removeChild(box);
+      return ok;
+    } catch (e) { return true; }
+  }
+  var GAP_MARK = 'data-gapfix';
+  function applyFlexGapFallback() {
+    try {
+      var marked = document.querySelectorAll('[' + GAP_MARK + ']');
+      for (var i = 0; i < marked.length; i++) { marked[i].style.margin = ''; marked[i].removeAttribute(GAP_MARK); }
+      var all = document.body.getElementsByTagName('*');
+      for (var j = 0; j < all.length; j++) {
+        var el = all[j];
+        if (el.hasAttribute('hidden')) continue;
+        var cs = getComputedStyle(el);
+        if (cs.display !== 'flex' && cs.display !== 'inline-flex') continue;
+        var col = parseFloat(cs.columnGap) || 0;
+        var row = parseFloat(cs.rowGap) || 0;
+        if (col <= 0 && row <= 0) continue;
+        var vertical = cs.flexDirection === 'column' || cs.flexDirection === 'column-reverse';
+        var wrap = cs.flexWrap !== 'nowrap';
+        var first = true;
+        for (var k = 0; k < el.children.length; k++) {
+          var c = el.children[k];
+          if (c.hasAttribute(GAP_MARK) || c.hasAttribute('hidden') || getComputedStyle(c).display === 'none' || getComputedStyle(c).position === 'absolute') continue;
+          if (wrap) c.style.margin = (row / 2) + 'px ' + (col / 2) + 'px';
+          else if (first) { first = false; continue; }
+          else if (vertical) c.style.marginTop = row + 'px';
+          else c.style.marginLeft = col + 'px';
+          c.setAttribute(GAP_MARK, '');
+        }
+      }
+    } catch (e) { /* 간격만 좁아진다 */ }
+  }
+  var flexGapFallbackOn = false;
+  function startFlexGapFallback() {
+    if (flexGapSupported()) return;
+    flexGapFallbackOn = true;
+    var pending = false;
+    var schedule = function () {
+      if (pending) return;
+      pending = true;
+      setTimeout(function () { pending = false; observer.disconnect(); applyFlexGapFallback(); observe(); }, 0);
+    };
+    var observer = new MutationObserver(schedule);
+    var observe = function () {
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] });
+      observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-lay', 'class'] });
+    };
+    applyFlexGapFallback();
+    observe();
+  }
+  startFlexGapFallback();
 
   // ---- 저장소 ----
   function loadSettings() {

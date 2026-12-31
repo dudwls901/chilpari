@@ -101,7 +101,7 @@ export function describePollResult(result) {
     not_ready: '학교 서버가 아직 준비되지 않았습니다. 관리자에게 알려 주세요.',
     server_error: '서버에 문제가 있습니다. 잠시 뒤 다시 시도하세요.',
   };
-  return { ok: false, text: texts[result.error] ?? '연결하지 못했습니다.' };
+  return { ok: false, text: texts[result.error] != null ? texts[result.error] : '연결하지 못했습니다.' };
 }
 
 // 마지막으로 띄운 호출 순번을 브라우저에 기억한다 (보드를 껐다 켜도 같은 호출을 또 띄우지 않기 위해).

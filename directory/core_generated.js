@@ -313,7 +313,7 @@ function buildScheduleUrl(cfg, fromYmd, toYmd) {
 }
 
 // 학교급 글자(SCHUL_KND_SC_NM)에 맞는 시간표 주소 이름. 지원하지 않는 학교급이면 null.
-const timetableEndpoint = (kind) => (typeof kind === 'string' && Object.hasOwn(TIMETABLE_ENDPOINTS, kind) ? TIMETABLE_ENDPOINTS[kind] : null);
+const timetableEndpoint = (kind) => (typeof kind === 'string' && Object.prototype.hasOwnProperty.call(TIMETABLE_ENDPOINTS, kind) ? TIMETABLE_ENDPOINTS[kind] : null);
 
 // 학급 주간 시간표 요청 (월~금 한 번에). weekStart는 월요일이어야 한다. 학년·반이 틀렸거나 지원하지 않는 학교급이면 null (요청을 만들지 않는다).
 // page: 1부터. 응답의 list_total_count가 TIMETABLE_PAGE_SIZE보다 크면 다음 쪽을 부른다.
@@ -349,7 +349,7 @@ const keylessSearchTruncated = (found) => Boolean(found) && found.status === 'ok
 
 // 입력한 학교 이름을 정리한다 (제어문자 제거, 공백 정리, 길이 제한). 비어 있으면 ''.
 function normalizeSchoolQuery(text) {
-  return String(text ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_SCHOOL_QUERY).trim();
+  return (text == null ? '' : String(text)).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_SCHOOL_QUERY).trim();
 }
 
 // ---------- 응답 읽기 ----------
@@ -380,11 +380,11 @@ function unwrap(json, rootName) {
   return { status: 'ok', rows: rows.filter((r) => r && typeof r === 'object'), code, total };
 }
 
-const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
+const clean = (s) => (s == null ? '' : String(s)).replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
 
 // "된장국 (5.6.13)" → { name: '된장국', allergens: [5, 6, 13] }
 function parseDish(text) {
-  const m = String(text ?? '').match(/\s*\((\d{1,2}(?:\.\d{1,2})*)\)\s*$/);
+  const m = (text == null ? '' : String(text)).match(/\s*\((\d{1,2}(?:\.\d{1,2})*)\)\s*$/);
   const allergens = m ? [...new Set(m[1].split('.').map(Number).filter((n) => n >= 1 && n <= 19))].sort((a, b) => a - b) : [];
   const name = clean(m ? String(text).slice(0, m.index) : text);
   return { name, allergens };
@@ -395,9 +395,9 @@ function parseMealResponse(json) {
   if (u.status !== 'ok') return { status: u.status, items: [] };
   const items = [];
   for (const row of u.rows) {
-    const dishes = String(row.DDISH_NM ?? '').split(/<br\s*\/?>/i).map(parseDish).filter((d) => d.name !== '').slice(0, MAX_DISHES);
+    const dishes = (row.DDISH_NM == null ? '' : String(row.DDISH_NM)).split(/<br\s*\/?>/i).map(parseDish).filter((d) => d.name !== '').slice(0, MAX_DISHES);
     if (dishes.length === 0) continue;
-    const kcal = parseFloat(String(row.CAL_INFO ?? ''));
+    const kcal = parseFloat((row.CAL_INFO == null ? '' : String(row.CAL_INFO)));
     items.push({ type: clean(row.MMEAL_SC_NM) || '급식', dishes, kcal: Number.isFinite(kcal) && kcal > 0 ? Math.round(kcal) : null });
   }
   return items.length === 0 ? { status: 'empty', items: [] } : { status: 'ok', items };
@@ -430,7 +430,7 @@ function parseScheduleChunk(json) {
   const list = [];
   let lastYmd = null;
   for (const row of u.rows) {
-    const ymd = String(row.AA_YMD ?? '');
+    const ymd = (row.AA_YMD == null ? '' : String(row.AA_YMD));
     if (!isYmd(ymd)) continue;
     if (lastYmd === null || ymd > lastYmd) lastYmd = ymd;
     const title = clean(row.EVENT_NM);
@@ -501,8 +501,8 @@ function parseTimetableResponse(json, kind) {
   if (u.status !== 'ok') return { status: u.status, rows: [], rawCount: 0, total: 0, ...(u.status === 'error' && code ? { code } : {}) };
   const rows = [];
   for (const row of u.rows) {
-    const ymd = String(row.ALL_TI_YMD ?? '').trim();
-    const period = Number(String(row.PERIO ?? '').trim());
+    const ymd = (row.ALL_TI_YMD == null ? '' : String(row.ALL_TI_YMD)).trim();
+    const period = Number((row.PERIO == null ? '' : String(row.PERIO)).trim());
     const subject = subjectText(row.ITRT_CNTNT);
     if (!isYmd(ymd) || !Number.isInteger(period) || period < 1 || period > MAX_PERIODS || subject === '') continue;
     rows.push({ ymd, period, subject });
@@ -519,7 +519,7 @@ function buildWeekTimetable(weekStart, rows) {
   for (const r of Array.isArray(rows) ? rows : []) {
     const day = r && days.find((d) => d.ymd === r.ymd);
     if (!day || !Number.isInteger(r.period) || r.period < 1 || r.period > MAX_PERIODS || typeof r.subject !== 'string' || r.subject === '') continue;
-    const list = day.map.get(r.period) ?? [];
+    const list = day.map.get(r.period) || [];
     if (!list.includes(r.subject) && list.length < MAX_SUBJECTS_PER_PERIOD) list.push(r.subject);
     day.map.set(r.period, list);
   }
@@ -562,8 +562,8 @@ function parseSchoolResponse(json) {
   if (u.status !== 'ok') return { status: u.status, schools: [], total: 0 };
   const schools = [];
   for (const row of u.rows) {
-    const office = String(row.ATPT_OFCDC_SC_CODE ?? '');
-    const school = String(row.SD_SCHUL_CODE ?? '');
+    const office = (row.ATPT_OFCDC_SC_CODE == null ? '' : String(row.ATPT_OFCDC_SC_CODE));
+    const school = (row.SD_SCHUL_CODE == null ? '' : String(row.SD_SCHUL_CODE));
     const name = clean(row.SCHUL_NM);
     if (!isOfficeCode(office) || !isSchoolCode(school) || name === '') continue;
     schools.push({ office, officeName: clean(row.ATPT_OFCDC_SC_NM), school, name, kind: clean(row.SCHUL_KND_SC_NM), address: addressHead(row.ORG_RDNMA) });
@@ -588,7 +588,7 @@ const schoolCandidateText = (schools) => schools.map(schoolCandidateLine).join('
 
 // 후보 번호 입력 읽기: '2', ' 2 ', '2번'만 받는다. 범위 밖이거나 그 밖의 글자면 null, 맞으면 0부터 시작하는 위치.
 function parseSchoolChoice(text, count) {
-  const m = String(text ?? '').trim().match(/^(\d{1,2})\s*번?$/);
+  const m = (text == null ? '' : String(text)).trim().match(/^(\d{1,2})\s*번?$/);
   if (!m) return null;
   const n = Number(m[1]);
   return n >= 1 && n <= count ? n - 1 : null;
@@ -720,7 +720,7 @@ function timetableState(info) {
   const t = info && typeof info === 'object' ? info.timetable : null;
   if (!t || typeof t !== 'object' || !TIMETABLE_STATUSES.includes(t.status)) return null;
   const b = buildTimetable(t);
-  return { status: b.status, code: b.code ?? null, source: b.source ?? null };
+  return { status: b.status, code: b.code == null ? null : b.code, source: b.source == null ? null : b.source };
 }
 
 // 시간표 아래 한 줄: "NEIS 시간표 · 갱신 09:30 · 실제와 다를 수 있음"
@@ -828,7 +828,7 @@ const PROBE_TEXT = Object.freeze({
 });
 
 const shapeText = (saved, shapeOk) => (!saved ? '없음' : shapeOk ? '저장됨 (모양 맞음)' : '저장됨 (모양이 맞지 않음)');
-const probeText = (p) => (p ? `${PROBE_TEXT[p.kind] ?? PROBE_TEXT.network}${p.code ? ` [${p.code}]` : ''}` : '요청하지 않음');
+const probeText = (p) => (p ? `${PROBE_TEXT[p.kind] || PROBE_TEXT.network}${p.code ? ` [${p.code}]` : ''}` : '요청하지 않음');
 
 // 주간 시간표 한 줄 (2026-12-31 결정: 학교 키가 있으면 학교 키, 없으면 목록 서비스가 개발자 공용 키로 중계)
 // relay: 'ready'(학교가 목록에 등록돼 있고 목록 서비스 주소가 있음) | 'not_registered'(등록 기록이 없거나 다른 학교) | 'off'(목록 서비스 주소 없음)
