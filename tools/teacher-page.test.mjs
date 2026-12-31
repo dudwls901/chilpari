@@ -2114,12 +2114,17 @@ test('칠판 연결: 카드에는 숫자·학년·반만 보이고, 모양이 �
 });
 
 // ---- 칠판 QR 찍기 ----
-function fakeCamera({ codes = [], deny = false, detectorThrows = false } = {}) {
-  const state = { stopped: 0, asked: 0, detects: 0 };
+function fakeCamera({ codes = [], deny = false, denyName = 'NotAllowedError', hang = false, detectorThrows = false } = {}) {
+  const state = { stopped: 0, asked: 0, detects: 0, resolve: null };
   const stream = { getTracks: () => [{ stop: () => { state.stopped++; } }] };
+  const denied = () => Object.assign(new Error('막힘'), { name: denyName });
   return {
     state,
-    getUserMedia: () => { state.asked++; return deny ? { then: (_ok, no) => no(new Error('NotAllowedError')) } : { then: (ok) => ok(stream) }; },
+    getUserMedia: () => {
+      state.asked++;
+      if (hang) return { then: (ok) => { state.resolve = () => ok(stream); } };
+      return deny ? { then: (_ok, no) => no(denied()) } : { then: (ok) => ok(stream) };
+    },
     BarcodeDetector: class { constructor() { if (detectorThrows) throw new Error('nope'); } detect() { state.detects++; const c = codes.shift() ?? []; return { then: (ok) => ok(c) }; } },
   };
 }
@@ -2134,10 +2139,45 @@ test('QR 찍기: 카메라·QR 읽기가 없는 브라우저는 위 요청 카�
   assert.match(q.els['pair-scan-msg'].textContent, /카메라 찍기를 못 해요/);
 });
 
-test('QR 찍기: 권한이 거부되면 안내', () => {
+test('QR 찍기: 권한이 거부되면 허용 방법과 요청 카드 안내', () => {
   const p = openPage({ stored: saved(), camera: fakeCamera({ deny: true }) });
   p.els['pair-scan-btn'].fire('click');
-  assert.match(p.els['pair-scan-msg'].textContent, /카메라를 쓸 수 없습니다/);
+  assert.match(p.els['pair-scan-msg'].textContent, /카메라를 쓸 수 없습니다.*허용.*요청 카드/);
+  assert.equal(p.els['pair-scan-msg'].className, 'msg bad');
+});
+
+for (const [name, denyName, want] of [
+  ['화면(iframe)이 막음', 'SecurityError', /브라우저가 카메라를 막습니다.*요청 카드/],
+  ['카메라 없음', 'NotFoundError', /카메라를 찾지 못했습니다.*요청 카드/],
+  ['다른 앱이 씀', 'NotReadableError', /다른 앱이 쓰고 있습니다/],
+]) {
+  test(`QR 찍기: 카메라를 못 켠 까닭별 안내 — ${name}`, () => {
+    const p = openPage({ stored: saved(), camera: fakeCamera({ deny: true, denyName }) });
+    p.els['pair-scan-btn'].fire('click');
+    assert.match(p.els['pair-scan-msg'].textContent, want);
+  });
+}
+
+test('QR 찍기: 카메라가 10초 동안 켜지지도 거절되지도 않으면 안내, 그 뒤에 켜지면 그대로 찍는다', () => {
+  const cam = fakeCamera({ hang: true });
+  const p = openPage({ stored: saved(), camera: cam });
+  p.els['pair-scan-btn'].fire('click');
+  assert.match(p.els['pair-scan-msg'].textContent, /네모 안에 비추세요/);
+  while (p.timers.length > 0 && p.clock.now - T0 < 11_000 && !/켜지지 않습니다/.test(p.els['pair-scan-msg'].textContent)) p.fire();
+  assert.match(p.els['pair-scan-msg'].textContent, /카메라가 켜지지 않습니다.*허용.*요청 카드/);
+  cam.state.resolve();
+  assert.equal(p.els['pair-video'].hidden, false);
+  assert.match(p.els['pair-scan-msg'].textContent, /네모 안에 비추세요/);
+});
+
+test('QR 찍기: 늦게 켜진 카메라는 닫은 뒤라면 바로 끈다', () => {
+  const cam = fakeCamera({ hang: true });
+  const p = openPage({ stored: saved(), camera: cam });
+  p.els['pair-scan-btn'].fire('click');
+  p.els['pair-scan-close-btn'].fire('click');
+  cam.state.resolve();
+  assert.equal(cam.state.stopped, 1);
+  assert.equal(p.els['pair-scan-box'].hidden, true);
 });
 
 test('QR 찍기: 칠판 QR(승인 주소)에서 요청번호만 꺼내 pairInfo(열쇠, R) → 같은 승인 카드, 카메라는 끈다. 다른 QR은 무시', () => {

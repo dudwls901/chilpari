@@ -686,13 +686,29 @@ test('설정 화면으로 가면 음성을 멈춘다', () => {
 test('한국어 기기 음성이 없으면 알림음만 내고 안내한다 (네트워크 한국어 음성은 쓰지 않는다)', () => {
   const p = openPage({ stored: saved(1, 2), voices: [EN_LOCAL, KO_NET] });
   startSound(p);
-  assert.match(p.els['sound-note'].textContent, /한국어 음성이 없어 알림음만/);
+  assert.match(p.els['sound-note'].textContent, /한국어 음성이 없어 이름을 읽지 못합니다 · 진단에서 확인/);
+  assert.equal(p.els['sound-note'].className, 'warn');
   const spoken = p.speech.spoken.length;
   answer(p, [callOf(1)]);
   finishBeep(p);
   assert.equal(p.speech.spoken.length, spoken, '아무것도 읽지 않는다');
   wait(p, 21000);
   assert.equal(p.els.call.hidden, true, '음성이 없으니 자동 닫힘이 막히지 않는다');
+});
+
+test('웹 모드: 한국어 음성이 없으면 진단에 고치는 순서(안드로이드 + 윈도우 PC), 있으면 숨긴다', () => {
+  const p = openPage({ stored: saved(1, 2), voices: [EN_LOCAL, KO_NET] });
+  startSound(p);
+  p.els['diag-btn'].fire('click');
+  assert.equal(p.els['diag-voice'].hidden, false);
+  assert.match(p.els['diag-voice'].textContent, /Speech Services by Google/);
+  assert.match(p.els['diag-voice'].textContent, /윈도우 PC면/);
+  assert.match(p.els['diag-voice'].textContent, /바깥 음성 서비스로 보내지 않습니다/);
+  const q = openPage({ stored: saved(1, 2), voices: [KO_LOCAL] });
+  startSound(q);
+  q.els['diag-btn'].fire('click');
+  assert.equal(q.els['diag-voice'].hidden, true);
+  assert.equal(q.els['sound-note'].textContent, '');
 });
 
 test('음성 목록이 늦게 채워지면 그때 한국어 음성을 잡고 안내를 지운다', () => {
@@ -1114,6 +1130,34 @@ test('앱 모드: 한국어 음성이 없다는(novoice) 사건은 B4 리포트�
   p.els['diag-btn'].fire('click');
   assert.match(p.els['diag-report'].value, /한국어 기기 음성: 없음 \(알림음만 낸다\)/);
   assert.match(p.els['diag-report'].value, /소리: 켜짐/);
+  assert.equal(p.els['diag-voice'].hidden, false, '진단에 한국어 음성 넣는 순서');
+  assert.match(p.els['diag-voice'].textContent, /텍스트 음성 변환\(TTS\).*\n.*Speech Services by Google[\s\S]*음성 데이터 설치 → 한국어/);
+  assert.equal(p.els['sound-note'].textContent, '이 칠판에는 한국어 음성이 없어 이름을 읽지 못합니다 · 진단에서 확인');
+});
+
+test('앱 모드: 호출이 오기 전에도 앱이 알려 준 음성 상태(novoice)면 대기 화면 바닥 줄에 늘 알리고, ok가 되면 지운다', () => {
+  const p = openApp({ appInfo: { voiceState: 'novoice' } });
+  assert.equal(p.els['sound-note'].textContent, '이 칠판에는 한국어 음성이 없어 이름을 읽지 못합니다 · 진단에서 확인');
+  assert.equal(p.els['sound-note'].className, 'warn');
+  p.els['diag-btn'].fire('click');
+  assert.equal(p.els['diag-voice'].hidden, false);
+  assert.ok(!p.els['diag-voice'].textContent.includes('윈도우'), '앱은 안드로이드 순서만');
+  p.bridge.appInfo = { voiceState: 'ok' };
+  const check = p.timers.find((t) => t.kind === 'interval' && t.fn.name === 'refreshAppVoice');
+  assert.ok(check, '앱 음성 상태를 되풀이해 읽는다');
+  check.fn();
+  assert.equal(p.els['sound-note'].textContent, '');
+  p.els['diag-btn'].fire('click');
+  assert.equal(p.els['diag-voice'].hidden, true);
+});
+
+test('앱 모드: 음성 상태를 모르면(옛 앱·엔진 준비 중) 아무것도 알리지 않는다', () => {
+  for (const appInfo of [null, {}, { voiceState: null }, { voiceState: 'weird' }]) {
+    const p = openApp({ appInfo });
+    assert.equal(p.els['sound-note'].textContent, '', JSON.stringify(appInfo));
+    p.els['diag-btn'].fire('click');
+    assert.equal(p.els['diag-voice'].hidden, true, JSON.stringify(appInfo));
+  }
 });
 
 test('앱 모드: seqWentBack이면 resetCursor와 saveShownSeq(0)을 부르고, 새 호출을 처음부터 받아 띄운다', () => {

@@ -892,6 +892,26 @@ function remainingText(sec) {
   return `${m}분 안에 승인하세요`;
 }
 
+// 카메라를 켜지 못한 까닭(getUserMedia가 거절한 오류의 name) → 안내 글의 TEXT 열쇠 (2026-12-31 현장: 찍기가 말없이 멈춘 듯 보였다)
+// 권한 거부(NotAllowedError)는 사람이 거부한 것인지 화면(iframe)이 막은 것인지 오류로 가를 수 없어 둘 다 적은 SCAN_DENIED를 쓴다.
+const SCAN_ERROR_KEYS = Object.freeze({
+  NotAllowedError: 'SCAN_DENIED',
+  PermissionDeniedError: 'SCAN_DENIED',
+  SecurityError: 'SCAN_BLOCKED',
+  NotFoundError: 'SCAN_NO_CAMERA',
+  DevicesNotFoundError: 'SCAN_NO_CAMERA',
+  OverconstrainedError: 'SCAN_NO_CAMERA',
+  NotReadableError: 'SCAN_BUSY',
+  TrackStartError: 'SCAN_BUSY',
+  AbortError: 'SCAN_BUSY',
+});
+function scanErrorKey(err) {
+  const name = err && typeof err.name === 'string' ? err.name : '';
+  return Object.prototype.hasOwnProperty.call(SCAN_ERROR_KEYS, name) ? SCAN_ERROR_KEYS[name] : 'SCAN_DENIED';
+}
+// 카메라를 켜 달라고 한 뒤 이 시간 안에 켜지지도 거절되지도 않으면 SCAN_STALLED를 보인다(허용 창이 가려졌거나 브라우저가 답하지 않음)
+const SCAN_START_WAIT_MS = 10000;
+
 const TEXT = Object.freeze({
   // 교사용 웹 안 승인 카드 (2026-12-24)
   WAITING_TITLE: (label) => `${label} 칠판이 연결을 기다립니다`,
@@ -900,7 +920,11 @@ const TEXT = Object.freeze({
   SCAN_BUTTON: '칠판 QR 찍기',
   SCAN_GUIDE: '칠판에 뜬 QR을 네모 안에 비추세요.',
   SCAN_UNSUPPORTED: '이 브라우저는 카메라 찍기를 못 해요. 칠판에서 학년·반을 고르면 몇 초 안에 이 화면 위에 요청 카드가 뜹니다. 그 카드로 승인하세요.',
-  SCAN_DENIED: '카메라를 쓸 수 없습니다(권한 거부 또는 막힘). 위 요청 카드로 승인하세요.',
+  SCAN_DENIED: '카메라를 쓸 수 없습니다. 카메라 허용을 거부했다면 주소창 왼쪽의 자물쇠(사이트 설정) → 카메라 → 허용으로 바꾸고 이 화면을 새로 고친 뒤 다시 누르세요. 허용을 묻는 창이 뜨지 않았다면 이 화면에서는 브라우저가 카메라를 막는 것입니다. 칠판에서 학년·반을 고르면 몇 초 안에 이 화면 위에 요청 카드가 뜹니다. 그 카드로 승인하세요.',
+  SCAN_BLOCKED: '이 화면에서는 브라우저가 카메라를 막습니다. 칠판에서 학년·반을 고르면 몇 초 안에 이 화면 위에 요청 카드가 뜹니다. 그 카드로 승인하세요.',
+  SCAN_NO_CAMERA: '이 기기에서 카메라를 찾지 못했습니다. 칠판에서 학년·반을 고르면 몇 초 안에 이 화면 위에 요청 카드가 뜹니다. 그 카드로 승인하세요.',
+  SCAN_BUSY: '카메라를 다른 앱이 쓰고 있습니다. 그 앱을 닫고 다시 누르거나, 이 화면 위에 뜨는 요청 카드로 승인하세요.',
+  SCAN_STALLED: '카메라가 켜지지 않습니다. 브라우저 위쪽에 카메라 허용을 묻는 창이 있으면 [허용]을 누르세요. 그래도 안 되면 이 화면 위에 뜨는 요청 카드로 승인하세요.',
   SCAN_NOT_OURS: '칠팔이 칠판 연결 QR이 아닙니다.',
   SCAN_TIMEOUT: 'QR을 찾지 못했습니다. 다시 찍거나 위 요청 카드로 승인하세요.',
   SCAN_CLOSE: '닫기',
@@ -915,7 +939,7 @@ const TEXT = Object.freeze({
   REJECTED: "거절했습니다. 칠판에는 '연결이 거절됐습니다'가 뜹니다.",
 });
 
-return { STATE, WAIT_SEC, DONE_SEC, START_LIMIT, START_WINDOW_SEC, MAX_BAD_SECRET, LOG_MAX, LOG_MAX_BYTES, NAME_MAX, GRADE_MAX, CLASS_MAX, isRequestId, isCheck, normalizeHex64, hexToBytes, makeRequestId, makeCheck, validClass, validateStartArgs, admitStart, parseStamps, newEntry, parseEntry, ttlSec, secretMatches, claim, info, decide, cleanName, kstMinute, logLine, parseLog, utf8Length, appendLog, formatLog, readiness, approveUrl, classPairs, INDEX_MAX, parseIndex, indexAdd, indexRemove, indexTtlSec, pendingList, readPendingList, LIST_POLL_MS, LIST_IDLE_POLL_MS, LIST_IDLE_AFTER_MS, LIST_MAX_BACKOFF_MS, listPollDelay, requestIdFromScan, classLabel, requestTitle, spacedCheck, remainingText, TEXT };
+return { STATE, WAIT_SEC, DONE_SEC, START_LIMIT, START_WINDOW_SEC, MAX_BAD_SECRET, LOG_MAX, LOG_MAX_BYTES, NAME_MAX, GRADE_MAX, CLASS_MAX, isRequestId, isCheck, normalizeHex64, hexToBytes, makeRequestId, makeCheck, validClass, validateStartArgs, admitStart, parseStamps, newEntry, parseEntry, ttlSec, secretMatches, claim, info, decide, cleanName, kstMinute, logLine, parseLog, utf8Length, appendLog, formatLog, readiness, approveUrl, classPairs, INDEX_MAX, parseIndex, indexAdd, indexRemove, indexTtlSec, pendingList, readPendingList, LIST_POLL_MS, LIST_IDLE_POLL_MS, LIST_IDLE_AFTER_MS, LIST_MAX_BACKOFF_MS, listPollDelay, requestIdFromScan, classLabel, requestTitle, spacedCheck, remainingText, scanErrorKey, SCAN_START_WAIT_MS, TEXT };
 })();
 
 const boardPairing_ = (() => {
@@ -5710,6 +5734,24 @@ const MOVED_SHEET_NOTICE = Object.freeze({
 return { MOVE_CODE_SEC, MOVE_DONE_SEC, MOVE_FAIL_WINDOW_SEC, MOVE_FAIL_MAX, MOVE_CANCEL_DAYS, MOVE_KEEP_DAYS, KNOW_WINDOW_SEC, KNOW_MAX, MOVE_STEPS, isMoveSecret, isKnowNonce, isKnowProof, isMovedUrl, makeMoveSecret, buildMoveCode, parseMoveCode, newCodeRecord, serializeCodeRecord, parseCodeRecord, codeStep, countFailure, codeView, serializeMoved, parseMoved, canCancelMove, movedPollResponse, movedError, isMovedResult, teacherForwardUrl, parseTeacherFragment, boardForwardUrl, parseBoardFragment, knowMessage, answerKnow, admitWindow, MOVE_ERROR_TEXT, MOVED_TEACHER_TEXT, MOVED_BOARD_TEXT, MOVED_APPROVE_TEXT, MOVED_SHEET_NOTICE };
 })();
 
+const multiLogin_ = (() => {
+// 크롬에 구글 계정이 여러 개 로그인돼 있을 때의 안내 (2026-12-31 현장 설치).
+// 시트 창(처음 설정·데이터 이전·명단 등록·교시 시간)의 google.script.run은 브라우저에 구글 계정이 여럿 로그인돼 있으면
+// 구글 쪽에서 막혀 실패한다(창은 "서버에 닿지 못했습니다"만 보였다). 학교 서버 주소를 그런 브라우저로 열면 구글이
+// "현재 파일을 열 수 없습니다"를 보인다. 원인을 알아낼 방법이 없어(실패 객체에 이유가 없다) 실패하면 늘 같이 알린다.
+// 화면용 묶음(core_client)에 들어간다. 글자만 있고 아무것도 보내지 않는다.
+
+const MULTI_LOGIN_HINT = '크롬에 구글 계정이 여러 개 로그인돼 있으면 구글이 이 창을 막습니다. 시크릿 창(Ctrl+Shift+N)을 열고 이 시트를 만든 구글 계정 하나로만 로그인해 시트를 다시 여세요.';
+
+// 시트 창의 google.script.run 실패 문구: 앞말(창마다 다름) + 여러 계정 안내 + 다시 시도
+function dialogFailText(lead) {
+  const head = typeof lead === 'string' && lead.trim() !== '' ? lead.trim() : '서버에 닿지 못했습니다.';
+  return `${head} ${MULTI_LOGIN_HINT} 한 계정만 쓰는 중이면 잠시 뒤 다시 눌러 주세요.`;
+}
+
+return { MULTI_LOGIN_HINT, dialogFailText };
+})();
+
 const qr_ = (() => {
 // QR 코드 만들기 (칠판 QR 연결의 웹 보드, 교사용 링크 창. docs/spec-board-pairing.md 10-3·11장).
 // 화면 안(브라우저)에서만 그린다. 글자를 어디에도 보내지 않는다.
@@ -7807,7 +7849,41 @@ function pickKoreanVoice(voices) {
   return local.find((v) => /^ko[-_]kr$/i.test(v.lang)) || local[0] || null;
 }
 
-return { buildSpeech, pickKoreanVoice };
+// ---- 한국어 음성이 없는 칠판 알림 (2026-12-31 현장) ----
+// 칠판에 기기 안 한국어 음성이 없으면 이름을 읽지 못하고 알림음만 난다. 호출이 오기 전에는 아무도 몰라서
+// 대기 화면 바닥 줄에 작게 늘 보이고, 진단 화면에 고치는 순서를 보인다. 이름을 바깥 음성 서비스로 보내는 길은 만들지 않는다(절대 규칙 2).
+const VOICE_MISSING_NOTE = '이 칠판에는 한국어 음성이 없어 이름을 읽지 못합니다 · 진단에서 확인';
+
+// 고치는 순서 (안드로이드 칠판: 앱과 칠판 브라우저가 같은 기기 음성을 쓴다)
+const VOICE_FIX_STEPS = Object.freeze([
+  '한국어 음성 넣는 법 (호출 이름을 소리로 읽으려면)',
+  '1. 칠판의 설정 → 시스템(또는 일반) → 언어 및 입력 → 텍스트 음성 변환(TTS) 출력을 엽니다.',
+  '2. 기본 엔진을 Google 음성 엔진(Speech Services by Google)으로 고릅니다. 목록에 없으면 그 앱을 먼저 설치해야 합니다(칠판 업체·학교 담당에 문의).',
+  '3. 엔진 옆 톱니(설정) → 음성 데이터 설치 → 한국어를 받습니다.',
+  '4. 언어를 한국어로 두고 이 화면의 [음성 테스트]로 확인합니다.',
+]);
+// 웹으로 쓰는 칠판은 윈도우 PC일 수도 있다
+const VOICE_FIX_PC = '윈도우 PC면: 설정 → 시간 및 언어 → 음성 → 음성 추가 → 한국어를 받은 뒤 브라우저를 다시 켭니다.';
+const VOICE_PRIVACY = '이름은 이 칠판 안에서만 읽고 바깥 음성 서비스로 보내지 않습니다.';
+
+// 바닥 줄 알림을 보일지. s: { appMode, appVoiceState('ok'|'novoice'|null: 앱이 알려 준 기기 음성 상태), soundOn(웹: 소리를 켰나), webVoice(웹: 고른 한국어 음성이 있나) }
+// - 앱: 앱이 'novoice'라고 알려 줬을 때만(모르면 보이지 않는다)
+// - 웹: 소리를 켠 뒤(음성 목록을 읽은 뒤) 한국어 음성이 없을 때만
+function voiceMissing(s) {
+  if (!s || typeof s !== 'object') return false;
+  if (s.appMode === true) return s.appVoiceState === 'novoice';
+  return s.soundOn === true && !s.webVoice;
+}
+
+// 진단 화면의 고치는 순서 글(줄바꿈으로 이음). 앱은 안드로이드 순서, 웹은 PC 순서도 더한다
+function voiceFixText(appMode) {
+  const lines = VOICE_FIX_STEPS.slice();
+  if (appMode !== true) lines.push(VOICE_FIX_PC);
+  lines.push(VOICE_PRIVACY);
+  return lines.join('\n');
+}
+
+return { buildSpeech, pickKoreanVoice, VOICE_MISSING_NOTE, VOICE_FIX_STEPS, VOICE_FIX_PC, VOICE_PRIVACY, voiceMissing, voiceFixText };
 })();
 
 const yearEvents_ = (() => {

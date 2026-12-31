@@ -108,7 +108,7 @@
     confirm_required: '그 사이 명단이 바뀌었습니다. 미리보기를 다시 하세요.',
     server_error: '등록하지 못했습니다. 잠시 뒤에 다시 시도하세요.'
   };
-  var NETWORK = '서버에 닿지 않았습니다. 다시 시도하세요.';
+  var NETWORK = typeof multiLogin_ !== 'undefined' ? multiLogin_.dialogFailText('서버에 닿지 않았습니다.') : '서버에 닿지 않았습니다. 잠시 뒤 다시 눌러 주세요.'; // 크롬에 구글 계정이 여럿 로그인돼 있으면 구글이 막는다(2026-12-31 현장)
   var FILE_ERRORS = {
     empty: '빈 파일입니다.',
     too_big: '파일이 너무 큽니다(5MB 이하). 명단 부분만 따로 저장해 올리세요.',

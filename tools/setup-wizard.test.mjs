@@ -290,6 +290,21 @@ test('onOpen: 설정이 덜 됐으면 처음 설정 안내 알림을 띄우고, 
   assert.deepEqual(done.toasts, []);
 });
 
+test('학교 등록 보류: 상태에 보류 안내가 실리고 학교 등록 항목은 끝나지 않으며, 시트를 열면 보류 알림을 띄운다', () => {
+  const props = { TEACHER_KEY: TEST_TEACHER_KEY, DIRECTORY_SECRET: SECRET, DIRECTORY_CODE: '1234567', DIRECTORY_NAME: '샘플중학교', DIRECTORY_PENDING: '1', TEACHER_LINK_SHOWN: '1', LAST_BACKUP_AT: String(Date.now()) };
+  const t = make({ sheets: 'ready', props });
+  const state = t.setup({ action: 'state' }).state;
+  assert.match(state.pending, /^아직 공개되지 않았습니다 \(보류\)\. 샘플중학교는 이미 다른 서버 주소로/);
+  assert.equal(state.steps.find((x) => x.id === 'school').done, false);
+  assert.ok(!JSON.stringify(state).includes(SECRET));
+  const opened = make({ sheets: 'ready', props });
+  opened.run('onOpen()');
+  assert.deepEqual(opened.toasts.map((x) => x.title), ['학교 등록이 보류 중입니다']);
+  assert.equal(opened.fetched.length, 0);
+  const ok = make({ sheets: 'ready', props: { ...props, DIRECTORY_PENDING: undefined } });
+  assert.equal(ok.setup({ action: 'state' }).state.pending, '');
+});
+
 // ---------- 창 화면 (SetupPage.html) ----------
 const PAGE = readFileSync(new URL('../server/SetupPage.html', import.meta.url), 'utf8');
 const SCRIPT = [...PAGE.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n');
