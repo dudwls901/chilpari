@@ -1061,10 +1061,47 @@
   }
   var renderedKey = '';
 
+  // 머리줄: 날짜와 학급 표(학교 이름 + 학년 반). 학교 이름이 잘리면 글자를 줄이고 날짜를 줄인다(boardUi_.BADGE_FIT_STEPS).
+  // 화면 폭·배치·글자가 바뀔 때만 다시 잰다(1분에 한 번 이하). 대기 화면이 숨어 있으면 잴 수 없으니 보일 때 다시 한다.
+  var datelineKey = '';
+  function fitDateline(now) {
+    var school = $('school-name');
+    var hasSchool = !!school && !school.hidden && school.textContent !== '';
+    var visible = !$('standby').hidden;
+    var key = [boardUi_.formatClock(now), boardUi_.formatDate(now), hasSchool ? school.textContent : '', visible ? 1 : 0, themeApplied ? themeApplied.lay : '', window.innerWidth, window.innerHeight].join('|');
+    if (key === datelineKey) return;
+    datelineKey = key;
+    var apply = function (step) {
+      $('date').textContent = boardUi_.formatDate(now, step.date);
+      if (school) school.style.fontSize = step.schoolPx + 'px';
+    };
+    try {
+      // 잘렸는지는 같은 글꼴의 보이지 않는 사본(글자 그대로의 폭)과 학교 이름 칸의 폭을 견주어 안다.
+      // (scrollWidth·offsetWidth는 정수로 반올림돼 1px 안쪽 넘침을 놓친다. 두 폭 모두 캔버스 배율이 같게 걸린 값이라 견줄 수 있다)
+      if (flexGapFallbackOn) applyFlexGapFallback(); // 학교 이름을 막 보였으면 간격(margin)이 아직 없다. 간격을 먼저 붙이고 잰다
+      var probe = null;
+      if (hasSchool && visible) {
+        probe = document.createElement('span');
+        probe.style.cssText = 'position:absolute;left:0;top:0;visibility:hidden;white-space:nowrap;overflow:visible;font-weight:700;letter-spacing:inherit';
+        probe.textContent = school.textContent;
+        school.parentNode.appendChild(probe);
+      }
+      var step = boardUi_.chooseBadgeStep(hasSchool && visible, function (st) {
+        apply(st);
+        probe.style.fontSize = st.schoolPx + 'px';
+        return probe.getBoundingClientRect().width <= school.getBoundingClientRect().width + 0.01; // 소수점까지 (반올림한 offsetWidth는 0.4px 넘침을 놓친다)
+      });
+      if (probe && probe.parentNode) probe.parentNode.removeChild(probe);
+      apply(step);
+    } catch (e) {
+      $('date').textContent = boardUi_.formatDate(now);
+    }
+  }
+
   function tickClock() {
     var now = new Date();
     setClock(boardUi_.formatClock(now));
-    $('date').textContent = boardUi_.formatDate(now);
+    fitDateline(now);
     applyTheme(); // 자동 밝기는 시각이 지나면 바뀐다
     if (settings) {
       var s = boardUi_.connectionState({ lastOkAt: lastOkAt, failures: failures, now: Date.now() });
@@ -1673,6 +1710,7 @@
     $('class-name').textContent = boardUi_.className(settings.grade, settings.class);
     $('school-name').textContent = settings.schoolName || '';
     $('school-name').hidden = !settings.schoolName;
+    datelineKey = ''; fitDateline(new Date());
     // 지난번에 띄운 순번부터 이어 받는다 (껐다 켜도 같은 호출을 또 띄우지 않는다. 아직 못 띄운 호출은 다시 받는다)
     queue = boardQueue_.createQueue(loadShownSeq());
     cursor = queue.lastShownSeq;
