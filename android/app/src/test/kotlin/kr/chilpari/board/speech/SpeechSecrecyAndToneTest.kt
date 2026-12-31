@@ -167,7 +167,8 @@ class SpeechSecrecyAndToneTest {
     @Test
     fun noBundledAudioAssetsOrRawResources() {
         assertFalse(File("src/main/res/raw").exists())
-        assertFalse(File("src/main/assets").exists())
+        // assets에는 오프라인 시험 화면 페이지 하나만 있다(시험 화면 2판). 소리 파일은 없다
+        assertEquals(listOf("offline-exam.html"), File("src/main/assets").list()?.sorted() ?: emptyList<String>())
     }
 
     @Test

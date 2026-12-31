@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSpeech, pickKoreanVoice } from './tts-text.js';
+import { buildSpeech, pickKoreanVoice, voiceMissing, voiceFixText, VOICE_MISSING_NOTE, VOICE_FIX_STEPS, VOICE_FIX_PC } from './tts-text.js';
 import { CONFIG } from './config.js';
 
 const S = (o) => ({ type: 'STUDENT', number: 3, name: '봄지아', message: '', place: '', ...o });
@@ -70,4 +70,34 @@ for (const [name, voices, expected] of VOICES) {
 test('음성 목록이 배열이 아니면 null', () => {
   assert.equal(pickKoreanVoice(undefined), null);
   assert.equal(pickKoreanVoice(null), null);
+});
+
+test('voiceMissing: 한국어 음성이 없는 칠판 바닥 줄 알림 (표)', () => {
+  const cases = [
+    ['앱: novoice', { appMode: true, appVoiceState: 'novoice' }, true],
+    ['앱: ok', { appMode: true, appVoiceState: 'ok' }, false],
+    ['앱: 아직 모름', { appMode: true, appVoiceState: null }, false],
+    ['앱: 모르는 값', { appMode: true, appVoiceState: 'weird' }, false],
+    ['앱: 웹 값은 보지 않음', { appMode: true, appVoiceState: 'ok', soundOn: true, webVoice: false }, false],
+    ['웹: 소리 켬 + 음성 없음', { appMode: false, soundOn: true, webVoice: false }, true],
+    ['웹: 소리 켬 + 음성 있음', { appMode: false, soundOn: true, webVoice: true }, false],
+    ['웹: 소리 켜기 전(음성 목록을 아직 안 읽음)', { appMode: false, soundOn: false, webVoice: false }, false],
+    ['웹: 앱 값은 보지 않음', { appMode: false, appVoiceState: 'novoice', soundOn: false }, false],
+    ['값 없음', undefined, false],
+  ];
+  for (const [name, s, want] of cases) assert.equal(voiceMissing(s), want, name);
+});
+
+test('한국어 음성 안내: 바닥 줄은 짧게, 진단은 TTS 엔진·한국어 음성 데이터 순서', () => {
+  assert.ok(VOICE_MISSING_NOTE.length <= 45);
+  assert.match(VOICE_MISSING_NOTE, /진단/);
+  const app = voiceFixText(true);
+  assert.match(app, /텍스트 음성 변환\(TTS\)/);
+  assert.match(app, /Speech Services by Google/);
+  assert.match(app, /음성 데이터 설치 → 한국어/);
+  assert.match(app, /바깥 음성 서비스로 보내지 않습니다/);
+  assert.ok(!app.includes(VOICE_FIX_PC));
+  const web = voiceFixText(false);
+  assert.ok(web.includes(VOICE_FIX_PC));
+  assert.equal(web.split('\n').length, VOICE_FIX_STEPS.length + 2);
 });

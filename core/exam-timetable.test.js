@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   normalizeYmd, hmToMin, validateExamRequest, examTarget, examKey, parseExamKey, makeStoredExam, serializeExam, parseStoredExam,
-  isActiveExam, boardExam, examRangeText, listForTeacher, nextItemDefaults, examView, describeExamError, EXAM_ERROR_TEXT, MAX_DAYS, MAX_ITEMS,
+  isActiveExam, boardExam, cleanRules, examIsHome, RULES_MAX, examRangeText, listForTeacher, nextItemDefaults, examView, describeExamError, EXAM_ERROR_TEXT, MAX_DAYS, MAX_ITEMS,
 } from './exam-timetable.js';
 
 const TODAY = '20261231';
@@ -28,6 +28,8 @@ test('validateExamRequest: 날짜순·시작순으로 정리하고 날짜 입력
   assert.deepEqual(r.value, {
     grade: 2,
     title: '2학기 기말고사',
+    rules: [],
+    footer: '',
     days: [
       { ymd: '20270104', items: [{ period: 1, subject: '영어', start: '09:00', end: '09:45' }] },
       { ymd: '20270105', items: [{ period: 1, subject: '국어', start: '09:00', end: '09:45' }, { period: 2, subject: '수학', start: '10:00', end: '10:45' }] },
@@ -75,11 +77,13 @@ test('저장 왕복, 깨진 값은 null, 지난 시험은 칠판·목록에서 �
   const v = validateExamRequest(REQ, TODAY).value;
   const stored = makeStoredExam(v, 1234.5);
   const back = parseStoredExam(serializeExam(stored));
-  assert.deepEqual(back, { v: 1, grade: 2, title: '2학기 기말고사', days: v.days, savedAt: 1234 });
+  assert.deepEqual(back, { v: 1, grade: 2, title: '2학기 기말고사', rules: [], footer: '', days: v.days, savedAt: 1234 });
+  // 1판 값(rules·footer 없음)도 읽는다
+  assert.deepEqual(parseStoredExam(JSON.stringify({ v: 1, grade: 2, title: '', days: v.days, savedAt: 1 })).rules, []);
   for (const bad of [null, '', '{', '{"grade":2}', JSON.stringify({ ...stored, grade: 8 })]) assert.equal(parseStoredExam(bad), null, String(bad));
   assert.equal(isActiveExam(back, '20270105'), true);
   assert.equal(isActiveExam(back, '20270106'), false);
-  assert.deepEqual(boardExam(back, TODAY), { grade: 2, title: '2학기 기말고사', days: v.days });
+  assert.deepEqual(boardExam(back, TODAY), { grade: 2, title: '2학기 기말고사', rules: [], footer: '', days: v.days });
   assert.equal(boardExam(back, '20270106'), null);
   assert.equal(examRangeText(v.days), '1월 4일(월)~1월 5일(화)');
   assert.equal(examRangeText(v.days.slice(0, 1)), '1월 4일(월)');
@@ -134,4 +138,52 @@ test('describeExamError: 아는 코드는 정해진 문구, 모르면 서버 오
   assert.equal(describeExamError('exam_past'), EXAM_ERROR_TEXT.exam_past);
   assert.equal(describeExamError('모름'), EXAM_ERROR_TEXT.server_error);
   assert.match(describeExamError('bad_action'), /서버 업데이트/);
+});
+
+test('시험 화면 2판: 지킬 것(rules)·아래 안내(footer) 검사 (표)', () => {
+  const ok = validateExamRequest({ ...REQ, rules: [' 예비마킹 금지 ', '', '전자기기 소지 시 0점 처리'], footer: '시험 종료 후 담임 선생님 지시에 따라 청소·점심 후 귀가' }, TODAY);
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.value.rules, ['예비마킹 금지', '전자기기 소지 시 0점 처리']);
+  assert.equal(ok.value.footer, '시험 종료 후 담임 선생님 지시에 따라 청소·점심 후 귀가');
+  assert.deepEqual(cleanRules('가\n\n나').rules, ['가', '나'], '줄바꿈 글도 받는다');
+  const table = [
+    [{ rules: 'x'.repeat(41) }, 'exam_rule_too_long'],
+    [{ rules: Array(RULES_MAX + 1).fill('줄') }, 'bad_exam_rules'],
+    [{ rules: 5 }, 'bad_exam_rules'],
+    [{ footer: '가'.repeat(81) }, 'exam_rule_too_long'],
+  ];
+  for (const [patch, error] of table) assert.equal(validateExamRequest({ ...REQ, ...patch }, TODAY).error, error, JSON.stringify(patch).slice(0, 40));
+  const stored = makeStoredExam(ok.value, 0);
+  assert.deepEqual(parseStoredExam(serializeExam(stored)).rules, ok.value.rules);
+  assert.equal(boardExam(stored, TODAY).footer, ok.value.footer);
+  const v = examView(stored, '20270105', 600);
+  assert.deepEqual([v.rules, v.footer], [ok.value.rules, ok.value.footer]);
+});
+
+test('examView 2판: 크게 보일 날짜(focusDay)는 오늘 시험 날, 아니면 다음 시험 날. 나머지는 otherDays', () => {
+  const exam = makeStoredExam(validateExamRequest(REQ, TODAY).value, 0);
+  const before = examView(exam, TODAY, 600);
+  assert.equal(before.focusDay.ymd, '20270104');
+  assert.equal(before.focusDay.today, false);
+  assert.deepEqual(before.otherDays, [{ md: '1월 5일', dow: '화', past: false, subjects: '국어 · 수학' }]);
+  const on = examView(exam, '20270105', 9 * 60 + 20);
+  assert.equal(on.focusDay.ymd, '20270105');
+  assert.deepEqual(on.focusDay.items.map((x) => x.state), ['now', '']);
+  assert.deepEqual(on.otherDays.map((d) => d.past), [true]);
+});
+
+test('examIsHome: 시험 날, 첫 시험 2시간 전 ~ 마지막 시험 30분 뒤만 시험 화면이 첫 화면 (표)', () => {
+  const exam = makeStoredExam(validateExamRequest(REQ, TODAY).value, 0); // 1/5: 09:00~10:45
+  const m = (h, mm) => h * 60 + mm;
+  const table = [
+    ['20270105', m(6, 59), false],
+    ['20270105', m(7, 0), true],
+    ['20270105', m(10, 0), true],
+    ['20270105', m(11, 14), true],
+    ['20270105', m(11, 15), false],
+    [TODAY, m(9, 0), false], // 시험 날이 아니다
+    ['20270106', m(9, 0), false], // 끝났다
+  ];
+  for (const [day, min, want] of table) assert.equal(examIsHome(exam, day, min), want, `${day} ${min}`);
+  assert.equal(examIsHome(null, '20270105', 600), false);
 });

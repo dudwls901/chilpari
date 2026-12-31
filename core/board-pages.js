@@ -3,7 +3,8 @@
 // 화면(server/BoardPage.html)은 이 결과대로 그리기만 한다. 시계·DOM에 의존하지 않는다.
 //
 // 규칙
-// - 집(home)은 늘 대기 화면이다. 다른 쪽에서 RETURN_MS 동안 아무도 만지지 않으면 대기 화면으로 돌아온다.
+// - 집(home)은 대기 화면이다. 다른 쪽에서 RETURN_MS 동안 아무도 만지지 않으면 집으로 돌아온다.
+//   시험 날 시험 시간 앞뒤에는 시험 화면이 집이다(2026-12-31 [제안], core/exam-timetable.js examIsHome). 그래서 집을 받는 함수는 home 인자를 받는다(없으면 대기).
 // - 호출이 오면 어느 쪽이든 호출 화면이 덮고, 호출이 닫히면 대기 화면으로 돌아온다(화면이 goHome을 부른다).
 // - 넘기기는 가장자리 손잡이 단추, 아래 점(쪽 이름) 단추, 화면을 가로로 끌기(스와이프) 세 가지다.
 // - 끌기는 방울·시간표 카드·단추 위에서 시작하면 쪽 넘기기로 보지 않는다(화면이 시작 자리를 가린다). 여기서는 움직인 거리만 본다.
@@ -24,16 +25,17 @@ export function availablePages({ hasExam, hasDday } = {}) {
 }
 
 const isPage = (p) => typeof p === 'string' && PAGE_ORDER.includes(p);
+const homeOf = (home, pages) => (isPage(home) && (!Array.isArray(pages) || pages.includes(home)) ? home : HOME);
 
 // 처음 상태. now: 기기 시계(ms)
 export function createNav(now) {
   return { page: HOME, actAt: typeof now === 'number' && Number.isFinite(now) ? now : 0 };
 }
 
-// 지금 쪽이 목록에 없으면(시험이 지났거나 지워짐) 대기 화면으로
-export function normalizeNav(state, pages) {
+// 지금 쪽이 목록에 없으면(시험이 지났거나 지워짐) 집(없으면 대기 화면)으로
+export function normalizeNav(state, pages, home) {
   const s = state && isPage(state.page) ? state : createNav(0);
-  return Array.isArray(pages) && pages.includes(s.page) ? s : { page: HOME, actAt: s.actAt };
+  return Array.isArray(pages) && pages.includes(s.page) ? s : { page: homeOf(home, pages), actAt: s.actAt };
 }
 
 // 이웃 쪽 { left, right } (없으면 null)
@@ -64,15 +66,16 @@ export function touch(state, now) {
   return { page: state && isPage(state.page) ? state.page : HOME, actAt: now };
 }
 
-// 호출이 닫혔을 때·새로 시작할 때: 대기 화면으로
-export function goHome(state, now) {
-  return { page: HOME, actAt: typeof now === 'number' ? now : state && state.actAt ? state.actAt : 0 };
+// 호출이 닫혔을 때·새로 시작할 때: 집으로 (home: 'main' 기본 | 'exam' 시험 날)
+export function goHome(state, now, home) {
+  return { page: homeOf(home), actAt: typeof now === 'number' ? now : state && state.actAt ? state.actAt : 0 };
 }
 
-// 시계가 1초마다 부른다: 대기 화면이 아닌 쪽에서 RETURN_MS 동안 만지지 않았으면 대기 화면으로
-export function autoReturn(state, now) {
-  if (!state || state.page === HOME) return state;
-  return now - state.actAt >= RETURN_MS ? { page: HOME, actAt: now } : state;
+// 시계가 1초마다 부른다: 집이 아닌 쪽에서 RETURN_MS 동안 만지지 않았으면 집으로
+export function autoReturn(state, now, home) {
+  const h = homeOf(home);
+  if (!state || state.page === h) return state;
+  return now - state.actAt >= RETURN_MS ? { page: h, actAt: now } : state;
 }
 
 // 아래 점(쪽 이름) 줄: [{ page, label, on }]

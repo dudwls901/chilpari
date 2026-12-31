@@ -19,6 +19,9 @@
   - 쪽 넘기기(2026-12-31 결정, docs/design-board-pages.md): 대기 화면은 [시험 시간표] ← [대기] → [D-day 방울] 세 쪽이고 집은 대기다.
     가장자리 손잡이·아래 점·가로 끌기로 넘기고, 2분 동안 만지지 않거나 호출이 오면 대기로 돌아온다. 내용이 없는 쪽은 빠진다.
     시험 시간표는 boardInfo의 exam, D-day 방울은 boardInfo의 yearEvents(서버 함수는 그대로). 방울 중요 표시(톡 눌러 크게)만 localStorage(chilpari.board.bubbles)에 날짜+이름으로.
+  - 시험 화면 2판(2026-12-31 현장 요구, docs/design-board-pages.md 7장): 왼쪽 시간표 · 가운데 시계·지킬 것 · 오른쪽 이 반 응시 현황(boardInfo의 examAttendance).
+    시험 날 시험 시간 앞뒤에는 시험 화면이 집이다. 한 번 받은 뒤에는 네트워크 없이도 기기 시계로 돈다(지금 교시 강조·시계). 끊기면 작은 `오프라인` 표시만.
+    마지막 값(스냅숏, 결시생 이름 포함)은 웹이면 이 칠판 localStorage(chilpari.board.exam), 앱이면 다리 saveExamSnapshot으로 앱 전용 저장소에 둔다.
     방울 움직임은 D-day 쪽이 보일 때만 돌고, 움직임 줄이기 설정이면 떠다니지 않는다. 대기 화면 맨 위에는 종 시간이 있을 때 오늘 하루 막대(core/day-bar.js).
   - 논리는 core/(아래 core_client)에 있고, 여기는 화면을 그리고 이어 주기만 한다.
   - 앱 모드(이슈 #85): window.ChilpariBoardBridge가 있으면 앱(WebView) 안이다. 이때 화면은 자기 폴링·보고·소리·토큰 처리를 모두 끄고
@@ -33,6 +36,8 @@
     화면 틀과 화면 JS는 tools/build-screen-site.mjs가 공개 페이지용 묶음으로 만든다.
 -->
 <style>
+  /* 아래 offline-css 표시 사이의 스타일은 앱의 오프라인 시험 화면도 그대로 쓴다(tools/build-offline-exam.mjs) */
+  /* @offline-css */
   /* ===== 색·글꼴 (한 화면에 포인트 색 하나, 나머지는 무채색 유리) ===== */
   :root { --font: -apple-system, "SF Pro Display", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", system-ui, sans-serif; --bad: #FF453A; --good: #34C759; }
   html[data-mode="dark"] {
@@ -59,6 +64,7 @@
   html[data-lay="b"][data-mode="dark"] { --lunch: #E8A93A; }
   html[data-lay="b"][data-mode="light"] { --lunch: #B97C0E; }
 
+  /* @offline-css-end */
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body { background: var(--base); color: var(--ink); font-family: var(--font); -webkit-font-smoothing: antialiased; }
@@ -95,6 +101,7 @@
   #pair-msg.bad { color: var(--badc); }
   .good { color: var(--okc); } .bad { color: var(--badc); }
 
+  /* @offline-css */
   /* ===== 유리 카드 ===== */
   .g { position: relative; background: var(--g); border: 1px solid var(--gl); border-radius: 34px; box-shadow: var(--sh), inset 0 1px 0 var(--sheen); -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6); overflow: hidden; }
   .g::before { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit; pointer-events: none; background: linear-gradient(135deg, var(--sheen), transparent 38%); }
@@ -105,6 +112,7 @@
   html.noblur #now.accent { background: var(--acc); }
   html.noblur #now.bad { background: #D93025; }
   html.noblur .p.past { background: transparent; }
+  /* @offline-css-end */
   h2 { font-size: 30px; font-weight: 700; letter-spacing: -.5px; margin: 0; color: var(--ink); }
   .empty { color: var(--ink3); font-size: 28px; font-weight: 600; }
 
@@ -246,6 +254,7 @@
   #status.good { color: var(--okc); } #status.bad { color: var(--badc); }
   #note { color: var(--badc); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 520px; }
   #sound-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 420px; }
+  #sound-note.warn { flex: 0 1 auto; max-width: 820px; color: var(--badc); font-weight: 600; }
   #bottom .sp { flex: 1; }
   #bottom button { margin: 0; min-height: 64px; border-radius: 32px; padding: 0 26px; font-size: 24px; font-weight: 600; background: var(--g); color: var(--ink2); border: 1px solid var(--line); }
   #bottom button#sound-btn { background: var(--acc); color: var(--acc-ink); border-color: transparent; font-weight: 700; flex: none; }
@@ -394,38 +403,78 @@
   #db-rem { flex: none; margin-left: 18px; }
   #db-rem b { color: var(--ink); }
 
-  /* 시험 시간표 쪽 (왼쪽) */
-  #exam-canvas { padding: 30px 84px 96px; display: flex; flex-direction: column; }
-  .phead { display: flex; align-items: center; height: 180px; flex: none; }
+  /* @offline-css */
+  /* 시험 화면 2판 (왼쪽 쪽, 2026-12-31 현장 요구, docs/design-board-pages.md 7장). 왼쪽 시간표 · 가운데 시계·지킬 것 · 오른쪽 이 반 응시 현황.
+     교실 뒤에서도 읽히게 글자를 크게. 같은 모양을 앱의 오프라인 시험 화면(tools/build-offline-exam.mjs)이 이 스타일 그대로 쓴다 */
+  #exam-canvas { padding: 30px 84px 92px; display: flex; flex-direction: column; }
   .pclock { flex: none; font-size: 120px; font-weight: 700; letter-spacing: -.045em; line-height: 1; font-variant-numeric: tabular-nums; }
-  #exam-titles { flex: 1; min-width: 0; margin-left: 44px; }
-  #exam-title { font-size: 52px; font-weight: 800; letter-spacing: -.02em; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #exam-range { margin-top: 8px; font-size: 28px; font-weight: 600; color: var(--ink2); }
-  #exam-head { flex: none; width: 600px; height: 164px; margin-left: 24px; padding: 18px 32px; display: flex; flex-direction: column; justify-content: center; }
-  #exam-head .lab { font-size: 26px; font-weight: 700; color: var(--ink2); }
-  #exam-head .main { font-size: 56px; font-weight: 800; letter-spacing: -.03em; line-height: 1.12; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #exam-head .sub { font-size: 26px; font-weight: 600; color: var(--ink2); }
+  #exam-top { flex: none; height: 62px; display: flex; align-items: center; white-space: nowrap; }
+  #exam-title { flex: 0 1 auto; min-width: 0; font-size: 44px; font-weight: 800; letter-spacing: -.02em; margin: 0; overflow: hidden; text-overflow: ellipsis; }
+  #exam-range { flex: none; margin-left: 24px; font-size: 26px; font-weight: 600; color: var(--ink2); }
+  #exam-off { flex: none; margin-left: auto; padding: 6px 18px; border-radius: 22px; font-size: 22px; font-weight: 700; color: var(--ink2); background: var(--g2); border: 1px solid var(--line); }
+  #exam-off::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 6px; margin-right: 10px; background: var(--ink3); vertical-align: 1px; }
+  #exam-grid { flex: 1; min-height: 0; margin-top: 18px; display: grid; grid-template-columns: 560px minmax(0, 1fr) 600px; grid-column-gap: 28px; }
+  #exam-grid > * { min-width: 0; min-height: 0; }
+  #exam-tt, #exam-class { padding: 24px 26px; display: flex; flex-direction: column; }
+  .xt, .xc { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .xt-h, .xc-h { flex: none; display: flex; align-items: baseline; justify-content: space-between; padding: 0 6px 6px; white-space: nowrap; }
+  .xt-h b, .xc-h b { font-size: 34px; font-weight: 800; letter-spacing: -.02em; }
+  .xt-h span { font-size: 28px; font-weight: 700; color: var(--acc-text); }
+  .xc-h span { font-size: 26px; font-weight: 700; color: var(--ink2); }
+  .xrs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .xr { flex: 1; min-height: 0; max-height: 132px; margin-top: 12px; padding: 0 22px; display: flex; align-items: center; border-radius: 24px; background: var(--g2); border: 1px solid var(--line); }
+  .xr .xp { flex: none; width: 96px; font-size: 28px; font-weight: 700; color: var(--ink2); }
+  .xr .xs { flex: 1; min-width: 0; font-size: 50px; font-weight: 800; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .xr .xm { flex: none; margin-left: 12px; text-align: right; font-size: 28px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; color: var(--ink2); }
+  .xr .xm span { display: block; }
+  .xt.many .xr { margin-top: 8px; } .xt.many .xr .xs { font-size: 38px; } .xt.many .xr .xm { font-size: 22px; } .xt.many .xr .xp { font-size: 24px; width: 84px; }
+  .xr.past { background: transparent; opacity: .45; }
+  .xr.next { border: 3px solid var(--acc); }
+  .xr.now { background: var(--acc); border-color: transparent; color: var(--acc-ink); box-shadow: 0 10px 30px rgba(var(--acc-rgb),.35); }
+  .xr.now .xp, .xr.now .xm { color: var(--acc-ink); opacity: .92; }
+  .xo { flex: none; margin-top: 16px; padding: 12px 6px 0; border-top: 1px solid var(--line); }
+  .xo-r { display: flex; font-size: 22px; font-weight: 600; color: var(--ink2); line-height: 1.6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .xo-r b { flex: none; width: 150px; font-weight: 700; color: var(--ink); }
+  .xo-r span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .xo-r.past { opacity: .5; }
+  #exam-mid { display: flex; flex-direction: column; align-items: stretch; text-align: center; }
+  #exam-clock { font-size: 200px; letter-spacing: -.05em; margin-top: 4px; }
+  #exam-date { margin-top: 6px; font-size: 36px; font-weight: 700; color: var(--ink2); white-space: nowrap; }
+  #exam-head { flex: none; margin-top: 22px; padding: 16px 24px; }
+  #exam-head .lab { font-size: 24px; font-weight: 700; color: var(--ink2); }
+  #exam-head .main { font-size: 46px; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #exam-head .sub { font-size: 24px; font-weight: 600; color: var(--ink2); }
   #exam-head.accent { background: var(--acc); color: var(--acc-ink); border-color: rgba(255,255,255,.28); }
-  #exam-head.accent .lab, #exam-head.accent .sub { color: var(--acc-ink); opacity: .88; }
+  #exam-head.accent .lab, #exam-head.accent .sub { color: var(--acc-ink); opacity: .9; }
   html.noblur #exam-head.accent { background: var(--acc); }
-  #exam-days { flex: 1; min-height: 0; display: flex; justify-content: center; margin-top: 24px; }
-  .xday { flex: 1; min-width: 0; max-width: 620px; margin-left: 20px; display: flex; flex-direction: column; padding: 18px 18px 20px; }
-  .xday:first-child { margin-left: 0; }
-  .xday .xh { flex: none; display: flex; align-items: baseline; justify-content: space-between; height: 54px; padding: 0 8px; }
-  .xday .xh b { font-size: 34px; font-weight: 800; letter-spacing: -.02em; }
-  .xday .xh span { font-size: 26px; font-weight: 700; color: var(--acc-text); }
-  .xday.today { border: 3px solid var(--acc); }
-  .xday.past { opacity: .5; }
-  .xi { flex: 1; min-height: 0; max-height: 150px; margin-top: 10px; padding: 0 18px; display: flex; flex-direction: column; justify-content: center; border-radius: 24px; background: var(--g2); border: 1px solid var(--line); }
-  .xi .xs { font-size: 44px; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .xi .xt { font-size: 24px; font-weight: 600; color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .xday.many .xi .xs { font-size: 32px; } .xday.many .xi .xt { font-size: 20px; }
-  .xi.past { background: transparent; } .xi.past .xs, .xi.past .xt { color: var(--ink3); }
-  .xi.next { border: 3px solid var(--acc); }
-  .xi.now { background: var(--acc); color: var(--acc-ink); border-color: transparent; box-shadow: 0 10px 30px rgba(var(--acc-rgb),.35); }
-  .xi.now .xt { color: var(--acc-ink); opacity: .9; }
-  .xi.now .xt::before { content: "지금 · "; font-weight: 800; }
+  #exam-rules { flex: 1; min-height: 0; margin-top: 18px; display: flex; flex-direction: column; justify-content: center; overflow: hidden; }
+  .xrule { word-break: keep-all; overflow-wrap: anywhere; margin-top: 10px; padding: 10px 18px; border-radius: 18px; font-size: 32px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2; color: var(--badc); background: rgba(255,69,58,.10); border: 1px solid rgba(255,69,58,.28); }
+  .xrule:first-child { margin-top: 0; }
+  #exam-rules.many .xrule { font-size: 26px; padding: 7px 14px; margin-top: 7px; }
+  #exam-footer { flex: none; margin-top: 16px; padding: 16px 22px; font-size: 28px; font-weight: 700; line-height: 1.3; word-break: keep-all; overflow-wrap: anywhere; }
+  .xc-ss { flex: none; display: flex; margin-top: 6px; }
+  .xc-s { flex: 1; min-width: 0; margin-left: 12px; padding: 10px 0 12px; border-radius: 22px; background: var(--g2); border: 1px solid var(--line); text-align: center; }
+  .xc-s:first-child { margin-left: 0; }
+  .xc-s span { display: block; font-size: 24px; font-weight: 700; color: var(--ink2); }
+  .xc-s b { display: block; font-size: 72px; font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .xc-s.ok b { color: var(--okc); } .xc-s.bad b { color: var(--badc); }
+  .xc-miss { flex: none; margin-top: 14px; padding: 0 6px; display: flex; font-size: 26px; font-weight: 700; white-space: nowrap; overflow: hidden; }
+  .xc-miss span { flex: none; width: 96px; color: var(--ink2); }
+  .xc-miss b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .xc-t { flex: 1; min-height: 0; margin-top: 14px; overflow: hidden; }
+  .xc-tr { display: flex; padding: 8px 6px; border-top: 1px solid var(--line); font-size: 30px; font-weight: 700; white-space: nowrap; }
+  .xc-tr span { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .xc-tr span:nth-child(1) { flex: none; width: 128px; font-variant-numeric: tabular-nums; }
+  .xc-tr span:nth-child(2) { flex: none; width: 170px; }
+  .xc-tr span:nth-child(3) { flex: 1; min-width: 0; color: var(--ink2); }
+  .xc-tr.xc-th { border-top: none; font-size: 22px; color: var(--ink3); padding-bottom: 4px; }
+  .xc-tr.xc-th span { color: var(--ink3); }
+  .xc.many .xc-tr { font-size: 24px; padding: 5px 6px; } .xc.many .xc-tr.xc-th { font-size: 20px; }
+  .xc-more { padding: 6px; font-size: 22px; font-weight: 600; color: var(--ink3); }
+  .xc-none, .xc-empty { margin-top: 26px; padding: 0 6px; font-size: 30px; font-weight: 700; color: var(--ink3); }
+  .xc-empty { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; }
 
+  /* @offline-css-end */
   /* D-day 방울 쪽 (오른쪽): 가까울수록 큰 방울, 14일 안은 주황. 끌어서 옮기고 톡 누르면 크게(중요) */
   .ddhead { position: absolute; top: 0; left: 0; right: 0; height: 124px; padding: 0 84px; display: flex; align-items: center; z-index: 2; pointer-events: none; }
   #dday-clock { font-size: 76px; }
@@ -455,6 +504,7 @@
   #diag-msg { min-height: 1.6em; font-size: 2vw; color: var(--ink2); margin-top: 1vh; }
   #diag-app { font-size: 2vw; color: var(--ink2); white-space: pre-line; margin-top: 1vh; }
   #diag-guide { font-size: 2vw; color: var(--acc-text); white-space: pre-line; margin-top: 1vh; }
+  #diag-voice { font-size: 1.8vw; color: var(--ink); white-space: pre-line; margin-top: 1vh; padding: 1vh 1.2vw; border: 2px solid var(--badc); border-radius: 16px; line-height: 1.45; }
   #diag button { min-height: 64px; }
   #diag-contact { display: flex; gap: 2vw; align-items: center; margin-top: 2vh; }
   #diag-contact-qr { flex: none; width: 18vh; height: 18vh; image-rendering: pixelated; background: #fff; border-radius: 12px; }
@@ -550,12 +600,20 @@
   <div id="pages">
   <div id="page-exam" class="page" hidden>
     <div id="exam-canvas" class="canvas pcanvas">
-      <div class="phead">
-        <div id="exam-clock" class="pclock">--:--</div>
-        <div id="exam-titles"><h1 id="exam-title"></h1><div id="exam-range"></div></div>
-        <section id="exam-head" class="g"><div id="exam-head-lab" class="lab"></div><div id="exam-head-main" class="main"></div><div id="exam-head-sub" class="sub"></div></section>
+      <!-- @exam-html: 앱의 오프라인 시험 화면이 이 틀을 그대로 쓴다 (tools/build-offline-exam.mjs) -->
+      <div id="exam-top"><h1 id="exam-title"></h1><span id="exam-range"></span><span id="exam-off" hidden></span></div>
+      <div id="exam-grid">
+        <section id="exam-tt" class="g"></section>
+        <section id="exam-mid">
+          <div id="exam-clock" class="pclock">--:--</div>
+          <div id="exam-date"></div>
+          <div id="exam-head" class="g"><div id="exam-head-lab" class="lab"></div><div id="exam-head-main" class="main"></div><div id="exam-head-sub" class="sub"></div></div>
+          <div id="exam-rules"></div>
+          <div id="exam-footer" class="g" hidden></div>
+        </section>
+        <section id="exam-class" class="g"></section>
       </div>
-      <div id="exam-days"></div>
+      <!-- @exam-html-end -->
       <div id="dots-exam" class="pdots"></div>
       <button id="hand-exam-r" class="hand r" type="button" hidden><span id="hand-exam-r-t">대기</span></button>
     </div>
@@ -671,6 +729,7 @@
   </div>
   <div id="diag-app" hidden></div>
   <div id="diag-guide" hidden></div>
+  <div id="diag-voice" hidden></div>
   <div><button id="diag-settings-btn" type="button" hidden>권한 허용하기</button></div>
   <div id="diag-msg" role="status"></div>
   <div id="diag-contact" hidden>
@@ -721,13 +780,13 @@
   // ---- 앱 모드: 다리(bridge) ----
   // 다리 표지는 객체의 존재뿐이다. 없으면 지금까지의 웹 동작 그대로다.
   // 화면이 부르는 다리 함수는 이 목록(docs/spec-poc2.md 3-3)뿐이고, 연결 코드(주소)는 어느 것에도 건네지 않고, 급식·학사일정용 토큰은 getInfoToken 한 곳으로만 받는다.
-  var BRIDGE_FUNCS = ['getSettings', 'pageReady', 'takeEvents', 'reportShown', 'saveShownSeq', 'resetCursor', 'speak', 'stopSpeech', 'setCallVisible', 'getAppInfo', 'getInfoToken', 'openSettings'];
+  var BRIDGE_FUNCS = ['getSettings', 'pageReady', 'takeEvents', 'reportShown', 'saveShownSeq', 'resetCursor', 'speak', 'stopSpeech', 'setCallVisible', 'getAppInfo', 'getInfoToken', 'openSettings', 'saveExamSnapshot'];
   var bridge = (typeof window !== 'undefined' && window && window.ChilpariBoardBridge) ? window.ChilpariBoardBridge : null;
   var appMode = bridge !== null;
   var PULL_INTERVAL_MS = 250;
   var callVisible = false;   // 호스트에 알린 호출 화면 상태
   var speechCallId = null;   // 지금 읽는 중인 호출 (앱 모드)
-  var appVoiceOk = true;     // novoice 사건이 오면 거짓
+  var appVoiceState = null;  // 앱이 알려 준 기기 음성: 'ok' | 'novoice' | null(아직 모름). 다리 getAppInfo의 voiceState와 음성 사건으로 고친다
   var appInfoText = '';
 
   function bridgeCall(name, a, b, c) {
@@ -827,6 +886,7 @@
     renderThemeScreen();
     var preview = PREVIEW.lay || PREVIEW.mode ? '주소의 미리보기 값이 켜져 있어, 고른 값은 저장되지만 이 화면은 바뀌지 않습니다.' : '';
     $('theme-msg').textContent = stored ? preview : '이 보드는 설정을 저장하지 못합니다. 지금은 바뀌지만 다시 켜면 처음 모양으로 돌아옵니다.';
+    if (lastExam) { try { storeExamSnapshot(); } catch (e) { /* 오프라인 화면 모양만 옛 것 */ } } // 오프라인 시험 화면도 같은 모양으로
     renderStandby();
   }
   THEME_LAYS.forEach(function (l) { $('theme-lay-' + l).addEventListener('click', function () { chooseTheme({ lay: l }); }); });
@@ -1334,6 +1394,11 @@
   var nav = boardPages_.createNav(Date.now());
   var pageList = ['main'];
   var lastExam = null;        // boardInfo의 exam (이 학년의 지나지 않은 시험 시간표) 또는 null
+  var lastExamAtt = null;     // boardInfo의 examAttendance (이 반의 오늘 응시 현황, 시험 화면 2판) 또는 null
+  var examSavedAt = 0;        // 시험 화면 값을 마지막으로 받은 시각 (기기 시계)
+  var examFromCache = false;  // 받지 못해 저장해 둔 스냅숏으로 그리는 중
+  var homePage = 'main';      // 지금 집: 시험 날 시험 시간 앞뒤에는 'exam' ([제안], core/exam-timetable.js examIsHome)
+  var homeApplied = false;    // 켠 뒤 처음 받은 값으로 집을 한 번 정했나
   var yearList = [];          // boardInfo의 yearEvents (다가오는 학사일정)
   var yearSig = '';
   var swipe = null;           // 쪽 끌기 { id, x, y, t, mode: pending|h|v }
@@ -1359,21 +1424,59 @@
     try {
       if (result && result.ok === true) {
         lastExam = result.exam && typeof result.exam === 'object' ? result.exam : null;
+        lastExamAtt = result.examAttendance && typeof result.examAttendance === 'object' ? result.examAttendance : null;
         yearList = Array.isArray(result.yearEvents) ? result.yearEvents : [];
+        examSavedAt = Date.now();
+        examFromCache = false;
+        storeExamSnapshot();
       }
       refreshPages();
     } catch (e) { /* 옆 쪽은 꾸밈이다: 호출에는 영향이 없다 */ }
   }
+
+  // ---- 시험 화면 스냅숏 (시험 화면 2판, docs/design-board-pages.md 7-4): 네트워크가 끊겨도 시험 화면을 그릴 마지막 값 ----
+  // 웹: 이 칠판 localStorage(chilpari.board.exam). 앱: 다리 saveExamSnapshot(앱 전용 저장소, 앱이 못 열 때 오프라인 시험 화면이 쓴다).
+  // 결시생 이름이 들어 있다. 학교 서버가 이 칠판에 준 값 그대로이고 바깥으로 보내지 않는다. 시험이 없어지면 지운다.
+  function storeExamSnapshot() {
+    var text = settings ? examScreen_.makeSnapshot({ grade: Number(settings.grade), klass: Number(settings['class']), todayYmd: nowYmd(), exam: lastExam, att: lastExamAtt, theme: themePref, savedAt: examSavedAt }) : null;
+    if (appMode) { bridgeCall('saveExamSnapshot', text || ''); return; }
+    try {
+      if (text) localStorage.setItem(examScreen_.SNAPSHOT_KEY, text);
+      else if (localStorage.getItem(examScreen_.SNAPSHOT_KEY)) {
+        if (typeof localStorage.removeItem === 'function') localStorage.removeItem(examScreen_.SNAPSHOT_KEY); else localStorage.setItem(examScreen_.SNAPSHOT_KEY, '');
+      }
+    } catch (e) { /* 저장하지 못하면 다시 켤 때 받을 때까지 비어 보일 뿐이다 */ }
+  }
+  // 켤 때(웹): 저장해 둔 스냅숏이 이 반·오늘 것이면 받기 전부터 시험 화면을 그린다. 받으면 새 값으로 바뀐다
+  function restoreExamSnapshot() {
+    if (appMode || !settings) return;
+    var snap = null;
+    try { snap = examScreen_.parseSnapshot(localStorage.getItem(examScreen_.SNAPSHOT_KEY), Number(settings.grade), Number(settings['class']), nowYmd()); } catch (e) { snap = null; }
+    if (!snap) return;
+    lastExam = snap.exam;
+    lastExamAtt = snap.att;
+    examSavedAt = snap.savedAt;
+    examFromCache = true;
+  }
   function refreshPages() {
     var today = nowYmd();
-    var hasExam = !!examTimetable_.examView(lastExam, today, nowMinutes());
+    var model = examScreen_.examScreen(lastExam, lastExamAtt, settings ? Number(settings.grade) : 0, settings ? Number(settings['class']) : 0, today, nowMinutes());
+    var hasExam = !!model;
     var items = yearEvents_.bubbleItems(yearList, today);
     pageList = boardPages_.availablePages({ hasExam: hasExam, hasDday: items.length > 0 });
     var before = nav.page;
-    nav = boardPages_.normalizeNav(nav, pageList);
+    // 집: 시험 날 시험 시간 앞뒤에는 시험 화면. 켠 뒤 처음 정할 때는 곧바로, 그 뒤 바뀌면 2분 동안 만지지 않았을 때(autoReturn) 간다
+    var home = model && model.home ? 'exam' : 'main';
+    var homeChanged = home !== homePage;
+    homePage = home;
+    nav = boardPages_.normalizeNav(nav, pageList, homePage);
+    if (hasExam && (!homeApplied || homeChanged)) {
+      if (!homeApplied && homePage !== 'main' && nav.page === 'main') nav = boardPages_.goHome(nav, Date.now(), homePage);
+      homeApplied = true;
+    }
     var sig = JSON.stringify(items.map(function (it) { return it.key + ':' + it.r; }));
     if (sig !== yearSig) { yearSig = sig; buildBubbles(items); }
-    renderExam();
+    paintExam(model);
     applyNav(before === nav.page);
   }
   // 쪽 자리와 손잡이·점을 그린다. anim: 미끄러지듯 옮기기
@@ -1435,16 +1538,17 @@
     applyNav(true); // 끝이면 끌던 자리에서 제자리로 미끄러져 돌아온다
   }
   function goHomePage(anim) {
-    if (nav.page === boardPages_.HOME) { nav = boardPages_.touch(nav, Date.now()); return; }
-    nav = boardPages_.goHome(nav, Date.now());
+    var home = pageList.indexOf(homePage) >= 0 ? homePage : boardPages_.HOME;
+    if (nav.page === home) { nav = boardPages_.touch(nav, Date.now()); return; }
+    nav = boardPages_.goHome(nav, Date.now(), home);
     applyNav(anim);
   }
-  // 시계가 1초마다: 오래 둔 옆 쪽에서 대기 화면으로, 옆 쪽 시계
+  // 시계가 1초마다: 오래 둔 옆 쪽에서 집으로, 옆 쪽 시계, 시험 화면의 오프라인 표시
   function tickPages(now) {
-    var back = boardPages_.autoReturn(nav, Date.now());
+    var back = boardPages_.autoReturn(nav, Date.now(), pageList.indexOf(homePage) >= 0 ? homePage : boardPages_.HOME);
     if (back !== nav) { nav = back; applyNav(true); }
     var text = boardUi_.formatClock(now);
-    if ($('exam-clock').textContent !== text) $('exam-clock').textContent = text;
+    tickExam(now, examFromCache || isOffline());
     if ($('dday-clock').textContent !== text) $('dday-clock').textContent = text;
     var date = boardUi_.formatDate(now);
     if ($('dday-date').textContent !== date) $('dday-date').textContent = date;
@@ -1508,33 +1612,46 @@
     });
   }
 
-  // 시험 시간표 쪽 (core/exam-timetable.js의 examView 그대로)
-  function renderExam() {
-    var v = examTimetable_.examView(lastExam, nowYmd(), nowMinutes());
-    if (!v) return;
-    $('exam-title').textContent = v.title;
-    $('exam-range').textContent = v.rangeText;
-    $('exam-head').className = 'g' + (v.head.kind === 'now' ? ' accent' : '');
-    $('exam-head-lab').textContent = v.head.lab;
-    $('exam-head-main').textContent = v.head.main;
-    $('exam-head-sub').textContent = v.head.sub;
-    var box = $('exam-days');
-    clearEl(box);
-    v.days.forEach(function (d) {
-      var col = el('section', 'g xday' + (d.today ? ' today' : '') + (d.past ? ' past' : '') + (d.items.length > 4 ? ' many' : ''));
-      var h = el('div', 'xh');
-      h.appendChild(el('b', '', d.md + ' (' + d.dow + ')'));
-      h.appendChild(el('span', '', d.today ? '오늘' : ''));
-      col.appendChild(h);
-      d.items.forEach(function (it) {
-        var row = el('div', 'xi' + (it.state ? ' ' + it.state : ''));
-        row.appendChild(el('div', 'xs', it.subject));
-        row.appendChild(el('div', 'xt', it.period + '교시 · ' + it.time));
-        col.appendChild(row);
-      });
-      box.appendChild(col);
-    });
+  // @exam-js: 시험 화면 2판 그리기 (core/exam-screen.js의 examScreen 모양 그대로). 앱의 오프라인 시험 화면이 이 글을 그대로 쓴다(tools/build-offline-exam.mjs).
+  // 쓰는 것: $, el, clearEl, examScreen_. 글자는 모두 textContent로만 넣는다.
+  function mountNode(n) {
+    var e = el(n.t, n.c, n.x === '' ? undefined : n.x);
+    for (var i = 0; i < n.k.length; i++) e.appendChild(mountNode(n.k[i]));
+    return e;
   }
+  function paintExam(m) {
+    if (!m) return;
+    $('exam-title').textContent = m.title;
+    $('exam-range').textContent = m.rangeText;
+    $('exam-head').className = 'g' + (m.head.kind === 'now' ? ' accent' : '');
+    $('exam-head-lab').textContent = m.head.lab;
+    $('exam-head-main').textContent = m.head.main;
+    $('exam-head-sub').textContent = m.head.sub;
+    var tt = $('exam-tt');
+    clearEl(tt);
+    tt.appendChild(mountNode(m.tt));
+    var cls = $('exam-class');
+    clearEl(cls);
+    cls.appendChild(mountNode(m.cls));
+    var rules = $('exam-rules');
+    clearEl(rules);
+    rules.className = m.rules.length > 4 ? 'many' : '';
+    for (var r = 0; r < m.rules.length; r++) rules.appendChild(el('div', 'xrule', m.rules[r]));
+    $('exam-footer').hidden = !m.footer;
+    $('exam-footer').textContent = m.footer;
+  }
+  // 1초마다: 시계·날짜, 오프라인 표시(작은 글 하나, 화면을 가리지 않는다)
+  function tickExam(now, offline) {
+    var c = examScreen_.clockText(now);
+    if ($('exam-clock').textContent !== c) $('exam-clock').textContent = c;
+    var d = examScreen_.dateText(now);
+    if ($('exam-date').textContent !== d) $('exam-date').textContent = d;
+    var off = $('exam-off');
+    var t = offline ? examScreen_.offlineText(examSavedAt) : '';
+    if (off.textContent !== t) off.textContent = t;
+    off.hidden = !offline;
+  }
+  // @exam-js-end
 
   // D-day 방울 쪽: 가까운 학사일정일수록 큰 방울. 끌어서 옮기고, 톡 누르면 크게/작게(중요 표시, 이 보드 localStorage)
   var BUBBLE_BOX = { w: 1816, h: 1080, top: 124, bottom: 990 }; // 양옆 손잡이(52px)를 비운 #bubbles 안 좌표
@@ -2022,7 +2139,8 @@
     infoState = null;
     infoBusyId = 0; infoDirty = false; noticeRev = null; // 새로 시작하면 번호도 처음부터 (처음 받는 번호로 한 번 새로 받는다)
     ttOffset = 0; ttWeeks = {}; ttBusy = false; ttFailedOff = null; ttShown = null;
-    lastExam = null; yearList = [];
+    lastExam = null; lastExamAtt = null; examSavedAt = 0; examFromCache = false; yearList = []; homeApplied = false;
+    restoreExamSnapshot(); // 웹: 받기 전(또는 받지 못해도) 저장해 둔 오늘 시험 화면을 그린다
     renderInfo(null);
     renderNotices(null);
     setClassLink(null);
@@ -2038,9 +2156,15 @@
   function diagReport() {
     var s = settings || {};
     var conn = boardUi_.connectionState({ lastOkAt: lastOkAt, failures: failures, now: Date.now() });
-    return diag_.buildReport(diag, { now: Date.now(), grade: s.grade, klass: s.class, connected: conn.connected, failures: failures, soundOn: appMode ? true : soundOn, hasSynth: appMode ? true : !!synth(), voiceLang: appMode ? (appVoiceOk ? 'ko-KR' : null) : (voice ? voice.lang : null), info: infoState, timetable: timetableStatus, serverApi: serverApi, screen: window.chilpariScreen || null });
+    return diag_.buildReport(diag, { now: Date.now(), grade: s.grade, klass: s.class, connected: conn.connected, failures: failures, soundOn: appMode ? true : soundOn, hasSynth: appMode ? true : !!synth(), voiceLang: appMode ? (appVoiceState === 'novoice' ? null : 'ko-KR') : (voice ? voice.lang : null), info: infoState, timetable: timetableStatus, serverApi: serverApi, screen: window.chilpariScreen || null });
   }
-  function renderDiag() { $('diag-report').value = diagReport(); if (appMode) renderAppInfo(); renderDiagContact(); }
+  function renderDiag() {
+    if (appMode) refreshAppVoice(); else refreshVoice(); // 음성 상태를 새로 읽고 리포트·안내를 만든다
+    $('diag-report').value = diagReport();
+    if (appMode) renderAppInfo();
+    renderVoiceGuide();
+    renderDiagContact();
+  }
 
   // 진단 화면 아래 문의·소식 QR과 주소 글자(https일 때만). QR은 이 화면 안에서만 만들고, 링크는 열지 않는다
   var contactDrawn = '';
@@ -2287,9 +2411,9 @@
   // 음성 사건: 읽는 중이면 자동 닫힘을 미룬다. 다른(이전) 호출의 사건은 무시한다.
   function handleSpeechEvent(ev) {
     if (ev.callId !== speechCallId) return;
-    if (ev.state === 'start') { speaking = true; speakStartedAt = Date.now(); appVoiceOk = true; }
+    if (ev.state === 'start') { speaking = true; speakStartedAt = Date.now(); setAppVoice('ok'); }
     else if (ev.state === 'done' || ev.state === 'error') { speaking = false; }
-    else if (ev.state === 'novoice') { speaking = false; appVoiceOk = false; } // B4 진단에 '한국어 기기 음성 없음'으로 보인다
+    else if (ev.state === 'novoice') { speaking = false; setAppVoice('novoice'); } // 바닥 줄 알림과 B4 진단의 '한국어 기기 음성 없음'
   }
 
   function pullEvents() {
@@ -2335,7 +2459,35 @@
   function refreshVoice() {
     var s = synth();
     voice = s ? ttsText_.pickKoreanVoice(s.getVoices()) : null;
-    $('sound-note').textContent = !soundOn ? '' : (voice ? '' : '이 기기에 한국어 음성이 없어 알림음만 냅니다.');
+    updateVoiceNote();
+  }
+
+  // 한국어 음성이 없는 칠판: 대기 화면 바닥 줄에 작게 늘 알린다(2026-12-31 현장: 호출이 와야 이름을 못 읽는 것을 알았다).
+  // 고치는 순서는 진단 화면(#diag-voice). 이름을 바깥 음성 서비스로 보내지 않는다(기기 안 음성만).
+  function updateVoiceNote() {
+    var missing = ttsText_.voiceMissing({ appMode: appMode, appVoiceState: appVoiceState, soundOn: soundOn, webVoice: !!voice });
+    var n = $('sound-note');
+    n.textContent = missing ? ttsText_.VOICE_MISSING_NOTE : '';
+    n.className = missing ? 'warn' : '';
+  }
+  function setAppVoice(state) {
+    if (state !== 'ok' && state !== 'novoice') return;
+    appVoiceState = state;
+    updateVoiceNote();
+  }
+  // 앱 모드: 앱이 아는 기기 음성 상태를 읽는다(엔진 준비 전에는 값이 없다). 옛 앱은 값이 없어 아무것도 보이지 않는다
+  function refreshAppVoice() {
+    var info = bridgeJson(bridgeCall('getAppInfo'));
+    if (info && typeof info === 'object') setAppVoice(info.voiceState);
+  }
+  var APP_VOICE_CHECK_MS = 30 * 1000;
+  if (appMode) { refreshAppVoice(); setInterval(refreshAppVoice, APP_VOICE_CHECK_MS); }
+
+  // 진단 화면의 한국어 음성 넣는 순서: 진단 리포트가 '없음'일 때만 보인다
+  function renderVoiceGuide() {
+    var missing = appMode ? appVoiceState === 'novoice' : !voice;
+    $('diag-voice').textContent = missing ? ttsText_.voiceFixText(appMode) : '';
+    $('diag-voice').hidden = !missing;
   }
 
   function startSound() {

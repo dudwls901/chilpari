@@ -99,7 +99,7 @@ const KO_LOCAL = { name: 'ko-local', lang: 'ko-KR', localService: true };
 const KO_NET = { name: 'ko-net', lang: 'ko-KR', localService: false };
 const EN_LOCAL = { name: 'en-local', lang: 'en-US', localService: true };
 
-function openPage({ stored = null, storageFails = false, shown = null, theme = null, clock = { now: CLOCK0 }, voices = [EN_LOCAL, KO_NET, KO_LOCAL], bridge = null, pageScript = PAGE_SCRIPT, blur = true, webCrypto = globalThis.crypto, hash = null } = {}) {
+function openPage({ stored = null, storageFails = false, shown = null, theme = null, clock = { now: CLOCK0 }, voices = [EN_LOCAL, KO_NET, KO_LOCAL], bridge = null, pageScript = PAGE_SCRIPT, blur = true, webCrypto = globalThis.crypto, hash = null, storageInit = {} } = {}) {
   const els = makeDom();
   // QR 캔버스 가짜: 그린 사각형을 기록한다
   const qrOps = [];
@@ -109,6 +109,7 @@ function openPage({ stored = null, storageFails = false, shown = null, theme = n
   if (stored) storage['chilpari.board'] = stored;
   if (theme) storage['chilpari.board.theme'] = theme;
   if (shown) storage['chilpari.board.shown'] = shown;
+  Object.assign(storage, storageInit);
   const pending = []; // boardPoll: { args, ok(result), fail() }
   const infos = []; // boardInfo: { args, ok(result), fail() }
   const reports = []; // boardReport: { args, ok(result), fail() }
@@ -685,13 +686,29 @@ test('설정 화면으로 가면 음성을 멈춘다', () => {
 test('한국어 기기 음성이 없으면 알림음만 내고 안내한다 (네트워크 한국어 음성은 쓰지 않는다)', () => {
   const p = openPage({ stored: saved(1, 2), voices: [EN_LOCAL, KO_NET] });
   startSound(p);
-  assert.match(p.els['sound-note'].textContent, /한국어 음성이 없어 알림음만/);
+  assert.match(p.els['sound-note'].textContent, /한국어 음성이 없어 이름을 읽지 못합니다 · 진단에서 확인/);
+  assert.equal(p.els['sound-note'].className, 'warn');
   const spoken = p.speech.spoken.length;
   answer(p, [callOf(1)]);
   finishBeep(p);
   assert.equal(p.speech.spoken.length, spoken, '아무것도 읽지 않는다');
   wait(p, 21000);
   assert.equal(p.els.call.hidden, true, '음성이 없으니 자동 닫힘이 막히지 않는다');
+});
+
+test('웹 모드: 한국어 음성이 없으면 진단에 고치는 순서(안드로이드 + 윈도우 PC), 있으면 숨긴다', () => {
+  const p = openPage({ stored: saved(1, 2), voices: [EN_LOCAL, KO_NET] });
+  startSound(p);
+  p.els['diag-btn'].fire('click');
+  assert.equal(p.els['diag-voice'].hidden, false);
+  assert.match(p.els['diag-voice'].textContent, /Speech Services by Google/);
+  assert.match(p.els['diag-voice'].textContent, /윈도우 PC면/);
+  assert.match(p.els['diag-voice'].textContent, /바깥 음성 서비스로 보내지 않습니다/);
+  const q = openPage({ stored: saved(1, 2), voices: [KO_LOCAL] });
+  startSound(q);
+  q.els['diag-btn'].fire('click');
+  assert.equal(q.els['diag-voice'].hidden, true);
+  assert.equal(q.els['sound-note'].textContent, '');
 });
 
 test('음성 목록이 늦게 채워지면 그때 한국어 음성을 잡고 안내를 지운다', () => {
@@ -910,8 +927,8 @@ const pollEv = (calls, patch = {}) => ({ ...ev('pollNoCalls'), calls, cursor: ma
 const deliver = (p, ...events) => { p.bridge.push(...events); pull(p); };
 const speechEv = (callId, state) => ({ type: 'speech', callId, state });
 
-test('앱 모드: 다리 예시 파일은 3-3의 함수 12개와 사건을 담고 토큰·주소가 없다', () => {
-  assert.deepEqual([...DOC_FUNCS].sort(), ['getAppInfo', 'getInfoToken', 'getSettings', 'openSettings', 'pageReady', 'reportShown', 'resetCursor', 'saveShownSeq', 'setCallVisible', 'speak', 'stopSpeech', 'takeEvents']);
+test('앱 모드: 다리 예시 파일은 3-3의 함수 13개와 사건을 담고 토큰·주소가 없다', () => {
+  assert.deepEqual([...DOC_FUNCS].sort(), ['getAppInfo', 'getInfoToken', 'getSettings', 'openSettings', 'pageReady', 'reportShown', 'resetCursor', 'saveExamSnapshot', 'saveShownSeq', 'setCallVisible', 'speak', 'stopSpeech', 'takeEvents']);
   const text = readFileSync(new URL('./fixtures/bridge-samples.json', import.meta.url), 'utf8');
   assert.ok(!/https?:\/\//.test(text) && !/[0-9a-f]{64}/.test(text), '주소·토큰 모양 없음');
   assert.ok(PAGE_SCRIPT.includes('ChilpariBoardBridge'));
@@ -1113,6 +1130,34 @@ test('앱 모드: 한국어 음성이 없다는(novoice) 사건은 B4 리포트�
   p.els['diag-btn'].fire('click');
   assert.match(p.els['diag-report'].value, /한국어 기기 음성: 없음 \(알림음만 낸다\)/);
   assert.match(p.els['diag-report'].value, /소리: 켜짐/);
+  assert.equal(p.els['diag-voice'].hidden, false, '진단에 한국어 음성 넣는 순서');
+  assert.match(p.els['diag-voice'].textContent, /텍스트 음성 변환\(TTS\).*\n.*Speech Services by Google[\s\S]*음성 데이터 설치 → 한국어/);
+  assert.equal(p.els['sound-note'].textContent, '이 칠판에는 한국어 음성이 없어 이름을 읽지 못합니다 · 진단에서 확인');
+});
+
+test('앱 모드: 호출이 오기 전에도 앱이 알려 준 음성 상태(novoice)면 대기 화면 바닥 줄에 늘 알리고, ok가 되면 지운다', () => {
+  const p = openApp({ appInfo: { voiceState: 'novoice' } });
+  assert.equal(p.els['sound-note'].textContent, '이 칠판에는 한국어 음성이 없어 이름을 읽지 못합니다 · 진단에서 확인');
+  assert.equal(p.els['sound-note'].className, 'warn');
+  p.els['diag-btn'].fire('click');
+  assert.equal(p.els['diag-voice'].hidden, false);
+  assert.ok(!p.els['diag-voice'].textContent.includes('윈도우'), '앱은 안드로이드 순서만');
+  p.bridge.appInfo = { voiceState: 'ok' };
+  const check = p.timers.find((t) => t.kind === 'interval' && t.fn.name === 'refreshAppVoice');
+  assert.ok(check, '앱 음성 상태를 되풀이해 읽는다');
+  check.fn();
+  assert.equal(p.els['sound-note'].textContent, '');
+  p.els['diag-btn'].fire('click');
+  assert.equal(p.els['diag-voice'].hidden, true);
+});
+
+test('앱 모드: 음성 상태를 모르면(옛 앱·엔진 준비 중) 아무것도 알리지 않는다', () => {
+  for (const appInfo of [null, {}, { voiceState: null }, { voiceState: 'weird' }]) {
+    const p = openApp({ appInfo });
+    assert.equal(p.els['sound-note'].textContent, '', JSON.stringify(appInfo));
+    p.els['diag-btn'].fire('click');
+    assert.equal(p.els['diag-voice'].hidden, true, JSON.stringify(appInfo));
+  }
 });
 
 test('앱 모드: seqWentBack이면 resetCursor와 saveShownSeq(0)을 부르고, 새 호출을 처음부터 받아 띄운다', () => {
@@ -3392,7 +3437,9 @@ test('옮김: 새 주소가 조각(#t=…&g=…&c=…)으로 열리면 저장하
 // =====================================================================
 const EXAM_IN = { grade: 2, title: '기말고사', days: [{ ymd: '20261210', items: [{ period: 1, subject: '국어', start: '09:00', end: '09:45' }, { period: 2, subject: '수학', start: '10:00', end: '10:45' }] }, { ymd: '20261211', items: [{ period: 1, subject: '영어', start: '09:00', end: '09:45' }] }] };
 const YEAR_IN = [{ ymd: '20261215', end: '20261215', title: '가명 소풍' }, { ymd: '20261228', end: '20270105', title: '가명 겨울방학' }, { ymd: '20270302', end: '20270302', title: '가명 입학식' }];
-const pagesInfo = (extra = {}) => ({ ...withTimetable(TT7), exam: EXAM_IN, yearEvents: YEAR_IN, ...extra });
+// 아래 쪽 넘기기 시험은 오늘(12/10)이 시험 날이 아닌 시간표로 본다(시험 날 시험 시간 앞뒤에는 시험 화면이 집이라서). 시험 날은 2판 시험에서 따로 본다
+const EXAM_LATER = { ...EXAM_IN, days: [{ ...EXAM_IN.days[0], ymd: '20261214' }, { ...EXAM_IN.days[1], ymd: '20261215' }] };
+const pagesInfo = (extra = {}) => ({ ...withTimetable(TT7), exam: EXAM_LATER, yearEvents: YEAR_IN, ...extra });
 const pageState = (p) => ({
   exam: !p.els['page-exam'].hidden, dday: !p.els['page-dday'].hidden,
   offset: p.els.pages.style.transform,
@@ -3495,16 +3542,9 @@ test('쪽: 호출이 오면 어느 쪽에 있든 호출 화면이 덮고, 호출
   assert.equal(pageState(p).offset, 'translate3d(-1920px,0,0)');
 });
 
-test('쪽: 시험 시간표 쪽은 examView 그대로 그리고, 시험이 지나거나 사라지면 빠진다(그 쪽에 있었으면 대기 화면으로)', () => {
+test('쪽: 시험 시간표가 지나거나 사라지면 시험 쪽이 빠진다(그 쪽에 있었으면 대기 화면으로)', () => {
   const p = infoAt('10:20');
   p.infos[0].ok(pagesInfo());
-  assert.equal(p.els['exam-title'].textContent, '기말고사');
-  assert.equal(p.els['exam-range'].textContent, '12월 10일(목)~12월 11일(금)');
-  assert.equal(p.els['exam-head'].className, 'g accent', '시험 중이면 강조');
-  assert.equal(p.els['exam-head-main'].textContent, '2교시 수학');
-  const days = p.els['exam-days'].children;
-  assert.deepEqual(days.map((d) => d.className), ['g xday today', 'g xday']);
-  assert.deepEqual(days[0].children.slice(1).map((r) => [r.className, r.children[0].textContent, r.children[1].textContent]), [['xi past', '국어', '1교시 · 09:00–09:45'], ['xi now', '수학', '2교시 · 10:00–10:45']]);
   p.els['hand-main-l'].fire('click');
   p.clock.now += 31 * 60000; tickNow(p);
   p.infos.at(-1).ok(pagesInfo({ exam: undefined }));
@@ -3567,4 +3607,120 @@ test('맨 위 오늘 하루 막대: 종 시간이 있을 때만, 시작 전 0%·
   none.infos[0].ok(withTimetable(TT7));
   assert.equal(none.els.daybar.hidden, true, '종 시간이 없으면 없다');
   assert.equal(none.els.canvas.className, 'canvas');
+});
+
+// =====================================================================
+// 시험 화면 2판 (2026-12-31 현장 요구, docs/design-board-pages.md 7장)
+// 왼쪽 시간표 · 가운데 시계·지킬 것·아래 안내 · 오른쪽 이 반 응시 현황(boardInfo의 examAttendance).
+// 시험 날 시험 시간 앞뒤에는 시험 화면이 집. 네트워크가 끊겨도 기기 시계로 돌고, 마지막 값은 스냅숏(웹 localStorage, 앱 다리)으로.
+// =====================================================================
+const EXAM_V2 = { ...EXAM_IN, rules: ['예비마킹 금지', '전자기기 소지 시 0점 처리'], footer: '시험 종료 후 담임 선생님 지시에 따라 청소·점심 후 귀가' };
+const ATT_25 = { grade: 2, class: 5, ymd: '20261210', enrolled: 28, missing: [13], absent: [{ number: 7, name: '별하늘', reason: '질병' }, { number: 21, name: '숲바다', reason: '' }] };
+const examInfo = (extra = {}) => ({ ...withTimetable(TT7), exam: EXAM_V2, examAttendance: ATT_25, ...extra });
+const textOf = (n) => (n.textContent || '') + (n.children || []).map(textOf).join('|');
+const examRows = (p) => p.els['exam-tt'].children[0].children[1].children.map((r) => r.className);
+
+test('시험 화면 2판: 시험 날 시험 시간이면 시험 화면이 집이고, 왼쪽 시간표·가운데 지킬 것·오른쪽 응시 현황을 그린다', () => {
+  const p = infoAt('09:10');
+  p.infos[0].ok(examInfo());
+  assert.deepEqual(pageState(p).dots, ['시험*', '대기'], '켜면 곧바로 시험 화면');
+  assert.equal(pageState(p).offset, 'translate3d(0px,0,0)');
+  assert.equal(p.els['exam-title'].textContent, '기말고사');
+  assert.deepEqual(examRows(p), ['xr now', 'xr']);
+  assert.match(textOf(p.els['exam-tt']), /오늘 시험\|12월 10일 \(목\)/);
+  assert.match(textOf(p.els['exam-tt']), /1교시\|국어\|09:00\|~09:45/);
+  assert.equal(p.els['exam-head'].className, 'g accent');
+  assert.equal(p.els['exam-head-main'].textContent, '1교시 국어');
+  assert.deepEqual(p.els['exam-rules'].children.map((r) => [r.className, r.textContent]), [['xrule', '예비마킹 금지'], ['xrule', '전자기기 소지 시 0점 처리']]);
+  assert.equal(p.els['exam-footer'].hidden, false);
+  assert.equal(p.els['exam-footer'].textContent, '시험 종료 후 담임 선생님 지시에 따라 청소·점심 후 귀가');
+  const cls = textOf(p.els['exam-class']);
+  assert.match(cls, /2학년 5반/);
+  assert.match(cls, /재적\|28\|응시\|26\|결시\|2/);
+  assert.match(cls, /결번\|13번/);
+  assert.match(cls, /20507\|별하늘\|질병/);
+  assert.match(cls, /20521\|숲바다\|-/);
+  tickNow(p);
+  assert.equal(p.els['exam-clock'].textContent, '09:10');
+  assert.equal(p.els['exam-date'].textContent, '12월 10일 목요일');
+  assert.equal(p.els['exam-off'].hidden, true, '연결돼 있으면 오프라인 표시가 없다');
+  // 시간이 흐르면 네트워크 없이도 지금·다음이 바뀐다
+  p.clock.now += 40 * 60000; tickNow(p);
+  assert.deepEqual(examRows(p), ['xr past', 'xr next']);
+});
+
+test('시험 화면 2판: 시험 시간 밖이면 대기 화면이 집, 시험 시간에 들어서면 2분 동안 만지지 않았을 때 시험 화면으로', () => {
+  const p = infoAt('06:30');
+  p.infos[0].ok(examInfo());
+  assert.deepEqual(pageState(p).dots, ['시험', '대기*']);
+  p.clock.now += 31 * 60000; tickNow(p); // 07:01: 첫 시험 2시간 전
+  assert.deepEqual(pageState(p).dots, ['시험*', '대기']);
+  // 호출이 닫히면 집(시험 화면)으로
+  answer(p, [callOf(1, { expiresAt: iso(p.clock.now + 600000) })]);
+  p.els.call.fire('click');
+  assert.deepEqual(pageState(p).dots, ['시험*', '대기']);
+  // 응시 현황이 없으면 안내만
+  const q = infoAt('09:10');
+  q.infos[0].ok(examInfo({ examAttendance: undefined }));
+  assert.match(textOf(q.els['exam-class']), /담임 선생님이 아직 넣지 않았습니다/);
+});
+
+test('시험 화면 2판: 연결이 끊겨도 시험 화면은 그대로 두고 작은 오프라인 표시만', () => {
+  const p = infoAt('09:10');
+  p.infos[0].ok(examInfo());
+  p.pending[0].ok({ ok: true, calls: [], cursor: 0 });
+  const next = () => p.timers.filter((t) => t.kind === 'timeout').at(-1).fn();
+  for (let i = 0; i < 6; i++) { p.clock.now += 5000; next(); p.pending.at(-1).fail(); }
+  tickNow(p);
+  assert.equal(p.els.standby.hidden, false);
+  assert.deepEqual(pageState(p).dots, ['시험*', '대기']);
+  assert.equal(p.els['exam-off'].hidden, false);
+  assert.match(p.els['exam-off'].textContent, /^오프라인 · 09:10에 받은 내용$/);
+  assert.equal(examRows(p).length, 2, '시간표가 그대로다');
+  assert.match(textOf(p.els['exam-class']), /별하늘/);
+});
+
+const openPageWith = (storageInit, now) => openPage({ stored: storageInit['chilpari.board'] || saved(), storageInit, clock: { now } });
+
+test('시험 화면 2판(웹): 받은 값을 이 칠판 localStorage에 두고, 다시 켰을 때 받지 못해도 그 값으로 그린다', () => {
+  const p = infoAt('09:10');
+  p.infos[0].ok(examInfo());
+  const snap = JSON.parse(p.storage['chilpari.board.exam']);
+  assert.deepEqual([snap.v, snap.grade, snap.class, snap.ymd, snap.att.absent.length, snap.exam.rules.length], [1, 2, 5, '20261210', 2, 2]);
+  assert.ok(!/[0-9a-f]{64}/.test(p.storage['chilpari.board.exam']), '토큰은 없다');
+  // 다시 켬: boardInfo가 실패해도 시험 화면
+  const reopened = openPageWith({ 'chilpari.board.exam': p.storage['chilpari.board.exam'] }, localAt(9, 50));
+  assert.deepEqual(pageState(reopened).dots, ['시험*', '대기'], '받기 전부터 시험 화면');
+  reopened.infos[0].fail();
+  tickNow(reopened);
+  assert.deepEqual(examRows(reopened), ['xr past', 'xr next']);
+  assert.equal(reopened.els['exam-off'].hidden, false);
+  assert.equal(reopened.els['exam-off'].textContent, '오프라인 · 09:10에 받은 내용');
+  // 받으면 오프라인 표시가 걷힌다
+  const fresh = openPageWith({ 'chilpari.board.exam': p.storage['chilpari.board.exam'] }, localAt(9, 50));
+  fresh.infos[0].ok(examInfo());
+  fresh.pending[0].ok({ ok: true, calls: [], cursor: 0 });
+  tickNow(fresh);
+  assert.equal(fresh.els['exam-off'].hidden, true);
+  // 시험이 지워지면 스냅숏도 지운다
+  fresh.infos[0].ok(withTimetable(TT7));
+  assert.ok(!fresh.storage['chilpari.board.exam']);
+  // 다른 반 스냅숏·다음 날은 쓰지 않는다
+  const other = openPageWith({ 'chilpari.board': saved(2, 6), 'chilpari.board.exam': p.storage['chilpari.board.exam'] }, localAt(9, 50));
+  assert.equal(other.els['page-exam'].hidden, true);
+  const later = openPageWith({ 'chilpari.board.exam': p.storage['chilpari.board.exam'] }, localAt(9, 50, 12));
+  assert.equal(later.els['page-exam'].hidden, true, '12/12에는 시험이 끝났다');
+});
+
+test('시험 화면 2판(앱): 스냅숏은 다리 saveExamSnapshot으로만 건네고 localStorage에는 쓰지 않는다. 시험이 없어지면 빈 글자', () => {
+  const p = openApp({ infoToken: APP_TOKEN, settings: JSON.stringify({ grade: 2, class: 5 }) }, { clock: { now: localAt(9, 10) } });
+  p.infos[0].ok({ ...examInfo(), ok: true });
+  const saves = p.bridge.of('saveExamSnapshot');
+  assert.equal(saves.length, 1);
+  const snap = JSON.parse(saves[0].args[0]);
+  assert.deepEqual([snap.grade, snap.class, snap.att.absent[0].name], [2, 5, '별하늘']);
+  assert.deepEqual(p.storage, {});
+  assert.deepEqual(pageState(p).dots, ['시험*', '대기']);
+  p.infos[0].ok({ ...withTimetable(TT7), ok: true });
+  assert.deepEqual(p.bridge.of('saveExamSnapshot').at(-1).args, ['']);
 });

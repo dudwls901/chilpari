@@ -88,15 +88,26 @@ const UNREGISTER = Object.freeze({
 
 const UNKNOWN = Object.freeze({ title: '알 수 없는 응답입니다', message: '목록 서비스가 알 수 없는 답을 보냈습니다. 잠시 뒤 다시 시도해 주세요.' });
 
+// 보류(같은 학교 코드에 다른 서버 주소가 이미 공개됨, 2026-12-31 현장: 시험용 서버 주소가 공개로 남아 칠판이 그 서버에 연결됐다).
+// 보류는 조용히 지나가면 안 된다: 지금 칠판이 어디로 가는지와, 같은 관리자가 스스로 풀 수 있는 길(예전 시트에서 해제 → 여기서 다시 등록)을 말한다.
+// 다시 등록하면 목록은 공개 줄이 없을 때 같은 주소의 보류 줄을 공개로 올린다(directory/core/directory.js planRegister). 목록 서비스를 바꾸지 않는 길이다.
+export const PENDING_TITLE = '아직 공개되지 않았습니다 (보류)';
+export const PENDING_FIX = "예전 칠팔이 시트(예: 시험용으로 만든 시트)가 있으면: 그 시트에서 칠팔이 > 학교 등록 해제 → 이 시트에서 칠팔이 > 학교 등록을 다시 누르면 바로 공개됩니다. 예전 시트가 없으면 '문의·소식'으로 운영자에게 알려 주세요(운영자가 확인한 뒤 공개합니다).";
+export const pendingMessage = (schoolLabel) =>
+  `${schoolLabel || '이 학교'}는 이미 다른 서버 주소로 공개 학교 목록에 올라가 있어, 이 서버의 등록은 보류됐습니다. 지금 칠판에서 학교를 고르면 그 예전 서버로 연결됩니다(이 서버가 아님). ${PENDING_FIX} 예전 서버에 연결된 칠판은 공개된 뒤 QR로 다시 연결해 주세요.`;
+// 처음 설정 창의 학교 등록 항목 설명과 시트를 열 때 알림(짧게)
+export const PENDING_DETAIL = '등록 보류 중: 다른 서버 주소가 이미 공개돼 있어 칠판이 이 서버를 찾지 못합니다. 예전 시트에서 학교 등록 해제 → 여기서 [이 학교로 등록]을 다시 누르세요';
+export const PENDING_OPEN_NOTICE = Object.freeze({ title: '학교 등록이 보류 중입니다', message: '칠판이 학교를 고르면 이 서버가 아닌 예전 서버로 연결됩니다. 칠팔이 > 처음 설정의 학교 등록에서 푸는 방법을 보세요.' });
+
 export function directoryNotice(kind, res, schoolLabel = '') {
   if (res && res.ok === true) {
     if (kind === 'register') {
       if (res.state === 'public') return { title: '등록했습니다', message: `${schoolLabel}를 공개 학교 목록에 올렸습니다. 칠판 앱의 '학교 고르기'에서 학교 이름 두세 글자를 입력하면 나옵니다.` };
       if (res.state === 'updated') return { title: '주소를 바꿨습니다', message: `${schoolLabel}의 목록 주소를 이 서버 주소로 바꿨습니다. 이미 연결된 칠판은 예전 주소를 쓰므로, 예전 배포를 지웠다면 칠판을 다시 연결해 주세요.` };
-      if (res.state === 'pending') return { title: '운영자 확인 뒤 공개됩니다', message: '이미 다른 주소로 등록된 학교입니다. 운영자 확인 뒤 공개됩니다.' };
+      if (res.state === 'pending') return { title: PENDING_TITLE, message: pendingMessage(schoolLabel) };
       return UNKNOWN;
     }
-    if (kind === 'unregister') return { title: '목록에서 내렸습니다', message: '공개 학교 목록에서 이 학교를 내렸습니다. 이미 연결된 칠판은 영향이 없습니다.' };
+    if (kind === 'unregister') return { title: '목록에서 내렸습니다', message: '공개 학교 목록에서 이 학교를 내렸습니다. 이미 연결된 칠판은 영향이 없습니다. 새 칠팔이 시트의 등록이 보류돼 있었다면 그 시트에서 칠팔이 > 학교 등록을 다시 누르세요. 그러면 바로 공개됩니다.' };
     return UNKNOWN;
   }
   const error = res && typeof res.error === 'string' ? res.error : 'network';

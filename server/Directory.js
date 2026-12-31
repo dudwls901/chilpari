@@ -19,6 +19,9 @@ const DIRECTORY_URL = 'https://script.google.com/macros/s/AKfycbyfPOAKUZlD6uHYjy
 const DIRECTORY_SECRET_PROP = 'DIRECTORY_SECRET';
 const DIRECTORY_CODE_PROP = 'DIRECTORY_CODE';
 const DIRECTORY_NAME_PROP = 'DIRECTORY_NAME'; // 등록한 학교 이름(공개 값). `처음 설정` 창에 보일 때만 쓴다
+// 마지막 등록 결과가 보류였으면 '1'(2026-12-31 현장). 처음 설정 창·시트를 열 때 알림이 "보류 중"을 보인다. 공개·주소 바꿈·해제면 지운다.
+// 데이터 이전 묶음에는 넣지 않는다(새 서버는 가져온 뒤 다시 등록해 제 결과를 적는다).
+const DIRECTORY_PENDING_PROP = 'DIRECTORY_PENDING';
 const DIRECTORY_NONCE_KEY = 'DIR_NONCE';
 
 const directoryReady_ = () => directoryLink_.isWebAppUrl(DIRECTORY_URL);
@@ -177,6 +180,8 @@ function directoryRegisterSchool_(school, url, plan) {
   if (ok) {
     if (directoryLink_.isSecret(res.secret)) props.setProperty(DIRECTORY_SECRET_PROP, res.secret);
     props.setProperty(DIRECTORY_CODE_PROP, school.code);
+    if (res.state === 'pending') props.setProperty(DIRECTORY_PENDING_PROP, '1');
+    else props.deleteProperty(DIRECTORY_PENDING_PROP);
     neisRelayReset_(); // 주간 시간표 중계를 바로 다시 쓴다(등록 전 not_registered로 쉬던 표시를 지운다)
     const name = res.school && typeof res.school.name === 'string' && res.school.name !== '' ? res.school.name : school.name;
     if (name) props.setProperty(DIRECTORY_NAME_PROP, String(name).slice(0, 40)); // 처음 설정 창에 보일 학교 이름(공개 값)
@@ -202,7 +207,9 @@ function directoryRegisterSchool_(school, url, plan) {
   }
   const notice = directoryLink_.directoryNotice('register', res, directoryLink_.schoolLabel(res && res.school ? res.school : school));
   const neisNote = neisResult === 'replaced' ? DIRECTORY_NEIS_REPLACED_NOTE : neisResult === 'cleared' ? DIRECTORY_NEIS_CLEARED_NOTE : '';
-  return { ok, notice: neisNote ? { title: notice.title, message: notice.message + ' ' + neisNote } : notice, teacherKeyMade: plan.teacherKey };
+  // 보류는 등록 기록은 남지만 끝난 것이 아니다(칠판이 이 서버를 찾지 못함). 부르는 쪽이 크게 알린다
+  const pending = ok && res.state === 'pending';
+  return { ok, pending, notice: neisNote && !pending ? { title: notice.title, message: notice.message + ' ' + neisNote } : notice, teacherKeyMade: plan.teacherKey };
 }
 
 // ---- 시트 메뉴 `학교 등록` ----
@@ -236,6 +243,11 @@ function menuDirectoryRegister() {
       return;
     }
     const key = PropertiesService.getScriptProperties().getProperty(TEACHER_KEY_PROP);
+    if (done.pending) {
+      // 보류: 교사용 링크 창 위쪽 한 줄로 묻히지 않게 따로 띄운다(2026-12-31 현장)
+      directoryAlert_(ui, done.teacherKeyMade ? { title: done.notice.title, message: done.notice.message + '\n\n' + DIRECTORY_TEACHER_LINK_NOTE_MENU } : done.notice);
+      return;
+    }
     if (done.ok && teacherKey_.isTeacherKeyShape(key)) {
       const next = done.teacherKeyMade ? DIRECTORY_TEACHER_LINK_NOTE : '다음 할 일: 아래 교사용 링크를 선생님들께 보내 주세요. 관리자 폰에서도 한 번 열어 두어야 칠판 연결을 승인할 수 있습니다.';
       showTeacherLink_(ui, teacherKey_.buildTeacherLink(url, key), done.notice.title + '. ' + done.notice.message + '\n' + next);
@@ -269,6 +281,7 @@ function menuDirectoryUnregister() {
       props.deleteProperty(DIRECTORY_SECRET_PROP);
       props.deleteProperty(DIRECTORY_CODE_PROP);
       props.deleteProperty(DIRECTORY_NAME_PROP);
+      props.deleteProperty(DIRECTORY_PENDING_PROP);
     }
     directoryAlert_(ui, directoryLink_.directoryNotice('unregister', res));
   } catch (e) {

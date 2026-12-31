@@ -7,7 +7,7 @@ import {
   admitStart, parseStamps, newEntry, parseEntry, ttlSec, secretMatches, claim, info, decide, cleanName, kstMinute,
   logLine, parseLog, appendLog, utf8Length, formatLog, readiness, approveUrl, classPairs,
   requestTitle, spacedCheck, remainingText, INDEX_MAX, parseIndex, indexAdd, indexRemove, indexTtlSec, pendingList,
-  readPendingList, listPollDelay, requestIdFromScan, TEXT,
+  readPendingList, listPollDelay, requestIdFromScan, TEXT, scanErrorKey, SCAN_START_WAIT_MS,
 } from './pairing.js';
 
 const sha256Bytes = (bytes) => createHash('sha256').update(Buffer.from(bytes)).digest('hex');
@@ -365,4 +365,30 @@ test('화면 글: 제목, 띄운 숫자, 남은 시간', () => {
   assert.equal(remainingText(541), '10분 안에 승인하세요');
   assert.equal(remainingText(59), '1분 안에 승인하세요');
   assert.equal(remainingText(0), '곧 끝납니다');
+});
+
+test('칠판 QR 찍기: 카메라 오류 이름 → 안내 글 (표)', () => {
+  const cases = [
+    ['권한 거부', { name: 'NotAllowedError' }, 'SCAN_DENIED'],
+    ['옛 크롬 권한 거부', { name: 'PermissionDeniedError' }, 'SCAN_DENIED'],
+    ['화면(iframe)이 막음', { name: 'SecurityError' }, 'SCAN_BLOCKED'],
+    ['카메라 없음', { name: 'NotFoundError' }, 'SCAN_NO_CAMERA'],
+    ['옛 크롬 카메라 없음', { name: 'DevicesNotFoundError' }, 'SCAN_NO_CAMERA'],
+    ['뒤 카메라 조건 불가', { name: 'OverconstrainedError' }, 'SCAN_NO_CAMERA'],
+    ['다른 앱이 씀', { name: 'NotReadableError' }, 'SCAN_BUSY'],
+    ['옛 크롬 시작 실패', { name: 'TrackStartError' }, 'SCAN_BUSY'],
+    ['중단', { name: 'AbortError' }, 'SCAN_BUSY'],
+    ['모르는 이름', { name: 'WeirdError' }, 'SCAN_DENIED'],
+    ['이름 없음', {}, 'SCAN_DENIED'],
+    ['오류 없음', undefined, 'SCAN_DENIED'],
+    ['프로토타입 이름은 표가 아님', { name: 'toString' }, 'SCAN_DENIED'],
+  ];
+  for (const [name, err, key] of cases) assert.equal(scanErrorKey(err), key, name);
+});
+
+test('칠판 QR 찍기: 카메라를 못 켜면 늘 다른 길(요청 카드)을 알린다', () => {
+  for (const k of ['SCAN_UNSUPPORTED', 'SCAN_DENIED', 'SCAN_BLOCKED', 'SCAN_NO_CAMERA', 'SCAN_BUSY', 'SCAN_STALLED']) assert.match(TEXT[k], /요청 카드/, k);
+  assert.match(TEXT.SCAN_DENIED, /허용/);
+  assert.match(TEXT.SCAN_STALLED, /허용/);
+  assert.ok(SCAN_START_WAIT_MS >= 5000 && SCAN_START_WAIT_MS <= 20000);
 });

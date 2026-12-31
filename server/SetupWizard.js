@@ -91,6 +91,7 @@ function setupFacts_() {
     ...setupRosterCounts_(),
     directoryReady: directoryReady_(),
     registered: directoryLink_.isSchoolCode(props.getProperty(DIRECTORY_CODE_PROP)),
+    directoryPending: props.getProperty(DIRECTORY_PENDING_PROP) === '1',
     schoolName: String(props.getProperty(DIRECTORY_NAME_PROP) || ''),
     neisSchool: neisConfig_() !== null,
     teacherKey: teacherKey_.isTeacherKeyShape(props.getProperty(TEACHER_KEY_PROP)),
@@ -105,7 +106,9 @@ function setupStatePayload_() {
   const steps = adminSetup_.setupSteps(facts);
   // fresh: 아직 아무것도 넣지 않은 시트(명단·학교 등록·교사용 열쇠 없음). 창 첫 화면에 `쓰던 칠팔이 가져오기`를 보인다(docs/design-handover.md 4-8)
   const fresh = facts.students === 0 && !facts.registered && !facts.teacherKey;
-  return { steps, extras: adminSetup_.setupExtras(facts), next: adminSetup_.nextStep(steps), webapp: facts.webapp, deploySteps: adminSetup_.WEBAPP_DEPLOY_STEPS, directoryReady: facts.directoryReady, neisSchool: facts.neisSchool, fresh };
+  // pending: 학교 등록이 보류 중이면 학교 등록 칸에 크게 보일 안내(그 밖에는 빈 글자)
+  const pending = facts.registered && facts.directoryPending ? directoryLink_.PENDING_TITLE + '. ' + directoryLink_.pendingMessage(facts.schoolName) : '';
+  return { steps, extras: adminSetup_.setupExtras(facts), next: adminSetup_.nextStep(steps), webapp: facts.webapp, deploySteps: adminSetup_.WEBAPP_DEPLOY_STEPS, directoryReady: facts.directoryReady, neisSchool: facts.neisSchool, fresh, pending };
 }
 
 // ---- 메뉴 `처음 설정` ----
@@ -227,7 +230,7 @@ function setupRegister_(req) {
   const school = official ? directorySchoolOf_(official) : { code, name: '', region: '', kind: '', office: null };
   const done = directoryRegisterSchool_(school, auto.url, plan);
   if (done.missing) return { ok: false, error: 'not_ready', message: done.missing.map((m) => DIRECTORY_READY_NOTES[m] || '').join('\n'), state: setupStatePayload_() };
-  return { ok: done.ok, error: done.ok ? undefined : 'register', notice: done.notice, state: setupStatePayload_() };
+  return { ok: done.ok, pending: done.pending === true, error: done.ok ? undefined : 'register', notice: done.notice, state: setupStatePayload_() };
 }
 
 function setupLink_(req) {
@@ -255,9 +258,15 @@ function setupNoticeOnOpen_() {
       sheets: setupSheetsFacts_().sheets,
       registered: directoryLink_.isSchoolCode(props.getProperty(DIRECTORY_CODE_PROP)),
       teacherKey: teacherKey_.isTeacherKeyShape(props.getProperty(TEACHER_KEY_PROP)),
+      directoryPending: props.getProperty(DIRECTORY_PENDING_PROP) === '1',
     };
     if (adminSetup_.needsSetupNotice(facts)) {
       SpreadsheetApp.getActiveSpreadsheet().toast(adminSetup_.SETUP_NOTICE.message, adminSetup_.SETUP_NOTICE.title, 20);
+      return true;
+    }
+    if (adminSetup_.needsPendingNotice(facts)) {
+      // 학교 등록이 보류 중: 칠판이 예전 서버로 간다(2026-12-31 현장)
+      SpreadsheetApp.getActiveSpreadsheet().toast(directoryLink_.PENDING_OPEN_NOTICE.message, directoryLink_.PENDING_OPEN_NOTICE.title, 30);
       return true;
     }
   } catch (e) {

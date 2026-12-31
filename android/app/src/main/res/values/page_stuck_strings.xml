@@ -9,4 +9,7 @@
     <string name="page_stuck_retry">다시 시도</string>
     <string name="page_stuck_settings">연결 설정</string>
     <string name="settings_webview">이 기기의 WebView: %1$s</string>
+    <!-- 시험 화면 2판: 학교 서버 화면이 뜨지 않을 때 저장해 둔 시험 화면을 보이는 동안의 작은 단추(docs/design-board-pages.md 7-5) -->
+    <string name="offline_exam_retry">다시 연결</string>
+    <string name="offline_exam_settings">연결 설정</string>
 </resources>

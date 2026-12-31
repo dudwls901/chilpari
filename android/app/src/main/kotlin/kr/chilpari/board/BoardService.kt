@@ -17,6 +17,7 @@ import kr.chilpari.board.boot.ServiceWatchdog
 import kr.chilpari.board.bridge.BoardBridge
 import kr.chilpari.board.bridge.BridgeCore
 import kr.chilpari.board.bridge.DisplayGate
+import kr.chilpari.board.bridge.ExamSnapshotPort
 import kr.chilpari.board.bridge.InfoTokenSource
 import kr.chilpari.board.bridge.ScreenSettingsSource
 import kr.chilpari.board.host.ActivitySlot
@@ -43,6 +44,7 @@ import kr.chilpari.board.host.WebViewText
 import kr.chilpari.board.host.currentWebViewVersion
 import kr.chilpari.board.host.SoundOnlyNotifier
 import kr.chilpari.board.net.BoardLog
+import kr.chilpari.board.settings.ExamSnapshotStores
 import kr.chilpari.board.settings.PollerSettingsResult
 import kr.chilpari.board.speech.AndroidSpeech
 import kr.chilpari.board.speech.SpeechEvents
@@ -196,6 +198,12 @@ class BoardService : Service() {
      * 오버레이 호스트와 다리를 만든다(spec-poc2 3-2, 3-3). 연결 코드가 없거나 주소가 허용되지 않으면 만들지 않는다
      * (서비스는 곧 멈춘다). 서로 물려 있는 객체는 [BoardHostParts]의 참조로 잇는다. 모든 호스트 호출은 메인 스레드로 넘어간다.
      */
+    /** 시험 화면 스냅숏을 앱 전용 파일에 암호화해 둔다(시험 화면 2판). 다리 스레드에서 불리고, 쓰는 일은 작다(16000자 이하). */
+    private fun examSnapshotPort(): ExamSnapshotPort {
+        val examStore = ExamSnapshotStores.create(applicationContext)
+        return ExamSnapshotPort { text -> if (text == null) examStore.clear() else examStore.save(text) }
+    }
+
     private fun buildHost(store: kr.chilpari.board.settings.SettingsStore, log: BoardLog, main: Handler, debuggable: Boolean): BoardHostParts? {
         val serverUrl = (store.readForPoller() as? PollerSettingsResult.Ok)?.settings?.serverUrl ?: return null
         val boardUrl = BoardHostParts.boardUrl(serverUrl, debuggable) ?: return null
@@ -214,6 +222,7 @@ class BoardService : Service() {
             settings = ScreenSettingsSource { store.readForScreen() },
             log = log,
             infoToken = InfoTokenSource { (store.readForPoller() as? PollerSettingsResult.Ok)?.settings?.token },
+            examSnapshot = examSnapshotPort(),
         )
         ref.core = core
         val overlay = OverlayWebViewHost(this, BoardBridge(core), boardUrl, debuggable, scheduler, log, webDebugging = debuggable, screenPageUrl = BuildConfig.SCREEN_PAGE_URL)
