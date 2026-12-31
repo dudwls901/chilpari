@@ -226,9 +226,9 @@ class AppInfoAssemblerTest {
     fun factSourceListIsTheWholeSetOfValuesThatCanReachB4() {
         // AppFacts의 함수가 곧 B4에 나갈 수 있는 값의 전부다. 항목을 더하려면 이 목록과 화면 허용 목록을 함께 고친다.
         val names = AppFacts::class.java.declaredMethods.map { it.name }.toSet()
-        assertEquals(setOf("versionName", "androidRelease", "apiLevel", "overlayGranted", "batteryExempt", "notificationsEnabled", "voiceState", "hostMode", "mediaVolume", "notificationVolume", "appUpdate"), names)
+        assertEquals(setOf("versionName", "androidRelease", "apiLevel", "overlayGranted", "batteryExempt", "notificationsEnabled", "voiceState", "hostMode", "mediaVolume", "notificationVolume", "appUpdate", "webViewVersion", "webViewPackage"), names)
         assertEquals(
-            setOf("appVersion", "androidVersion", "overlayPermission", "notificationPermission", "soundState", "voiceState", "apiLevel", "batteryOptimizationExempt", "hostMode", "mediaVolume", "notificationVolume", "appUpdate"),
+            setOf("appVersion", "androidVersion", "overlayPermission", "notificationPermission", "soundState", "voiceState", "apiLevel", "batteryOptimizationExempt", "hostMode", "mediaVolume", "notificationVolume", "appUpdate", "webViewVersion", "webViewPackage"),
             AppInfo::class.java.declaredFields.map { it.name }.toSet(),
         )
     }

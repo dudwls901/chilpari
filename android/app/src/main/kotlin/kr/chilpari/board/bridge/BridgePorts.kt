@@ -58,6 +58,9 @@ data class AppInfo(
     val mediaVolume: String? = null,
     val notificationVolume: String? = null,
     val appUpdate: Boolean? = null,
+    /** 이 기기의 WebView 버전(예 `83.0.4103.106`)과 패키지 이름. 오래된 WebView에서 화면이 안 뜰 때 알아보는 값(2026-12-31). */
+    val webViewVersion: String? = null,
+    val webViewPackage: String? = null,
 )
 
 fun interface AppInfoPort {

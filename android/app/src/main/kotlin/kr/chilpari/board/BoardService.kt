@@ -36,6 +36,11 @@ import kr.chilpari.board.host.MainScheduler
 import kr.chilpari.board.host.MainThreadHost
 import kr.chilpari.board.host.OverlayWebViewHost
 import kr.chilpari.board.host.PageReadyTap
+import kr.chilpari.board.host.PageHealth
+import kr.chilpari.board.host.PageHealthSlot
+import kr.chilpari.board.host.PageWatch
+import kr.chilpari.board.host.WebViewText
+import kr.chilpari.board.host.currentWebViewVersion
 import kr.chilpari.board.host.SoundOnlyNotifier
 import kr.chilpari.board.net.BoardLog
 import kr.chilpari.board.settings.PollerSettingsResult
@@ -158,6 +163,7 @@ class BoardService : Service() {
         val s = store ?: return
         if (controller == null) return // 이미 끝나는 중
         ActivitySlot.setListener(null)
+        PageHealthSlot.reset()
         host?.stop()
         host = null
         speech?.shutdown()
@@ -212,6 +218,12 @@ class BoardService : Service() {
         ref.core = core
         val overlay = OverlayWebViewHost(this, BoardBridge(core), boardUrl, debuggable, scheduler, log, webDebugging = debuggable, screenPageUrl = BuildConfig.SCREEN_PAGE_URL)
         window[0] = overlay
+        // 화면이 15초 안에 pageReady를 부르지 않으면 앱 화면이 빈 화면 대신 안내를 보인다(2026-12-31 현장, PageWatch)
+        overlay.pageWatch = PageWatch(scheduler) { state ->
+            if (state == PageHealth.STUCK) log.log("page stuck webview=${WebViewText.major(currentWebViewVersion()) ?: "unknown"}")
+            PageHealthSlot.update(state)
+        }
+        PageHealthSlot.retry = { overlay.reloadBoard() }
         val controller = HostController(
             window = overlay,
             permission = AndroidOverlayPermission(this),
@@ -247,6 +259,7 @@ class BoardService : Service() {
         controller?.onDestroy()
         controller = null
         ActivitySlot.setListener(null)
+        PageHealthSlot.reset()
         host?.stop()
         host = null
         speech?.shutdown()

@@ -113,6 +113,15 @@ class BridgeArgsTest {
     }
 
     @Test
+    fun appInfoCarriesWebViewVersionAndPackage() {
+        val t = BridgeRig(info = AppInfo(webViewVersion = "83.0.4103.106", webViewPackage = "com.google.android.webview"))
+        assertTrue(JSONObject(t.bridge.getAppInfo()).similar(JSONObject("""{"webViewVersion":"83.0.4103.106","webViewPackage":"com.google.android.webview"}""")))
+        // 모양이 다른 값(괄호·줄바꿈)은 싣지 않는다
+        t.info = AppInfo(webViewVersion = "83 (beta)", webViewPackage = "a\nb")
+        assertEquals("{}", t.bridge.getAppInfo())
+    }
+
+    @Test
     fun portFailuresNeverReachTheScreen() {
         val t = BridgeRig()
         t.fake.throws = true

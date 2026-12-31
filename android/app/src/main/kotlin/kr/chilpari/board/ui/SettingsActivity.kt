@@ -507,6 +507,10 @@ class SettingsActivity : Activity(), SettingsView {
         val update = card()
         update.addView(label(R.string.update_title, TEXT_TITLE_SMALL, bold = true))
         update.addView(label(0, TEXT_SMALL, secondary = true).apply { text = getString(R.string.update_current, kr.chilpari.board.BuildConfig.VERSION_NAME) })
+        // 이 기기의 WebView(2026-12-31 현장: 관리자가 칠판 설정에서 WebView 버전을 찾지 못했다). 칠판 화면이 안 뜰 때 알려 줄 값
+        kr.chilpari.board.host.WebViewText.format(kr.chilpari.board.host.currentWebViewPackage(), kr.chilpari.board.host.currentWebViewVersion())?.let { wv ->
+            update.addView(label(0, TEXT_SMALL, secondary = true).apply { text = getString(R.string.settings_webview, wv) })
+        }
         updateStatus = label(0, TEXT_BODY, bold = true)
         update.addView(updateStatus)
         updateNote = label(0, TEXT_SMALL, secondary = true)
