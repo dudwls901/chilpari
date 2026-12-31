@@ -5,10 +5,12 @@
 //   POST {action:'neisSearch', q}                       학교 시트 메뉴: NEIS 학교기본정보 후보(최대 10곳)
 //   POST {action:'register', code, url, nonce, secret?} 학교 시트 메뉴: 등록(주소 확인 콜백 → 공개/주소 바꿈/보류)
 //   POST {action:'unregister', code, secret}            학교 시트 메뉴: 해제
+//   POST {action:'timetable', code, grade, klass, week} 학교 서버 boardInfo: 개발자 공용 NEIS 키로 학급 주간 시간표 중계(2026-12-31 결정, Neis.js)
 //
 // 규칙
 // - 목록이 두는 것은 학교 이름·NEIS 학교 코드·교육청·학교급·서버 주소·상태·시각·등록 비밀 해시뿐이다.
 //   학생 정보·보드 토큰·교사 열쇠·연결 코드는 받지도 두지도 않는다(절대 규칙 2의 예외 범위).
+//   시간표 중계는 학교 코드·학년·반·주만 받고, 가져온 시간표(공개 정보)는 캐시에만 잠깐 둔다(시트에 쓰지 않는다).
 // - 예외 문구와 요청 주소(NEIS 키 포함)는 응답·로그에 남기지 않는다. 오류는 정해진 코드 하나로만 답한다.
 // - 화면(HtmlService)을 내려 주지 않으므로 google.script.run으로 부를 수 있는 함수가 없다. 그래도 도우미 이름은 밑줄로 끝낸다.
 // - 로직은 directory/core/directory.js(→ core_generated.js, `npm run sync:core`)에 있고 여기서는 시트·캐시·네트워크만 다룬다.
@@ -37,6 +39,7 @@ function handlePost_(e) {
     if (body.action === 'neisSearch') return handleNeisSearch_(body);
     if (body.action === 'register') return handleRegister_(body);
     if (body.action === 'unregister') return handleUnregister_(body);
+    if (body.action === 'timetable') return handleTimetable_(body);
     return { ok: false, error: 'bad_request' };
   } catch (err) {
     console.error('doPost 실패');

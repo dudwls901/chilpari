@@ -177,6 +177,7 @@ function directoryRegisterSchool_(school, url, plan) {
   if (ok) {
     if (directoryLink_.isSecret(res.secret)) props.setProperty(DIRECTORY_SECRET_PROP, res.secret);
     props.setProperty(DIRECTORY_CODE_PROP, school.code);
+    neisRelayReset_(); // 주간 시간표 중계를 바로 다시 쓴다(등록 전 not_registered로 쉬던 표시를 지운다)
     const name = res.school && typeof res.school.name === 'string' && res.school.name !== '' ? res.school.name : school.name;
     if (name) props.setProperty(DIRECTORY_NAME_PROP, String(name).slice(0, 40)); // 처음 설정 창에 보일 학교 이름(공개 값)
     // 학교는 한 번만 고른다(이슈 #187): 급식·학사일정에도 이 학교를 쓴다. 다른 NEIS 학교가 저장돼 있어도 등록한 학교로 맞춘다(2026-12-24 결정).

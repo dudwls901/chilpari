@@ -329,6 +329,25 @@ export function buildWeekTimetable(weekStart, rows) {
   return out.some((d) => d.periods.length > 0) ? { status: 'ok', weekStartYmd: weekStart, days: out } : { status: 'empty', weekStartYmd: weekStart, days: [] };
 }
 
+// 그 주(월~금)의 시간표 행을 쪽마다 받아 모은다(학교 서버 Info.js와 목록 서비스의 시간표 중계가 같이 쓴다).
+// fetchParsed(url, parse): 요청해 parse(JSON 또는 null)를 돌려준다. 키가 든 주소라 부르는 쪽이 예외 문구를 남기지 않는다.
+// 전체 행이 한 쪽을 넘으면 최대 TIMETABLE_MAX_PAGES쪽까지 받고, 중간 쪽이 실패하면 일부만 보이지 않게 통째로 오류로 본다.
+// 결과: buildWeekTimetable 모양({ status: 'ok'|'empty', weekStartYmd, days }) 또는 { status: 'empty'|'error', code? }
+export function collectWeekTimetable(fetchParsed, cfg, kind, weekStart, grade, klass) {
+  const rows = [];
+  let raw = 0;
+  for (let page = 1; page <= TIMETABLE_MAX_PAGES; page++) {
+    const url = buildTimetableUrl(cfg, kind, weekStart, grade, klass, page);
+    if (url === null) return { status: 'error' };
+    const r = fetchParsed(url, (json) => parseTimetableResponse(json, kind));
+    if (!r || r.status !== 'ok') return page === 1 && r ? { status: r.status, code: r.code } : { status: 'error' };
+    rows.push(...r.rows);
+    raw += r.rawCount;
+    if (!timetableNeedsNextPage(raw, r.total, page) || r.rawCount === 0) break;
+  }
+  return buildWeekTimetable(weekStart, rows);
+}
+
 // 학교기본정보 응답에서 학교급 글자를 읽는다. 못 읽으면 null.
 export function parseSchoolKind(json) {
   const found = parseSchoolResponse(json);
@@ -382,7 +401,7 @@ export const SCHOOL_SEARCH_NOTICE = Object.freeze({
   empty_query: { title: '학교 이름을 입력하세요', message: '학교 이름이 비어 있습니다. 이름의 일부만 입력해도 됩니다 (예: 가나다초).' },
   empty: { title: '찾은 학교가 없습니다', message: '입력한 이름으로 찾은 학교가 없습니다. 이름의 일부만 입력하거나 띄어쓰기를 바꿔 다시 시도해 보세요.' },
   too_many: { title: '학교가 너무 많습니다', message: `검색된 학교가 ${MAX_SCHOOL_CANDIDATES}곳을 넘습니다. 학교 이름을 더 구체적으로 입력해 다시 시도해 주세요 (예: 지역 이름까지 붙여서).` },
-  bad_key: { title: '인증키를 확인해 주세요', message: '인증키가 올바르지 않다고 나옵니다. 저장하지 않았습니다. NEIS 교육정보 개방 포털의 인증키를 확인해 메뉴 `NEIS 인증키 넣기 (선택, 시간표용)`로 다시 넣어 주세요. 인증키가 없어도 급식·학사일정은 나옵니다.' },
+  bad_key: { title: '인증키를 확인해 주세요', message: '인증키가 올바르지 않다고 나옵니다. 저장하지 않았습니다. NEIS 교육정보 개방 포털의 인증키를 확인해 메뉴 `NEIS 인증키 넣기 (선택, 보통 필요 없음)`로 다시 넣어 주세요. 인증키가 없어도 급식·학사일정·주간 시간표는 나옵니다.' },
   error: { title: '학교를 찾지 못했습니다', message: 'NEIS에서 학교 정보를 가져오지 못했습니다. 잠시 뒤 다시 시도해 주세요.' },
   bad_choice: { title: '저장하지 않았습니다', message: '번호를 잘못 입력했습니다. 목록에 있는 번호 하나만 입력해 주세요. 처음부터 다시 시도해 주세요.' },
 });
@@ -422,10 +441,14 @@ export function buildInfo(todayYmd, meal, schedule, timetable) {
 }
 
 export const TIMETABLE_STATUSES = Object.freeze(['ok', 'empty', 'error', 'unsupported', 'none', 'no_key']);
+// 시간표를 어느 키로 가져왔나 (2026-12-31 결정): school = 학교가 넣은 인증키로 학교 서버가 직접, operator = 개발자 공용 키로 목록 서비스가 중계
+export const TIMETABLE_SOURCES = Object.freeze(['school', 'operator']);
 
 // 시간표(주간)를 보드에 보낼 모양으로 줄인다:
 //   { status, days: [{ ymd, periods: [{ period, subject }] }], weekStartYmd?, weekOffset?, updatedYmd?, updatedHm?, code? }
-// status: ok(표시) / empty(내용 없음) / error(가져오지 못함) / unsupported(학교급 미지원) / none(학급을 모름) / no_key(인증키가 없어 부르지 않음, 이슈 #187)
+// status: ok(표시) / empty(내용 없음) / error(가져오지 못함) / unsupported(학교급 미지원) / none(학급을 모름)
+//   / no_key(학교 인증키가 없고 개발자 공용 키 중계도 쓸 수 없어 부르지 않음: 목록 서비스에 학교가 공개 등록돼 있지 않음. 이슈 #187, 2026-12-31)
+// source(선택): ok·empty일 때만 TIMETABLE_SOURCES 중 하나를 싣는다(진단 화면용).
 // days는 ok일 때만 채우고(월~금 최대 5일), 어느 날에도 교시가 없으면 empty로 바꾼다. weekStartYmd는 월요일일 때만, weekOffset은 -26~26 정수일 때만 싣는다.
 export function buildTimetable(t) {
   if (!t || typeof t !== 'object' || !TIMETABLE_STATUSES.includes(t.status)) return { status: 'none', days: [] };
@@ -441,6 +464,7 @@ export function buildTimetable(t) {
   const out = { status, days: status === 'ok' ? days : [] };
   if (isMondayYmd(t.weekStartYmd)) out.weekStartYmd = t.weekStartYmd;
   if (Number.isInteger(t.weekOffset) && Math.abs(t.weekOffset) <= MAX_WEEK_OFFSET) out.weekOffset = t.weekOffset + 0;
+  if ((status === 'ok' || status === 'empty') && TIMETABLE_SOURCES.includes(t.source)) out.source = t.source;
   if (status === 'ok') {
     if (isYmd(t.updatedYmd)) out.updatedYmd = t.updatedYmd;
     if (typeof t.updatedHm === 'string' && /^\d{2}:\d{2}$/.test(t.updatedHm)) out.updatedHm = t.updatedHm;
@@ -498,7 +522,7 @@ export function timetableState(info) {
   const t = info && typeof info === 'object' ? info.timetable : null;
   if (!t || typeof t !== 'object' || !TIMETABLE_STATUSES.includes(t.status)) return null;
   const b = buildTimetable(t);
-  return { status: b.status, code: b.code ?? null };
+  return { status: b.status, code: b.code ?? null, source: b.source ?? null };
 }
 
 // 시간표 아래 한 줄: "NEIS 시간표 · 갱신 09:30 · 실제와 다를 수 있음"
@@ -608,21 +632,33 @@ const PROBE_TEXT = Object.freeze({
 const shapeText = (saved, shapeOk) => (!saved ? '없음' : shapeOk ? '저장됨 (모양 맞음)' : '저장됨 (모양이 맞지 않음)');
 const probeText = (p) => (p ? `${PROBE_TEXT[p.kind] ?? PROBE_TEXT.network}${p.code ? ` [${p.code}]` : ''}` : '요청하지 않음');
 
+// 주간 시간표 한 줄 (2026-12-31 결정: 학교 키가 있으면 학교 키, 없으면 목록 서비스가 개발자 공용 키로 중계)
+// relay: 'ready'(학교가 목록에 등록돼 있고 목록 서비스 주소가 있음) | 'not_registered'(등록 기록이 없거나 다른 학교) | 'off'(목록 서비스 주소 없음)
+export function timetableSourceLine(keyOk, relay) {
+  if (keyOk) return '주간 시간표: 학교 인증키로 가져옴';
+  if (relay === 'ready') return '주간 시간표: 개발자 공용 키로 가져옴 (목록 서비스가 학교 코드·학년·반·주만 받아 대신 가져옵니다)';
+  if (relay === 'not_registered') return '주간 시간표: 나오지 않음 (학교 등록이 필요합니다: 메뉴 `처음 설정`의 학교 등록)';
+  return `주간 시간표: 나오지 않음 (목록 서비스 준비 전입니다. 학교 인증키를 넣으면 나옵니다: 메뉴 \`${NEIS_KEY_MENU}\`)`;
+}
+
+// 시트 메뉴 이름 (server/Setup.js와 같아야 한다. 시험이 확인한다)
+export const NEIS_KEY_MENU = 'NEIS 인증키 넣기 (선택, 보통 필요 없음)';
+
 // s: { keySaved, keyShapeOk, officeSaved, officeShapeOk, schoolSaved, schoolShapeOk, meal, schedule(probeStatus 결과 또는 null),
-//      cacheHit, cooling, lastGoodMeal, lastGoodSchedule }  모두 불리언 또는 null이다. 값 자체(키·코드)는 받지 않는다.
+//      cacheHit, cooling, lastGoodMeal, lastGoodSchedule, relay(timetableSourceLine의 relay) }  값 자체(키·코드)는 받지 않는다.
 export function neisStatusText(s) {
   const yesNo = (b) => (b ? '있음' : '없음');
-  // 인증키는 선택이다(이슈 #187): 없거나 모양이 틀리면 키 없이 부르고(급식·학사일정), 주간 시간표만 숨긴다.
+  // 인증키는 선택이고 보통 필요 없다(이슈 #187, 2026-12-31): 없거나 모양이 틀리면 급식·학사일정은 키 없이, 주간 시간표는 목록 서비스 중계로.
   const keyOk = Boolean(s.keySaved && s.keyShapeOk);
   const lines = [
-    `인증키: ${s.keySaved ? shapeText(true, s.keyShapeOk) : '없음 (선택: 주간 시간표에만 필요합니다. 급식·학사일정은 키 없이 나옵니다)'}`,
+    `인증키: ${s.keySaved ? shapeText(true, s.keyShapeOk) : '없음 (선택: 보통 필요 없습니다. 급식·학사일정은 키 없이, 주간 시간표는 개발자 공용 키로 나옵니다)'}`,
     `교육청 코드: ${shapeText(s.officeSaved, s.officeShapeOk)}`,
     `학교 코드: ${shapeText(s.schoolSaved, s.schoolShapeOk)}`,
   ];
   const ready = s.officeSaved && s.officeShapeOk && s.schoolSaved && s.schoolShapeOk;
   if (!ready) lines.push('NEIS 요청: 하지 않음 (학교가 정해지지 않았습니다. 메뉴 `처음 설정`에서 학교 등록을 하면 저장됩니다)');
   lines.push(`급식 요청: ${probeText(s.meal)}`, `학사일정 요청: ${probeText(s.schedule)}`);
-  lines.push(keyOk ? '주간 시간표: 인증키로 가져옴' : '주간 시간표: 인증키가 있어야 나옵니다 (메뉴 `NEIS 인증키 넣기 (선택, 시간표용)`)');
+  lines.push(timetableSourceLine(keyOk, s.relay));
   lines.push(
     `캐시: 오늘 값이 ${s.cacheHit ? '캐시에 있음 (보드는 이 값을 씀)' : '캐시에 없음'}`,
     `실패 뒤 쉬는 중(5분): ${s.cooling ? '예 (이 동안 보드는 마지막 성공값을 씀)' : '아니오'}`,

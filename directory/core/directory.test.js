@@ -287,3 +287,25 @@ test('kstIso / kstYmd / staleRateKeys', () => {
   assert.equal(d.kstYmd(ms), '20261222');
   assert.deepEqual(d.staleRateKeys(['RATE_W_20261221_1234567', 'RATE_W_20261222', 'RATE_N_20261220', 'NEIS_API_KEY'], '20261222'), ['RATE_W_20261221_1234567', 'RATE_N_20261220']);
 });
+
+// ---------- 주간 시간표 중계 (2026-12-31 결정) ----------
+test('kstYmdh / timetableRateKeys: 한국 시간 한 시간 단위', () => {
+  const ms = Date.UTC(2026, 11, 21, 15, 5, 3); // 한국 12월 22일 0시 5분
+  assert.equal(d.kstYmdh(ms), '2026122200');
+  assert.deepEqual(d.timetableRateKeys('1234567', ms).map((k) => k.key), ['TTR_2026122200_1234567', 'TTR_2026122200']);
+});
+
+test('publicSchool: 공개 항목(검색 줄)에 있는 코드만, 학교급은 목록 값', () => {
+  const index = d.buildIndex([entry('1234567', U1, 'public'), entry('7654321', U2, 'pending'), entry('1111111', U3, 'removed')]);
+  assert.deepEqual(d.publicSchool(index, '1234567'), { code: '1234567', kind: '중학교' });
+  for (const code of ['7654321', '1111111', '0000000']) assert.equal(d.publicSchool(index, code), null, code);
+  assert.equal(d.publicSchool(null, '1234567'), null);
+});
+
+test('officeFromSchoolInfo: 그 학교 코드의 교육청 코드만', () => {
+  const info = (rows) => ({ schoolInfo: [{ head: [{ list_total_count: rows.length }, { RESULT: { CODE: 'INFO-000' } }] }, { row: rows }] });
+  const row = (code, office) => ({ ATPT_OFCDC_SC_CODE: office, ATPT_OFCDC_SC_NM: 'OO교육청', SD_SCHUL_CODE: code, SCHUL_NM: '샘플중학교', SCHUL_KND_SC_NM: '중학교' });
+  assert.equal(d.officeFromSchoolInfo(info([row('7654321', 'Y11'), row('1234567', 'Z99')]), '1234567'), 'Z99');
+  assert.equal(d.officeFromSchoolInfo(info([row('7654321', 'Y11')]), '1234567'), null);
+  assert.equal(d.officeFromSchoolInfo(null, '1234567'), null);
+});

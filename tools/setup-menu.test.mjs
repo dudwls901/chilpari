@@ -13,7 +13,7 @@ test('onOpen: 메뉴 "칠팔이"는 맨 위가 처음 설정이고, 관리자 �
   assert.deepEqual(t.menus, [{ title: '칠팔이', items: [
     ['처음 설정', 'menuSetup'], ['도움말 (설치 안내)', 'menuHelp'],
     ['---'],
-    ['명단 등록', 'menuRosterDialog'], ['가명 명단 만들기', 'menuPseudonymRoster'], ['학교 등록', 'menuDirectoryRegister'], ['교사용 링크 복사', 'menuTeacherLink'], ['교시 시간 설정', 'menuBellSchedule'], ['NEIS 인증키 넣기 (선택, 시간표용)', 'menuNeisSetup'],
+    ['명단 등록', 'menuRosterDialog'], ['가명 명단 만들기', 'menuPseudonymRoster'], ['학교 등록', 'menuDirectoryRegister'], ['교사용 링크 복사', 'menuTeacherLink'], ['교시 시간 설정', 'menuBellSchedule'], ['NEIS 인증키 넣기 (선택, 보통 필요 없음)', 'menuNeisSetup'],
     ['---'],
     ['칠판 연결 기록 보기', 'menuPairLog'], ['NEIS 상태 확인', 'menuNeisStatus'], ['화면 자동 업데이트 켜기·끄기', 'menuScreenUpdate'], ['서버 업데이트', 'menuServerUpdate'], ['데이터 이전', 'menuHandover'],
     ['---'],

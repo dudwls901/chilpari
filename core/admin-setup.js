@@ -63,7 +63,7 @@ export function setupExtras(f) {
   const facts = f && typeof f === 'object' ? f : {};
   return [
     { id: 'bells', title: '교시 시간 (선택)', done: facts.bells === true, detail: facts.bells === true ? '저장됨' : '칠판에 지금 몇 교시인지 보입니다' },
-    { id: 'neisKey', title: 'NEIS 인증키 (선택, 시간표용)', done: facts.neisKey === true, detail: facts.neisKey === true ? '저장됨 · 주간 시간표 나옴' : '급식·학사일정은 키 없이 나옵니다. 주간 시간표만 키가 필요합니다 (메뉴 `NEIS 인증키 넣기`)' },
+    { id: 'neisKey', title: 'NEIS 인증키 (선택, 보통 필요 없음)', done: facts.neisKey === true, detail: facts.neisKey === true ? '저장됨 · 주간 시간표를 학교 인증키로 가져옴' : '보통 필요 없습니다. 급식·학사일정·주간 시간표가 키 없이 나옵니다 (주간 시간표는 개발자 공용 키)' },
   ];
 }
 

@@ -4,6 +4,7 @@
 
 - 두는 것: 학교 이름, NEIS 학교 코드, 교육청, 학교급, 학교 서버 주소, 상태(`공개`/`보류`/`해제`), 등록·확인 시각, 등록 비밀 **해시**.
 - 두지 않는 것: 학생 정보, 호출, 보드 토큰, 교사 열쇠, 연결 코드(절대 규칙 2의 예외 범위). 이 서비스가 멈춰도 이미 연결된 칠판은 영향이 없다(목록은 연결할 때만 쓴다).
+- 주간 시간표 중계(2026-12-31 결정): 학교가 NEIS 인증키를 넣지 않아도 주간 시간표가 나오도록, 학교 서버가 보낸 학교 코드·학년·반·주로 운영자 NEIS 키를 써 시간표를 가져와 준다. 결과(공개 정보)는 캐시에만 둔다. 이 서비스가 멈추면 키 없는 학교의 칠판에서 새 주 시간표만 안 나온다(학교 서버가 마지막 성공값을 쓴다).
 - 학교 서버(`server/`)와 섞지 않는다. 학교 서버는 `server/Directory.js`의 `DIRECTORY_URL` 한 줄로만 이 서비스를 안다.
 
 ## 파일
@@ -11,12 +12,12 @@
 | 파일 | 내용 |
 |---|---|
 | `appsscript.json` | 시간대 `Asia/Seoul`, V8, 웹앱 `executeAs: USER_DEPLOYING`(나로 실행), `access: ANYONE_ANONYMOUS`(모든 사용자, 로그인 없이) |
-| `Code.js` | `doGet`(검색), `doPost`(`neisSearch`·`register`·`unregister`), 주소 확인 콜백, 하루 빈도 제한 |
+| `Code.js` | `doGet`(검색), `doPost`(`neisSearch`·`register`·`unregister`·`timetable`), 주소 확인 콜백, 하루 빈도 제한 |
 | `Store.js` | 목록 시트(탭 `학교`) 읽기·쓰기, 검색 캐시(조각, 6시간) |
-| `Neis.js` | 운영자 NEIS 인증키로 학교 공식 정보(후보 찾기, 코드로 찾기) |
+| `Neis.js` | 운영자 NEIS 인증키로 학교 공식 정보(후보 찾기, 코드로 찾기)와 주간 시간표 중계(`handleTimetable_`) |
 | `Menu.js` | 운영자 시트 메뉴 `칠팔이 목록`: 초기화, NEIS 인증키 넣기, 보류 목록 보기, 보류 승인, 검색 캐시 다시 만들기(시트 주인만) |
 | `core/directory.js` | 순수 로직(검색, 등록 규칙, 해제, 보류 승인, 빈도 제한, 캐시 조각). `node:test`로 시험(`core/directory.test.js`) |
-| `core_generated.js` | **자동 생성, 직접 고치지 않는다.** `npm run sync:core`가 `directory/core/*.js`와 그 파일이 부르는 `core/` 파일(`directory-link`, `token`, `neis`)을 묶는다 |
+| `core_generated.js` | **자동 생성, 직접 고치지 않는다.** `npm run sync:core`가 `directory/core/*.js`와 그 파일이 부르는 `core/` 파일(`directory-link`, `token`, `neis`, `neis-relay`)을 묶는다 |
 | `.claspignore` | `clasp push`에 `appsscript.json`과 이 폴더 바로 아래 `.js`만 올린다(`core/`·README 제외) |
 
 ## API (앱·학교 서버가 따르는 계약)
@@ -59,6 +60,20 @@
 
 - 같은 코드의 `공개`·`보류` 줄 중 비밀이 맞는 줄을 `해제`로. 응답 `{ ok: true, state: 'removed' }`, 오류 `not_found`, `bad_secret`, `busy`, `bad_request`.
 
+### `POST {action:'timetable', code, grade, klass, week}` — 학교 서버 `boardInfo` (2026-12-31)
+
+학교에 NEIS 인증키가 없을 때 학교 서버가 부른다(`server/Info.js` `neisRelayWeek_`). 규칙은 `core/neis-relay.js`(표 시험 있음).
+
+1. 모양 검사: `code` 숫자 7자리, `grade` 1~6 정수, `klass` 1~99 정수, `week` 월요일 `YYYYMMDD`이고 오늘 주에서 앞뒤 27주 안. 아니면 `bad_request`. 다른 칸은 버린다.
+2. 목록에 **공개**로 있는 학교 코드만. 아니면 `not_registered`(학교 서버는 시간표를 숨기고 10분 뒤 다시 묻는다).
+3. 학교급은 목록 항목 값. 시간표를 지원하지 않는 학교급이면 `{ ok: true, status: 'unsupported' }`.
+4. 학급·주 캐시(6시간, 빈 시간표 10분)가 있으면 그것. 그 학급·주가 실패 뒤 쉬는 중(5분)이면 `{ ok: true, status: 'error' }`.
+5. 빈도 제한(캐시 계수, 한 시간): 같은 코드 150번, 전체 1500번 → `busy`. 캐시 적중은 세지 않는다.
+6. 운영자 키(`NEIS_API_KEY`)가 없으면 `neis_error`. 교육청 코드는 NEIS 학교기본정보에서(6시간 캐시). NEIS 시간표(학교급별 주소, 월~금, 쪽 넘김 최대 3쪽)를 받는다.
+
+- 응답: `{ ok: true, status: 'ok', weekStartYmd, days: [{ ymd, periods: [{ period, subject }] }] }`, `{ ok: true, status: 'empty', weekStartYmd }`, `{ ok: true, status: 'unsupported' }`, `{ ok: true, status: 'error', code? }`(`code`는 `ERROR-336` 같은 NEIS 결과 코드 모양일 때만).
+- 키·요청 주소·예외 문구는 응답·로그에 없다. 시트에는 아무것도 쓰지 않는다.
+
 ## 운영자 배포 절차
 
 운영자 계정은 학교 계정과 분리하고 2단계 인증을 켠다. 목록 서비스 주소는 **공개 값**이지만, 학교 시트·스크립트 주소와 섞이지 않게 채팅에 붙이지 않는다.
@@ -92,6 +107,6 @@ clasp create-deployment --description "목록 v1"                     # 첫 배�
 ### 운영 메모
 
 - 보류는 같은 학교를 다른 주소로 올리려는 경우다. 학교에 확인한 뒤 `보류 승인`(행 번호)으로 공개하면 같은 학교의 예전 공개 줄은 `해제`된다. 시트를 손으로 고쳤으면 `검색 캐시 다시 만들기`를 누른다(아니면 최대 6시간 뒤 반영).
-- 빈도 제한 계수는 Script Properties `RATE_W_<날짜>…`, `RATE_N_<날짜>`에 하루 단위로 두고 지난 날의 것은 다음 요청 때 지운다.
-- 할당량(개인 gmail): UrlFetch 하루 20,000번(등록 1번에 확인 1번 + NEIS 0~1번), 동시 실행 30. 검색은 캐시 읽기만 한다. 자세한 것은 spec 8-4.
+- 빈도 제한 계수는 Script Properties `RATE_W_<날짜>…`, `RATE_N_<날짜>`에 하루 단위로 두고 지난 날의 것은 다음 요청 때 지운다. 시간표 중계의 계수는 캐시 `TTR_<한국 날짜·시>…`(1시간).
+- 할당량(개인 gmail): UrlFetch 하루 20,000번(등록 1번에 확인 1번 + NEIS 0~1번, 시간표 중계는 학급·주 하나에 6시간마다 1번), 동시 실행 30. 검색은 캐시 읽기만 한다. 자세한 것은 spec 8-4.
 - 실제 배포의 응답 시간·리다이렉트 동작, 학교 서버 → 목록 POST가 리다이렉트를 따라 JSON을 받는지는 아직 확인하지 않았다(`needs-device-test`).
