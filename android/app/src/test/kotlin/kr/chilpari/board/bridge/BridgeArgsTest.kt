@@ -8,20 +8,20 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 표면(열두 개만)과 인자 검사 표. */
+/** 표면(열세 개만)과 인자 검사 표. */
 class BridgeArgsTest {
     private val validText = "별하율 학생, 과학실로 오세요."
 
     @Test
-    fun exposesExactlyTwelveAnnotatedFunctions() {
+    fun exposesExactlyThirteenAnnotatedFunctions() {
         val methods = BoardBridge::class.java.declaredMethods.filter { java.lang.reflect.Modifier.isPublic(it.modifiers) }
         val annotated = methods.filter { it.isAnnotationPresent(android.webkit.JavascriptInterface::class.java) }.map { it.name }.toSet()
         val expected = setOf(
             "getSettings", "pageReady", "takeEvents", "reportShown", "saveShownSeq", "resetCursor",
-            "speak", "stopSpeech", "setCallVisible", "getAppInfo", "getInfoToken", "openSettings",
+            "speak", "stopSpeech", "setCallVisible", "getAppInfo", "getInfoToken", "openSettings", "saveExamSnapshot",
         )
         assertEquals(expected, annotated)
-        assertEquals("공개 함수는 모두 주석이 붙은 열두 개뿐", 12, methods.size)
+        assertEquals("공개 함수는 모두 주석이 붙은 열세 개뿐", 13, methods.size)
     }
 
     @Test

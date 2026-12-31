@@ -99,7 +99,8 @@ class BridgeRig(
     val speech = FakeSpeech()
     val host = FakeHost()
     val logs = mutableListOf<String>()
-    val core = BridgeCore(poller, gate, speech, host, { info }, { screen }, BoardLog { logs.add(it) }, InfoTokenSource { if (infoTokenThrows) throw IllegalStateException("store") else infoToken })
+    val snapshots = mutableListOf<String?>()
+    val core = BridgeCore(poller, gate, speech, host, { info }, { screen }, BoardLog { logs.add(it) }, InfoTokenSource { if (infoTokenThrows) throw IllegalStateException("store") else infoToken }, ExamSnapshotPort { snapshots.add(it) })
     val bridge = BoardBridge(core)
     val fake: FakePollerPort get() = poller as FakePollerPort
 }

@@ -115,3 +115,11 @@ class BoardPollerPort(private val poller: BoardPoller) : PollerPort {
 
     override fun confirmDrawn(callId: String): ConfirmResult = poller.onDrawConfirmed(callId)
 }
+
+/**
+ * 시험 화면 스냅숏을 앱 전용 저장소에 두는 자리(시험 화면 2판, docs/design-board-pages.md 7-5). [text]가 null이면 지운다.
+ * 결시생 이름이 들어 있으므로 구현은 암호화해 두고(백업 제외) 내용을 로그에 남기지 않는다. 검사는 [ExamSnapshotRules]가 먼저 한다.
+ */
+fun interface ExamSnapshotPort {
+    fun save(text: String?)
+}
