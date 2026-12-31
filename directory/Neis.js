@@ -58,3 +58,93 @@ function neisLookup_(code) {
   const school = found.schools.find((s) => s.code === code);
   return school ? { ok: true, school } : { ok: false, error: 'not_found' };
 }
+
+// ---- 주간 시간표 중계 (2026-12-31 사용자 결정, core/neis-relay.js) ----
+// 학교가 NEIS 인증키를 넣지 않아도 주간 시간표가 나오도록, 학교 서버(boardInfo)가 학교 코드·학년·반·주만 보내면 운영자 키로 대신 가져온다.
+// - 목록에 공개 등록된 학교만(아니면 not_registered). 교육청 코드는 NEIS 학교기본정보에서, 학교급은 목록 항목에서 정한다(학교가 보낸 값을 믿지 않는다).
+// - 결과는 학급·주마다 6시간 캐시(빈 시간표는 10분). NEIS가 실패하면 그 학급·주만 5분 쉰다(그동안 error, 학교 서버가 마지막 성공값을 쓴다).
+// - 캐시에 없어 NEIS를 부를 때만 빈도 제한을 센다(학교 하나 한 시간 150번, 전체 한 시간 1500번, 캐시 계수라 대략). 넘으면 busy.
+// - 응답·로그에 키·요청 주소·예외 문구를 쓰지 않는다. 시트에는 아무것도 쓰지 않는다.
+const TT_CACHE_PREFIX = 'TT_';
+const TT_FAIL_PREFIX = 'TTF_';
+const TT_OFFICE_PREFIX = 'NO_'; // 학교 코드 → 교육청 코드
+const TT_CACHE_SEC = 21600;
+const TT_EMPTY_SEC = 600;
+const TT_FAIL_SEC = 300;
+const TT_RATE_SEC = 3600;
+
+function handleTimetable_(body) {
+  const v = neisRelay_.validateRelayRequest(body, directory_.kstYmd(nowMs_()));
+  if (!v.ok) return v;
+  const req = v.req;
+  const school = directory_.publicSchool(readIndex_(), req.code);
+  if (school === null) return { ok: false, error: 'not_registered' };
+  const kind = neis_.timetableEndpoint(school.kind) === null ? null : school.kind;
+  if (kind === null) return neisRelay_.relayReply({ status: 'unsupported' }, req.week);
+
+  const cache = CacheService.getScriptCache();
+  const id = neisRelay_.relayCacheId(req);
+  const hit = ttSafe_(() => cache.get(TT_CACHE_PREFIX + id));
+  if (hit) {
+    try {
+      return JSON.parse(hit);
+    } catch (e) {
+      // 깨졌으면 다시 가져온다
+    }
+  }
+  if (ttSafe_(() => cache.get(TT_FAIL_PREFIX + id)) !== null) return neisRelay_.relayReply({ status: 'error' }, req.week);
+  if (!ttRateHit_(cache, directory_.timetableRateKeys(req.code, nowMs_()))) return { ok: false, error: 'busy' };
+
+  const key = neisKey_();
+  if (key === null) return { ok: false, error: 'neis_error' };
+  const office = ttOffice_(cache, key, req.code);
+  if (office === null) {
+    ttSafe_(() => cache.put(TT_FAIL_PREFIX + id, '1', TT_FAIL_SEC));
+    return neisRelay_.relayReply({ status: 'error' }, req.week);
+  }
+  const week = neis_.collectWeekTimetable(ttFetchParsed_, { key, office, school: req.code }, kind, req.week, req.grade, req.klass);
+  const reply = neisRelay_.relayReply(week, req.week);
+  if (reply.status === 'error') {
+    ttSafe_(() => cache.put(TT_FAIL_PREFIX + id, '1', TT_FAIL_SEC));
+    return reply;
+  }
+  ttSafe_(() => cache.put(TT_CACHE_PREFIX + id, JSON.stringify(reply), reply.status === 'ok' ? TT_CACHE_SEC : TT_EMPTY_SEC));
+  return reply;
+}
+
+// 학교 코드의 교육청 코드(6시간 캐시). 못 찾으면 null
+function ttOffice_(cache, key, code) {
+  const hit = ttSafe_(() => cache.get(TT_OFFICE_PREFIX + code));
+  if (neis_.isOfficeCode(hit)) return hit;
+  const office = directory_.officeFromSchoolInfo(neisFetchJson_(directory_.buildSchoolByCodeUrl(key, code)), code);
+  if (office !== null) ttSafe_(() => cache.put(TT_OFFICE_PREFIX + code, office, TT_CACHE_SEC));
+  return office;
+}
+
+// core/neis.js collectWeekTimetable이 부르는 요청 함수. 실패는 parse(null)
+function ttFetchParsed_(url, parse) {
+  return parse(neisFetchJson_(url));
+}
+
+// 한 시간 계수(캐시). 넘었으면 false. 잠그지 않으므로 동시에 오면 조금 더 셀 수 있다(대략의 보호).
+function ttRateHit_(cache, keys) {
+  try {
+    const got = cache.getAll(keys.map((k) => k.key));
+    if (!directory_.rateAllowed(keys, got)) return false;
+    const put = {};
+    keys.forEach(({ key }) => { put[key] = String((Number(got[key]) || 0) + 1); });
+    cache.putAll(put, TT_RATE_SEC);
+    return true;
+  } catch (e) {
+    return true; // 캐시가 고장이면 막지 않는다(NEIS 쪽 한도와 실패 쉼이 남는다)
+  }
+}
+
+function ttSafe_(fn) {
+  try {
+    const v = fn();
+    return v === undefined ? null : v;
+  } catch (e) {
+    return null;
+  }
+}

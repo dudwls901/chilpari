@@ -192,6 +192,93 @@ test('운영자 메뉴: NEIS 인증키는 모양이 맞을 때만 저장하고 �
   assert.ok(!JSON.stringify(t.alerts).includes(NEIS_KEY));
 });
 
+// ---------- 주간 시간표 중계 (2026-12-31 결정, core/neis-relay.js) ----------
+const W = '20261221'; // nowMs_(2026-12-22 한국 9시, 화)가 든 주의 월요일
+const TT_BODY = { action: 'timetable', code: '1234567', grade: 2, klass: 3, week: W };
+const ttRows = (u) => ({ misTimetable: [{ head: [{ list_total_count: 2 }, { RESULT: { CODE: 'INFO-000' } }] }, { row: [
+  { ALL_TI_YMD: new URL(u).searchParams.get('TI_FROM_YMD'), PERIO: '1', ITRT_CNTNT: '가명국어' },
+  { ALL_TI_YMD: new URL(u).searchParams.get('TI_FROM_YMD'), PERIO: '2', ITRT_CNTNT: '가명수학' },
+] }] });
+// 학교기본정보와 시간표를 주소로 가른다
+const neisBoth = (tt = ttRows) => (u) => (u.includes('/schoolInfo') ? neisOk([neisRow(new URL(u).searchParams.get('SD_SCHUL_CODE') ?? '1234567')]) : tt(u));
+function registered(opts = {}) {
+  const m = make({ servers: { [U1]: nonce('a') }, neis: neisBoth(opts.tt), ...opts });
+  assert.equal(m.post({ action: 'register', code: '1234567', url: U1, nonce: nonce('a') }).state, 'public');
+  m.t.fetched.length = 0;
+  return m;
+}
+const ttFetches = (t) => t.fetched.filter((u) => u.includes('Timetable'));
+
+test('시간표 중계: 공개 등록된 학교면 운영자 키로 그 주를 가져와 시간표 칸만 준다', () => {
+  const { post, t } = registered();
+  const r = post(TT_BODY);
+  assert.deepEqual(r, { ok: true, status: 'ok', weekStartYmd: W, days: [
+    { ymd: W, periods: [{ period: 1, subject: '가명국어' }, { period: 2, subject: '가명수학' }] },
+    ...['20261222', '20261223', '20261224', '20261225'].map((ymd) => ({ ymd, periods: [] })),
+  ] });
+  const q = new URL(ttFetches(t)[0]).searchParams;
+  assert.equal(new URL(ttFetches(t)[0]).pathname, '/hub/misTimetable', '학교급은 목록 항목 값(중학교)');
+  assert.equal(q.get('KEY'), NEIS_KEY);
+  assert.equal(q.get('ATPT_OFCDC_SC_CODE'), 'Z99', '교육청 코드는 NEIS 학교기본정보에서');
+  assert.equal(q.get('SD_SCHUL_CODE'), '1234567');
+  assert.equal(q.get('GRADE'), '2');
+  assert.equal(q.get('CLASS_NM'), '3');
+  assert.equal(q.get('TI_FROM_YMD'), W);
+  assert.ok(!JSON.stringify(r).includes(NEIS_KEY) && !JSON.stringify(t.events).includes(NEIS_KEY), '키는 응답·로그에 없다');
+});
+
+test('시간표 중계: 같은 학급·주는 캐시(NEIS 다시 안 부름), 교육청 코드도 캐시', () => {
+  const { post, t } = registered();
+  post(TT_BODY);
+  const n = t.fetched.length;
+  post(TT_BODY);
+  assert.equal(t.fetched.length, n);
+  post({ ...TT_BODY, klass: 4 });
+  assert.equal(ttFetches(t).length, 2);
+  assert.equal(t.fetched.filter((u) => u.includes('/schoolInfo')).length, 1, '교육청 코드는 한 번만 찾는다');
+});
+
+test('시간표 중계: 목록에 공개 등록되지 않은 학교는 not_registered이고 NEIS를 부르지 않는다', () => {
+  const { post, t } = make({ neis: neisBoth() });
+  assert.deepEqual(post(TT_BODY), { ok: false, error: 'not_registered' });
+  assert.equal(t.fetched.length, 0);
+});
+
+test('시간표 중계: 모양·범위가 틀리면 bad_request (표)', () => {
+  const { post, t } = registered();
+  for (const bad of [{ ...TT_BODY, code: '123' }, { ...TT_BODY, grade: 0 }, { ...TT_BODY, week: '20261222' }, { ...TT_BODY, week: '20280103' }]) {
+    assert.deepEqual(post(bad), { ok: false, error: 'bad_request' }, JSON.stringify(bad));
+  }
+  assert.equal(t.fetched.length, 0);
+});
+
+test('시간표 중계: NEIS 오류면 error와 코드, 그 학급·주만 5분 쉰다. 데이터 없음은 empty', () => {
+  const { post, t } = registered({ tt: () => ({ RESULT: { CODE: 'ERROR-336', MESSAGE: '비밀 문구' } }) });
+  assert.deepEqual(post(TT_BODY), { ok: true, status: 'error', code: 'ERROR-336' });
+  const n = ttFetches(t).length;
+  assert.deepEqual(post(TT_BODY), { ok: true, status: 'error' });
+  assert.equal(ttFetches(t).length, n, '쉬는 동안 부르지 않는다');
+  const e = registered({ tt: () => ({ RESULT: { CODE: 'INFO-200' } }) });
+  assert.deepEqual(e.post(TT_BODY), { ok: true, status: 'empty', weekStartYmd: W });
+});
+
+test('시간표 중계: 운영자 키가 없으면 neis_error', () => {
+  const { post, t } = registered();
+  delete t.props.NEIS_API_KEY;
+  assert.deepEqual(post(TT_BODY), { ok: false, error: 'neis_error' });
+});
+
+test('시간표 중계: 학교 하나 한 시간 빈도 제한을 넘으면 busy (캐시 적중은 세지 않는다)', () => {
+  const { post, t } = registered();
+  t.cache['TTR_2026122209_1234567'] = '150';
+  assert.deepEqual(post(TT_BODY), { ok: false, error: 'busy' });
+  delete t.cache['TTR_2026122209_1234567'];
+  assert.equal(post(TT_BODY).status, 'ok');
+  assert.equal(t.cache['TTR_2026122209_1234567'], '1');
+  post(TT_BODY);
+  assert.equal(t.cache['TTR_2026122209_1234567'], '1', '캐시 적중은 세지 않는다');
+});
+
 test('directory/appsscript.json: 시간대 Asia/Seoul, 웹앱은 나로 실행·익명 포함 모든 사용자', async () => {
   const { readFileSync } = await import('node:fs');
   const m = JSON.parse(readFileSync(new URL('appsscript.json', DIR), 'utf8'));

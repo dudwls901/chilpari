@@ -1,14 +1,17 @@
 // U1 서버: NEIS 급식·학사일정을 가져와 보드 대기 화면에 준다 (이슈 #92).
 //
 // 규칙
-// - NEIS 인증키는 선택이다(이슈 #187, docs/design-admin-setup.md 2-4). 학교(교육청 코드·학교 코드)만 있으면 키 없이 급식(하루 단위)과
-//   학사일정(좁혀 가며 받기, core/neis.js collectKeylessSchedule)을 가져온다. 키 없이는 한 번에 5행뿐이라 주간 시간표는 부르지 않고 no_key로 숨긴다.
+// - NEIS 인증키는 선택이고 보통 필요 없다(이슈 #187, 2026-12-31 결정). 학교(교육청 코드·학교 코드)만 있으면 키 없이 급식(하루 단위)과
+//   학사일정(좁혀 가며 받기, core/neis.js collectKeylessSchedule)을 가져온다. 키 없이는 한 번에 5행뿐이라 주간 시간표는
+//   공개 학교 목록 서비스(Directory.js DIRECTORY_URL)가 개발자 공용 키로 대신 가져온다(시간표 중계, core/neis-relay.js).
+//   보내는 것은 NEIS 학교 코드·학년·반·주(월요일 날짜)뿐이다. 학교가 키를 넣었으면 그 키로 직접 가져온다(우선).
+//   목록에 공개 등록된 학교가 아니면(not_registered) no_key로 숨긴다.
 // - 학교는 `학교 등록`(Directory.js)이 고른 학교를 그대로 쓴다. 등록 기록(DIRECTORY_CODE)만 있고 NEIS 학교가 없으면 boardInfo가 학교 코드로
 //   교육청 코드를 한 번 찾아 저장한다(neisAdoptRegisteredSchool_, 실패하면 5분 쉼).
 // - NEIS 키는 Script Properties(NEIS_API_KEY)에만 둔다. 로그·시트·응답·안내창 어디에도 쓰지 않는다.
 //   NEIS 요청 주소에 키가 들어 있어서, 요청이 실패해도 예외 문구는 로그에 남기지 않는다(고정 문구만).
 // - 학교 코드(NEIS_OFFICE_CODE, NEIS_SCHOOL_CODE)도 Script Properties에 둔다. 저장소에는 없다.
-// - 학교 Apps Script가 NEIS를 직접 부른다. 개발자 쪽 서버나 외부 서비스로는 아무것도 가지 않는다.
+// - 급식·학사일정과 학교 키가 있을 때의 시간표는 학교 Apps Script가 NEIS를 직접 부른다. 개발자 쪽으로 가는 것은 키가 없을 때의 시간표 중계(위)뿐이다.
 // - 보드가 받는 것은 오늘의 급식 글자와 학사일정 제목뿐이다. 학생 정보는 다루지 않는다.
 // - 호출과 상관없다: 이 함수가 실패해도 boardPoll·boardReport에는 영향이 없고, 보드는 이 부분을 조용히 숨긴다.
 // - 부하: 결과를 6시간 캐시에 두어 보드가 몇 대여도 NEIS는 하루에 몇 번만 부른다. 실패하면 5분 동안 다시 부르지 않고
@@ -32,6 +35,7 @@ const NEIS_CACHE_SEC = 21600; // 6시간 (CacheService 최대값)
 const NEIS_FAIL_SEC = 300; // 실패 뒤 5분은 다시 부르지 않는다
 const NEIS_LAST_GOOD_MEAL_DAYS = 0; // 급식은 같은 날 값만 쓴다
 const NEIS_LAST_GOOD_SCHEDULE_DAYS = 3; // 학사일정은 며칠 지난 값도 D-day를 다시 계산해 쓸 수 있다
+const NEIS_TT_RELAY_OFF_KEY = 'NEIS_TTR_OFF'; // 시간표 중계가 not_registered로 답했다: 10분 동안 다시 묻지 않고 no_key
 const NEIS_ADOPT_FAIL_KEY = 'NEIS_ADOPT_FAIL'; // 등록한 학교로 NEIS 학교를 채우지 못했을 때 5분 쉬는 표시
 const SCHOOL_INFO_OFF_PROP = 'SCHOOL_INFO_OFF'; // 관리자가 `NEIS 설정 지우기`를 했다('1'): boardInfo가 등록한 학교로 다시 채우지 않는다. 학교를 직접 고르면 지운다
 
@@ -203,12 +207,15 @@ function neisTimetableFor_(cfg, today, grade, klass, offset) {
 function neisTimetableWeek_(cfg, today, grade, klass, weekStart) {
   try {
     if (!neis_.isGradeClass(grade, klass) || weekStart === null) return neis_.buildTimetable({ status: 'none' });
-    if (!neis_.hasNeisKey(cfg)) return neis_.buildTimetable({ status: 'no_key' }); // 키 없이는 5행뿐이라 하루 교시도 다 못 받는다. 부르지 않는다
+    // 학교 키가 있으면 그 키로 직접(우선). 없으면 목록 서비스 중계. 키 없는 NEIS는 5행뿐이라 하루 교시도 다 못 받아 직접 부르지 않는다
+    const viaKey = neis_.hasNeisKey(cfg);
+    const cache = CacheService.getScriptCache();
+    if (!viaKey && (!directoryReady_() || neisSafe_(() => cache.get(NEIS_TT_RELAY_OFF_KEY)) !== null)) return neis_.buildTimetable({ status: 'no_key' });
+    const source = viaKey ? 'school' : 'operator';
     const props = PropertiesService.getScriptProperties();
     let kind = neisSafe_(() => props.getProperty(NEIS_KIND_PROP));
     if (kind !== null && neis_.timetableEndpoint(kind) === null) return neis_.buildTimetable({ status: 'unsupported' });
     const id = `${cfg.school}_${grade}_${klass}_${weekStart}`;
-    const cache = CacheService.getScriptCache();
     const hit = neisTimetableCacheGet_(cache, id);
     if (hit !== null) return hit;
 
@@ -230,17 +237,23 @@ function neisTimetableWeek_(cfg, today, grade, klass, weekStart) {
         const last = neisTimetableFallback_(id, weekStart);
         return last.status === 'ok' ? last : neis_.buildTimetable({ status: 'error', weekStartYmd: weekStart, code });
       };
-      if (kind === null) {
+      if (kind === null && viaKey) {
         // 학교급이 저장돼 있지 않은 설정(이 기능 이전에 학교를 고른 경우): NEIS 학교기본정보에서 한 번 읽어 저장한다
+        // (중계는 목록 서비스가 자기 목록의 학교급으로 정하므로 묻지 않는다)
         kind = neisFetchSchoolKind_(cfg);
         if (kind === null) return fail(undefined);
         neisSafe_(() => props.setProperty(NEIS_KIND_PROP, kind));
         if (neis_.timetableEndpoint(kind) === null) return neis_.buildTimetable({ status: 'unsupported' });
       }
-      const week = neisFetchWeek_(cfg, kind, weekStart, grade, klass);
+      const week = viaKey ? neisFetchWeek_(cfg, kind, weekStart, grade, klass) : neisRelayWeek_(cfg, weekStart, grade, klass);
+      if (week.status === 'no_relay') {
+        neisSafe_(() => cache.put(NEIS_TT_RELAY_OFF_KEY, '1', NEIS_EMPTY_TT_SEC));
+        return neis_.buildTimetable({ status: 'no_key' });
+      }
+      if (week.status === 'unsupported') return neis_.buildTimetable({ status: 'unsupported' });
       if (week.status === 'error') return fail(week.code);
       const now = Date.parse(nowIso_());
-      const tt = neis_.buildTimetable({ ...week, weekStartYmd: weekStart, updatedYmd: today, updatedHm: neis_.hmKst(now) });
+      const tt = neis_.buildTimetable({ ...week, weekStartYmd: weekStart, updatedYmd: today, updatedHm: neis_.hmKst(now), source });
       neisSafe_(() => cache.put(NEIS_TT_CACHE_PREFIX + id, JSON.stringify(tt), tt.status === 'ok' ? NEIS_CACHE_SEC : NEIS_EMPTY_TT_SEC));
       if (tt.status === 'ok') {
         // 마지막 성공값은 기본 주 ±1주만 둔다 (여러 주를 넘겨 봐도 속성이 늘지 않게). 그 밖의 주는 캐시만 쓴다.
@@ -258,20 +271,17 @@ function neisTimetableWeek_(cfg, today, grade, klass, weekStart) {
   }
 }
 
-// 그 주(월~금)의 행을 쪽마다 받아 모은다. 전체 행이 한 쪽을 넘으면 최대 TIMETABLE_MAX_PAGES쪽까지 받고, 중간 쪽이 실패하면 일부만 보이지 않게 통째로 오류로 본다.
+// 학교 키로 그 주(월~금)를 직접 받는다(쪽 넘김·실패 규칙은 core/neis.js collectWeekTimetable).
 function neisFetchWeek_(cfg, kind, weekStart, grade, klass) {
-  const rows = [];
-  let raw = 0;
-  for (let page = 1; page <= neis_.TIMETABLE_MAX_PAGES; page++) {
-    const url = neis_.buildTimetableUrl(cfg, kind, weekStart, grade, klass, page);
-    if (url === null) return { status: 'error' };
-    const r = neisFetchParsed_(url, (json) => neis_.parseTimetableResponse(json, kind));
-    if (r.status !== 'ok') return page === 1 ? { status: r.status, code: r.code } : { status: 'error' };
-    rows.push(...r.rows);
-    raw += r.rawCount;
-    if (!neis_.timetableNeedsNextPage(raw, r.total, page) || r.rawCount === 0) break;
-  }
-  return neis_.buildWeekTimetable(weekStart, rows);
+  return neis_.collectWeekTimetable(neisFetchParsed_, cfg, kind, weekStart, grade, klass);
+}
+
+// 학교 키가 없을 때: 공개 학교 목록 서비스가 개발자 공용 키로 대신 받는다(2026-12-31 결정).
+// 보내는 것은 학교 코드·학년·반·주뿐이다(core/neis-relay.js relayRequestBody). 결과는 readRelayReply 모양.
+function neisRelayWeek_(cfg, weekStart, grade, klass) {
+  const body = neisRelay_.relayRequestBody(cfg.school, grade, klass, weekStart);
+  if (body === null) return { status: 'error' };
+  return neisRelay_.readRelayReply(directoryPost_(body), weekStart);
 }
 
 function neisTimetableCacheGet_(cache, id) {
@@ -434,8 +444,9 @@ function neisPickSchoolByPrompt_(ui, titles, key) {
   return neisCompleteSchool_(found.schools[index]);
 }
 
-// 메뉴 `NEIS 인증키 넣기 (선택, 시간표용)` (이슈 #187에서 `NEIS 급식·일정 설정`을 바꿈. 함수 이름은 그대로).
-// 급식·학사일정은 키 없이 나오므로 이 메뉴는 주간 시간표가 필요할 때만 쓴다. 흐름: 인증키 → (학교가 아직 없으면) 학교 이름 → 번호.
+// 메뉴 `NEIS 인증키 넣기 (선택, 보통 필요 없음)` (이슈 #187에서 `NEIS 급식·일정 설정`을 바꿈. 함수 이름은 그대로).
+// 급식·학사일정은 키 없이, 주간 시간표는 개발자 공용 키 중계로 나오므로(2026-12-31) 보통 필요 없다. 학교 자체 키로 직접 받고 싶을 때만 쓴다.
+// 흐름: 인증키 → (학교가 아직 없으면) 학교 이름 → 번호. 저장·지우기 뒤에는 공지 번호를 올려 칠판이 몇 초 안에 정보를 다시 받는다.
 // 학교가 이미 있으면 그 학교로 키를 한 번 확인한다(키 거부면 저장하지 않는다). 끝까지 가기 전에는 아무것도 저장하지 않는다.
 function menuNeisSetup() {
   const ui = SpreadsheetApp.getUi();
@@ -446,7 +457,7 @@ function menuNeisSetup() {
     const key = neisPrompt_(
       ui,
       'NEIS 인증키 넣기 (선택)',
-      '주간 시간표에만 필요합니다. 급식·학사일정은 인증키 없이도 나옵니다.\n\nNEIS 교육정보 개방 포털에서 직접 발급받은 인증키를 입력하세요. 입력한 키는 이 스크립트의 속성에만 저장되고 다시 보여 주지 않습니다.' +
+      '보통 필요 없습니다. 인증키가 없어도 급식·학사일정·주간 시간표가 나옵니다(주간 시간표는 개발자 공용 키로 가져옵니다). 학교가 직접 발급받은 키로 가져오고 싶을 때만 넣으세요.\n\nNEIS 교육정보 개방 포털에서 직접 발급받은 인증키를 입력하세요. 입력한 키는 이 스크립트의 속성에만 저장되고 다시 보여 주지 않습니다.' +
         (had ? '\n\n지금 저장된 키가 있습니다. 새 키를 넣으면 바꿉니다.' : '')
     );
     if (key === null) return;
@@ -469,8 +480,9 @@ function menuNeisSetup() {
     props.setProperty(NEIS_KEY_PROP, key);
     if (school !== null) neisAdoptSchool_(school);
     neisClearCache_();
+    bumpNoticeRev_(Date.now()); // 칠판이 30분을 기다리지 않고 몇 초 안에 boardInfo를 다시 받는다
     const where = school !== null ? school.name + (school.officeName ? ' (' + school.officeName + ')' : '') + '로 학교도 저장했습니다. ' : '';
-    ui.alert('NEIS 인증키를 저장했습니다', where + '보드 대기 화면에 주간 시간표가 나옵니다 (최대 몇 분 걸릴 수 있습니다). 인증키는 이 스크립트의 속성에만 있고 다시 보여 주지 않습니다.', ui.ButtonSet.OK);
+    ui.alert('NEIS 인증키를 저장했습니다', where + '이제 주간 시간표를 학교 인증키로 가져옵니다. 칠판에는 잠시 뒤 반영됩니다. 인증키는 이 스크립트의 속성에만 있고 다시 보여 주지 않습니다.', ui.ButtonSet.OK);
   } catch (e) {
     // 요청 주소(키 포함)가 예외 문구에 있을 수 있어 고정 문구만 보인다
     ui.alert('NEIS 인증키를 저장하지 못했습니다', e && e.code === 'forbidden' ? String(e.message) : '알 수 없는 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.', ui.ButtonSet.OK);
@@ -481,12 +493,13 @@ function menuNeisClear() {
   const ui = SpreadsheetApp.getUi();
   try {
     assertEditor_();
-    if (ui.alert('NEIS 설정을 지울까요?', '인증키와 학교 코드를 지웁니다. 보드 대기 화면에서 급식·학사일정·시간표가 사라집니다. 다시 보이게 하려면 `학교 등록`을 다시 하거나 `NEIS 인증키 넣기`를 하세요.', ui.ButtonSet.YES_NO) !== ui.Button.YES) return;
+    if (ui.alert('NEIS 설정을 지울까요?', '인증키와 학교 코드를 지웁니다. 보드 대기 화면에서 급식·학사일정·시간표가 사라집니다. 다시 보이게 하려면 `학교 등록`을 다시 하세요.', ui.ButtonSet.YES_NO) !== ui.Button.YES) return;
     const props = PropertiesService.getScriptProperties();
     for (const k of [NEIS_KEY_PROP, NEIS_OFFICE_PROP, NEIS_SCHOOL_PROP, NEIS_LAST_GOOD_PROP, NEIS_KIND_PROP]) props.deleteProperty(k);
     props.setProperty(SCHOOL_INFO_OFF_PROP, '1'); // 학교 등록 기록으로 다시 채우지 않는다
     for (const k of props.getKeys()) if (k.indexOf(NEIS_TT_LAST_GOOD_PREFIX) === 0) props.deleteProperty(k);
     neisClearCache_();
+    bumpNoticeRev_(Date.now()); // 칠판이 몇 초 안에 boardInfo를 다시 받는다
     ui.alert('NEIS 설정을 지웠습니다', '', ui.ButtonSet.OK);
   } catch (e) {
     ui.alert('NEIS 설정을 지우지 못했습니다', String(e && e.message ? e.message : e), ui.ButtonSet.OK);
@@ -516,6 +529,7 @@ function menuNeisStatus() {
       cooling: neisSafe_(() => cache.get(NEIS_FAIL_KEY)) !== null,
       lastGoodMeal: neis_.usablePart(last.meal, today, NEIS_LAST_GOOD_MEAL_DAYS) !== null,
       lastGoodSchedule: neis_.usablePart(last.schedule, today, NEIS_LAST_GOOD_SCHEDULE_DAYS) !== null,
+      relay: !directoryReady_() ? 'off' : neis_.isSchoolCode(school) && props.getProperty(DIRECTORY_CODE_PROP) === school ? 'ready' : 'not_registered',
     };
     const cfg = neisConfig_(); // 키는 선택이다: 없으면 키 없이 한 번씩 부른다
     if (cfg !== null) {
@@ -548,8 +562,14 @@ function neisProbe_(url, rootName) {
   }
 }
 
+// 시간표 중계를 쉬는 표시(not_registered)를 지운다. 실패해도 던지지 않는다(10분 뒤 저절로 풀린다)
+function neisRelayReset_() {
+  neisSafe_(() => CacheService.getScriptCache().remove(NEIS_TT_RELAY_OFF_KEY));
+}
+
 function neisClearCache_() {
   const cache = CacheService.getScriptCache();
   neisSafe_(() => cache.remove(NEIS_CACHE_KEY));
   neisSafe_(() => cache.remove(NEIS_FAIL_KEY));
+  neisSafe_(() => cache.remove(NEIS_TT_RELAY_OFF_KEY));
 }

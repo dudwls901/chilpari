@@ -41,7 +41,7 @@ const OLD_PROPS = () => ({
   SEAT_1_1: '{"v":2,"rows":1}',
   WEB_APP_URL: OLD_URL,
   TEACHER_LINK_SHOWN: '1',
-  RELEASE_LATEST: '0.2.3',
+  RELEASE_LATEST: '99.0.0', // 지금 서버 버전보다 늘 높게 (새 버전 알림 시험)
 });
 
 // 옛 서버: 명단·호출 기록(마지막 순번 57)·설정이 있음
