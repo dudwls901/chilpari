@@ -129,11 +129,14 @@ export function validateSchedule(input) {
   return { ok, errors, value: ok ? { periods: periods.map((p) => ({ start: p.start, end: p.end })), lunch } : null };
 }
 
+// v가 null·undefined이면 d (칠판 WebView가 오래되어 `??`를 쓰지 않는다, tools/client-compat.mjs)
+const orElse = (v, d) => (v == null ? d : v);
+
 // 입력 칸 모양을 읽어 정수로 만든다 (창이 글자로 보낸 값). 읽을 수 없는 칸은 NaN이라 checkParams가 오류로 알려 준다.
 export function readParams(raw) {
   const q = raw && typeof raw === 'object' ? raw : {};
   const num = (v) => (typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,4}$/.test(v.trim()) ? Number(v.trim()) : NaN);
-  return { firstStart: normalizeHm(q.firstStart) ?? q.firstStart, classMin: num(q.classMin), breakMin: num(q.breakMin), count: num(q.count), lunchAfter: num(q.lunchAfter), lunchMin: num(q.lunchMin) };
+  return { firstStart: orElse(normalizeHm(q.firstStart), q.firstStart), classMin: num(q.classMin), breakMin: num(q.breakMin), count: num(q.count), lunchAfter: num(q.lunchAfter), lunchMin: num(q.lunchMin) };
 }
 
 // 저장 글자 (Script Properties 한 키). 입력 칸 값도 함께 두어 창을 다시 열면 그대로 보인다.

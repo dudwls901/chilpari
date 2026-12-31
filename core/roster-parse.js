@@ -25,8 +25,8 @@ const COUNT_RE = /^(총|합계)?\s*\d+\s*명$/; // '26명', '총 26명'
 // 제목 행으로 보는 말: '2026학년도 1학년 3반 명렬표'
 const TITLE_RE = /(명렬표|명단|출석부|학급|학년도|담임|\d\s*학년|\d\s*반)/;
 
-const squash = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
-const compact = (s) => String(s ?? '').replace(/\s+/g, '').toLowerCase();
+const squash = (s) => (s == null ? '' : String(s)).replace(/\s+/g, ' ').trim();
+const compact = (s) => (s == null ? '' : String(s)).replace(/\s+/g, '').toLowerCase();
 
 const isHeaderCell = (c) => HEADER_WORDS.has(compact(c));
 const isSummaryCell = (c) => {
@@ -110,7 +110,7 @@ export function parseRosterText(text) {
       return;
     }
     if (c.kind === 'problem') {
-      data.push({ line, problem: { code: c.code, line, number: c.number ?? null, name: c.name } });
+      data.push({ line, problem: { code: c.code, line, number: c.number == null ? null : c.number, name: c.name } });
       return;
     }
     data.push({ line, number: c.number, name: c.name });
@@ -118,7 +118,7 @@ export function parseRosterText(text) {
 
   // 번호 중복: 같은 번호가 둘 이상이면 전부 뺀다 (누가 맞는지 알 수 없다)
   const byNumber = new Map();
-  for (const d of data) if (!d.problem) byNumber.set(d.number, [...(byNumber.get(d.number) ?? []), d]);
+  for (const d of data) if (!d.problem) byNumber.set(d.number, [...(byNumber.get(d.number) || []), d]);
   const problems = data.filter((d) => d.problem).map((d) => d.problem);
   const dupLines = new Set();
   for (const [number, group] of byNumber) {
@@ -164,7 +164,7 @@ export function validateTarget(grade, klass) {
 
 // 파일에서 읽은 표(줄마다 칸 배열)를 붙여넣기와 같은 글로 바꾼다 (파일 올리기 #17에서 쓴다)
 export function rowsToText(table) {
-  return table.map((cells) => cells.map((c) => String(c ?? '')).join('\t')).join('\n');
+  return table.map((cells) => cells.map((c) => (c == null ? '' : String(c))).join('\t')).join('\n');
 }
 
 // 교체 계획. existingRows: 학생 시트의 머리글 아래 모든 줄(5칸), target: { grade, class }, newRows: [{ number, name }]
@@ -183,7 +183,7 @@ export function planReplace(existingRows, target, newRows) {
     if (sameClass(r)) replaced++;
     else others.push(r);
   }
-  const keep = others.map((r) => [r[0], r[1], r[2], nameCell(r[3]), r[4] ?? '']);
+  const keep = others.map((r) => [r[0], r[1], r[2], nameCell(r[3]), r[4] == null ? '' : r[4]]);
   const added = [...newRows].sort((a, b) => a.number - b.number).map((r) => [target.grade, target.class, r.number, toCellText(r.name), 'Y']);
   const rows = [...keep, ...added];
   return { rows, replaced, added: added.length, kept: keep.length, clearCount: Math.max(existingRows.length - rows.length, 0) };

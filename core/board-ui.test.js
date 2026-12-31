@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatClock, formatClockSeconds, formatDate, className, schoolLabel, SCHOOL_LABEL_MAX, validateSettings, serializeSettings, parseStoredSettings, connectionState, nextPollDelayMs, describePollResult, serializeShown, parseShown, MASKED_CODE } from './board-ui.js';
+import { formatClock, formatClockSeconds, formatDate, className, schoolLabel, SCHOOL_LABEL_MAX, validateSettings, serializeSettings, parseStoredSettings, connectionState, nextPollDelayMs, describePollResult, serializeShown, parseShown, MASKED_CODE, BADGE_FIT_STEPS, chooseBadgeStep } from './board-ui.js';
 
 const U1 = '3f2b8c1e-9a4d-4e6f-8b7a-0c1d2e3f4a5b';
 const U2 = '11111111-2222-4333-8444-555555555555';
@@ -14,6 +14,46 @@ test('시계와 날짜', () => {
   assert.equal(formatDate(d), '12월 12일 토요일');
   assert.equal(formatClock(new Date(2026, 0, 1, 0, 0, 0)), '00:00');
   assert.equal(formatClock(new Date(2026, 0, 1, 23, 59, 59)), '23:59');
+});
+
+test('날짜 줄임 모양 (머리줄 학교 이름 자리)', () => {
+  const d = new Date(2026, 11, 31, 9, 0, 0); // 2026-12-31 목요일
+  assert.equal(formatDate(d, 'long'), '12월 31일 목요일');
+  assert.equal(formatDate(d, 'mid'), '12월 31일 (목)');
+  assert.equal(formatDate(d, 'short'), '12.31 (목)');
+  assert.equal(formatDate(d, 'other'), '12월 31일 목요일');
+});
+
+test('학급 표 맞추기 순서: 학교 이름 글자를 먼저 조금 줄이고, 그다음 날짜를 줄이고, 마지막에만 말줄임', () => {
+  const steps = BADGE_FIT_STEPS.map((s) => `${s.date}/${s.schoolPx}`);
+  assert.deepEqual(steps, ['long/30', 'long/26', 'mid/30', 'mid/26', 'short/30', 'short/26', 'short/22']);
+  assert.ok(BADGE_FIT_STEPS.every((s) => s.schoolPx >= 22), '교실 뒤에서도 읽히게 22px 아래로 줄이지 않는다');
+  // 학교 이름이 없으면 재지 않고 긴 날짜
+  assert.equal(chooseBadgeStep(false, () => { throw new Error('재지 않는다'); }), BADGE_FIT_STEPS[0]);
+  // 맞는 첫 단계
+  assert.equal(chooseBadgeStep(true, () => true), BADGE_FIT_STEPS[0]);
+  assert.equal(chooseBadgeStep(true, (s) => s.date === 'mid'), BADGE_FIT_STEPS[2]);
+  // 하나도 안 맞으면 마지막 단계(그때만 말줄임)
+  assert.equal(chooseBadgeStep(true, () => false), BADGE_FIT_STEPS[BADGE_FIT_STEPS.length - 1]);
+});
+
+test('학급 표: 배치 A·B 칸 폭에서 다섯 글자 학교 이름(가명 `가나중학교`)은 줄임 없이 들어간다 (2026-12-31 현장 회귀)', () => {
+  // 대략의 글자 폭(Chromium 83에서 잰 값에 맞춘 어림): 한글 1em, 숫자 0.56em, 공백 0.25em, 괄호·점 0.3em, 자간 -0.5px.
+  // 실제 칠판은 화면에서 재지만, 이 어림이 맞지 않게 칸 폭·글자 크기를 바꾸면 이 시험이 먼저 알린다.
+  const width = (text, px) => [...text].reduce((w, ch) => w + px * (/[가-힣]/.test(ch) ? 1 : /[0-9]/.test(ch) ? 0.56 : ch === ' ' ? 0.25 : 0.3) - 0.5, 0);
+  const d = new Date(2026, 11, 31, 9, 0, 0); // 날짜 글이 가장 긴 달·날(12월 31일)
+  const cases = [
+    { lay: 'a', column: 640 - 6, datePx: 40 },
+    { lay: 'b', column: 600 - 6, datePx: 36 },
+  ];
+  for (const c of cases) {
+    const fits = (step) => {
+      const room = c.column - width(formatDate(d, step.date), c.datePx) - 18 /* 날짜와 표 사이 */ - 48 /* 표 안쪽 여백 */ - 12 /* 학교와 학년 반 사이 */ - width(className(2, 12), 42);
+      return width('가나중학교', step.schoolPx) <= room;
+    };
+    const step = chooseBadgeStep(true, fits);
+    assert.ok(fits(step), `배치 ${c.lay}: 다섯 글자 학교 이름이 말줄임 없이 들어가야 한다`);
+  }
 });
 
 test('반 이름', () => assert.equal(className(1, 3), '1학년 3반'));

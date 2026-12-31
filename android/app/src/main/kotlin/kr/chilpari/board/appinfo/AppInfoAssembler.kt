@@ -38,6 +38,11 @@ interface AppFacts {
 
     /** 조용한 확인이 지금보다 높은 앱 판을 봤는가([kr.chilpari.board.update.UpdateBadge]). 못 읽으면 null. */
     fun appUpdate(): Boolean? = null
+
+    /** 이 기기의 WebView 버전·패키지 이름. 못 읽으면 null. */
+    fun webViewVersion(): String? = null
+
+    fun webViewPackage(): String? = null
 }
 
 /** 음량 한 단계 값. [current]는 0..[max]. */
@@ -64,6 +69,8 @@ class AppInfoAssembler(private val facts: AppFacts) : AppInfoPort {
         mediaVolume = safe { facts.mediaVolume()?.wire() },
         notificationVolume = safe { facts.notificationVolume()?.wire() },
         appUpdate = safe { facts.appUpdate() },
+        webViewVersion = safe { facts.webViewVersion() },
+        webViewPackage = safe { facts.webViewPackage() },
     )
 
     private fun <T> safe(read: () -> T?): T? = try {

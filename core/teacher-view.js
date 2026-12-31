@@ -34,6 +34,8 @@ const CHIP_TEXT = Object.freeze({
   [CHIP.CANCELED]: { label: '예약 취소', note: '예약을 취소했습니다. 보내지 않았습니다.' },
 });
 
+// 처음으로 null·undefined가 아닌 값 (`a ?? b ?? c`와 같다. 오래된 WebView 때문에 `??`를 쓰지 않는다, tools/client-compat.mjs)
+const firstText = (...xs) => xs.find((x) => x != null);
 const toMs = (iso) => (typeof iso === 'string' ? Date.parse(iso) : NaN);
 
 // 교사 화면에 보여 줄 호출 상태 (4-3 표). 위에서부터 먼저 맞는 것.
@@ -113,7 +115,7 @@ export function describeLocalSendError(error, limits) {
     bad_type: '호출 종류를 알 수 없습니다. 화면을 새로 고치세요.',
     no_when: '예약할 교시를 누르거나 시각을 넣어 주세요.',
   };
-  return texts[error] ?? describeScheduleError(error) ?? '호출 내용을 확인하세요.';
+  return firstText(texts[error], describeScheduleError(error), '호출 내용을 확인하세요.');
 }
 
 // 서버가 돌려준 오류 코드 → 안내. 서버 문구는 내보내지 않고 코드만 본다. 아래는 server/Calls.js와 core/call.js가 돌려주는 코드 전부다.
@@ -131,7 +133,7 @@ export function describeSendError(result, limits) {
     busy: '서버가 바쁩니다. 호출은 보내지지 않았습니다. 잠시 뒤 다시 보내세요.',
     server_error: '서버에 문제가 있습니다. 호출이 보내졌는지 최근 호출을 확인한 뒤, 없으면 다시 보내세요.',
   };
-  return texts[result.error] ?? describeScheduleError(result.error) ?? '호출을 보내지 못했습니다. 최근 호출을 확인한 뒤, 없으면 다시 보내세요.';
+  return firstText(texts[result.error], describeScheduleError(result.error), '호출을 보내지 못했습니다. 최근 호출을 확인한 뒤, 없으면 다시 보내세요.');
 }
 
 // 서버에 닿지 않았을 때: 서버가 호출을 저장했는지 알 수 없다. 그래서 자동으로 다시 보내지 않고 사람에게 알린다.

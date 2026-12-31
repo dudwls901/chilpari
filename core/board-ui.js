@@ -13,8 +13,36 @@ export function formatClockSeconds(date) {
   return `${formatClock(date)}:${pad(date.getSeconds())}`;
 }
 
-export function formatDate(date) {
-  return `${date.getMonth() + 1}월 ${date.getDate()}일 ${DAYS[date.getDay()]}요일`;
+// form: 'long' '12월 31일 목요일'(기본), 'mid' '12월 31일 (목)', 'short' '12.31 (목)'. 머리줄의 학교 이름이 들어갈 자리가 모자랄 때 줄인다(BADGE_FIT_STEPS)
+export function formatDate(date, form = 'long') {
+  const m = date.getMonth() + 1;
+  const d = date.getDate();
+  const day = DAYS[date.getDay()];
+  if (form === 'short') return `${m}.${d} (${day})`;
+  if (form === 'mid') return `${m}월 ${d}일 (${day})`;
+  return `${m}월 ${d}일 ${day}요일`;
+}
+
+// 대기 화면 머리줄(날짜 + 학급 표의 학교 이름·학년 반)을 맞추는 순서 (2026-12-31 현장: 4K 칠판에서 다섯 글자 학교 이름(가명 예: `가나중학교`)이 `가나...`으로 잘렸다).
+// 캔버스가 1920x1080 고정이라 칠판 해상도와 상관없이 왼쪽 칸 폭(배치 A 640px, B 600px)에서 날짜가 자리를 많이 차지한다.
+// 학교 이름이 잘리지 않는 첫 단계를 쓴다: 학교 이름 글자를 조금 줄이고 → 날짜를 줄이고 → 그래도 모자라면 마지막 단계에서 말줄임(…).
+// 학년 반 글자(42px)는 줄이지 않는다(교실 뒤에서도 보여야 한다). 학교 이름은 22px 아래로 줄이지 않는다.
+export const BADGE_FIT_STEPS = Object.freeze([
+  Object.freeze({ date: 'long', schoolPx: 30 }),
+  Object.freeze({ date: 'long', schoolPx: 26 }),
+  Object.freeze({ date: 'mid', schoolPx: 30 }),
+  Object.freeze({ date: 'mid', schoolPx: 26 }),
+  Object.freeze({ date: 'short', schoolPx: 30 }),
+  Object.freeze({ date: 'short', schoolPx: 26 }),
+  Object.freeze({ date: 'short', schoolPx: 22 }),
+]);
+
+// fits(step) → 그 단계를 입혔을 때 학교 이름이 다 보이면 true. 처음 맞는 단계, 없으면 마지막 단계(말줄임)를 돌려준다.
+// 학교 이름이 없으면 첫 단계(날짜를 줄이지 않는다).
+export function chooseBadgeStep(hasSchool, fits) {
+  if (!hasSchool) return BADGE_FIT_STEPS[0];
+  for (const step of BADGE_FIT_STEPS) if (fits(step)) return step;
+  return BADGE_FIT_STEPS[BADGE_FIT_STEPS.length - 1];
 }
 
 export function className(grade, klass) {
@@ -101,7 +129,7 @@ export function describePollResult(result) {
     not_ready: '학교 서버가 아직 준비되지 않았습니다. 관리자에게 알려 주세요.',
     server_error: '서버에 문제가 있습니다. 잠시 뒤 다시 시도하세요.',
   };
-  return { ok: false, text: texts[result.error] ?? '연결하지 못했습니다.' };
+  return { ok: false, text: texts[result.error] != null ? texts[result.error] : '연결하지 못했습니다.' };
 }
 
 // 마지막으로 띄운 호출 순번을 브라우저에 기억한다 (보드를 껐다 켜도 같은 호출을 또 띄우지 않기 위해).
