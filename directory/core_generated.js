@@ -308,8 +308,9 @@ function buildMealUrl(cfg, ymd) {
   return `${NEIS_BASE}mealServiceDietInfo?${query({ ...keyPart(cfg.key), Type: 'json', pIndex: 1, pSize: 10, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, MLSV_YMD: ymd })}`;
 }
 
-function buildScheduleUrl(cfg, fromYmd, toYmd) {
-  return `${NEIS_BASE}SchoolSchedule?${query({ ...keyPart(cfg.key), Type: 'json', pIndex: 1, pSize: 100, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, AA_FROM_YMD: fromYmd, AA_TO_YMD: toYmd })}`;
+// pSize: 한 번에 받을 행 수(기본 100). 연간 학사일정(core/year-events.js)은 키가 있을 때 1000으로 한 번에 받는다(NEIS 상한)
+function buildScheduleUrl(cfg, fromYmd, toYmd, pSize = 100) {
+  return `${NEIS_BASE}SchoolSchedule?${query({ ...keyPart(cfg.key), Type: 'json', pIndex: 1, pSize, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, AA_FROM_YMD: fromYmd, AA_TO_YMD: toYmd })}`;
 }
 
 // 학교급 글자(SCHUL_KND_SC_NM)에 맞는 시간표 주소 이름. 지원하지 않는 학교급이면 null.
@@ -696,8 +697,23 @@ function dayMark(dayYmd, weekStart, todayYmd) {
   return c === 0 ? 'today' : c < 0 ? 'past' : 'future';
 }
 
+// ---------- 휴일 (2026-12-31 현장 사진) ----------
+// 공휴일·휴업일에 NEIS 시간표는 그날 교시마다 과목 자리에 휴일 이름('신정' 등)을 넣어 준다. 그대로 그리면 휴일 이름이 과목처럼 1~6교시에 되풀이된다.
+// 규칙: 그날 교시가 하나 이상이고 모든 교시의 글자가 같으며, 그 글자에 휴일 낱말이 들어 있으면 휴일로 본다.
+// 낱말은 공휴일 이름과 휴업·방학·연휴 같은 말이다. '방학식'·'졸업식'처럼 학교에 오는 날의 행사, '재량활동' 같은 과목, '학생회 선거' 같은 활동은 휴일이 아니다.
+// 모든 교시가 같은 '현장체험학습'처럼 휴일 낱말이 없는 하루 행사는 휴일로 보지 않고 교시마다 그대로 둔다(학사일정만으로는 쉬는 날인지 알 수 없다).
+const HOLIDAY_RE = /(휴업|휴일|공휴|방학(?!식)|연휴|신정|설날|추석|삼일절|3[.·]1절|어린이날|석가탄신|부처님\s*오신\s*날|현충일|광복절|개천절|한글날|성탄절|기독탄신|선거일|개교기념일)/;
+function holidayName(periods) {
+  const list = Array.isArray(periods) ? periods : [];
+  if (list.length === 0) return '';
+  const first = list[0] && typeof list[0].subject === 'string' ? list[0].subject.trim() : '';
+  if (first === '' || !list.every((p) => p && typeof p.subject === 'string' && p.subject.trim() === first)) return '';
+  return HOLIDAY_RE.test(first) ? first : '';
+}
+
 // 표로 그릴 모델. tt.status가 ok가 아니면 null.
-// { days: [{ ymd, label: '월', md: '12/14', mark }], rows: [{ period, cells: ['국어', '', ...] }] }  (rows는 1교시부터 가장 늦은 교시까지 빈 교시도 포함)
+// { days: [{ ymd, label: '월', md: '12/14', mark, holiday }], rows: [{ period, cells: ['국어', '', ...] }] }  (rows는 1교시부터 가장 늦은 교시까지 빈 교시도 포함)
+// holiday: 그날이 휴일(holidayName)이면 그 이름, 아니면 ''. 휴일 열의 칸은 모두 ''이고 화면이 열 전체를 한 칸으로 합쳐 이름을 한 번만 쓴다.
 function timetableGrid(timetable, todayYmd) {
   const tt = buildTimetable(timetable);
   if (tt.status !== 'ok') return null;
@@ -707,12 +723,13 @@ function timetableGrid(timetable, todayYmd) {
   for (let i = 0; i < WEEK_DAYS; i++) {
     const ymd = addDaysYmd(start, i);
     const found = tt.days.find((d) => d.ymd === ymd);
-    days.push({ ymd, label: DOW_LABELS[i], md: mdText(ymd), mark: dayMark(ymd, start, todayYmd), periods: found ? found.periods : [] });
+    const periods = found ? found.periods : [];
+    days.push({ ymd, label: DOW_LABELS[i], md: mdText(ymd), mark: dayMark(ymd, start, todayYmd), holiday: holidayName(periods), periods });
   }
   const last = Math.max(...days.flatMap((d) => d.periods.map((p) => p.period)));
   const rows = [];
-  for (let period = 1; period <= last; period++) rows.push({ period, cells: days.map((d) => (d.periods.find((p) => p.period === period) || { subject: '' }).subject) });
-  return { days: days.map(({ ymd, label, md, mark }) => ({ ymd, label, md, mark })), rows };
+  for (let period = 1; period <= last; period++) rows.push({ period, cells: days.map((d) => (d.holiday !== '' ? '' : (d.periods.find((p) => p.period === period) || { subject: '' }).subject)) });
+  return { days: days.map(({ ymd, label, md, mark, holiday }) => ({ ymd, label, md, mark, holiday })), rows };
 }
 
 // 진단 화면에 보일 시간표 상태 (info가 없거나 모양이 틀리면 null)
@@ -869,7 +886,7 @@ function neisStatusText(s) {
   return lines.join('\n');
 }
 
-return { MAX_SCHOOL_CANDIDATES, MAX_SCHOOL_QUERY, UPCOMING_DAYS, MAX_PERIODS, TIMETABLE_PAGE_SIZE, TIMETABLE_MAX_PAGES, WEEK_DAYS, MAX_GRADE, MAX_CLASS, TIMETABLE_ENDPOINTS, MAX_UPCOMING, ALLERGENS, isOfficeCode, isSchoolCode, isNeisKey, ymdKst, addDaysYmd, daysBetween, weekStartYmd, isMondayYmd, MAX_WEEK_OFFSET, normalizeWeekOffset, weekStartFor, isGradeClass, hmKst, isWeekendYmd, KEYLESS_MAX_ROWS, hasNeisKey, buildMealUrl, buildScheduleUrl, timetableEndpoint, buildTimetableUrl, timetableNeedsNextPage, buildSchoolKindUrl, buildSchoolByCodeUrl, buildSchoolSearchUrl, keylessSearchTruncated, normalizeSchoolQuery, parseDish, parseMealResponse, parseScheduleResponse, parseScheduleChunk, KEYLESS_SCHEDULE_MAX_REQUESTS, collectKeylessSchedule, parseTimetableResponse, buildWeekTimetable, collectWeekTimetable, parseSchoolKind, parseSchoolResponse, schoolCandidateLine, schoolCandidateText, parseSchoolChoice, SCHOOL_SEARCH_NOTICE, summarizeEvents, usablePart, buildInfo, TIMETABLE_STATUSES, TIMETABLE_SOURCES, buildTimetable, weekRangeLabel, dayMark, timetableGrid, timetableState, timetableNote, formatDday, allergenNames, mealText, infoLines, infoOutcome, probeStatus, timetableSourceLine, NEIS_KEY_MENU, neisStatusText };
+return { MAX_SCHOOL_CANDIDATES, MAX_SCHOOL_QUERY, UPCOMING_DAYS, MAX_PERIODS, TIMETABLE_PAGE_SIZE, TIMETABLE_MAX_PAGES, WEEK_DAYS, MAX_GRADE, MAX_CLASS, TIMETABLE_ENDPOINTS, MAX_UPCOMING, ALLERGENS, isOfficeCode, isSchoolCode, isNeisKey, ymdKst, addDaysYmd, daysBetween, weekStartYmd, isMondayYmd, MAX_WEEK_OFFSET, normalizeWeekOffset, weekStartFor, isGradeClass, hmKst, isWeekendYmd, KEYLESS_MAX_ROWS, hasNeisKey, buildMealUrl, buildScheduleUrl, timetableEndpoint, buildTimetableUrl, timetableNeedsNextPage, buildSchoolKindUrl, buildSchoolByCodeUrl, buildSchoolSearchUrl, keylessSearchTruncated, normalizeSchoolQuery, parseDish, parseMealResponse, parseScheduleResponse, parseScheduleChunk, KEYLESS_SCHEDULE_MAX_REQUESTS, collectKeylessSchedule, parseTimetableResponse, buildWeekTimetable, collectWeekTimetable, parseSchoolKind, parseSchoolResponse, schoolCandidateLine, schoolCandidateText, parseSchoolChoice, SCHOOL_SEARCH_NOTICE, summarizeEvents, usablePart, buildInfo, TIMETABLE_STATUSES, TIMETABLE_SOURCES, buildTimetable, weekRangeLabel, dayMark, holidayName, timetableGrid, timetableState, timetableNote, formatDday, allergenNames, mealText, infoLines, infoOutcome, probeStatus, timetableSourceLine, NEIS_KEY_MENU, neisStatusText };
 })();
 
 const neisRelay_ = (() => {

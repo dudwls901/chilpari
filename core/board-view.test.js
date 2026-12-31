@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseBells, lunchAfter, currentPeriod, todaySubjects, todayPlan, dateParts, nowCard, periodCards, sizeClass, mealView, eventItems, EVENT_DAYS, EVENT_MAX, callSize, nowSizeClass } from './board-view.js';
+import { parseBells, lunchAfter, currentPeriod, todaySubjects, todayPlan, dateParts, nowCard, noClassText, periodCards, sizeClass, mealView, eventItems, EVENT_DAYS, EVENT_MAX, callSize, nowSizeClass } from './board-view.js';
 
 // 가명 시안과 같은 종: 45분 수업, 10분 쉬는 시간, 4교시 뒤 점심 60분
 const BELLS = { periods: [['09:00', '09:45'], ['09:55', '10:40'], ['10:50', '11:35'], ['11:45', '12:30'], ['13:30', '14:15'], ['14:25', '15:10'], ['15:20', '16:05']].map(([start, end]) => ({ start, end })), lunch: { start: '12:30', end: '13:30' } };
@@ -237,6 +237,8 @@ const PLAN_TABLE = [
   ['요일을 모르면 만들지 않는다', { timetable: null, todayYmd: '', bells: BELLS }, { count: 0, subjects: [], source: 'none' }],
   ['종 시간이 없으면 만들지 않는다', { timetable: { status: 'no_key', days: [] }, todayYmd: '20261217', bells: null }, { count: 0, subjects: [], source: 'none' }],
   ['종 시간 모양이 틀리면 만들지 않는다', { timetable: { status: 'no_key', days: [] }, todayYmd: '20261217', bells: { periods: [] } }, { count: 0, subjects: [], source: 'none' }],
+  ['오늘이 휴일(모든 교시가 신정)이면 수업 0과 휴일 이름', { timetable: { status: 'ok', days: [{ ymd: '20270101', periods: [1, 2, 3, 4, 5, 6].map((period) => ({ period, subject: '신정' })) }] }, todayYmd: '20270101', bells: BELLS }, { count: 0, subjects: [], holiday: '신정', source: 'timetable' }],
+  ['휴일 낱말 없는 하루 행사는 교시마다 그대로', { timetable: { status: 'ok', days: [{ ymd: '20261217', periods: [1, 2].map((period) => ({ period, subject: '현장체험학습' })) }] }, todayYmd: '20261217', bells: BELLS }, { count: 2, subjects: ['현장체험학습', '현장체험학습'], source: 'timetable' }],
 ];
 for (const [name, input, want] of PLAN_TABLE) {
   test(`오늘 교시 정하기: ${name}`, () => assert.deepEqual(todayPlan(input), want));
@@ -265,4 +267,22 @@ test('오늘 하루 카드(시간표 없이 종 시간만): 지금·다음·지�
   const items = periodCards({ count: plan.count, subjects: plan.subjects, bells: BELLS, state: currentPeriod(BELLS, m('10:37') + 0.2, plan.count) });
   assert.deepEqual(items.map((x) => (x.lunch ? `L:${x.cls}` : x.cls)), ['past', 'now', 'next', '', 'L:lunch', '', '', '']);
   assert.ok(items.filter((x) => !x.lunch).every((x) => x.subject === '' && x.start !== ''));
+});
+
+// ---------- 휴일 (2026-12-31 현장 사진) ----------
+test('지금 카드: 오늘이 휴일이면 교시 대신 휴일 이름 (연결 끊김이 먼저)', () => {
+  const date = { md: '1월 1일', dow: '금요일' };
+  // [이름, 입력, 기대]
+  const table = [
+    ['휴일', { state: null, count: 0, subjects: [], todayEvent: '신정', date, holiday: '신정' }, { tone: 'neutral', lab: '오늘은 휴일', sub: '신정', rem: '1월 1일 금요일', frac: 0, bar: false }],
+    ['휴일이어도 연결이 끊기면 그것부터', { state: null, count: 0, subjects: [], todayEvent: '', date, holiday: '신정', offline: true }, { tone: 'bad', lab: '연결 확인 중', sub: '연결이 끊겼습니다', rem: '와이파이를 확인해 주세요', frac: 0, bar: false }],
+    ['휴일 이름이 빈 글자면 예전대로', { state: null, count: 0, subjects: [], todayEvent: '', date, holiday: '' }, { tone: 'neutral', lab: '오늘', sub: '1월 1일', rem: '금요일', frac: 0, bar: false }],
+  ];
+  for (const [name, input, want] of table) assert.deepEqual(nowCard(input), want, name);
+});
+
+test('교시 카드가 없을 때 안내 글: 휴일이면 이름을 쓴다', () => {
+  assert.equal(noClassText('신정'), '오늘은 휴일입니다 · 신정');
+  assert.equal(noClassText(''), '오늘은 수업 정보가 없습니다');
+  assert.equal(noClassText(undefined), '오늘은 수업 정보가 없습니다');
 });

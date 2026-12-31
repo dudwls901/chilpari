@@ -19,6 +19,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -545,6 +546,8 @@ class SettingsActivity : Activity(), SettingsView {
     private fun editText(type: Int): EditText = EditText(this).apply {
         inputType = type
         setSingleLine(true)
+        // 칠판(가로 큰 화면)에서 키보드가 전체 화면 편집 모드로 바뀌지 않게 하고, 완료 키는 키보드만 닫는다(ImeInput).
+        ImeInput.setUp(this, EditorInfo.IME_ACTION_DONE) {}
         setTextSize(TypedValue.COMPLEX_UNIT_SP, TEXT_INPUT)
         setTextColor(color(R.color.cp_ink))
         setHintTextColor(color(R.color.cp_ink3))

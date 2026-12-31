@@ -62,6 +62,7 @@ export const fakeSubject = (grade, klass, dayIndex, period) => FAKE_SUBJECTS[(Nu
 const ymdDow = (ymd) => new Date(Date.UTC(Number(ymd.slice(0, 4)), Number(ymd.slice(4, 6)) - 1, Number(ymd.slice(6, 8)))).getUTCDay(); // 0=일
 
 // 실제 NEIS 응답 모양의 가짜 시간표(예: misTimetable). url은 buildTimetableUrl이 만든 주소이고, 그 안의 학교급 주소·기간·학년·반·쪽을 읽어 답한다.
+// 실제 NEIS처럼 공휴일(1월 1일)은 교시마다 과목 자리에 휴일 이름 '신정'을 넣는다(2026-12-31 현장 사진).
 // 학교급 주소가 가짜 학교의 학교급과 다르면 실제 NEIS처럼 결과 없음(최상위 INFO-200)이다. 결과 없음·오류는 part로도 낼 수 있다.
 export function fakeTimetableResponse(url, kind = '중학교', part = 'ok') {
   const u = new URL(url);
@@ -78,7 +79,7 @@ export function fakeTimetableResponse(url, kind = '중학교', part = 'ok') {
     const dow = ymdDow(ymd);
     if (dow < 1 || dow > 5) continue;
     for (let p = 1; p <= FAKE_PERIODS_PER_DAY[dow - 1]; p++) {
-      all.push({ ATPT_OFCDC_SC_CODE: q('ATPT_OFCDC_SC_CODE'), SD_SCHUL_CODE: q('SD_SCHUL_CODE'), SCHUL_NM: '가짜학교', AY: ymd.slice(0, 4), SEM: '2', ALL_TI_YMD: ymd, DGHT_CRSE_SC_NM: '주간', GRADE: String(grade), CLASS_NM: String(klass), PERIO: String(p), ITRT_CNTNT: fakeSubject(grade, klass, dow - 1, p) });
+      all.push({ ATPT_OFCDC_SC_CODE: q('ATPT_OFCDC_SC_CODE'), SD_SCHUL_CODE: q('SD_SCHUL_CODE'), SCHUL_NM: '가짜학교', AY: ymd.slice(0, 4), SEM: '2', ALL_TI_YMD: ymd, DGHT_CRSE_SC_NM: '주간', GRADE: String(grade), CLASS_NM: String(klass), PERIO: String(p), ITRT_CNTNT: ymd.slice(4) === '0101' ? '신정' : fakeSubject(grade, klass, dow - 1, p) });
     }
   }
   if (all.length === 0) return { RESULT: { CODE: 'INFO-200', MESSAGE: '해당하는 데이터가 없습니다.' } };

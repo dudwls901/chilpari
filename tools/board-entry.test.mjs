@@ -238,3 +238,12 @@ test('앱의 `웹으로 열기` 주소는 웹 보드가 읽는 조각 모양과 
   const board = readFileSync(new URL('../server/BoardPage.html', import.meta.url), 'utf8');
   assert.match(board, /function takeBoardHandoff\(done\)[\s\S]*?boardMoveFragment\(hash\)[\s\S]*?applySettings\(checked\.settings\)[\s\S]*?google\.script\.history\.replace\(null, \{ page: 'board' \}, ''\)/);
 });
+
+test('빈 결과 안내는 앱의 학교 고르기와 같은 말이고, 학교 등록을 마친 학교만 나온다고 알린다 (2026-12-31 현장)', () => {
+  const api = loadApi();
+  const xml = readFileSync(new URL('../android/app/src/main/res/values/pairing_strings.xml', import.meta.url), 'utf8');
+  const app = /<string name="pairing_school_empty">([^<]*)<\/string>/.exec(xml)[1];
+  assert.equal(api.TEXT.none, app);
+  assert.match(api.TEXT.none, /학교 등록을 마친 학교만 검색됩니다/);
+  assert.match(api.TEXT.none, /학교 담당 선생님께/);
+});

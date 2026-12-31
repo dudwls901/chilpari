@@ -363,7 +363,7 @@ class SoundOnlyNotifier(private val context: Context) : FallbackNotifier {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         nm.createNotificationChannel(NotificationChannel(CHANNEL, context.getString(kr.chilpari.board.R.string.host_fallback_channel), NotificationManager.IMPORTANCE_HIGH))
         val n = android.app.Notification.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(kr.chilpari.board.R.drawable.ic_notification)
             .setContentTitle(context.getString(kr.chilpari.board.R.string.host_fallback_title))
             .setAutoCancel(true)
             .build()

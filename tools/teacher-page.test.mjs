@@ -2878,3 +2878,87 @@ test('옮김: 새 주소가 조각(#n=…)으로 열리면 이름·학년·반·
   assert.equal(bad.storage[KEY], undefined);
   assert.equal(bad.history.length, 0);
 });
+
+// ---------- 시험 시간표 (2026-12-31 결정, docs/design-board-pages.md 4장) ----------
+const EXAM_ROW = { grade: 1, title: '기말고사', rangeText: '3월 9일(월)~3월 10일(화)', days: [{ ymd: '20260309', items: [{ period: 1, subject: '국어', start: '09:00', end: '09:45' }] }, { ymd: '20260310', items: [{ period: 1, subject: '수학', start: '09:00', end: '09:45' }, { period: 2, subject: '영어', start: '10:00', end: '10:45' }] }] };
+const examDay = (p, i) => p.els['exam-days'].children[i];
+const examRowInputs = (p, di, ii) => examDay(p, di).children[1 + ii].children;
+const typeIn = (input, value) => { input.value = value; input.fire('input'); };
+
+test('시험 시간표: 처음에는 부르지 않고, 열 때 한 번만 목록(listNotices)을 부른다. 고른 학급의 학년이 미리 골라진다', () => {
+  const p = openLinks();
+  chip(p, '1학년 2반').fire('click');
+  const n = p.all('listNotices').length;
+  p.els['exam-open-btn'].fire('click');
+  assert.equal(p.all('listNotices').length, n + 1);
+  assert.equal(p.els['exam-grade'].value, '1');
+  assert.equal(p.els['exam-grade'].children.length, 7, '학년 고르기 + 1~6학년');
+  p.last('listNotices').ok({ ok: true, notices: [], links: [], exams: [] });
+  assert.equal(p.els['exam-empty'].hidden, false);
+  assert.equal(p.els['exam-days'].children.length, 1, '날짜 칸 하나로 시작');
+  assert.deepEqual(examRowInputs(p, 0, 0).map((i) => [i.type, i.value]), [['number', '1'], ['text', ''], ['time', '09:00'], ['time', '09:45']]);
+  p.els['exam-open-btn'].fire('click');
+  p.els['exam-open-btn'].fire('click');
+  assert.equal(p.all('listNotices').length, n + 1, '다시 열어도 다시 부르지 않는다');
+});
+
+test('시험 시간표: 옛 서버(exams 없음)면 입력 칸을 숨기고 서버 업데이트 안내만', () => {
+  const p = openLinks();
+  p.els['exam-open-btn'].fire('click');
+  p.last('listNotices').ok({ ok: true, notices: [], links: [] });
+  assert.equal(p.els['exam-form'].hidden, true);
+  assert.match(p.els['exam-old'].textContent, /서버 업데이트/);
+});
+
+test('시험 시간표: 날짜·시험을 더해 저장하면 학년·이름·날짜·교시·과목·시각만 보낸다. 다음 시험은 앞 시험 뒤 15분 쉬고 45분', () => {
+  const p = openLinks();
+  p.els['exam-open-btn'].fire('click');
+  p.last('listNotices').ok({ ok: true, notices: [], links: [], exams: [] });
+  assert.equal(p.els['exam-save-btn'].disabled, true, '학년을 고르기 전에는 저장할 수 없다');
+  p.els['exam-grade'].value = '2';
+  p.els['exam-grade'].fire('change');
+  assert.equal(p.els['exam-save-btn'].disabled, false);
+  p.els['exam-title'].value = '1학기 기말';
+  typeIn(examDay(p, 0).children[0].children[0], '2026-03-09');
+  typeIn(examRowInputs(p, 0, 0)[1], '국어');
+  examDay(p, 0).children.at(-1).children[0].fire('click'); // 시험 더하기
+  assert.deepEqual(examRowInputs(p, 0, 1).slice(0, 4).map((i) => i.value), ['2', '', '10:00', '10:45']);
+  typeIn(examRowInputs(p, 0, 1)[1], '수학');
+  p.els['exam-day-btn'].fire('click');
+  typeIn(examDay(p, 1).children[0].children[0], '2026-03-10');
+  typeIn(examRowInputs(p, 1, 0)[1], '영어');
+  p.els['exam-save-btn'].fire('click');
+  assert.deepEqual(plainArgs(p.last('saveNotices')), [{ action: 'exam', grade: 2, title: '1학기 기말', days: [
+    { ymd: '20260309', items: [{ period: 1, subject: '국어', start: '09:00', end: '09:45' }, { period: 2, subject: '수학', start: '10:00', end: '10:45' }] },
+    { ymd: '20260310', items: [{ period: 1, subject: '영어', start: '09:00', end: '09:45' }] },
+  ] }]);
+  assert.equal(p.els['exam-save-btn'].disabled, true, '기다리는 동안 잠긴다');
+  p.last('saveNotices').ok({ ok: true, notices: [], links: [], exams: [{ ...EXAM_ROW, grade: 2 }] });
+  assert.match(p.els['exam-msg'].textContent, /2학년 칠판 대기 화면 왼쪽에 시험 시간표/);
+  assert.equal(p.els['exam-list'].children.length, 1);
+  assert.equal(p.els['exam-replace'].hidden, false, '같은 학년에 다시 넣으면 바뀐다는 안내');
+  assert.equal(p.els['exam-days'].children.length, 1, '입력 칸은 처음으로');
+});
+
+test('시험 시간표: 불러와 고치기, 지우기, 서버 오류 문구', () => {
+  const p = openLinks();
+  p.els['exam-open-btn'].fire('click');
+  p.last('listNotices').ok({ ok: true, notices: [], links: [], exams: [EXAM_ROW] });
+  const card = p.els['exam-list'].children[0];
+  assert.equal(card.children[0].textContent, '1학년 · 기말고사');
+  assert.equal(card.children[1].textContent, '3월 9일(월)~3월 10일(화) · 시험 3개');
+  card.children[2].children[0].fire('click');
+  assert.equal(p.els['exam-grade'].value, '1');
+  assert.equal(p.els['exam-title'].value, '기말고사');
+  assert.equal(p.els['exam-days'].children.length, 2);
+  assert.equal(examDay(p, 1).children[0].children[0].value, '2026-03-10');
+  p.els['exam-save-btn'].fire('click');
+  p.last('saveNotices').ok({ ok: false, error: 'bad_exam_time' });
+  assert.match(p.els['exam-msg'].textContent, /끝이 시작보다 늦어야/);
+  assert.equal(p.els['exam-msg'].className, 'msg bad');
+  p.els['exam-list'].children[0].children[2].children[1].fire('click');
+  assert.deepEqual(plainArgs(p.last('saveNotices')), [{ action: 'unexam', grade: 1 }]);
+  p.last('saveNotices').ok({ ok: true, notices: [], links: [], exams: [] });
+  assert.match(p.els['exam-msg'].textContent, /지웠습니다/);
+  assert.equal(p.els['exam-empty'].hidden, false);
+});
