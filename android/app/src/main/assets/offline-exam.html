@@ -1,0 +1,1849 @@
+<!DOCTYPE html>
+<html lang="ko" data-lay="a" data-mode="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>칠팔이 시험 화면 (오프라인)</title>
+<!-- 자동 생성 파일입니다. 직접 고치지 마세요. 원본은 server/BoardPage.html과 core/이고 node tools/build-offline-exam.mjs로 다시 만듭니다. -->
+<style>
+
+  /* ===== 색·글꼴 (한 화면에 포인트 색 하나, 나머지는 무채색 유리) ===== */
+  :root { --font: -apple-system, "SF Pro Display", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", system-ui, sans-serif; --bad: #FF453A; --good: #34C759; }
+  html[data-mode="dark"] {
+    --base: #0C0D11; --glow2: rgba(120,130,160,.20); --gs: #1B1D24;
+    --g: rgba(255,255,255,.075); --g2: rgba(255,255,255,.05); --gl: rgba(255,255,255,.16); --line: rgba(255,255,255,.12);
+    --ink: #F5F5F7; --ink2: rgba(245,245,247,.74); --ink3: rgba(245,245,247,.54);
+    --sheen: rgba(255,255,255,.10); --sh: 0 18px 50px rgba(0,0,0,.45); --scrim: rgba(8,8,12,.62); --okc: #62E39C; --badc: #FF8A80;
+  }
+  html[data-mode="light"] {
+    --base: #ECEBE8; --glow2: rgba(255,255,255,.95); --gs: #F6F3EF;
+    --g: rgba(255,255,255,.42); --g2: rgba(255,255,255,.26); --gl: rgba(255,255,255,.7); --line: rgba(30,30,40,.13);
+    --ink: #1D1D1F; --ink2: rgba(29,29,31,.78); --ink3: rgba(29,29,31,.62);
+    --sheen: rgba(255,255,255,.55); --sh: 0 14px 40px rgba(40,40,60,.12); --scrim: rgba(240,240,244,.55); --okc: #0B7A3A; --badc: #C4271C;
+  }
+  html[data-lay="a"][data-mode="dark"]  { --acc: #FF7A45; --acc-rgb: 255,122,69; --acc-ink: #1C0B02; --acc-text: #FF9C73; }
+  html[data-lay="a"][data-mode="light"] { --base: #FAF3EE; --glow2: rgba(255,250,247,.9); --gs: #FBEAE0; --acc: #F2531F; --acc-rgb: 242,83,31; --acc-ink: #fff; --acc-text: #C93C0A; }
+  html[data-lay="b"][data-mode="dark"]  { --acc: #3FD283; --acc-rgb: 63,210,131; --acc-ink: #03210F; --acc-text: #62E39C; }
+  html[data-lay="b"][data-mode="light"] { --base: #F0F6F2; --glow2: rgba(247,252,249,.9); --gs: #E6F3EA; --acc: #119A4C; --acc-rgb: 17,154,76; --acc-ink: #fff; --acc-text: #0B7A3A; }
+  html[data-lay="c"][data-mode="dark"]  { --acc: #A184FF; --acc-rgb: 161,132,255; --acc-ink: #120726; --acc-text: #BBA6FF; }
+  html[data-lay="c"][data-mode="light"] { --base: #F3F0FA; --glow2: rgba(250,248,254,.9); --gs: #ECE6FB; --acc: #6A3CF2; --acc-rgb: 106,60,242; --acc-ink: #fff; --acc-text: #5A2BE0; }
+  /* 맨 위 오늘 하루 막대의 점심 칸·빈 칸 색 (점심은 포인트 색과 다른 색: 초록 테마는 호박색) */
+  html[data-mode="dark"] { --lunch: #3FB68B; --db-empty: rgba(255,255,255,.14); }
+  html[data-mode="light"] { --lunch: #1E8F66; --db-empty: rgba(30,30,40,.12); }
+  html[data-lay="b"][data-mode="dark"] { --lunch: #E8A93A; }
+  html[data-lay="b"][data-mode="light"] { --lunch: #B97C0E; }
+
+  
+
+  /* ===== 유리 카드 ===== */
+  .g { position: relative; background: var(--g); border: 1px solid var(--gl); border-radius: 34px; box-shadow: var(--sh), inset 0 1px 0 var(--sheen); -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6); overflow: hidden; }
+  .g::before { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit; pointer-events: none; background: linear-gradient(135deg, var(--sheen), transparent 38%); }
+  .g > * { position: relative; }
+  /* blur를 못 쓰는 기기(느린 보드)는 반투명 대신 불투명에 가까운 단색 카드 */
+  html.noblur .g, html.noblur .p, html.noblur main#diag textarea { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--gs); }
+  html.noblur .g::before { display: none; }
+  html.noblur #now.accent { background: var(--acc); }
+  html.noblur #now.bad { background: #D93025; }
+  html.noblur .p.past { background: transparent; }
+  
+
+  /* 시험 화면 2판 (왼쪽 쪽, 2026-12-31 현장 요구, docs/design-board-pages.md 7장). 왼쪽 시간표 · 가운데 시계·지킬 것 · 오른쪽 이 반 응시 현황.
+     교실 뒤에서도 읽히게 글자를 크게. 같은 모양을 앱의 오프라인 시험 화면(tools/build-offline-exam.mjs)이 이 스타일 그대로 쓴다 */
+  #exam-canvas { padding: 30px 84px 92px; display: flex; flex-direction: column; }
+  .pclock { flex: none; font-size: 120px; font-weight: 700; letter-spacing: -.045em; line-height: 1; font-variant-numeric: tabular-nums; }
+  #exam-top { flex: none; height: 62px; display: flex; align-items: center; white-space: nowrap; }
+  #exam-title { flex: 0 1 auto; min-width: 0; font-size: 44px; font-weight: 800; letter-spacing: -.02em; margin: 0; overflow: hidden; text-overflow: ellipsis; }
+  #exam-range { flex: none; margin-left: 24px; font-size: 26px; font-weight: 600; color: var(--ink2); }
+  #exam-off { flex: none; margin-left: auto; padding: 6px 18px; border-radius: 22px; font-size: 22px; font-weight: 700; color: var(--ink2); background: var(--g2); border: 1px solid var(--line); }
+  #exam-off::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 6px; margin-right: 10px; background: var(--ink3); vertical-align: 1px; }
+  #exam-grid { flex: 1; min-height: 0; margin-top: 18px; display: grid; grid-template-columns: 560px minmax(0, 1fr) 600px; grid-column-gap: 28px; }
+  #exam-grid > * { min-width: 0; min-height: 0; }
+  #exam-tt, #exam-class { padding: 24px 26px; display: flex; flex-direction: column; }
+  .xt, .xc { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .xt-h, .xc-h { flex: none; display: flex; align-items: baseline; justify-content: space-between; padding: 0 6px 6px; white-space: nowrap; }
+  .xt-h b, .xc-h b { font-size: 34px; font-weight: 800; letter-spacing: -.02em; }
+  .xt-h span { font-size: 28px; font-weight: 700; color: var(--acc-text); }
+  .xc-h span { font-size: 26px; font-weight: 700; color: var(--ink2); }
+  .xrs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .xr { flex: 1; min-height: 0; max-height: 132px; margin-top: 12px; padding: 0 22px; display: flex; align-items: center; border-radius: 24px; background: var(--g2); border: 1px solid var(--line); }
+  .xr .xp { flex: none; width: 96px; font-size: 28px; font-weight: 700; color: var(--ink2); }
+  .xr .xs { flex: 1; min-width: 0; font-size: 50px; font-weight: 800; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .xr .xm { flex: none; margin-left: 12px; text-align: right; font-size: 28px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; color: var(--ink2); }
+  .xr .xm span { display: block; }
+  .xt.many .xr { margin-top: 8px; } .xt.many .xr .xs { font-size: 38px; } .xt.many .xr .xm { font-size: 22px; } .xt.many .xr .xp { font-size: 24px; width: 84px; }
+  .xr.past { background: transparent; opacity: .45; }
+  .xr.next { border: 3px solid var(--acc); }
+  .xr.now { background: var(--acc); border-color: transparent; color: var(--acc-ink); box-shadow: 0 10px 30px rgba(var(--acc-rgb),.35); }
+  .xr.now .xp, .xr.now .xm { color: var(--acc-ink); opacity: .92; }
+  .xo { flex: none; margin-top: 16px; padding: 12px 6px 0; border-top: 1px solid var(--line); }
+  .xo-r { display: flex; font-size: 22px; font-weight: 600; color: var(--ink2); line-height: 1.6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .xo-r b { flex: none; width: 150px; font-weight: 700; color: var(--ink); }
+  .xo-r span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .xo-r.past { opacity: .5; }
+  #exam-mid { display: flex; flex-direction: column; align-items: stretch; text-align: center; }
+  #exam-clock { font-size: 200px; letter-spacing: -.05em; margin-top: 4px; }
+  #exam-date { margin-top: 6px; font-size: 36px; font-weight: 700; color: var(--ink2); white-space: nowrap; }
+  #exam-head { flex: none; margin-top: 22px; padding: 16px 24px; }
+  #exam-head .lab { font-size: 24px; font-weight: 700; color: var(--ink2); }
+  #exam-head .main { font-size: 46px; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #exam-head .sub { font-size: 24px; font-weight: 600; color: var(--ink2); }
+  #exam-head.accent { background: var(--acc); color: var(--acc-ink); border-color: rgba(255,255,255,.28); }
+  #exam-head.accent .lab, #exam-head.accent .sub { color: var(--acc-ink); opacity: .9; }
+  html.noblur #exam-head.accent { background: var(--acc); }
+  #exam-rules { flex: 1; min-height: 0; margin-top: 18px; display: flex; flex-direction: column; justify-content: center; overflow: hidden; }
+  .xrule { word-break: keep-all; overflow-wrap: anywhere; margin-top: 10px; padding: 10px 18px; border-radius: 18px; font-size: 32px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2; color: var(--badc); background: rgba(255,69,58,.10); border: 1px solid rgba(255,69,58,.28); }
+  .xrule:first-child { margin-top: 0; }
+  #exam-rules.many .xrule { font-size: 26px; padding: 7px 14px; margin-top: 7px; }
+  #exam-footer { flex: none; margin-top: 16px; padding: 16px 22px; font-size: 28px; font-weight: 700; line-height: 1.3; word-break: keep-all; overflow-wrap: anywhere; }
+  .xc-ss { flex: none; display: flex; margin-top: 6px; }
+  .xc-s { flex: 1; min-width: 0; margin-left: 12px; padding: 10px 0 12px; border-radius: 22px; background: var(--g2); border: 1px solid var(--line); text-align: center; }
+  .xc-s:first-child { margin-left: 0; }
+  .xc-s span { display: block; font-size: 24px; font-weight: 700; color: var(--ink2); }
+  .xc-s b { display: block; font-size: 72px; font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .xc-s.ok b { color: var(--okc); } .xc-s.bad b { color: var(--badc); }
+  .xc-miss { flex: none; margin-top: 14px; padding: 0 6px; display: flex; font-size: 26px; font-weight: 700; white-space: nowrap; overflow: hidden; }
+  .xc-miss span { flex: none; width: 96px; color: var(--ink2); }
+  .xc-miss b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .xc-t { flex: 1; min-height: 0; margin-top: 14px; overflow: hidden; }
+  .xc-tr { display: flex; padding: 8px 6px; border-top: 1px solid var(--line); font-size: 30px; font-weight: 700; white-space: nowrap; }
+  .xc-tr span { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .xc-tr span:nth-child(1) { flex: none; width: 128px; font-variant-numeric: tabular-nums; }
+  .xc-tr span:nth-child(2) { flex: none; width: 170px; }
+  .xc-tr span:nth-child(3) { flex: 1; min-width: 0; color: var(--ink2); }
+  .xc-tr.xc-th { border-top: none; font-size: 22px; color: var(--ink3); padding-bottom: 4px; }
+  .xc-tr.xc-th span { color: var(--ink3); }
+  .xc.many .xc-tr { font-size: 24px; padding: 5px 6px; } .xc.many .xc-tr.xc-th { font-size: 20px; }
+  .xc-more { padding: 6px; font-size: 22px; font-weight: 600; color: var(--ink3); }
+  .xc-none, .xc-empty { margin-top: 26px; padding: 0 6px; font-size: 30px; font-weight: 700; color: var(--ink3); }
+  .xc-empty { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; }
+
+  
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; }
+  body { background: var(--base); color: var(--ink); font-family: var(--font); -webkit-font-smoothing: antialiased; }
+  [hidden] { display: none !important; }
+  h2 { margin: 0; }
+  #standby { position: fixed; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; }
+  .canvas { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; overflow: hidden; }
+  .pcanvas { background: radial-gradient(1100px 800px at 6% -6%, rgba(var(--acc-rgb),.30) 0, transparent 62%), radial-gradient(1000px 760px at 100% 104%, var(--glow2) 0, transparent 62%), var(--base); }
+  html[data-mode="light"] .pcanvas { background: radial-gradient(1100px 800px at 6% -6%, rgba(var(--acc-rgb),.08) 0, transparent 62%), radial-gradient(1000px 760px at 100% 104%, var(--glow2) 0, transparent 62%), var(--base); }
+  #none { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: flex; align-items: center; justify-content: center; padding: 40px; text-align: center; font-size: 30px; font-weight: 700; color: var(--ink2); }
+</style>
+</head>
+<body>
+<main id="standby">
+  <div id="exam-canvas" class="canvas pcanvas">
+      <div id="exam-top"><h1 id="exam-title"></h1><span id="exam-range"></span><span id="exam-off" hidden></span></div>
+      <div id="exam-grid">
+        <section id="exam-tt" class="g"></section>
+        <section id="exam-mid">
+          <div id="exam-clock" class="pclock">--:--</div>
+          <div id="exam-date"></div>
+          <div id="exam-head" class="g"><div id="exam-head-lab" class="lab"></div><div id="exam-head-main" class="main"></div><div id="exam-head-sub" class="sub"></div></div>
+          <div id="exam-rules"></div>
+          <div id="exam-footer" class="g" hidden></div>
+        </section>
+        <section id="exam-class" class="g"></section>
+      </div>
+      </div>
+</main>
+<main id="none" hidden>오늘 시험 화면 자료가 없습니다. 네트워크가 돌아오면 칠판 화면이 다시 열립니다.</main>
+<script>
+// 자동 생성 파일입니다. 직접 고치지 마세요.
+// 원본은 core/ 이고, `npm run sync:core`로 다시 만듭니다. (tools/sync-core.mjs)
+// 파일마다 `이름_` 상수 하나만 전역에 둡니다. 함수가 아니라서 화면에서 부를 수 없습니다.
+
+const boardTheme_ = (() => {
+// 보드 대기 화면의 테마(배치 3종 × 밝기 3종)의 순수 로직. 시계·저장소는 인자로 받는다.
+// 원칙: 한 화면에 포인트 색 하나. 배치마다 포인트 색이 정해져 있다(a 주황, b 초록, c 보라).
+// 선택은 이 보드의 브라우저 저장소에만 둔다(서버로 보내지 않는다).
+
+const LAYOUTS = Object.freeze(['a', 'b', 'c']);
+const MODES = Object.freeze(['dark', 'light', 'auto']);
+const DEFAULT_THEME = Object.freeze({ lay: 'a', mode: 'dark' });
+
+// 설정 화면에 보일 이름. 색 이름도 함께 보여 준다.
+const LAYOUT_INFO = Object.freeze([
+  Object.freeze({ lay: 'a', name: '히어로', color: '주황', hint: '큰 시계와 오늘 수업' }),
+  Object.freeze({ lay: 'b', name: '타임라인', color: '초록', hint: '오늘 수업을 세로로' }),
+  Object.freeze({ lay: 'c', name: '센터', color: '보라', hint: '시계가 가운데' }),
+]);
+const MODE_INFO = Object.freeze([
+  Object.freeze({ mode: 'dark', name: '다크' }),
+  Object.freeze({ mode: 'light', name: '라이트' }),
+  Object.freeze({ mode: 'auto', name: '자동', hint: '07~18시 라이트, 그 밖은 다크' }),
+]);
+
+// 자동 밝기: 07시 이상 18시 미만이면 라이트, 아니면 다크 (해 뜨는 시간은 쓰지 않는다)
+const AUTO_LIGHT_FROM_HOUR = 7;
+const AUTO_LIGHT_UNTIL_HOUR = 18;
+
+const isLayout = (v) => typeof v === 'string' && LAYOUTS.includes(v);
+const isMode = (v) => typeof v === 'string' && MODES.includes(v);
+
+// 저장하거나 고른 값을 다듬는다: 틀린 칸은 기본값으로 (두 칸이 따로 검사된다)
+function normalizeTheme(t) {
+  const o = t && typeof t === 'object' ? t : {};
+  return { lay: isLayout(o.lay) ? o.lay : DEFAULT_THEME.lay, mode: isMode(o.mode) ? o.mode : DEFAULT_THEME.mode };
+}
+
+function serializeTheme(t) {
+  const n = normalizeTheme(t);
+  return JSON.stringify({ v: 1, lay: n.lay, mode: n.mode });
+}
+
+// 저장된 글자를 읽는다. 없거나 깨졌거나 모양이 다르면 기본값. 어느 한 칸만 틀리면 그 칸만 기본값.
+function parseStoredTheme(text) {
+  if (typeof text !== 'string' || text === '') return { ...DEFAULT_THEME };
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    return { ...DEFAULT_THEME };
+  }
+  if (!data || typeof data !== 'object' || data.v !== 1) return { ...DEFAULT_THEME };
+  return normalizeTheme(data);
+}
+
+// 밝기를 '다크' 또는 '라이트'로 정한다. hour는 0~23 정수(아니면 다크).
+function resolveMode(mode, hour) {
+  if (mode === 'light') return 'light';
+  if (mode === 'auto') return Number.isInteger(hour) && hour >= AUTO_LIGHT_FROM_HOUR && hour < AUTO_LIGHT_UNTIL_HOUR ? 'light' : 'dark';
+  return 'dark';
+}
+
+// 주소의 미리보기 값(?lay=&mode=)을 읽는다: 허용된 값만, 아니면 빈 글자. 저장하지 않는다.
+function parsePreview(params) {
+  const p = params && typeof params === 'object' ? params : {};
+  return { lay: isLayout(p.lay) ? p.lay : '', mode: isMode(p.mode) ? p.mode : '' };
+}
+
+// 화면에 입힐 테마. 미리보기 값이 저장값보다 우선한다. mode는 '다크'/'라이트'로 정해진 값, rawMode는 사람이 고른 값(자동 포함).
+function effectiveTheme(stored, preview, hour) {
+  const s = normalizeTheme(stored);
+  const p = parsePreview(preview);
+  const lay = p.lay || s.lay;
+  const rawMode = p.mode || s.mode;
+  return { lay, rawMode, mode: resolveMode(rawMode, hour), preview: p.lay !== '' || p.mode !== '' };
+}
+
+return { LAYOUTS, MODES, DEFAULT_THEME, LAYOUT_INFO, MODE_INFO, AUTO_LIGHT_FROM_HOUR, AUTO_LIGHT_UNTIL_HOUR, isLayout, isMode, normalizeTheme, serializeTheme, parseStoredTheme, resolveMode, parsePreview, effectiveTheme };
+})();
+
+const notice_ = (() => {
+// 대기 화면 공지 (이슈 #139). 환경에 의존하지 않는 순수 함수: 검증·글자 정리·만료·선택.
+// 공지는 학교 서버(Script Properties 한 키)에만 둔다. 운영자 쪽으로 나가지 않는다.
+//
+// 공지 하나: { id, text, grade, class, expiresAt, createdAt }
+//   grade·class: 둘 다 정수면 그 학급, 둘 다 null이면 학교 공통
+//   expiresAt: ISO 시각(이 시각이 되면 만료) 또는 null(직접 지울 때까지)
+
+const MAX_NOTICES = 10; // 저장할 수 있는 공지 수 (속성 값 크기 제한을 지키려고)
+const MAX_TEXT_LEN = 200;
+const MAX_BOARD_NOTICES = 3; // 보드가 받는 공지 수
+const MAX_STORED_BYTES = 9000; // Script Properties 값 하나의 크기 제한(9KB) 안
+const MAX_UNTIL_DAYS = 366; // 기간을 고를 때 오늘부터 최대 며칠 뒤까지
+const MAX_GRADE = 6;
+const MAX_CLASS = 99;
+const NOTICE_ID_RE = /^n[0-9a-f]{10}$/;
+const NOTICE_REV_RE = /^[0-9A-Za-z]{1,32}$/; // 공지 번호의 모양 (보드·앱·서버가 같은 규칙으로 검사한다)
+
+const KST_MS = 9 * 3600 * 1000;
+const DAY_MS = 86400000;
+const YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+// 제어문자와 `<` `>`를 없애고 공백을 정리한다. 문자열이 아니면 빈 글.
+function cleanNoticeText(v) {
+  if (typeof v !== 'string') return '';
+  return v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029<>]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+const length = (s) => [...s].length;
+
+// 한국 시간의 오늘 날짜 'YYYY-MM-DD'
+function kstYmd(ms) {
+  return new Date(ms + KST_MS).toISOString().slice(0, 10);
+}
+
+// 'YYYY-MM-DD'가 실제 있는 날짜면 그날 한국 시간 0시의 ms, 아니면 null
+function ymdToMs(ymd) {
+  const m = typeof ymd === 'string' ? YMD_RE.exec(ymd) : null;
+  if (!m) return null;
+  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) - KST_MS;
+  return kstYmd(ms) === ymd ? ms : null;
+}
+
+// 기간: null/''/'none' → 없음, 'today' → 오늘까지, 'YYYY-MM-DD' → 그 날짜까지(그날 끝까지 보임).
+// 성공: { ok: true, expiresAt: ISO | null }, 실패: { ok: false }
+function resolveUntil(until, nowMs) {
+  if (until === undefined || until === null || until === '' || until === 'none') return { ok: true, expiresAt: null };
+  const today = kstYmd(nowMs);
+  const ymd = until === 'today' ? today : until;
+  const start = ymdToMs(ymd);
+  if (start === null) return { ok: false };
+  const todayStart = ymdToMs(today);
+  if (start < todayStart || (start - todayStart) / DAY_MS > MAX_UNTIL_DAYS) return { ok: false };
+  return { ok: true, expiresAt: new Date(start + DAY_MS).toISOString() };
+}
+
+const toInt = (v) => (typeof v === 'number' && Number.isInteger(v) ? v : typeof v === 'string' && /^\d{1,3}$/.test(v.trim()) ? Number(v.trim()) : null);
+
+// 대상: 학년·반이 모두 없으면 학교 공통, 모두 있으면 그 학급, 하나만 있으면 오류
+function resolveTarget(grade, klass) {
+  const none = (v) => v === undefined || v === null || v === '';
+  if (none(grade) && none(klass)) return { ok: true, grade: null, class: null };
+  const g = toInt(grade);
+  const c = toInt(klass);
+  if (g === null || c === null || g < 1 || g > MAX_GRADE || c < 1 || c > MAX_CLASS) return { ok: false };
+  return { ok: true, grade: g, class: c };
+}
+
+// 새 공지 요청 검증. req: { text, grade?, class?, until? }
+// 성공: { ok: true, value: { text, grade, class, expiresAt } }
+// 실패: { ok: false, error: 'bad_text' | 'too_long' | 'bad_target' | 'bad_until' }
+function validateNewNotice(req, nowMs) {
+  const r = req && typeof req === 'object' ? req : {};
+  const text = cleanNoticeText(r.text);
+  if (text === '') return { ok: false, error: 'bad_text' };
+  if (length(text) > MAX_TEXT_LEN) return { ok: false, error: 'too_long' };
+  const target = resolveTarget(r.grade, r.class);
+  if (!target.ok) return { ok: false, error: 'bad_target' };
+  const until = resolveUntil(r.until, nowMs);
+  if (!until.ok) return { ok: false, error: 'bad_until' };
+  return { ok: true, value: { text, grade: target.grade, class: target.class, expiresAt: until.expiresAt } };
+}
+
+// Utilities.getUuid() 값에서 짧은 불투명 id를 만든다 ('n' + 16진수 10자)
+function makeNoticeId(uuid) {
+  const hex = typeof uuid === 'string' ? uuid.replace(/-/g, '').toLowerCase() : '';
+  if (!/^[0-9a-f]{32}$/.test(hex)) throw new Error('공지 ID를 만들 수 없습니다 (UUID 형식이 아님)');
+  return 'n' + hex.slice(-10); // 마지막 12자리는 무작위 UUID에서도 전부 무작위다
+}
+
+function isExpired(notice, nowMs) {
+  return notice.expiresAt !== null && Date.parse(notice.expiresAt) <= nowMs;
+}
+
+// 저장된 글자(JSON)를 공지 목록으로. 깨진 것·모양이 틀린 것은 버리고 최대 MAX_NOTICES개만 남긴다. 어떤 입력이든 던지지 않는다.
+function parseStored(raw) {
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch (e) {
+    return [];
+  }
+  if (!Array.isArray(data)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const n of data) {
+    if (!n || typeof n !== 'object' || typeof n.id !== 'string' || !NOTICE_ID_RE.test(n.id) || seen.has(n.id)) continue;
+    const text = cleanNoticeText(n.text);
+    if (text === '' || length(text) > MAX_TEXT_LEN) continue;
+    const target = resolveTarget(n.grade, n.class);
+    if (!target.ok) continue;
+    const createdMs = typeof n.createdAt === 'string' ? Date.parse(n.createdAt) : NaN;
+    if (Number.isNaN(createdMs)) continue;
+    let expiresAt = null;
+    if (n.expiresAt !== null && n.expiresAt !== undefined) {
+      if (typeof n.expiresAt !== 'string' || Number.isNaN(Date.parse(n.expiresAt))) continue;
+      expiresAt = new Date(Date.parse(n.expiresAt)).toISOString();
+    }
+    seen.add(n.id);
+    out.push({ id: n.id, text, grade: target.grade, class: target.class, expiresAt, createdAt: new Date(createdMs).toISOString() });
+    if (out.length >= MAX_NOTICES) break;
+  }
+  return out;
+}
+
+function utf8Bytes(s) {
+  let n = 0;
+  for (const ch of s) {
+    const c = ch.codePointAt(0);
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  }
+  return n;
+}
+
+// 저장할 글자. 크기 제한을 넘으면 null (호출한 쪽이 'too_big'으로 알린다)
+function serialize(list) {
+  const text = JSON.stringify(list);
+  return utf8Bytes(text) <= MAX_STORED_BYTES ? text : null;
+}
+
+// 만료되지 않은 공지만, 만든 시각이 늦은 것(최신)이 앞
+function activeNotices(list, nowMs) {
+  return list.filter((n) => !isExpired(n, nowMs)).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.id < b.id ? -1 : 1));
+}
+
+// 공지를 더한다. 만료된 것은 먼저 정리한다. 성공: { ok: true, list, added } / 실패: { ok: false, error: 'full' }
+function addNotice(list, value, id, nowMs) {
+  const active = activeNotices(list, nowMs);
+  if (active.length >= MAX_NOTICES) return { ok: false, error: 'full' };
+  const added = { id, text: value.text, grade: value.grade, class: value.class, expiresAt: value.expiresAt, createdAt: new Date(nowMs).toISOString() };
+  return { ok: true, list: [...active, added], added };
+}
+
+// 공지를 지운다. 없으면 'not_found'. 만료된 것은 함께 정리한다.
+function removeNotice(list, id, nowMs) {
+  if (typeof id !== 'string' || !NOTICE_ID_RE.test(id)) return { ok: false, error: 'bad_id' };
+  const active = activeNotices(list, nowMs);
+  if (!active.some((n) => n.id === id)) return { ok: false, error: 'not_found' };
+  return { ok: true, list: active.filter((n) => n.id !== id) };
+}
+
+// 올린 날짜 표시 'M/D'(한국 시간). 날짜를 못 읽으면 ''.
+function postedLabel(createdAt) {
+  const ms = typeof createdAt === 'string' ? Date.parse(createdAt) : NaN;
+  if (Number.isNaN(ms)) return '';
+  const [, m, d] = kstYmd(ms).split('-');
+  return `${Number(m)}/${Number(d)}`;
+}
+
+// 보드가 받는 것: 이 학급 공지(먼저) + 학교 공통, 만료 제외, 각각 최신 순, 최대 MAX_BOARD_NOTICES. 글자와 올린 날짜('M/D')만 준다.
+// grade·klass가 정수 범위 밖이면 학교 공통만.
+function selectForBoard(list, nowMs, grade, klass) {
+  const target = resolveTarget(grade, klass);
+  const active = activeNotices(list, nowMs);
+  const mine = target.ok && target.grade !== null ? active.filter((n) => n.grade === target.grade && n.class === target.class) : [];
+  const school = active.filter((n) => n.grade === null);
+  return [...mine, ...school].slice(0, MAX_BOARD_NOTICES).map((n) => ({ text: n.text, date: postedLabel(n.createdAt) }));
+}
+
+// 교사용 웹 목록: 화면이 쓰는 필드만, 새 것이 앞
+function listForTeacher(list, nowMs) {
+  return activeNotices(list, nowMs).map((n) => ({ id: n.id, text: n.text, grade: n.grade, class: n.class, expiresAt: n.expiresAt, createdAt: n.createdAt }));
+}
+
+// 구글 서버를 거치면 null 값이 빠져 undefined로 올 수 있어 null과 같게 본다
+const targetLabel = (n) => (n.grade === null || n.grade === undefined ? '학교 공통' : `${n.grade}학년 ${n.class}반`);
+
+function untilLabel(n) {
+  const end = typeof n.expiresAt === 'string' ? Date.parse(n.expiresAt) : NaN;
+  if (Number.isNaN(end)) return '직접 지울 때까지';
+  return `${kstYmd(end - 1)}까지`; // 만료 시각은 그날 끝이라 1ms 앞이 마지막 날
+}
+
+const NOTICE_ERROR_TEXT = Object.freeze({
+  bad_text: '공지 내용을 입력하세요.',
+  too_long: `공지는 ${MAX_TEXT_LEN}자까지 쓸 수 있습니다.`,
+  bad_target: '대상을 다시 고르세요.',
+  bad_until: '기간(날짜)을 다시 고르세요. 오늘부터 1년 안의 날짜만 됩니다.',
+  full: `공지는 ${MAX_NOTICES}개까지 둘 수 있습니다. 끝난 공지를 지운 뒤 다시 시도하세요.`,
+  too_big: '공지가 너무 길어 저장하지 못했습니다. 다른 공지를 지우거나 줄여 주세요.',
+  not_found: '이미 지워진 공지입니다. 목록을 새로 불러옵니다.',
+  bad_id: '공지를 찾을 수 없습니다.',
+  bad_action: '요청을 이해하지 못했습니다.',
+  busy: '다른 요청을 처리 중입니다. 잠시 뒤 다시 시도하세요.',
+  server_error: '서버에서 오류가 났습니다. 잠시 뒤 다시 시도하세요.',
+});
+
+function describeNoticeError(error) {
+  return Object.prototype.hasOwnProperty.call(NOTICE_ERROR_TEXT, error) ? NOTICE_ERROR_TEXT[error] : NOTICE_ERROR_TEXT.server_error;
+}
+
+// ---- 공지 번호 (이슈 #139): 공지가 바뀔 때마다 달라지는 짧은 글자. 내용이 아니다 (공지 글자는 번호에 들어가지 않는다) ----
+
+function validNoticeRev(v) {
+  return typeof v === 'string' && NOTICE_REV_RE.test(v);
+}
+
+// 다음 번호: 지금 시각(ms)의 36진수. 앞 번호와 같거나 앞서면 앞 번호보다 1 큰 값이라 언제나 달라진다.
+// 앞 번호가 이 방식이 아니면(없음·깨짐) 시각만 쓴다. 어떤 입력이든 던지지 않는다.
+function nextNoticeRev(prev, nowMs) {
+  const prevNum = validNoticeRev(prev) && /^[0-9a-z]{1,10}$/.test(prev) ? parseInt(prev, 36) : 0;
+  const now = typeof nowMs === 'number' && Number.isFinite(nowMs) && nowMs > 0 ? Math.floor(nowMs) : 0;
+  return Math.max(now, prevNum + 1).toString(36);
+}
+
+// 폴링 응답의 공지 번호를 받았을 때 보드가 할 일. prev: 지금까지 받은 번호(없으면 null), value: 이번 응답의 값.
+// 이상한 값(없음·모양 틀림)은 무시한다. 처음 받은 값과 달라진 값은 공지를 한 번 새로 받는다.
+// 돌려줌: { rev: 기억할 번호, refresh: 공지를 새로 받아야 하나 }
+function noticeRevAction(prev, value) {
+  if (!validNoticeRev(value) || value === prev) return { rev: prev === undefined ? null : prev, refresh: false };
+  return { rev: value, refresh: true };
+}
+
+return { MAX_NOTICES, MAX_TEXT_LEN, MAX_BOARD_NOTICES, MAX_STORED_BYTES, MAX_UNTIL_DAYS, MAX_GRADE, MAX_CLASS, NOTICE_ID_RE, NOTICE_REV_RE, cleanNoticeText, kstYmd, resolveUntil, resolveTarget, validateNewNotice, makeNoticeId, isExpired, parseStored, utf8Bytes, serialize, activeNotices, addNotice, removeNotice, postedLabel, selectForBoard, listForTeacher, targetLabel, untilLabel, NOTICE_ERROR_TEXT, describeNoticeError, validNoticeRev, nextNoticeRev, noticeRevAction };
+})();
+
+const neis_ = (() => {
+// NEIS 교육정보 Open API의 급식·학사일정 응답을 읽고 보드에 보낼 모양으로 줄이는 순수 함수 (이슈 #92).
+// 네트워크와 키 저장은 server/Info.js가 하고, 여기는 문자열·JSON만 다룬다.
+//
+// 규칙
+// - 학생 정보는 다루지 않는다. 보드에 가는 것은 급식 메뉴 글자와 학사일정 제목뿐이다.
+// - 키는 URL을 만들 때만 쓰고, 이 파일의 어떤 반환값·오류에도 넣지 않는다.
+// - 응답 필드 (공개 Open API 문서 기준)
+//   급식 mealServiceDietInfo: MMEAL_SC_NM(조식/중식/석식), DDISH_NM(메뉴, <br/>로 구분, 끝에 알레르기 번호 괄호), CAL_INFO(칼로리 글자)
+//   학사일정 SchoolSchedule: AA_YMD(날짜 YYYYMMDD), EVENT_NM(행사명)
+//   정상 INFO-000, 데이터 없음 INFO-200, 그 밖의 코드(ERROR-xxx, INFO-300 등)는 오류로 본다. 인증키 오류는 ERROR-290.
+//   학교기본정보 schoolInfo: ATPT_OFCDC_SC_CODE(교육청 코드), ATPT_OFCDC_SC_NM(교육청 이름), SD_SCHUL_CODE(학교 코드),
+//   SCHUL_NM(학교명), SCHUL_KND_SC_NM(학교급), ORG_RDNMA(도로명주소). 학교 이름 검색은 부분 일치이고 head의 list_total_count가 전체 개수다.
+//   시간표 (이슈 #93): 학교급마다 주소가 다르다. 초 elsTimetable, 중 misTimetable, 고 hisTimetable, 특수 spsTimetable.
+//   요청 인자는 ATPT_OFCDC_SC_CODE, SD_SCHUL_CODE, TI_FROM_YMD·TI_TO_YMD(주 단위: 월~금, 이슈 #138), GRADE, CLASS_NM. 행에서 읽는 열은 ALL_TI_YMD(날짜), PERIO(교시), ITRT_CNTNT(과목)뿐이다.
+//   중·고는 키 없이 실제 응답으로 모양을 확인했다(중: 열 DGHT_CRSE_SC_NM..ITRT_CNTNT, 고: 거기에 ORD_SC_NM·DDDEP_NM·CLRM_NM이 더 있고
+//   학과·계열이 다르면 같은 학급 이름의 행이 여러 개일 수 있다). 초(elsTimetable)와 특수(spsTimetable)는 같은 열 이름을 쓸 것으로 보지만 행 응답은 확인하지 못했다(미확인).
+
+const NEIS_BASE = 'https://open.neis.go.kr/hub/';
+const MAX_DISHES = 20;
+const MAX_TEXT = 40;
+const MAX_EVENTS = 40;
+const MAX_SCHOOL_CANDIDATES = 10; // 학교 검색에서 한 번에 보여 주는 최대 후보 수 (이보다 많으면 더 구체적으로 입력하게 한다)
+const MAX_SCHOOL_QUERY = 30;
+const MAX_ADDRESS_WORDS = 3;
+const UPCOMING_DAYS = 30;
+const MAX_PERIODS = 12; // 시간표에서 받는 교시 수 상한 (PERIO가 1~12인 행만)
+const MAX_SUBJECT = 20;
+const MAX_SUBJECTS_PER_PERIOD = 3; // 고등학교에서 같은 교시에 행이 여러 개일 때 이어 붙이는 최대 개수
+const TIMETABLE_PAGE_SIZE = 200; // 주간 시간표 한 번에 받는 행 수 (월~금 x 최대 12교시 = 60행이 보통이라 한 번이면 충분)
+const TIMETABLE_MAX_PAGES = 3; // list_total_count가 더 크면 추가로 받는 최대 쪽 수 (그보다 많으면 받은 것까지만 쓴다)
+const WEEK_DAYS = 5; // 월~금
+const MAX_GRADE = 6;
+const MAX_CLASS = 99;
+const TIMETABLE_ENDPOINTS = Object.freeze({ 초등학교: 'elsTimetable', 중학교: 'misTimetable', 고등학교: 'hisTimetable', 특수학교: 'spsTimetable' });
+const MAX_UPCOMING = 5; // 보드는 이 가운데 D-7까지 많아야 5개를 보인다(board-view.js EVENT_DAYS·EVENT_MAX)
+
+const ALLERGENS = Object.freeze({
+  1: '난류', 2: '우유', 3: '메밀', 4: '땅콩', 5: '대두', 6: '밀', 7: '고등어', 8: '게', 9: '새우', 10: '돼지고기',
+  11: '복숭아', 12: '토마토', 13: '아황산류', 14: '호두', 15: '닭고기', 16: '쇠고기', 17: '오징어', 18: '조개류', 19: '잣',
+});
+
+const isOfficeCode = (s) => typeof s === 'string' && /^[A-Z]\d{2}$/.test(s);
+const isSchoolCode = (s) => typeof s === 'string' && /^\d{7}$/.test(s);
+const isNeisKey = (s) => typeof s === 'string' && /^[A-Za-z0-9]{16,64}$/.test(s);
+
+// ---------- 날짜 (한국 시간 기준 YYYYMMDD) ----------
+const fmtYmd = (d) => `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
+
+function ymdKst(ms) {
+  return fmtYmd(new Date(ms + 9 * 3600 * 1000));
+}
+
+const ymdToDay = (ymd) => Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8)) / 86400000;
+const isYmd = (s) => typeof s === 'string' && /^\d{8}$/.test(s);
+
+function addDaysYmd(ymd, n) {
+  return fmtYmd(new Date((ymdToDay(ymd) + n) * 86400000));
+}
+
+const daysBetween = (fromYmd, toYmd) => ymdToDay(toYmd) - ymdToDay(fromYmd);
+
+// 그 날이 든 주의 월요일 (일요일은 앞의 월요일). 날짜 모양이 틀리면 null.
+function weekStartYmd(ymd) {
+  if (!isYmd(ymd)) return null;
+  const dow = (ymdToDay(ymd) + 4) % 7; // 0=일 ... 6=토
+  return addDaysYmd(ymd, -((dow + 6) % 7));
+}
+
+// 월요일이면 true
+const isMondayYmd = (ymd) => isYmd(ymd) && weekStartYmd(ymd) === ymd;
+
+// 주 이동 값: 기본 주 기준 정수(음수=지난 주). -26~+26주만 받고, 정수가 아니거나 범위 밖이면 0 (이전 호출의 0·1은 그대로)
+const MAX_WEEK_OFFSET = 26;
+const normalizeWeekOffset = (v) => (Number.isInteger(v) && Math.abs(v) <= MAX_WEEK_OFFSET ? v + 0 : 0);
+
+// 기본 주(weekOffset 0)의 월요일. 평일(월~금)은 이번 주, 토·일은 다음 주(수업이 없는 주말에 지난 주를 보여 주지 않는다).
+// 거기서 offset주만큼 옮긴다(주말에도 똑같이 옮긴다). 날짜가 틀리면 null.
+const weekStartFor = (todayYmd, offset) => {
+  const start = weekStartYmd(todayYmd);
+  if (start === null) return null;
+  return addDaysYmd(start, 7 * ((isWeekendYmd(todayYmd) ? 1 : 0) + normalizeWeekOffset(offset)));
+};
+
+const isGradeClass = (grade, klass) => Number.isInteger(grade) && grade >= 1 && grade <= MAX_GRADE && Number.isInteger(klass) && klass >= 1 && klass <= MAX_CLASS;
+
+// 한국 시간 HH:MM
+function hmKst(ms) {
+  const d = new Date(ms + 9 * 3600 * 1000);
+  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+}
+
+// 토·일이면 true (학교 시간표가 없는 날이라 NEIS를 부르지 않는다)
+function isWeekendYmd(ymd) {
+  const dow = (ymdToDay(ymd) + 4) % 7; // 1970-01-01은 목요일: 0=일 ... 6=토
+  return dow === 0 || dow === 6;
+}
+
+// ---------- 요청 주소 (키가 들어가므로 만든 곳 밖으로 내보내지 않는다) ----------
+// 인증키는 선택이다(이슈 #187). 키가 없으면 KEY 인자를 빼고 부른다: NEIS는 키 없이도 답하지만 한 번에 최대 KEYLESS_MAX_ROWS행이고
+// pIndex(쪽)는 무시돼 늘 처음 행만 준다(2026-12-23 확인). 응답 머리의 list_total_count(전체 개수)는 맞게 온다.
+const KEYLESS_MAX_ROWS = 5;
+const hasNeisKey = (cfg) => Boolean(cfg) && typeof cfg.key === 'string' && cfg.key !== '';
+const keyPart = (key) => (typeof key === 'string' && key !== '' ? { KEY: key } : {});
+
+function query(params) {
+  return Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+}
+
+function buildMealUrl(cfg, ymd) {
+  return `${NEIS_BASE}mealServiceDietInfo?${query({ ...keyPart(cfg.key), Type: 'json', pIndex: 1, pSize: 10, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, MLSV_YMD: ymd })}`;
+}
+
+// pSize: 한 번에 받을 행 수(기본 100). 연간 학사일정(core/year-events.js)은 키가 있을 때 1000으로 한 번에 받는다(NEIS 상한)
+function buildScheduleUrl(cfg, fromYmd, toYmd, pSize = 100) {
+  return `${NEIS_BASE}SchoolSchedule?${query({ ...keyPart(cfg.key), Type: 'json', pIndex: 1, pSize, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, AA_FROM_YMD: fromYmd, AA_TO_YMD: toYmd })}`;
+}
+
+// 학교급 글자(SCHUL_KND_SC_NM)에 맞는 시간표 주소 이름. 지원하지 않는 학교급이면 null.
+const timetableEndpoint = (kind) => (typeof kind === 'string' && Object.prototype.hasOwnProperty.call(TIMETABLE_ENDPOINTS, kind) ? TIMETABLE_ENDPOINTS[kind] : null);
+
+// 학급 주간 시간표 요청 (월~금 한 번에). weekStart는 월요일이어야 한다. 학년·반이 틀렸거나 지원하지 않는 학교급이면 null (요청을 만들지 않는다).
+// page: 1부터. 응답의 list_total_count가 TIMETABLE_PAGE_SIZE보다 크면 다음 쪽을 부른다.
+function buildTimetableUrl(cfg, kind, weekStart, grade, klass, page = 1) {
+  const endpoint = timetableEndpoint(kind);
+  if (endpoint === null || !isGradeClass(grade, klass) || !isMondayYmd(weekStart) || !Number.isInteger(page) || page < 1 || page > TIMETABLE_MAX_PAGES) return null;
+  return `${NEIS_BASE}${endpoint}?${query({ ...keyPart(cfg.key), Type: 'json', pIndex: page, pSize: TIMETABLE_PAGE_SIZE, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, TI_FROM_YMD: weekStart, TI_TO_YMD: addDaysYmd(weekStart, WEEK_DAYS - 1), GRADE: grade, CLASS_NM: klass })}`;
+}
+
+// 방금 받은 쪽까지로 부족하면(받은 행 < 전체) 다음 쪽이 필요하다. 쪽 수 상한을 넘기면 받은 것까지만 쓴다.
+const timetableNeedsNextPage = (fetchedRows, total, page) => Number.isInteger(total) && total > fetchedRows && page < TIMETABLE_MAX_PAGES;
+
+// 이미 고른 학교의 학교급을 다시 알아내는 요청 (설정에 학교급이 없을 때 한 번)
+function buildSchoolKindUrl(cfg) {
+  return `${NEIS_BASE}schoolInfo?${query({ ...keyPart(cfg.key), Type: 'json', pIndex: 1, pSize: 5, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school })}`;
+}
+
+// 학교 코드 하나로 학교기본정보(교육청 코드·이름·학교급)를 읽는 요청. 교육청 코드를 모를 때 쓴다(이슈 #187: 학교 등록에서 고른 학교를 NEIS 학교로도 저장).
+// 키가 없어도 된다(행 하나). 학교 코드 모양이 틀리면 null.
+function buildSchoolByCodeUrl(key, schoolCode) {
+  if (!isSchoolCode(schoolCode)) return null;
+  return `${NEIS_BASE}schoolInfo?${query({ ...keyPart(key), Type: 'json', pIndex: 1, pSize: 5, SD_SCHUL_CODE: schoolCode })}`;
+}
+
+// 학교 이름으로 학교 코드를 찾는 요청 (이슈 #92). 후보가 MAX_SCHOOL_CANDIDATES보다 많은지는 응답의 전체 개수로 안다.
+// 키가 없으면(null) 키 없이 부른다: 후보는 최대 KEYLESS_MAX_ROWS곳만 오고, 더 있는지는 keylessSearchTruncated로 안다.
+function buildSchoolSearchUrl(key, schoolName) {
+  return `${NEIS_BASE}schoolInfo?${query({ ...keyPart(key), Type: 'json', pIndex: 1, pSize: MAX_SCHOOL_CANDIDATES, SCHUL_NM: schoolName })}`;
+}
+
+// 키 없이 찾은 결과가 잘렸는가(전체 개수가 받은 후보보다 많다). 잘렸으면 목록 서비스의 후보 찾기(최대 10곳)를 쓴다.
+const keylessSearchTruncated = (found) => Boolean(found) && found.status === 'ok' && Number.isInteger(found.total) && found.total > found.schools.length;
+
+// 입력한 학교 이름을 정리한다 (제어문자 제거, 공백 정리, 길이 제한). 비어 있으면 ''.
+function normalizeSchoolQuery(text) {
+  return (text == null ? '' : String(text)).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_SCHOOL_QUERY).trim();
+}
+
+// ---------- 응답 읽기 ----------
+// { status: 'ok' | 'empty' | 'error', rows }  (empty = 데이터 없음, error = 오류. 둘은 다르게 다룬다)
+function unwrap(json, rootName) {
+  if (json === null || typeof json !== 'object' || Array.isArray(json)) return { status: 'error', rows: [], code: null, total: 0 };
+  const result = json.RESULT;
+  if (result && typeof result === 'object' && !Array.isArray(json[rootName])) {
+    const c = typeof result.CODE === 'string' ? result.CODE : null;
+    return { status: c === 'INFO-200' ? 'empty' : 'error', rows: [], code: c, total: 0 };
+  }
+  const root = json[rootName];
+  if (!Array.isArray(root)) return { status: 'error', rows: [], code: null, total: 0 };
+  let code = null;
+  let rows = null;
+  let total = 0;
+  for (const part of root) {
+    if (part && Array.isArray(part.head)) {
+      for (const h of part.head) {
+        if (h && h.RESULT && typeof h.RESULT.CODE === 'string') code = h.RESULT.CODE;
+        if (h && Number.isInteger(h.list_total_count)) total = h.list_total_count;
+      }
+    }
+    if (part && Array.isArray(part.row)) rows = part.row;
+  }
+  if (code === 'INFO-200') return { status: 'empty', rows: [], code, total: 0 };
+  if (code !== 'INFO-000' || rows === null) return { status: 'error', rows: [], code, total };
+  return { status: 'ok', rows: rows.filter((r) => r && typeof r === 'object'), code, total };
+}
+
+const clean = (s) => (s == null ? '' : String(s)).replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
+
+// "된장국 (5.6.13)" → { name: '된장국', allergens: [5, 6, 13] }
+function parseDish(text) {
+  const m = (text == null ? '' : String(text)).match(/\s*\((\d{1,2}(?:\.\d{1,2})*)\)\s*$/);
+  const allergens = m ? [...new Set(m[1].split('.').map(Number).filter((n) => n >= 1 && n <= 19))].sort((a, b) => a - b) : [];
+  const name = clean(m ? String(text).slice(0, m.index) : text);
+  return { name, allergens };
+}
+
+function parseMealResponse(json) {
+  const u = unwrap(json, 'mealServiceDietInfo');
+  if (u.status !== 'ok') return { status: u.status, items: [] };
+  const items = [];
+  for (const row of u.rows) {
+    const dishes = (row.DDISH_NM == null ? '' : String(row.DDISH_NM)).split(/<br\s*\/?>/i).map(parseDish).filter((d) => d.name !== '').slice(0, MAX_DISHES);
+    if (dishes.length === 0) continue;
+    const kcal = parseFloat((row.CAL_INFO == null ? '' : String(row.CAL_INFO)));
+    items.push({ type: clean(row.MMEAL_SC_NM) || '급식', dishes, kcal: Number.isFinite(kcal) && kcal > 0 ? Math.round(kcal) : null });
+  }
+  return items.length === 0 ? { status: 'empty', items: [] } : { status: 'ok', items };
+}
+
+const byYmd = (a, b) => (a.ymd < b.ymd ? -1 : a.ymd > b.ymd ? 1 : 0);
+
+function dedupeEvents(list) {
+  const seen = new Set();
+  const events = [];
+  for (const e of list) {
+    if (seen.has(e.ymd + e.title)) continue;
+    seen.add(e.ymd + e.title);
+    events.push(e);
+  }
+  return events.sort(byYmd);
+}
+
+function parseScheduleResponse(json) {
+  const c = parseScheduleChunk(json);
+  if (c.status !== 'ok') return { status: c.status, events: [] };
+  return c.events.length === 0 ? { status: 'empty', events: [] } : { status: 'ok', events: c.events.slice(0, MAX_EVENTS) };
+}
+
+// 학사일정 한 번의 응답: { status, events(중복 뺀 것, 날짜순), rawCount(응답 행 수), total(NEIS가 말한 전체 개수), lastYmd(행 중 가장 늦은 날짜 또는 null) }
+// 키 없이 부를 때 잘렸는지(total > rawCount)와 어디까지 믿을 수 있는지(lastYmd)를 가리는 데 쓴다.
+function parseScheduleChunk(json) {
+  const u = unwrap(json, 'SchoolSchedule');
+  if (u.status !== 'ok') return { status: u.status, events: [], rawCount: 0, total: 0, lastYmd: null };
+  const list = [];
+  let lastYmd = null;
+  for (const row of u.rows) {
+    const ymd = (row.AA_YMD == null ? '' : String(row.AA_YMD));
+    if (!isYmd(ymd)) continue;
+    if (lastYmd === null || ymd > lastYmd) lastYmd = ymd;
+    const title = clean(row.EVENT_NM);
+    if (title !== '') list.push({ ymd, title });
+  }
+  return { status: 'ok', events: dedupeEvents(list), rawCount: u.rows.length, total: u.total, lastYmd };
+}
+
+// ---------- 키 없는 학사일정: 좁혀 가며 받기 (이슈 #187, docs/design-admin-setup.md 2-4) ----------
+// 키 없이는 한 번에 KEYLESS_MAX_ROWS행만 오고 쪽 넘기기가 안 된다. 행은 날짜 오름차순으로 온다고 본다(확인한 학교들에서 그랬다. 보장된 규칙은 아니다).
+// fetchRange(fromYmd, toYmd) → parseScheduleChunk 결과. 동기 함수다(서버의 UrlFetchApp).
+// 1) [from, to]를 부른다. 잘리지 않았으면(total ≤ rawCount) 끝.
+// 2) 잘렸으면 마지막 날짜 L보다 앞선 날의 일정만 완전하다고 보고 담는다. 다음은 [L, to].
+// 3) 한 날짜만으로 잘렸으면(L = from) 그 날의 받은 행만 담고 다음 날로 넘어간다(같은 요청을 되풀이하지 않는다).
+// 4) 오늘 일정과 다가오는 일정 MAX_UPCOMING개가 완전해지면 멈춘다. 요청은 최대 maxRequests번.
+// 5) 첫 요청이 실패하면 { status: 'error' }. 나중 요청이 실패하면 그때까지 완전한 날만 쓴다.
+// 결과: parseScheduleResponse와 같은 모양 { status: 'ok'|'empty'|'error', events } 에 requests(부른 횟수)를 붙인다.
+const KEYLESS_SCHEDULE_MAX_REQUESTS = 4;
+
+function collectKeylessSchedule(fetchRange, fromYmd, toYmd, maxRequests = KEYLESS_SCHEDULE_MAX_REQUESTS) {
+  if (!isYmd(fromYmd) || !isYmd(toYmd) || fromYmd > toYmd) return { status: 'error', events: [], requests: 0 };
+  const done = [];
+  let from = fromYmd;
+  let requests = 0;
+  const finish = () => {
+    const events = dedupeEvents(done).slice(0, MAX_EVENTS);
+    return { status: events.length === 0 ? 'empty' : 'ok', events, requests };
+  };
+  while (requests < maxRequests && from <= toYmd) {
+    let r;
+    try {
+      r = fetchRange(from, toYmd);
+    } catch (e) {
+      r = null;
+    }
+    requests++;
+    if (!r || r.status === 'error') return requests === 1 ? { status: 'error', events: [], requests } : finish();
+    if (r.status !== 'ok') break; // empty: 이 범위에는 더 없다
+    const events = Array.isArray(r.events) ? r.events : [];
+    const truncated = Number.isInteger(r.total) && Number.isInteger(r.rawCount) && r.total > r.rawCount && isYmd(r.lastYmd);
+    if (!truncated) {
+      done.push(...events);
+      break;
+    }
+    if (r.lastYmd <= from) {
+      done.push(...events.filter((e) => e.ymd <= from)); // 그 날 하나로 넘쳤다: 받은 만큼만
+      from = addDaysYmd(from, 1);
+    } else {
+      done.push(...events.filter((e) => e.ymd < r.lastYmd));
+      from = r.lastYmd;
+    }
+    if (summarizeEvents(dedupeEvents(done), fromYmd).upcoming.length >= MAX_UPCOMING) break;
+  }
+  return finish();
+}
+
+// 시간표 한 쪽 읽기: { status: 'ok'|'empty'|'error', rows: [{ ymd, period, subject }], rawCount, total, code? }
+// rawCount는 응답의 행 수, total은 NEIS가 말한 전체 행 수(다음 쪽이 필요한지 가리는 데 쓴다). code는 NEIS 결과 코드(INFO-xxx/ERROR-xxx 모양만).
+// 날짜가 아닌 행, 교시가 1~12가 아닌 행, 과목이 빈 행은 버린다. 주 단위로 모으는 것은 buildWeekTimetable이 한다.
+const safeNeisCode = (c) => (typeof c === 'string' && /^(INFO|ERROR)-\d{3}$/.test(c) ? c : undefined);
+const subjectText = (s) => clean(s).slice(0, MAX_SUBJECT).trim();
+
+function parseTimetableResponse(json, kind) {
+  const endpoint = timetableEndpoint(kind);
+  if (endpoint === null) return { status: 'error', rows: [], rawCount: 0, total: 0 };
+  const u = unwrap(json, endpoint);
+  const code = safeNeisCode(u.code);
+  if (u.status !== 'ok') return { status: u.status, rows: [], rawCount: 0, total: 0, ...(u.status === 'error' && code ? { code } : {}) };
+  const rows = [];
+  for (const row of u.rows) {
+    const ymd = (row.ALL_TI_YMD == null ? '' : String(row.ALL_TI_YMD)).trim();
+    const period = Number((row.PERIO == null ? '' : String(row.PERIO)).trim());
+    const subject = subjectText(row.ITRT_CNTNT);
+    if (!isYmd(ymd) || !Number.isInteger(period) || period < 1 || period > MAX_PERIODS || subject === '') continue;
+    rows.push({ ymd, period, subject });
+  }
+  return { status: 'ok', rows, rawCount: u.rows.length, total: u.total };
+}
+
+// 여러 쪽에서 모은 행으로 그 주(월~금)의 시간표를 만든다: { status: 'ok'|'empty', weekStartYmd, days: [{ ymd, periods: [{ period, subject }] }] }
+// 같은 날·같은 교시 행이 여러 개(고등학교의 학과·계열)면 서로 다른 과목을 ' / '로 잇는다(최대 3개). 그 주 밖 날짜의 행은 버린다.
+function buildWeekTimetable(weekStart, rows) {
+  if (!isMondayYmd(weekStart)) return { status: 'empty', days: [] };
+  const days = [];
+  for (let i = 0; i < WEEK_DAYS; i++) days.push({ ymd: addDaysYmd(weekStart, i), map: new Map() });
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const day = r && days.find((d) => d.ymd === r.ymd);
+    if (!day || !Number.isInteger(r.period) || r.period < 1 || r.period > MAX_PERIODS || typeof r.subject !== 'string' || r.subject === '') continue;
+    const list = day.map.get(r.period) || [];
+    if (!list.includes(r.subject) && list.length < MAX_SUBJECTS_PER_PERIOD) list.push(r.subject);
+    day.map.set(r.period, list);
+  }
+  const out = days.map((d) => ({ ymd: d.ymd, periods: [...d.map.entries()].sort((a, b) => a[0] - b[0]).map(([period, list]) => ({ period, subject: list.join(' / ') })) }));
+  return out.some((d) => d.periods.length > 0) ? { status: 'ok', weekStartYmd: weekStart, days: out } : { status: 'empty', weekStartYmd: weekStart, days: [] };
+}
+
+// 그 주(월~금)의 시간표 행을 쪽마다 받아 모은다(학교 서버 Info.js와 목록 서비스의 시간표 중계가 같이 쓴다).
+// fetchParsed(url, parse): 요청해 parse(JSON 또는 null)를 돌려준다. 키가 든 주소라 부르는 쪽이 예외 문구를 남기지 않는다.
+// 전체 행이 한 쪽을 넘으면 최대 TIMETABLE_MAX_PAGES쪽까지 받고, 중간 쪽이 실패하면 일부만 보이지 않게 통째로 오류로 본다.
+// 결과: buildWeekTimetable 모양({ status: 'ok'|'empty', weekStartYmd, days }) 또는 { status: 'empty'|'error', code? }
+function collectWeekTimetable(fetchParsed, cfg, kind, weekStart, grade, klass) {
+  const rows = [];
+  let raw = 0;
+  for (let page = 1; page <= TIMETABLE_MAX_PAGES; page++) {
+    const url = buildTimetableUrl(cfg, kind, weekStart, grade, klass, page);
+    if (url === null) return { status: 'error' };
+    const r = fetchParsed(url, (json) => parseTimetableResponse(json, kind));
+    if (!r || r.status !== 'ok') return page === 1 && r ? { status: r.status, code: r.code } : { status: 'error' };
+    rows.push(...r.rows);
+    raw += r.rawCount;
+    if (!timetableNeedsNextPage(raw, r.total, page) || r.rawCount === 0) break;
+  }
+  return buildWeekTimetable(weekStart, rows);
+}
+
+// 학교기본정보 응답에서 학교급 글자를 읽는다. 못 읽으면 null.
+function parseSchoolKind(json) {
+  const found = parseSchoolResponse(json);
+  return found.status === 'ok' && found.schools.length > 0 && found.schools[0].kind !== '' ? found.schools[0].kind : null;
+}
+
+// ---------- 학교 찾기 ----------
+// 결과: { status, schools, total }
+//   status: 'ok' | 'empty'(검색 결과 없음) | 'bad_key'(인증키 오류) | 'too_many'(후보가 너무 많음, schools는 비운다) | 'error'
+//   schools: [{ office, officeName, school, name, kind, address }]  (교육청 코드·학교 코드는 모양이 맞는 것만)
+function parseSchoolResponse(json) {
+  const u = unwrap(json, 'schoolInfo');
+  if (u.code === 'ERROR-290') return { status: 'bad_key', schools: [], total: 0 };
+  if (u.status !== 'ok') return { status: u.status, schools: [], total: 0 };
+  const schools = [];
+  for (const row of u.rows) {
+    const office = (row.ATPT_OFCDC_SC_CODE == null ? '' : String(row.ATPT_OFCDC_SC_CODE));
+    const school = (row.SD_SCHUL_CODE == null ? '' : String(row.SD_SCHUL_CODE));
+    const name = clean(row.SCHUL_NM);
+    if (!isOfficeCode(office) || !isSchoolCode(school) || name === '') continue;
+    schools.push({ office, officeName: clean(row.ATPT_OFCDC_SC_NM), school, name, kind: clean(row.SCHUL_KND_SC_NM), address: addressHead(row.ORG_RDNMA) });
+  }
+  const total = Math.max(u.total, schools.length);
+  if (total > MAX_SCHOOL_CANDIDATES) return { status: 'too_many', schools: [], total };
+  return schools.length === 0 ? { status: 'empty', schools: [], total: 0 } : { status: 'ok', schools, total };
+}
+
+// 도로명주소의 앞부분(시·구·길 정도). 상세 번지는 후보를 가리는 데 필요 없으므로 버린다.
+function addressHead(text) {
+  return clean(text).split(' ').slice(0, MAX_ADDRESS_WORDS).join(' ');
+}
+
+// 후보 한 줄: "1. 가나다초등학교 (초등학교) / 가상교육청 / 가상시 나구 다로"
+function schoolCandidateLine(school, index) {
+  const parts = [school.kind ? `${school.name} (${school.kind})` : school.name, school.officeName, school.address].filter((x) => x !== '');
+  return `${index + 1}. ${parts.join(' / ')}`;
+}
+
+const schoolCandidateText = (schools) => schools.map(schoolCandidateLine).join('\n');
+
+// 후보 번호 입력 읽기: '2', ' 2 ', '2번'만 받는다. 범위 밖이거나 그 밖의 글자면 null, 맞으면 0부터 시작하는 위치.
+function parseSchoolChoice(text, count) {
+  const m = (text == null ? '' : String(text)).trim().match(/^(\d{1,2})\s*번?$/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n >= 1 && n <= count ? n - 1 : null;
+}
+
+// 학교 찾기 실패 안내문 (고정 문구. 요청 주소와 키는 어디에도 들어가지 않는다)
+const SCHOOL_SEARCH_NOTICE = Object.freeze({
+  empty_query: { title: '학교 이름을 입력하세요', message: '학교 이름이 비어 있습니다. 이름의 일부만 입력해도 됩니다 (예: 가나다초).' },
+  empty: { title: '찾은 학교가 없습니다', message: '입력한 이름으로 찾은 학교가 없습니다. 이름의 일부만 입력하거나 띄어쓰기를 바꿔 다시 시도해 보세요.' },
+  too_many: { title: '학교가 너무 많습니다', message: `검색된 학교가 ${MAX_SCHOOL_CANDIDATES}곳을 넘습니다. 학교 이름을 더 구체적으로 입력해 다시 시도해 주세요 (예: 지역 이름까지 붙여서).` },
+  bad_key: { title: '인증키를 확인해 주세요', message: '인증키가 올바르지 않다고 나옵니다. 저장하지 않았습니다. NEIS 교육정보 개방 포털의 인증키를 확인해 메뉴 `NEIS 인증키 넣기 (선택, 보통 필요 없음)`로 다시 넣어 주세요. 인증키가 없어도 급식·학사일정·주간 시간표는 나옵니다.' },
+  error: { title: '학교를 찾지 못했습니다', message: 'NEIS에서 학교 정보를 가져오지 못했습니다. 잠시 뒤 다시 시도해 주세요.' },
+  bad_choice: { title: '저장하지 않았습니다', message: '번호를 잘못 입력했습니다. 목록에 있는 번호 하나만 입력해 주세요. 처음부터 다시 시도해 주세요.' },
+});
+
+// 오늘 일정과 앞으로 UPCOMING_DAYS일 안의 가까운 일정(D-day)
+function summarizeEvents(events, todayYmd) {
+  const today = [];
+  const upcoming = [];
+  for (const e of events) {
+    const d = daysBetween(todayYmd, e.ymd);
+    if (d === 0) today.push(e.title);
+    else if (d > 0 && d <= UPCOMING_DAYS && upcoming.length < MAX_UPCOMING) upcoming.push({ title: e.title, dday: d });
+  }
+  return { today, upcoming };
+}
+
+// ---------- 마지막 성공값 ----------
+// part: { ymd, data } (가져온 날과 읽은 결과). 지금 쓸 수 있으면 data, 아니면 null.
+function usablePart(part, todayYmd, maxAgeDays) {
+  if (!part || typeof part !== 'object' || !isYmd(part.ymd) || !part.data || typeof part.data !== 'object') return null;
+  const age = daysBetween(part.ymd, todayYmd);
+  return age >= 0 && age <= maxAgeDays ? part.data : null;
+}
+
+// 보드에 보낼 값. meal: parseMealResponse 결과 또는 null(못 가져옴), schedule: parseScheduleResponse 결과 또는 null.
+// 못 가져온 부분은 status 'error'로 보내고, 보드는 그 부분을 조용히 숨긴다.
+// timetable(선택): buildTimetable의 결과. 없으면 status 'none'(학급을 모름)으로 보낸다.
+function buildInfo(todayYmd, meal, schedule, timetable) {
+  const m = meal && meal.status !== 'error' ? meal : { status: 'error', items: [] };
+  const s = schedule && schedule.status !== 'error' ? schedule : { status: 'error', events: [] };
+  return {
+    ymd: todayYmd,
+    meals: { status: m.status, items: m.status === 'ok' ? m.items : [] },
+    events: { status: s.status, ...(s.status === 'ok' ? summarizeEvents(s.events, todayYmd) : { today: [], upcoming: [] }) },
+    timetable: buildTimetable(timetable),
+  };
+}
+
+const TIMETABLE_STATUSES = Object.freeze(['ok', 'empty', 'error', 'unsupported', 'none', 'no_key']);
+// 시간표를 어느 키로 가져왔나 (2026-12-31 결정): school = 학교가 넣은 인증키로 학교 서버가 직접, operator = 개발자 공용 키로 목록 서비스가 중계
+const TIMETABLE_SOURCES = Object.freeze(['school', 'operator']);
+
+// 시간표(주간)를 보드에 보낼 모양으로 줄인다:
+//   { status, days: [{ ymd, periods: [{ period, subject }] }], weekStartYmd?, weekOffset?, updatedYmd?, updatedHm?, code? }
+// status: ok(표시) / empty(내용 없음) / error(가져오지 못함) / unsupported(학교급 미지원) / none(학급을 모름)
+//   / no_key(학교 인증키가 없고 개발자 공용 키 중계도 쓸 수 없어 부르지 않음: 목록 서비스에 학교가 공개 등록돼 있지 않음. 이슈 #187, 2026-12-31)
+// source(선택): ok·empty일 때만 TIMETABLE_SOURCES 중 하나를 싣는다(진단 화면용).
+// days는 ok일 때만 채우고(월~금 최대 5일), 어느 날에도 교시가 없으면 empty로 바꾼다. weekStartYmd는 월요일일 때만, weekOffset은 -26~26 정수일 때만 싣는다.
+function buildTimetable(t) {
+  if (!t || typeof t !== 'object' || !TIMETABLE_STATUSES.includes(t.status)) return { status: 'none', days: [] };
+  const days = [];
+  if (t.status === 'ok' && Array.isArray(t.days)) {
+    for (const d of t.days.slice(0, WEEK_DAYS)) {
+      if (!d || !isYmd(d.ymd)) continue;
+      const periods = (Array.isArray(d.periods) ? d.periods : []).filter((p) => p && Number.isInteger(p.period) && p.period >= 1 && p.period <= MAX_PERIODS && typeof p.subject === 'string' && p.subject !== '').slice(0, MAX_PERIODS).map((p) => ({ period: p.period, subject: subjectText(p.subject) })).filter((p) => p.subject !== '');
+      days.push({ ymd: d.ymd, periods });
+    }
+  }
+  const status = t.status === 'ok' && !days.some((d) => d.periods.length > 0) ? 'empty' : t.status;
+  const out = { status, days: status === 'ok' ? days : [] };
+  if (isMondayYmd(t.weekStartYmd)) out.weekStartYmd = t.weekStartYmd;
+  if (Number.isInteger(t.weekOffset) && Math.abs(t.weekOffset) <= MAX_WEEK_OFFSET) out.weekOffset = t.weekOffset + 0;
+  if ((status === 'ok' || status === 'empty') && TIMETABLE_SOURCES.includes(t.source)) out.source = t.source;
+  if (status === 'ok') {
+    if (isYmd(t.updatedYmd)) out.updatedYmd = t.updatedYmd;
+    if (typeof t.updatedHm === 'string' && /^\d{2}:\d{2}$/.test(t.updatedHm)) out.updatedHm = t.updatedHm;
+  }
+  const code = safeNeisCode(t.code);
+  if (status === 'error' && code) out.code = code;
+  return out;
+}
+
+// ---------- 주간 시간표 표시 모델 (이슈 #138) ----------
+const DOW_LABELS = ['월', '화', '수', '목', '금'];
+const mdText = (ymd) => `${Number(ymd.slice(4, 6))}/${Number(ymd.slice(6, 8))}`;
+
+// "지난 주 12/7~12/11" / "이번 주 12/14~12/18" / "다음 주 12/21~12/25" / 그 밖은 "12/28~1/1".
+// 오늘 날짜(서버 기준)가 든 주가 '이번 주'이고, 주말의 기본 주는 다음 주다. 날짜가 틀리면 빈 글자.
+function weekRangeLabel(todayYmd, offset) {
+  const start = weekStartFor(todayYmd, offset);
+  if (start === null) return '';
+  const diff = daysBetween(weekStartYmd(todayYmd), start) / 7;
+  const range = `${mdText(start)}~${mdText(addDaysYmd(start, WEEK_DAYS - 1))}`;
+  const name = diff === 0 ? '이번 주' : diff === 1 ? '다음 주' : diff === -1 ? '지난 주' : '';
+  return name === '' ? range : `${name} ${range}`;
+}
+
+// 요일 칸의 표시: 오늘이 그 주의 월~금 안에 있을 때만 today/past/future로 가르고, 아니면(다음 주, 주말) 모두 plain(강조도 흐림도 없음)
+function dayMark(dayYmd, weekStart, todayYmd) {
+  if (!isYmd(todayYmd) || !isMondayYmd(weekStart)) return 'plain';
+  const d = daysBetween(weekStart, todayYmd);
+  if (d < 0 || d >= WEEK_DAYS) return 'plain';
+  const c = daysBetween(todayYmd, dayYmd);
+  return c === 0 ? 'today' : c < 0 ? 'past' : 'future';
+}
+
+// ---------- 휴일 (2026-12-31 현장 사진) ----------
+// 공휴일·휴업일에 NEIS 시간표는 그날 교시마다 과목 자리에 휴일 이름('신정' 등)을 넣어 준다. 그대로 그리면 휴일 이름이 과목처럼 1~6교시에 되풀이된다.
+// 규칙: 그날 교시가 하나 이상이고 모든 교시의 글자가 같으며, 그 글자에 휴일 낱말이 들어 있으면 휴일로 본다.
+// 낱말은 공휴일 이름과 휴업·방학·연휴 같은 말이다. '방학식'·'졸업식'처럼 학교에 오는 날의 행사, '재량활동' 같은 과목, '학생회 선거' 같은 활동은 휴일이 아니다.
+// 모든 교시가 같은 '현장체험학습'처럼 휴일 낱말이 없는 하루 행사는 휴일로 보지 않고 교시마다 그대로 둔다(학사일정만으로는 쉬는 날인지 알 수 없다).
+const HOLIDAY_RE = /(휴업|휴일|공휴|방학(?!식)|연휴|신정|설날|추석|삼일절|3[.·]1절|어린이날|석가탄신|부처님\s*오신\s*날|현충일|광복절|개천절|한글날|성탄절|기독탄신|선거일|개교기념일)/;
+function holidayName(periods) {
+  const list = Array.isArray(periods) ? periods : [];
+  if (list.length === 0) return '';
+  const first = list[0] && typeof list[0].subject === 'string' ? list[0].subject.trim() : '';
+  if (first === '' || !list.every((p) => p && typeof p.subject === 'string' && p.subject.trim() === first)) return '';
+  return HOLIDAY_RE.test(first) ? first : '';
+}
+
+// 표로 그릴 모델. tt.status가 ok가 아니면 null.
+// { days: [{ ymd, label: '월', md: '12/14', mark, holiday }], rows: [{ period, cells: ['국어', '', ...] }] }  (rows는 1교시부터 가장 늦은 교시까지 빈 교시도 포함)
+// holiday: 그날이 휴일(holidayName)이면 그 이름, 아니면 ''. 휴일 열의 칸은 모두 ''이고 화면이 열 전체를 한 칸으로 합쳐 이름을 한 번만 쓴다.
+function timetableGrid(timetable, todayYmd) {
+  const tt = buildTimetable(timetable);
+  if (tt.status !== 'ok') return null;
+  const first = tt.days[0].ymd;
+  const start = weekStartYmd(first);
+  const days = [];
+  for (let i = 0; i < WEEK_DAYS; i++) {
+    const ymd = addDaysYmd(start, i);
+    const found = tt.days.find((d) => d.ymd === ymd);
+    const periods = found ? found.periods : [];
+    days.push({ ymd, label: DOW_LABELS[i], md: mdText(ymd), mark: dayMark(ymd, start, todayYmd), holiday: holidayName(periods), periods });
+  }
+  const last = Math.max(...days.flatMap((d) => d.periods.map((p) => p.period)));
+  const rows = [];
+  for (let period = 1; period <= last; period++) rows.push({ period, cells: days.map((d) => (d.holiday !== '' ? '' : (d.periods.find((p) => p.period === period) || { subject: '' }).subject)) });
+  return { days: days.map(({ ymd, label, md, mark, holiday }) => ({ ymd, label, md, mark, holiday })), rows };
+}
+
+// 진단 화면에 보일 시간표 상태 (info가 없거나 모양이 틀리면 null)
+function timetableState(info) {
+  const t = info && typeof info === 'object' ? info.timetable : null;
+  if (!t || typeof t !== 'object' || !TIMETABLE_STATUSES.includes(t.status)) return null;
+  const b = buildTimetable(t);
+  return { status: b.status, code: b.code == null ? null : b.code, source: b.source == null ? null : b.source };
+}
+
+// 시간표 아래 한 줄: "NEIS 시간표 · 갱신 09:30 · 실제와 다를 수 있음"
+function timetableNote(t) {
+  const parts = ['NEIS 시간표'];
+  if (typeof t.updatedHm === 'string' && /^\d{2}:\d{2}$/.test(t.updatedHm)) parts.push(`갱신 ${t.updatedHm}`);
+  parts.push('실제와 다를 수 있음');
+  return parts.join(' · ');
+}
+
+// ---------- 보드 표시용 글자 ----------
+const formatDday = (n) => (n === 0 ? 'D-day' : `D-${n}`);
+
+function allergenNames(numbers) {
+  return numbers.filter((n) => ALLERGENS[n]).map((n) => `${ALLERGENS[n]}(${n})`).join(', ');
+}
+
+// 급식 한 끼를 보드에 보일 글자로: { title, dishes: '쌀밥, 된장국', allergy: '난류(1), ...' }
+function mealText(item) {
+  const all = [...new Set(item.dishes.flatMap((d) => d.allergens))].sort((a, b) => a - b);
+  return {
+    title: item.kcal === null ? item.type : `${item.type} ${item.kcal}kcal`,
+    dishes: item.dishes.map((d) => d.name).join(', '),
+    allergy: all.length === 0 ? '' : allergenNames(all),
+  };
+}
+
+// 보드가 받은 info의 모양을 확인하고 그릴 줄 목록(급식·학사일정)을 만든다. 시간표는 표라서 timetableGrid로 따로 그린다. 모양이 틀리면 빈 배열(아무것도 안 그린다).
+function infoLines(info) {
+  const lines = [];
+  if (!info || typeof info !== 'object') return lines;
+  const meals = info.meals;
+  if (meals && meals.status === 'ok' && Array.isArray(meals.items)) {
+    for (const item of meals.items) {
+      if (!item || !Array.isArray(item.dishes) || item.dishes.length === 0) continue;
+      const dishes = item.dishes.map((d) => ({ name: String(d && d.name), allergens: Array.isArray(d && d.allergens) ? d.allergens.filter(Number.isInteger) : [] }));
+      const t = mealText({ type: String(item.type), kcal: Number.isFinite(item.kcal) ? item.kcal : null, dishes });
+      lines.push({ kind: 'meal-title', text: t.title }, { kind: 'meal', text: t.dishes });
+      if (t.allergy) lines.push({ kind: 'allergy', text: '알레르기: ' + t.allergy });
+    }
+  } else if (meals && meals.status === 'empty') {
+    lines.push({ kind: 'none', text: '오늘 급식 정보가 없습니다' });
+  }
+  const ev = info.events;
+  if (ev && ev.status === 'ok') {
+    for (const t of Array.isArray(ev.today) ? ev.today : []) lines.push({ kind: 'event', text: `오늘: ${String(t)}` });
+    for (const u of Array.isArray(ev.upcoming) ? ev.upcoming : []) {
+      if (u && Number.isInteger(u.dday)) lines.push({ kind: 'event', text: `${formatDday(u.dday)} ${String(u.title)}` });
+    }
+  }
+  return lines;
+}
+
+// ---------- 진단 (이슈 #92): 원인을 사람이 가려내게 한다. 고정 문구와 결과 종류만 돌려주고, 요청 주소·키·예외 문구는 어디에도 넣지 않는다 ----------
+
+// 보드 쪽: boardInfo 호출 결과를 한 가지 종류로 줄인다. 보드가 이 결과를 진단 줄에 쓴다.
+// input: { noToken: true } (앱 모드에서 토큰을 못 받음) | { failed: true } (통신 실패) | { result } (서버 응답)
+// 돌려주는 값: { kind: 'shown' | 'not_configured' | 'server_error' | 'network' | 'empty' | 'no_token', code?, meals?, events? }
+//   code: 서버가 준 오류 코드(영문 소문자·밑줄만, 아니면 'unknown'), meals·events: 'ok' | 'empty' | 'error' | '?'
+const safeCode = (e) => (typeof e === 'string' && /^[a-z_]{1,30}$/.test(e) ? e : 'unknown');
+const safePart = (p) => (p && (p.status === 'ok' || p.status === 'empty' || p.status === 'error') ? p.status : '?');
+
+function infoOutcome(input) {
+  if (input && input.noToken === true) return { kind: 'no_token' };
+  if (input && input.failed === true) return { kind: 'network' };
+  const result = input ? input.result : null;
+  if (!result || typeof result !== 'object') return { kind: 'server_error', code: 'unknown' };
+  if (result.ok !== true) return { kind: 'server_error', code: safeCode(result.error) };
+  if (result.configured !== true) return { kind: 'not_configured' };
+  if (infoLines(result.info).length > 0) return { kind: 'shown' };
+  const info = result.info && typeof result.info === 'object' ? result.info : {};
+  return { kind: 'empty', meals: safePart(info.meals), events: safePart(info.events) };
+}
+
+// 시트 메뉴 쪽: NEIS 요청 한 번의 결과를 종류로 줄인다.
+// raw: { thrown: 예외 문구 또는 null, http: 응답 코드 또는 null, json: 읽은 JSON 또는 undefined(읽지 못함) }
+// 예외 문구는 종류를 가르는 데만 쓰고 돌려주지 않는다. 돌려주는 값: { kind, code } (code는 NEIS 오류 코드 모양일 때만, 아니면 null)
+//   kind: 'ok' | 'empty' | 'bad_key' | 'limit' | 'error' | 'network' | 'permission'
+const PERMISSION_WORDS = /permission|authoriz|scope|not allowed|권한|승인|허용/i;
+const KEY_CODES = new Set(['ERROR-290', 'INFO-100', 'INFO-300']); // 인증키가 맞지 않거나 사용이 제한됨
+const LIMIT_CODES = new Set(['ERROR-337']); // 일별 요청 한도 초과
+
+function probeStatus(raw, rootName) {
+  if (!raw || typeof raw !== 'object') return { kind: 'network', code: null };
+  if (raw.thrown !== null && raw.thrown !== undefined) return { kind: PERMISSION_WORDS.test(String(raw.thrown)) ? 'permission' : 'network', code: null };
+  if (raw.http === 429) return { kind: 'limit', code: null };
+  if (raw.http !== 200 || raw.json === undefined) return { kind: 'network', code: null };
+  const u = unwrap(raw.json, rootName);
+  const code = typeof u.code === 'string' && /^(INFO|ERROR)-\d{3}$/.test(u.code) ? u.code : null;
+  if (u.status === 'ok') return { kind: 'ok', code };
+  if (u.status === 'empty') return { kind: 'empty', code };
+  if (KEY_CODES.has(code)) return { kind: 'bad_key', code };
+  if (LIMIT_CODES.has(code)) return { kind: 'limit', code };
+  return { kind: 'error', code };
+}
+
+const PROBE_TEXT = Object.freeze({
+  ok: '정상',
+  empty: '데이터 없음 (오늘 해당 자료가 없거나, 학교가 아직 입력하지 않았습니다)',
+  bad_key: '키 거부됨 (인증키가 맞지 않거나 사용이 제한됨)',
+  limit: '요청 한도 초과',
+  error: 'NEIS가 오류로 답함',
+  network: '통신 오류 (NEIS에 닿지 못했거나 답을 읽지 못함)',
+  permission: '구글 외부 요청 권한 없음 (스크립트 승인 화면에서 외부 서비스 연결을 허용해야 함)',
+});
+
+const shapeText = (saved, shapeOk) => (!saved ? '없음' : shapeOk ? '저장됨 (모양 맞음)' : '저장됨 (모양이 맞지 않음)');
+const probeText = (p) => (p ? `${PROBE_TEXT[p.kind] || PROBE_TEXT.network}${p.code ? ` [${p.code}]` : ''}` : '요청하지 않음');
+
+// 주간 시간표 한 줄 (2026-12-31 결정: 학교 키가 있으면 학교 키, 없으면 목록 서비스가 개발자 공용 키로 중계)
+// relay: 'ready'(학교가 목록에 등록돼 있고 목록 서비스 주소가 있음) | 'not_registered'(등록 기록이 없거나 다른 학교) | 'off'(목록 서비스 주소 없음)
+function timetableSourceLine(keyOk, relay) {
+  if (keyOk) return '주간 시간표: 학교 인증키로 가져옴';
+  if (relay === 'ready') return '주간 시간표: 개발자 공용 키로 가져옴 (목록 서비스가 학교 코드·학년·반·주만 받아 대신 가져옵니다)';
+  if (relay === 'not_registered') return '주간 시간표: 나오지 않음 (학교 등록이 필요합니다: 메뉴 `처음 설정`의 학교 등록)';
+  return `주간 시간표: 나오지 않음 (목록 서비스 준비 전입니다. 학교 인증키를 넣으면 나옵니다: 메뉴 \`${NEIS_KEY_MENU}\`)`;
+}
+
+// 시트 메뉴 이름 (server/Setup.js와 같아야 한다. 시험이 확인한다)
+const NEIS_KEY_MENU = 'NEIS 인증키 넣기 (선택, 보통 필요 없음)';
+
+// s: { keySaved, keyShapeOk, officeSaved, officeShapeOk, schoolSaved, schoolShapeOk, meal, schedule(probeStatus 결과 또는 null),
+//      cacheHit, cooling, lastGoodMeal, lastGoodSchedule, relay(timetableSourceLine의 relay) }  값 자체(키·코드)는 받지 않는다.
+function neisStatusText(s) {
+  const yesNo = (b) => (b ? '있음' : '없음');
+  // 인증키는 선택이고 보통 필요 없다(이슈 #187, 2026-12-31): 없거나 모양이 틀리면 급식·학사일정은 키 없이, 주간 시간표는 목록 서비스 중계로.
+  const keyOk = Boolean(s.keySaved && s.keyShapeOk);
+  const lines = [
+    `인증키: ${s.keySaved ? shapeText(true, s.keyShapeOk) : '없음 (선택: 보통 필요 없습니다. 급식·학사일정은 키 없이, 주간 시간표는 개발자 공용 키로 나옵니다)'}`,
+    `교육청 코드: ${shapeText(s.officeSaved, s.officeShapeOk)}`,
+    `학교 코드: ${shapeText(s.schoolSaved, s.schoolShapeOk)}`,
+  ];
+  const ready = s.officeSaved && s.officeShapeOk && s.schoolSaved && s.schoolShapeOk;
+  if (!ready) lines.push('NEIS 요청: 하지 않음 (학교가 정해지지 않았습니다. 메뉴 `처음 설정`에서 학교 등록을 하면 저장됩니다)');
+  lines.push(`급식 요청: ${probeText(s.meal)}`, `학사일정 요청: ${probeText(s.schedule)}`);
+  lines.push(timetableSourceLine(keyOk, s.relay));
+  lines.push(
+    `캐시: 오늘 값이 ${s.cacheHit ? '캐시에 있음 (보드는 이 값을 씀)' : '캐시에 없음'}`,
+    `실패 뒤 쉬는 중(5분): ${s.cooling ? '예 (이 동안 보드는 마지막 성공값을 씀)' : '아니오'}`,
+    `마지막 성공값: 급식 ${yesNo(s.lastGoodMeal)}, 학사일정 ${yesNo(s.lastGoodSchedule)}`,
+  );
+  const kinds = [s.meal, s.schedule].filter(Boolean).map((p) => p.kind);
+  if (ready && kinds.length === 2 && kinds.every((k) => k === 'ok' || k === 'empty')) {
+    lines.push('', '서버 쪽은 정상입니다. 보드에 안 나오면 보드를 새 웹앱 주소와 연결 코드로 다시 연결했는지, 보드 진단 화면의 `급식·일정` 줄을 확인하세요.');
+  }
+  return lines.join('\n');
+}
+
+return { MAX_SCHOOL_CANDIDATES, MAX_SCHOOL_QUERY, UPCOMING_DAYS, MAX_PERIODS, TIMETABLE_PAGE_SIZE, TIMETABLE_MAX_PAGES, WEEK_DAYS, MAX_GRADE, MAX_CLASS, TIMETABLE_ENDPOINTS, MAX_UPCOMING, ALLERGENS, isOfficeCode, isSchoolCode, isNeisKey, ymdKst, addDaysYmd, daysBetween, weekStartYmd, isMondayYmd, MAX_WEEK_OFFSET, normalizeWeekOffset, weekStartFor, isGradeClass, hmKst, isWeekendYmd, KEYLESS_MAX_ROWS, hasNeisKey, buildMealUrl, buildScheduleUrl, timetableEndpoint, buildTimetableUrl, timetableNeedsNextPage, buildSchoolKindUrl, buildSchoolByCodeUrl, buildSchoolSearchUrl, keylessSearchTruncated, normalizeSchoolQuery, parseDish, parseMealResponse, parseScheduleResponse, parseScheduleChunk, KEYLESS_SCHEDULE_MAX_REQUESTS, collectKeylessSchedule, parseTimetableResponse, buildWeekTimetable, collectWeekTimetable, parseSchoolKind, parseSchoolResponse, schoolCandidateLine, schoolCandidateText, parseSchoolChoice, SCHOOL_SEARCH_NOTICE, summarizeEvents, usablePart, buildInfo, TIMETABLE_STATUSES, TIMETABLE_SOURCES, buildTimetable, weekRangeLabel, dayMark, holidayName, timetableGrid, timetableState, timetableNote, formatDday, allergenNames, mealText, infoLines, infoOutcome, probeStatus, timetableSourceLine, NEIS_KEY_MENU, neisStatusText };
+})();
+
+const examTimetable_ = (() => {
+// 시험 시간표 (2026-12-31 사용자 결정, docs/design-board-pages.md 2장). 칠판 대기 화면 왼쪽 쪽에 보인다.
+// - 교사용 웹에서 교사 누구나 학년별로 넣는다: 시험 이름(선택), 날짜마다 교시·과목·시작·끝 시각.
+// - 저장은 학교 서버 Script Properties 학년별 키 하나(EXAM_<학년>, JSON). 학생 정보는 없다. 공지 함수(saveNotices의 exam·unexam,
+//   listNotices의 exams)와 boardInfo의 exam으로 오가서 공개 함수 수는 13개 그대로다.
+// - 마지막 날이 지나면 칠판에서 사라지고(쪽이 빠진다) 정리 작업이 키를 지운다.
+// 서버(server/Exam.js)와 교사용 웹·칠판 화면이 같은 검사·모양을 쓴다.
+const { cleanNoticeText } = notice_;
+const { addDaysYmd, daysBetween } = neis_;
+
+const KEY_PREFIX = 'EXAM_';
+const MAX_GRADE = 6;
+const MAX_DAYS = 10; // 시험 날짜 수 상한
+const MAX_ITEMS = 8; // 하루 시험 수 상한
+const MAX_PERIOD = 12;
+const SUBJECT_MAX = 20;
+const TITLE_MAX = 20;
+const MAX_AHEAD_DAYS = 366; // 오늘부터 이만큼 뒤 날짜까지 넣을 수 있다
+const BOARD_DAYS = 5; // 칠판 한 화면에 보이는 날짜 수
+const DEFAULT_MINUTES = 45; // 교사용 웹에서 줄을 더할 때 미리 채우는 시험 길이
+const DEFAULT_BREAK = 15; // 와 다음 시험까지의 쉬는 시간
+// 시험 화면 2판(2026-12-31 현장 요구, docs/design-board-pages.md 7장): 시험 전체에 붙는 안내
+const RULES_MAX = 6; // 지킬 것 줄 수 (예: 예비마킹 금지)
+const RULE_MAX = 40; // 한 줄 글자 수
+const FOOTER_MAX = 80; // 아래 안내 한 줄 (예: 시험 끝난 뒤 할 일)
+// 시험 날 첫 화면(집) 창: 첫 시험 시작 HOME_BEFORE_MIN분 전부터 마지막 시험 끝 HOME_AFTER_MIN분 뒤까지 ([제안])
+const HOME_BEFORE_MIN = 120;
+const HOME_AFTER_MIN = 30;
+
+const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+const isYmd = (s) => typeof s === 'string' && /^\d{8}$/.test(s);
+
+// 'YYYYMMDD' 또는 'YYYY-MM-DD'(날짜 입력칸 값) → 'YYYYMMDD'. 달력에 없는 날이면 null
+function normalizeYmd(v) {
+  const m = typeof v === 'string' ? /^(\d{4})-?(\d{2})-?(\d{2})$/.exec(v.trim()) : null;
+  if (!m) return null;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  if (d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) return null;
+  return m[1] + m[2] + m[3];
+}
+
+// 'H:MM'·'HH:MM' → 분. 아니면 null
+function hmToMin(v) {
+  const m = typeof v === 'string' ? /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(v.trim()) : null;
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+const minToHm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+const toInt = (v) => {
+  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
+  if (typeof v === 'string' && /^\d{1,3}$/.test(v.trim())) return Number(v.trim());
+  return null;
+};
+
+function dowOf(ymd) {
+  return DOW[new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8))).getUTCDay()];
+}
+const mdText = (ymd) => `${Number(ymd.slice(4, 6))}월 ${Number(ymd.slice(6, 8))}일`;
+const dayText = (ymd) => `${mdText(ymd)}(${dowOf(ymd)})`;
+
+// 시험 하나(한 교시)를 검사한다. 성공: { ok, item: { period, subject, start, end } }
+function checkItem(it) {
+  const r = it && typeof it === 'object' ? it : {};
+  const period = toInt(r.period);
+  if (period === null || period < 1 || period > MAX_PERIOD) return { ok: false, error: 'bad_exam_item' };
+  const subject = cleanNoticeText(r.subject);
+  if (subject === '') return { ok: false, error: 'bad_exam_item' };
+  if (subject.length > SUBJECT_MAX) return { ok: false, error: 'exam_too_long' };
+  const s = hmToMin(r.start);
+  const e = hmToMin(r.end);
+  if (s === null || e === null || e <= s) return { ok: false, error: 'bad_exam_time' };
+  return { ok: true, item: { period, subject, start: minToHm(s), end: minToHm(e) } };
+}
+
+// 지킬 것 줄들: 글자 배열(또는 줄바꿈으로 나눈 글 하나). 빈 줄은 버린다. 성공: { ok, rules } 실패: { ok: false, error }
+function cleanRules(v) {
+  const raw = Array.isArray(v) ? v : typeof v === 'string' ? v.split(/\r?\n/) : v === undefined || v === null ? [] : null;
+  if (raw === null) return { ok: false, error: 'bad_exam_rules' };
+  const rules = raw.map((x) => cleanNoticeText(typeof x === 'string' ? x : '')).filter((x) => x !== '');
+  if (rules.length > RULES_MAX) return { ok: false, error: 'bad_exam_rules' };
+  if (rules.some((x) => [...x].length > RULE_MAX)) return { ok: false, error: 'exam_rule_too_long' };
+  return { ok: true, rules };
+}
+
+// 교사용 웹의 저장 요청을 검사한다. req: { grade, title?, rules?, footer?, days: [{ ymd (또는 date), items: [{ period, subject, start, end }] }] }
+// 성공: { ok: true, value: { grade, title, rules, footer, days (날짜순, 시험은 시작 순) } }
+// 실패: { ok: false, error: 'bad_target' | 'bad_exam_day' | 'bad_exam_item' | 'bad_exam_time' | 'exam_too_long' | 'exam_past' | 'exam_too_far'
+//   | 'bad_exam_rules' | 'exam_rule_too_long' }
+function validateExamRequest(req, todayYmd) {
+  const r = req && typeof req === 'object' ? req : {};
+  const grade = toInt(r.grade);
+  if (grade === null || grade < 1 || grade > MAX_GRADE) return { ok: false, error: 'bad_target' };
+  const title = cleanNoticeText(r.title);
+  if (title.length > TITLE_MAX) return { ok: false, error: 'exam_too_long' };
+  const rc = cleanRules(r.rules);
+  if (!rc.ok) return rc;
+  const footer = cleanNoticeText(r.footer);
+  if ([...footer].length > FOOTER_MAX) return { ok: false, error: 'exam_rule_too_long' };
+  if (!Array.isArray(r.days) || r.days.length < 1 || r.days.length > MAX_DAYS) return { ok: false, error: 'bad_exam_day' };
+  const days = [];
+  const seen = {};
+  for (const d of r.days) {
+    const ymd = normalizeYmd(d && typeof d === 'object' ? (d.ymd !== undefined ? d.ymd : d.date) : null);
+    if (ymd === null || seen[ymd]) return { ok: false, error: 'bad_exam_day' };
+    seen[ymd] = true;
+    if (!Array.isArray(d.items) || d.items.length < 1 || d.items.length > MAX_ITEMS) return { ok: false, error: 'bad_exam_item' };
+    const items = [];
+    for (const it of d.items) {
+      const c = checkItem(it);
+      if (!c.ok) return c;
+      items.push(c.item);
+    }
+    items.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : a.period - b.period));
+    days.push({ ymd, items });
+  }
+  days.sort((a, b) => (a.ymd < b.ymd ? -1 : 1));
+  if (isYmd(todayYmd)) {
+    if (days[days.length - 1].ymd < todayYmd) return { ok: false, error: 'exam_past' };
+    if (days[days.length - 1].ymd > addDaysYmd(todayYmd, MAX_AHEAD_DAYS)) return { ok: false, error: 'exam_too_far' };
+  }
+  return { ok: true, value: { grade, title, rules: rc.rules, footer, days } };
+}
+
+// 지우기 요청: { grade } → { ok, grade } | { ok: false, error: 'bad_target' }
+function examTarget(req) {
+  const g = toInt(req && typeof req === 'object' ? req.grade : null);
+  return g === null || g < 1 || g > MAX_GRADE ? { ok: false, error: 'bad_target' } : { ok: true, grade: g };
+}
+
+const examKey = (grade) => `${KEY_PREFIX}${grade}`;
+function parseExamKey(key) {
+  const m = typeof key === 'string' ? /^EXAM_([1-9]\d?)$/.exec(key) : null;
+  if (!m) return null;
+  const g = Number(m[1]);
+  return g >= 1 && g <= MAX_GRADE ? g : null;
+}
+
+// 저장 모양: { v: 1, grade, title, rules, footer, days, savedAt } (rules·footer는 2판에서 더함. 옛 값은 빈 것으로 읽는다)
+function makeStoredExam(value, nowMs) {
+  return { v: 1, grade: value.grade, title: value.title, rules: value.rules || [], footer: value.footer || '', days: value.days, savedAt: Math.floor(nowMs) };
+}
+const serializeExam = (exam) => JSON.stringify(exam);
+
+// 저장 글자·칠판이 받은 값을 읽는다(모양을 다시 검사한다). 틀리면 null
+function parseStoredExam(raw) {
+  let o = raw;
+  if (typeof raw === 'string') {
+    try { o = JSON.parse(raw); } catch (e) { return null; }
+  }
+  if (!o || typeof o !== 'object') return null;
+  const c = validateExamRequest({ grade: o.grade, title: typeof o.title === 'string' ? o.title : '', rules: Array.isArray(o.rules) ? o.rules : [], footer: typeof o.footer === 'string' ? o.footer : '', days: o.days }, null);
+  if (!c.ok) return null;
+  return { v: 1, grade: c.value.grade, title: c.value.title, rules: c.value.rules, footer: c.value.footer, days: c.value.days, savedAt: Number.isFinite(o.savedAt) ? o.savedAt : 0 };
+}
+
+const lastDay = (exam) => exam.days[exam.days.length - 1].ymd;
+const isActiveExam = (exam, todayYmd) => Boolean(exam) && isYmd(todayYmd) && lastDay(exam) >= todayYmd;
+
+// 칠판에 보낼 값: { grade, title, rules, footer, days } (지났으면 null)
+function boardExam(exam, todayYmd) {
+  return isActiveExam(exam, todayYmd) ? { grade: exam.grade, title: exam.title, rules: exam.rules || [], footer: exam.footer || '', days: exam.days } : null;
+}
+
+// 날짜 범위 글자: '12월 7일(월)~12월 9일(수)' 또는 하루면 '12월 7일(월)'
+function examRangeText(days) {
+  const a = days[0].ymd;
+  const b = days[days.length - 1].ymd;
+  return a === b ? dayText(a) : `${dayText(a)}~${dayText(b)}`;
+}
+
+// 교사용 웹 목록: entries [{ grade, exam }] → 지나지 않은 것, 학년 순 [{ grade, title, days, rangeText }]
+function listForTeacher(entries, todayYmd) {
+  return (Array.isArray(entries) ? entries : [])
+    .filter((e) => e && isActiveExam(e.exam, todayYmd))
+    .sort((a, b) => a.grade - b.grade)
+    .map((e) => ({ grade: e.grade, title: e.exam.title, rules: e.exam.rules || [], footer: e.exam.footer || '', days: e.exam.days, rangeText: examRangeText(e.exam.days) }));
+}
+
+// 교사용 웹에서 줄을 더할 때 미리 채울 값: 앞 줄 다음 교시, 끝 + 15분에 시작, 45분
+function nextItemDefaults(prev) {
+  const end = prev ? hmToMin(prev.end) : null;
+  const period = prev ? toInt(prev.period) : null;
+  const start = end === null ? 9 * 60 : Math.min(end + DEFAULT_BREAK, 23 * 60);
+  return { period: period === null ? 1 : Math.min(MAX_PERIOD, period + 1), subject: '', start: minToHm(start), end: minToHm(Math.min(start + DEFAULT_MINUTES, 23 * 60 + 59)) };
+}
+
+// ---------- 칠판 쪽 ----------
+
+// 칠판 왼쪽 쪽에 그릴 모양. exam: boardInfo의 exam(검사 전 값), todayYmd: 서버가 알려 준 오늘, nowMin: 하루 중 분
+// 돌려줌: null(쪽을 빼라) 또는 { title, rangeText, head: { kind, lab, main, sub }, days: [{ ymd, md, dow, today, past, items: [{ period, subject, time, state }] }] }
+//   state: 'past' | 'now' | 'next' | ''   (오늘 칸에서만 now·next)
+function examView(examIn, todayYmd, nowMin) {
+  const exam = parseStoredExam(examIn);
+  if (!exam || !isActiveExam(exam, todayYmd)) return null;
+  const n = typeof nowMin === 'number' && Number.isFinite(nowMin) ? nowMin : 0;
+  let nowItem = null;
+  let nextItem = null;
+  const all = exam.days.map((d) => {
+    const today = d.ymd === todayYmd;
+    const past = d.ymd < todayYmd;
+    const items = d.items.map((it) => {
+      const s = hmToMin(it.start);
+      const e = hmToMin(it.end);
+      let state = past ? 'past' : '';
+      if (today) {
+        if (n >= e) state = 'past';
+        else if (n >= s) { state = 'now'; if (!nowItem) nowItem = { it, e }; }
+      }
+      return { period: it.period, subject: it.subject, start: it.start, time: `${it.start}–${it.end}`, state, s };
+    });
+    if (today) {
+      const nx = items.find((x) => x.state === '' && x.s > n);
+      if (nx && !nowItem) { nx.state = 'next'; nextItem = nx; }
+    }
+    return { ymd: d.ymd, md: mdText(d.ymd), dow: dowOf(d.ymd), today, past, items: items.map((x) => ({ period: x.period, subject: x.subject, time: x.time, state: x.state })) };
+  });
+  const first = exam.days[0].ymd;
+  const upcoming = exam.days.find((d) => d.ymd > todayYmd);
+  let head;
+  if (nowItem) {
+    head = { kind: 'now', lab: '시험 중', main: `${nowItem.it.period}교시 ${nowItem.it.subject}`, sub: `끝까지 ${Math.max(1, Math.ceil(nowItem.e - n))}분` };
+  } else if (nextItem) {
+    head = { kind: 'next', lab: '다음 시험', main: `${nextItem.period}교시 ${nextItem.subject}`, sub: `${nextItem.start} 시작 · ${Math.max(1, Math.ceil(nextItem.s - n))}분 뒤` };
+  } else if (all.some((d) => d.today)) {
+    head = { kind: 'done', lab: '오늘 시험 끝', main: '수고했어요', sub: upcoming ? `다음 시험 ${dayText(upcoming.ymd)}` : '시험이 모두 끝났습니다' };
+  } else if (todayYmd < first) {
+    head = { kind: 'before', lab: '시험까지', main: `D-${daysBetween(todayYmd, first)}`, sub: `${dayText(first)} 시작` };
+  } else {
+    head = { kind: 'gap', lab: '다음 시험', main: `D-${daysBetween(todayYmd, upcoming.ymd)}`, sub: dayText(upcoming.ymd) };
+  }
+  // 한 화면에 BOARD_DAYS일: 오늘(또는 다음 시험 날)부터 보이되 끝에서는 앞으로 당긴다
+  let from = all.findIndex((d) => d.ymd >= todayYmd);
+  if (from < 0) from = 0;
+  // 2판 왼쪽 시간표: 한 날짜를 크게(오늘이 시험 날이면 오늘, 아니면 다음 시험 날). 다른 날짜는 아래에 한 줄씩
+  const focusIdx = from;
+  const focusDay = all[focusIdx];
+  const otherDays = all.filter((d, i) => i !== focusIdx).map((d) => ({ md: d.md, dow: d.dow, past: d.past, subjects: d.items.map((x) => x.subject).join(' · ') }));
+  from = Math.max(0, Math.min(from, all.length - BOARD_DAYS));
+  return {
+    title: exam.title || `${exam.grade}학년 시험 시간표`, rangeText: examRangeText(exam.days), head, days: all.slice(from, from + BOARD_DAYS),
+    rules: exam.rules, footer: exam.footer, focusDay, otherDays,
+  };
+}
+
+// 시험 날 첫 화면(집)을 시험 화면으로 할 때인가 ([제안] 2026-12-31): 오늘이 이 학년의 시험 날이고
+// 첫 시험 시작 HOME_BEFORE_MIN분 전 ~ 마지막 시험 끝 HOME_AFTER_MIN분 뒤 사이. 그 밖에는 대기 화면이 집이다.
+function examIsHome(examIn, todayYmd, nowMin) {
+  const exam = parseStoredExam(examIn);
+  if (!exam || !isYmd(todayYmd) || typeof nowMin !== 'number' || !Number.isFinite(nowMin)) return false;
+  const day = exam.days.find((d) => d.ymd === todayYmd);
+  if (!day) return false;
+  const first = Math.min(...day.items.map((x) => hmToMin(x.start)));
+  const last = Math.max(...day.items.map((x) => hmToMin(x.end)));
+  return nowMin >= first - HOME_BEFORE_MIN && nowMin < last + HOME_AFTER_MIN;
+}
+
+const EXAM_ERROR_TEXT = Object.freeze({
+  bad_target: '학년을 고르세요.',
+  bad_exam_day: '시험 날짜를 확인하세요. 날짜는 1~10일, 같은 날짜를 두 번 넣을 수 없습니다.',
+  bad_exam_item: '날짜마다 시험을 1~8개 넣고, 교시(1~12)와 과목을 채우세요.',
+  bad_exam_time: '시작·끝 시각을 확인하세요. 끝이 시작보다 늦어야 합니다.',
+  exam_too_long: '시험 이름과 과목은 20자까지 쓸 수 있습니다.',
+  exam_past: '시험 날짜가 모두 지났습니다. 날짜를 확인하세요.',
+  exam_too_far: '1년 안의 날짜만 넣을 수 있습니다.',
+  not_found: '이미 지워졌거나 끝난 시험 시간표입니다. 목록을 새로 불러왔습니다.',
+  too_big: '시험 시간표가 너무 큽니다. 날짜나 시험 수를 줄이세요.',
+  busy: '다른 선생님이 저장하는 중입니다. 잠시 뒤 다시 누르세요.',
+  bad_exam_rules: '지킬 것은 6줄까지 넣을 수 있습니다.',
+  exam_rule_too_long: '지킬 것은 한 줄에 40자, 아래 안내는 80자까지 쓸 수 있습니다.',
+  bad_action: '이 학교 서버는 아직 시험 시간표를 지원하지 않습니다. 학교 관리자에게 서버 업데이트를 부탁하세요.',
+  server_error: '서버 오류로 저장하지 못했습니다. 잠시 뒤 다시 시도하세요.',
+});
+
+function describeExamError(error) {
+  return Object.prototype.hasOwnProperty.call(EXAM_ERROR_TEXT, error) ? EXAM_ERROR_TEXT[error] : EXAM_ERROR_TEXT.server_error;
+}
+
+return { KEY_PREFIX, MAX_GRADE, MAX_DAYS, MAX_ITEMS, MAX_PERIOD, SUBJECT_MAX, TITLE_MAX, MAX_AHEAD_DAYS, BOARD_DAYS, DEFAULT_MINUTES, DEFAULT_BREAK, RULES_MAX, RULE_MAX, FOOTER_MAX, HOME_BEFORE_MIN, HOME_AFTER_MIN, normalizeYmd, hmToMin, minToHm, dowOf, mdText, dayText, cleanRules, validateExamRequest, examTarget, examKey, parseExamKey, makeStoredExam, serializeExam, parseStoredExam, lastDay, isActiveExam, boardExam, examRangeText, listForTeacher, nextItemDefaults, examView, examIsHome, EXAM_ERROR_TEXT, describeExamError };
+})();
+
+const examAttendance_ = (() => {
+// 시험 응시 현황 (2026-12-31 현장 요구, docs/design-board-pages.md 7장 시험 화면 2판).
+// 담임 선생님이 시험 날 아침 한 번, 교사용 웹에서 자기 반의 재적·결번·결시생(번호·사유)을 넣는다.
+// - 저장은 학교 서버 Script Properties의 학년·반·날짜마다 키 하나(XATT_<학년>_<반>_<YYYYMMDD>, JSON). 운영자 쪽으로 가지 않는다(절대 규칙 2).
+// - 결시생 이름은 서버가 학생 탭에서 번호로 붙인다(화면이 보낸 이름은 믿지 않는다). 칠판은 그 학교 서버에서 자기 반 것만 받는다.
+// - 응시 = 재적 − 결시. 감독 선생님 이름 칸은 두지 않는다(현장 요구: 화면에 나오면 안 된다).
+// - 그 날이 지나면 정리 작업이 키를 지운다.
+// 서버(server/Exam.js)·교사용 웹·칠판(웹·앱 오프라인 화면)이 같은 검사·모양을 쓴다.
+const { cleanNoticeText } = notice_;
+const { normalizeYmd, parseStoredExam, isActiveExam, MAX_GRADE } = examTimetable_;
+
+const ATT_PREFIX = 'XATT_';
+const MAX_CLASS = 99; // 칠판 연결의 반 상한과 같다
+const ENROLLED_MAX = 60; // 재적 상한
+const NUMBER_MAX = 99; // 번호 상한
+const MISSING_MAX = 20; // 결번 수 상한
+const ABSENT_MAX = 20; // 결시생 수 상한
+const REASON_MAX = 20; // 결시 사유 글자 수
+const NAME_MAX = 10; // 칠판에 싣는 이름 글자 수(학생 탭 이름의 앞 10자)
+
+const toInt = (v) => {
+  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
+  if (typeof v === 'string' && /^\d{1,3}$/.test(v.trim())) return Number(v.trim());
+  return null;
+};
+const isYmd = (s) => typeof s === 'string' && /^\d{8}$/.test(s);
+const pad2 = (n) => (n < 10 ? '0' : '') + n;
+
+// 결번: 숫자 배열 또는 '3, 17' 같은 글자. 성공: { ok, list (오름차순) } 실패: { ok: false }
+function parseNumberList(v) {
+  let raw;
+  if (Array.isArray(v)) raw = v;
+  else if (typeof v === 'string') raw = v.split(/[\s,·、]+/).filter((x) => x !== '');
+  else if (v === undefined || v === null) raw = [];
+  else return { ok: false };
+  const out = [];
+  for (const x of raw) {
+    const n = toInt(x);
+    if (n === null || n < 1 || n > NUMBER_MAX || out.indexOf(n) >= 0) return { ok: false };
+    out.push(n);
+  }
+  out.sort((a, b) => a - b);
+  return { ok: true, list: out };
+}
+
+// 담임의 저장 요청을 검사한다.
+// req: { grade, class, ymd, enrolled, missing: [번호] | '3, 17', absent: [{ number, reason }] }
+// exam: 그 학년의 저장된 시험 시간표(parseStoredExam 전 값도 됨), todayYmd: 서버의 오늘
+// 성공: { ok, value: { grade, class, ymd, enrolled, missing, absent: [{ number, reason }] (번호 순) } }
+// 실패: bad_target | att_no_exam(그 날짜가 이 학년 시험 날이 아니거나 지남) | bad_enrolled | bad_missing | bad_absent | att_reason_too_long
+function validateAttendRequest(req, examIn, todayYmd) {
+  const r = req && typeof req === 'object' ? req : {};
+  const grade = toInt(r.grade);
+  const klass = toInt(r['class']);
+  if (grade === null || grade < 1 || grade > MAX_GRADE || klass === null || klass < 1 || klass > MAX_CLASS) return { ok: false, error: 'bad_target' };
+  const ymd = normalizeYmd(r.ymd);
+  const exam = parseStoredExam(examIn);
+  if (ymd === null || !exam || exam.grade !== grade || !exam.days.some((d) => d.ymd === ymd) || (isYmd(todayYmd) && ymd < todayYmd)) return { ok: false, error: 'att_no_exam' };
+  const enrolled = toInt(r.enrolled);
+  if (enrolled === null || enrolled < 0 || enrolled > ENROLLED_MAX) return { ok: false, error: 'bad_enrolled' };
+  const miss = parseNumberList(r.missing);
+  if (!miss.ok || miss.list.length > MISSING_MAX) return { ok: false, error: 'bad_missing' };
+  if (!Array.isArray(r.absent) || r.absent.length > ABSENT_MAX || r.absent.length > enrolled) return { ok: false, error: 'bad_absent' };
+  const absent = [];
+  for (const a of r.absent) {
+    const o = a && typeof a === 'object' ? a : {};
+    const number = toInt(o.number);
+    if (number === null || number < 1 || number > NUMBER_MAX || miss.list.indexOf(number) >= 0 || absent.some((x) => x.number === number)) return { ok: false, error: 'bad_absent' };
+    const reason = cleanNoticeText(o.reason);
+    if ([...reason].length > REASON_MAX) return { ok: false, error: 'att_reason_too_long' };
+    absent.push({ number, reason });
+  }
+  absent.sort((a, b) => a.number - b.number);
+  return { ok: true, value: { grade, class: klass, ymd, enrolled, missing: miss.list, absent } };
+}
+
+// 결시생 번호에 학생 탭 이름을 붙인다. students: [{ number, name }] (그 반, 숨긴 학생 제외)
+// 성공: { ok, absent: [{ number, name, reason }] } 실패: { ok: false, error: 'bad_student' } (명단에 없는 번호)
+function attachNames(absent, students) {
+  const list = Array.isArray(students) ? students : [];
+  const out = [];
+  for (const a of absent) {
+    const s = list.filter((x) => x && x.number === a.number)[0];
+    if (!s || typeof s.name !== 'string') return { ok: false, error: 'bad_student' };
+    out.push({ number: a.number, name: [...cleanNoticeText(s.name)].slice(0, NAME_MAX).join(''), reason: a.reason });
+  }
+  return { ok: true, absent: out };
+}
+
+// 명단으로 미리 채울 값: 재적(명단 인원)과 결번(1부터 마지막 번호 사이 빈 번호, MISSING_MAX개까지)
+function rosterDefaults(students) {
+  const nums = (Array.isArray(students) ? students : []).map((s) => (s ? s.number : null)).filter((n) => Number.isInteger(n) && n >= 1 && n <= NUMBER_MAX);
+  const max = nums.length ? Math.max.apply(null, nums) : 0;
+  const missing = [];
+  for (let n = 1; n <= max && missing.length < MISSING_MAX; n++) if (nums.indexOf(n) < 0) missing.push(n);
+  return { enrolled: Math.min(nums.length, ENROLLED_MAX), missing };
+}
+
+const attendanceKey = (grade, klass, ymd) => `${ATT_PREFIX}${grade}_${klass}_${ymd}`;
+function parseAttendanceKey(key) {
+  const m = typeof key === 'string' ? /^XATT_(\d{1,2})_(\d{1,2})_(\d{8})$/.exec(key) : null;
+  if (!m) return null;
+  const grade = Number(m[1]);
+  const klass = Number(m[2]);
+  if (grade < 1 || grade > MAX_GRADE || klass < 1 || klass > MAX_CLASS) return null;
+  return { grade, class: klass, ymd: m[3] };
+}
+
+// 저장 모양: { v: 1, grade, class, ymd, enrolled, missing, absent: [{ number, name, reason }], savedAt }
+function makeStoredAttendance(value, absentWithNames, nowMs) {
+  return { v: 1, grade: value.grade, class: value['class'], ymd: value.ymd, enrolled: value.enrolled, missing: value.missing, absent: absentWithNames, savedAt: Math.floor(nowMs) };
+}
+
+// 저장 글자·칠판이 받은 값을 다시 검사해 읽는다. 틀리면 null
+function parseStoredAttendance(raw) {
+  let o = raw;
+  if (typeof raw === 'string') {
+    try { o = JSON.parse(raw); } catch (e) { return null; }
+  }
+  if (!o || typeof o !== 'object') return null;
+  const grade = toInt(o.grade);
+  const klass = toInt(o['class']);
+  if (grade === null || grade < 1 || grade > MAX_GRADE || klass === null || klass < 1 || klass > MAX_CLASS || !isYmd(o.ymd)) return null;
+  const enrolled = toInt(o.enrolled);
+  if (enrolled === null || enrolled < 0 || enrolled > ENROLLED_MAX) return null;
+  const miss = parseNumberList(o.missing);
+  if (!miss.ok || miss.list.length > MISSING_MAX) return null;
+  if (!Array.isArray(o.absent) || o.absent.length > ABSENT_MAX || o.absent.length > enrolled) return null;
+  const absent = [];
+  for (const a of o.absent) {
+    if (!a || typeof a !== 'object') return null;
+    const number = toInt(a.number);
+    const name = cleanNoticeText(a.name);
+    const reason = cleanNoticeText(a.reason);
+    if (number === null || number < 1 || number > NUMBER_MAX || absent.some((x) => x.number === number)) return null;
+    if (name === '' || [...name].length > NAME_MAX || [...reason].length > REASON_MAX) return null;
+    absent.push({ number, name, reason });
+  }
+  absent.sort((a, b) => a.number - b.number);
+  return { v: 1, grade, class: klass, ymd: o.ymd, enrolled, missing: miss.list, absent, savedAt: Number.isFinite(o.savedAt) ? o.savedAt : 0 };
+}
+
+// 칠판에 보낼 값(오늘 것만): { grade, class, ymd, enrolled, missing, absent } 또는 null
+function boardAttendance(att, todayYmd) {
+  if (!att || att.ymd !== todayYmd) return null;
+  return { grade: att.grade, class: att['class'], ymd: att.ymd, enrolled: att.enrolled, missing: att.missing, absent: att.absent };
+}
+
+// 교사용 웹 목록: 오늘과 뒤 날짜만, 학년·반·날짜 순
+function listAttendanceForTeacher(entries, todayYmd) {
+  return (Array.isArray(entries) ? entries : [])
+    .filter((a) => a && isYmd(a.ymd) && (!isYmd(todayYmd) || a.ymd >= todayYmd))
+    .sort((a, b) => a.grade - b.grade || a['class'] - b['class'] || (a.ymd < b.ymd ? -1 : a.ymd > b.ymd ? 1 : 0))
+    .map((a) => ({ grade: a.grade, class: a['class'], ymd: a.ymd, enrolled: a.enrolled, missing: a.missing, absent: a.absent }));
+}
+
+// 정리 작업: 지난 날짜·깨진 값·시험 시간표가 없어진 학년의 키는 지운다
+function shouldPurgeAttendance(key, raw, examsByGrade, todayYmd) {
+  const k = parseAttendanceKey(key);
+  if (!k) return false; // 다른 키는 건드리지 않는다
+  const att = parseStoredAttendance(raw);
+  if (!att || att.ymd < todayYmd) return true;
+  const exam = examsByGrade ? examsByGrade[k.grade] : null;
+  return !exam || !isActiveExam(exam, todayYmd);
+}
+
+// 학번: 학년 한 자리 + 반 두 자리 + 번호 두 자리 (예: 2학년 5반 7번 → 20507) ([제안] 흔히 쓰는 모양)
+function studentId(grade, klass, number) {
+  return `${grade}${pad2(klass)}${pad2(number)}`;
+}
+
+// 칠판 오른쪽 반 칸의 모양. att: boardAttendance 값(검사 전 값도 됨) 또는 null
+// 돌려줌: { entered: false } 또는 { entered, enrolled, present, absentCount, missingText, rows: [{ id, name, reason }] }
+function attendanceView(attIn, grade, klass) {
+  const att = attIn ? parseStoredAttendance(attIn) : null;
+  if (!att || att.grade !== grade || att['class'] !== klass) return { entered: false };
+  const absentCount = att.absent.length;
+  return {
+    entered: true,
+    enrolled: att.enrolled,
+    present: Math.max(0, att.enrolled - absentCount),
+    absentCount,
+    missingText: att.missing.length ? att.missing.map((n) => n + '번').join(', ') : '없음',
+    rows: att.absent.map((a) => ({ id: studentId(att.grade, att['class'], a.number), name: a.name, reason: a.reason || '-' })),
+  };
+}
+
+const ATT_ERROR_TEXT = Object.freeze({
+  bad_target: '학년과 반을 고르세요.',
+  att_no_exam: '그 날짜는 이 학년의 시험 날이 아니거나 이미 지났습니다. 시험 시간표를 먼저 넣으세요.',
+  bad_enrolled: '재적은 0~60 사이 숫자로 넣으세요.',
+  bad_missing: '결번은 1~99 사이 번호를 쉼표로 나눠 20개까지 넣으세요.',
+  bad_absent: '결시생을 확인하세요. 같은 학생을 두 번, 결번인 번호를, 재적보다 많이 넣을 수 없습니다(20명까지).',
+  att_reason_too_long: '결시 사유는 20자까지 쓸 수 있습니다.',
+  bad_student: '명단에 없는 번호입니다. 명단을 다시 불러와 고르세요.',
+  not_found: '이미 지워진 응시 현황입니다.',
+  not_ready: '학생 명단이 아직 없습니다. 학교 관리자에게 명단 등록을 부탁하세요.',
+  busy: '다른 선생님이 저장하는 중입니다. 잠시 뒤 다시 누르세요.',
+  too_big: '응시 현황이 너무 큽니다.',
+  bad_action: '이 학교 서버는 아직 응시 현황을 지원하지 않습니다. 학교 관리자에게 서버 업데이트를 부탁하세요.',
+  server_error: '서버 오류로 저장하지 못했습니다. 잠시 뒤 다시 시도하세요.',
+});
+function describeAttError(error) {
+  return Object.prototype.hasOwnProperty.call(ATT_ERROR_TEXT, error) ? ATT_ERROR_TEXT[error] : ATT_ERROR_TEXT.server_error;
+}
+
+return { ATT_PREFIX, MAX_CLASS, ENROLLED_MAX, NUMBER_MAX, MISSING_MAX, ABSENT_MAX, REASON_MAX, NAME_MAX, parseNumberList, validateAttendRequest, attachNames, rosterDefaults, attendanceKey, parseAttendanceKey, makeStoredAttendance, parseStoredAttendance, boardAttendance, listAttendanceForTeacher, shouldPurgeAttendance, studentId, attendanceView, ATT_ERROR_TEXT, describeAttError };
+})();
+
+const examScreen_ = (() => {
+// 시험 화면 2판 (2026-12-31 현장 요구, docs/design-board-pages.md 7장).
+// 1920x1080 한 화면: 왼쪽 시간표(교시·과목·시간, 지금·다음 강조, 지난 것 흐리게) · 가운데 큰 시계·날짜·지킬 것·아래 안내 ·
+// 오른쪽 이 칠판 반(재적·응시·결시, 결번, 결시생 학번·성명·사유).
+// 화면 둘이 같은 모양을 쓴다: 학교 서버가 여는 칠판 화면(server/BoardPage.html)과, 네트워크가 없어 그 화면을 못 열 때
+// 앱이 띄우는 오프라인 시험 화면(android assets offline-exam.html, tools/build-offline-exam.mjs가 만든다).
+// 여기는 DOM이 없다: 그릴 모양(작은 나무 { t, c, x, k })과 스냅숏(앱·localStorage에 두는 마지막 값)만 만든다.
+const { examView, examIsHome, boardExam, parseStoredExam, isActiveExam } = examTimetable_;
+const { attendanceView, parseStoredAttendance, boardAttendance } = examAttendance_;
+
+const pad = (n) => (n < 10 ? '0' : '') + n;
+const DAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+// 기기 시계 → 'YYYYMMDD', 하루 중 분, 'HH:MM', '12월 31일 목요일'. 오프라인 화면은 이 기기 시계만 믿는다
+const localYmd = (d) => '' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate());
+const localMinutes = (d) => d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
+const clockText = (d) => pad(d.getHours()) + ':' + pad(d.getMinutes());
+const dateText = (d) => `${d.getMonth() + 1}월 ${d.getDate()}일 ${DAYS[d.getDay()]}요일`;
+
+// 그릴 모양 노드
+const n = (t, c, x, k) => ({ t, c: c || '', x: x === undefined ? '' : String(x), k: k || [] });
+
+// 시험 화면 모델. exam: boardInfo의 exam, att: boardInfo의 examAttendance(없으면 null), grade·klass: 이 칠판
+// 돌려줌: null(시험 화면이 없다) 또는 { title, rangeText, head, rules: [글], footer, tt: 노드, cls: 노드, home }
+function examScreen(examIn, attIn, grade, klass, todayYmd, nowMin) {
+  const v = examView(examIn, todayYmd, nowMin);
+  if (!v) return null;
+  // 왼쪽: 한 날짜를 크게
+  const f = v.focusDay;
+  const ttHead = n('div', 'xt-h', '', [n('b', '', f.today ? '오늘 시험' : '다음 시험 날'), n('span', '', `${f.md} (${f.dow})`)]);
+  const rows = f.items.map((it) => {
+    const p = it.time.split('–');
+    return n('div', 'xr' + (it.state ? ' ' + it.state : ''), '', [
+      n('div', 'xp', it.period + '교시'),
+      n('div', 'xs', it.subject),
+      n('div', 'xm', '', [n('span', '', p[0]), n('span', '', '~' + (p[1] || ''))]),
+    ]);
+  });
+  const others = v.otherDays.length
+    ? [n('div', 'xo', '', v.otherDays.slice(0, 4).map((d) => n('div', 'xo-r' + (d.past ? ' past' : ''), '', [n('b', '', `${d.md}(${d.dow})`), n('span', '', d.subjects)])))]
+    : [];
+  const tt = n('div', 'xt' + (f.items.length > 5 ? ' many' : ''), '', [ttHead, n('div', 'xrs', '', rows)].concat(others));
+  // 오른쪽: 이 칠판 반
+  const a = attendanceView(attIn, grade, klass);
+  const clsHead = n('div', 'xc-h', '', [n('b', '', `${grade}학년 ${klass}반`), n('span', '', '응시 현황')]);
+  let cls;
+  if (!a.entered) {
+    cls = n('div', 'xc', '', [clsHead, n('div', 'xc-empty', '담임 선생님이 아직 넣지 않았습니다')]);
+  } else {
+    const stat = (lab, val, cc) => n('div', 'xc-s' + (cc ? ' ' + cc : ''), '', [n('span', '', lab), n('b', '', val)]);
+    const table = a.rows.length
+      ? n('div', 'xc-t', '', [n('div', 'xc-tr xc-th', '', [n('span', '', '학번'), n('span', '', '성명'), n('span', '', '결시 사유')])]
+        .concat(a.rows.slice(0, 12).map((r) => n('div', 'xc-tr', '', [n('span', '', r.id), n('span', '', r.name), n('span', '', r.reason)])))
+        .concat(a.rows.length > 12 ? [n('div', 'xc-more', `외 ${a.rows.length - 12}명`)] : []))
+      : n('div', 'xc-none', '결시생 없음');
+    cls = n('div', 'xc' + (a.rows.length > 6 ? ' many' : ''), '', [
+      clsHead,
+      n('div', 'xc-ss', '', [stat('재적', a.enrolled), stat('응시', a.present, 'ok'), stat('결시', a.absentCount, a.absentCount ? 'bad' : '')]),
+      n('div', 'xc-miss', '', [n('span', '', '결번'), n('b', '', a.missingText)]),
+      table,
+    ]);
+  }
+  return { title: v.title, rangeText: v.rangeText, head: v.head, rules: v.rules || [], footer: v.footer || '', tt, cls, home: examIsHome(examIn, todayYmd, nowMin) };
+}
+
+// ---------- 스냅숏: 네트워크가 끊겨도 시험 화면을 그릴 마지막 값 ----------
+// 웹: 이 칠판 localStorage(chilpari.board.exam). 앱: 다리 saveExamSnapshot으로 앱 전용 저장소(암호화, 백업 제외)에.
+// 결시생 이름이 들어 있다: 학교 서버가 이 칠판에 준 그대로이고 운영자 쪽으로 가지 않는다(절대 규칙 2).
+const SNAPSHOT_KEY = 'chilpari.board.exam';
+const SNAPSHOT_MAX_CHARS = 16000;
+
+// { v: 1, grade, class, ymd(받은 날, 서버의 오늘), exam, att, theme: { lay, mode }, savedAt } 의 글자. 시험이 없으면 null
+function makeSnapshot({ grade, klass, todayYmd, exam, att, theme, savedAt }) {
+  const e = boardExam(parseStoredExam(exam), todayYmd);
+  if (!e) return null;
+  const a = att ? boardAttendance(parseStoredAttendance(att), todayYmd) : null;
+  const th = theme && typeof theme === 'object' ? { lay: String(theme.lay || ''), mode: String(theme.mode || '') } : { lay: '', mode: '' };
+  const text = JSON.stringify({ v: 1, grade, class: klass, ymd: todayYmd, exam: e, att: a && a.grade === grade && a['class'] === klass ? a : null, theme: th, savedAt: Math.floor(savedAt || 0) });
+  return text.length > SNAPSHOT_MAX_CHARS ? null : text;
+}
+
+// 스냅숏 글자를 읽는다. grade·klass가 있으면 같은 반 것만. todayYmd(그리는 날)에 시험이 끝났으면 null.
+// 응시 현황은 그리는 날과 같은 날 것만 남긴다(어제 결시생을 오늘 보이지 않게).
+function parseSnapshot(text, grade, klass, todayYmd) {
+  if (typeof text !== 'string' || text.length > SNAPSHOT_MAX_CHARS) return null;
+  let o;
+  try { o = JSON.parse(text); } catch (e) { return null; }
+  if (!o || typeof o !== 'object' || o.v !== 1 || !Number.isInteger(o.grade) || !Number.isInteger(o['class'])) return null;
+  if ((grade !== undefined && grade !== null && o.grade !== grade) || (klass !== undefined && klass !== null && o['class'] !== klass)) return null;
+  const exam = parseStoredExam(o.exam);
+  if (!exam || exam.grade !== o.grade || !isActiveExam(exam, todayYmd)) return null;
+  const att = o.att ? parseStoredAttendance(o.att) : null;
+  const theme = o.theme && typeof o.theme === 'object' ? { lay: typeof o.theme.lay === 'string' ? o.theme.lay : '', mode: typeof o.theme.mode === 'string' ? o.theme.mode : '' } : { lay: '', mode: '' };
+  return {
+    grade: o.grade, class: o['class'], ymd: typeof o.ymd === 'string' ? o.ymd : '',
+    exam: boardExam(exam, todayYmd), att: att && att.ymd === todayYmd && att.grade === o.grade && att['class'] === o['class'] ? boardAttendance(att, todayYmd) : null,
+    theme, savedAt: Number.isFinite(o.savedAt) ? o.savedAt : 0,
+  };
+}
+
+// 오프라인 표시 한 줄: '오프라인 · 12:40에 받은 내용' (savedAt이 없으면 '오프라인')
+function offlineText(savedAt) {
+  if (!(savedAt > 0)) return '오프라인';
+  return '오프라인 · ' + clockText(new Date(savedAt)) + '에 받은 내용';
+}
+
+return { localYmd, localMinutes, clockText, dateText, examScreen, SNAPSHOT_KEY, SNAPSHOT_MAX_CHARS, makeSnapshot, parseSnapshot, offlineText };
+})();
+</script>
+<script>
+(function () {
+  // 앱(host/OfflineExamPage.kt)이 아래 표시를 스냅숏 JSON의 JS 문자열 글자로 바꾼다. 없으면 null
+  var SNAPSHOT = /*@SNAPSHOT@*/null;
+  var examSavedAt = 0;
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function clearEl(e) { e.textContent = ''; }
+  // 쓰는 것: $, el, clearEl, examScreen_. 글자는 모두 textContent로만 넣는다.
+  function mountNode(n) {
+    var e = el(n.t, n.c, n.x === '' ? undefined : n.x);
+    for (var i = 0; i < n.k.length; i++) e.appendChild(mountNode(n.k[i]));
+    return e;
+  }
+  function paintExam(m) {
+    if (!m) return;
+    $('exam-title').textContent = m.title;
+    $('exam-range').textContent = m.rangeText;
+    $('exam-head').className = 'g' + (m.head.kind === 'now' ? ' accent' : '');
+    $('exam-head-lab').textContent = m.head.lab;
+    $('exam-head-main').textContent = m.head.main;
+    $('exam-head-sub').textContent = m.head.sub;
+    var tt = $('exam-tt');
+    clearEl(tt);
+    tt.appendChild(mountNode(m.tt));
+    var cls = $('exam-class');
+    clearEl(cls);
+    cls.appendChild(mountNode(m.cls));
+    var rules = $('exam-rules');
+    clearEl(rules);
+    rules.className = m.rules.length > 4 ? 'many' : '';
+    for (var r = 0; r < m.rules.length; r++) rules.appendChild(el('div', 'xrule', m.rules[r]));
+    $('exam-footer').hidden = !m.footer;
+    $('exam-footer').textContent = m.footer;
+  }
+  // 1초마다: 시계·날짜, 오프라인 표시(작은 글 하나, 화면을 가리지 않는다)
+  function tickExam(now, offline) {
+    var c = examScreen_.clockText(now);
+    if ($('exam-clock').textContent !== c) $('exam-clock').textContent = c;
+    var d = examScreen_.dateText(now);
+    if ($('exam-date').textContent !== d) $('exam-date').textContent = d;
+    var off = $('exam-off');
+    var t = offline ? examScreen_.offlineText(examSavedAt) : '';
+    if (off.textContent !== t) off.textContent = t;
+    off.hidden = !offline;
+  }
+  
+  function fit() {
+    var w = window.innerWidth, h = window.innerHeight;
+    if (!(w > 0) || !(h > 0)) return;
+    var s = Math.min(w / 1920, h / 1080);
+    var c = $('exam-canvas');
+    c.style.transform = 'translate(' + Math.round((w - 1920 * s) / 2) + 'px,' + Math.round((h - 1080 * s) / 2) + 'px) scale(' + s + ')';
+  }
+  var lastKey = '';
+  function render() {
+    var now = new Date();
+    var ymd = examScreen_.localYmd(now);
+    var snap = examScreen_.parseSnapshot(SNAPSHOT, null, null, ymd);
+    var m = snap ? examScreen_.examScreen(snap.exam, snap.att, snap.grade, snap['class'], ymd, examScreen_.localMinutes(now)) : null;
+    $('standby').hidden = !m;
+    $('none').hidden = !!m;
+    if (!m) return;
+    examSavedAt = snap.savedAt;
+    var eff = boardTheme_.effectiveTheme(snap.theme, null, now.getHours());
+    document.documentElement.setAttribute('data-lay', eff.lay);
+    document.documentElement.setAttribute('data-mode', eff.mode);
+    paintExam(m);
+    tickExam(now, true);
+  }
+  function tick() {
+    var now = new Date();
+    var key = examScreen_.clockText(now);
+    if (key !== lastKey) { lastKey = key; render(); } else if (!$('standby').hidden) tickExam(now, true);
+  }
+  window.addEventListener('resize', fit);
+  fit();
+  render();
+  setInterval(tick, 1000);
+})();
+</script>
+</body>
+</html>

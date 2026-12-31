@@ -36,6 +36,8 @@
     화면 틀과 화면 JS는 tools/build-screen-site.mjs가 공개 페이지용 묶음으로 만든다.
 -->
 <style>
+  /* 아래 offline-css 표시 사이의 스타일은 앱의 오프라인 시험 화면도 그대로 쓴다(tools/build-offline-exam.mjs) */
+  /* @offline-css */
   /* ===== 색·글꼴 (한 화면에 포인트 색 하나, 나머지는 무채색 유리) ===== */
   :root { --font: -apple-system, "SF Pro Display", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", system-ui, sans-serif; --bad: #FF453A; --good: #34C759; }
   html[data-mode="dark"] {
@@ -62,6 +64,7 @@
   html[data-lay="b"][data-mode="dark"] { --lunch: #E8A93A; }
   html[data-lay="b"][data-mode="light"] { --lunch: #B97C0E; }
 
+  /* @offline-css-end */
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body { background: var(--base); color: var(--ink); font-family: var(--font); -webkit-font-smoothing: antialiased; }
@@ -98,6 +101,7 @@
   #pair-msg.bad { color: var(--badc); }
   .good { color: var(--okc); } .bad { color: var(--badc); }
 
+  /* @offline-css */
   /* ===== 유리 카드 ===== */
   .g { position: relative; background: var(--g); border: 1px solid var(--gl); border-radius: 34px; box-shadow: var(--sh), inset 0 1px 0 var(--sheen); -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6); overflow: hidden; }
   .g::before { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit; pointer-events: none; background: linear-gradient(135deg, var(--sheen), transparent 38%); }
@@ -108,6 +112,7 @@
   html.noblur #now.accent { background: var(--acc); }
   html.noblur #now.bad { background: #D93025; }
   html.noblur .p.past { background: transparent; }
+  /* @offline-css-end */
   h2 { font-size: 30px; font-weight: 700; letter-spacing: -.5px; margin: 0; color: var(--ink); }
   .empty { color: var(--ink3); font-size: 28px; font-weight: 600; }
 
@@ -397,6 +402,7 @@
   #db-rem { flex: none; margin-left: 18px; }
   #db-rem b { color: var(--ink); }
 
+  /* @offline-css */
   /* 시험 화면 2판 (왼쪽 쪽, 2026-12-31 현장 요구, docs/design-board-pages.md 7장). 왼쪽 시간표 · 가운데 시계·지킬 것 · 오른쪽 이 반 응시 현황.
      교실 뒤에서도 읽히게 글자를 크게. 같은 모양을 앱의 오프라인 시험 화면(tools/build-offline-exam.mjs)이 이 스타일 그대로 쓴다 */
   #exam-canvas { padding: 30px 84px 92px; display: flex; flex-direction: column; }
@@ -467,6 +473,7 @@
   .xc-none, .xc-empty { margin-top: 26px; padding: 0 6px; font-size: 30px; font-weight: 700; color: var(--ink3); }
   .xc-empty { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; }
 
+  /* @offline-css-end */
   /* D-day 방울 쪽 (오른쪽): 가까울수록 큰 방울, 14일 안은 주황. 끌어서 옮기고 톡 누르면 크게(중요) */
   .ddhead { position: absolute; top: 0; left: 0; right: 0; height: 124px; padding: 0 84px; display: flex; align-items: center; z-index: 2; pointer-events: none; }
   #dday-clock { font-size: 76px; }

@@ -7,7 +7,7 @@ const features = (list) => list.map((f) => f.feature);
 
 test('칠판이 실행하는 파일(BoardPage·core_client·screen_loader)에 Chromium 74에서 안 되는 것이 없다', () => {
   assert.equal(CLIENT_FLOOR_CHROMIUM, 74);
-  assert.deepEqual(BOARD_FILES, ['server/BoardPage.html', 'server/core_client.html', 'server/screen_loader.html']);
+  assert.deepEqual(BOARD_FILES, ['server/BoardPage.html', 'server/core_client.html', 'server/screen_loader.html', 'android/app/src/main/assets/offline-exam.html']);
   const found = scanBoardFiles();
   assert.deepEqual(found.map((f) => `${f.file}:${f.line} ${f.feature} (Chromium ${f.chromium}+)`), []);
 });

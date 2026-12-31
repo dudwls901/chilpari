@@ -236,7 +236,7 @@ export function extractParts(html) {
 }
 
 // 칠판이 실행하는 파일
-export const BOARD_FILES = ['server/BoardPage.html', 'server/core_client.html', 'server/screen_loader.html'];
+export const BOARD_FILES = ['server/BoardPage.html', 'server/core_client.html', 'server/screen_loader.html', 'android/app/src/main/assets/offline-exam.html'];
 
 // 칠판이 실행하는 파일 전체를 살핀다 → [{ file, line, feature, chromium }]
 export function scanBoardFiles({ root = ROOT, files = BOARD_FILES, floor = CLIENT_FLOOR_CHROMIUM, read = (p) => readFileSync(p, 'utf8') } = {}) {
