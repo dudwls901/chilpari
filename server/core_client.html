@@ -2514,14 +2514,17 @@ function createWorld(items, bigKeys, box) {
   const b = { w: box.w, h: box.h, top: box.top || 0, bottom: box.bottom || box.h };
   const list = Array.isArray(items) ? items : [];
   const big = Array.isArray(bigKeys) ? bigKeys : [];
-  const cols = Math.max(1, Math.ceil(Math.sqrt(list.length * (b.w / Math.max(1, b.bottom - b.top)))));
-  const rows = Math.max(1, Math.ceil(list.length / cols));
+  // 처음 자리: 화면 비율에 맞춘 줄·칸에 고르게 (줄마다 수를 맞추고, 덜 찬 마지막 줄은 가운데로)
+  const guess = Math.max(1, Math.ceil(Math.sqrt(list.length * (b.w / Math.max(1, b.bottom - b.top)))));
+  const rows = Math.max(1, Math.ceil(list.length / guess));
+  const cols = Math.max(1, Math.ceil(list.length / rows));
   const cw = b.w / cols;
   const ch = (b.bottom - b.top) / rows;
   const bodies = list.map((it, i) => {
     const h = hash(it.key);
-    const col = i % cols;
     const row = Math.floor(i / cols);
+    const inRow = Math.min(cols, list.length - row * cols);
+    const col = (i % cols) + (cols - inRow) / 2;
     const isBig = big.indexOf(it.key) >= 0;
     const r = it.r * (isBig ? BIG_SCALE : 1);
     return {
