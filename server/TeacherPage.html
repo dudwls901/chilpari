@@ -29,6 +29,8 @@
     그 학급 칠판의 대기 화면에 `공유 링크 보기` 단추가 생긴다(화면에 바로 띄우지 않는다). 끝 시각은 서버가 정한다(그 교시 뒤 쉬는 시간까지). 학급당 하나, 다시 넣으면 바뀐다.
     주소 검사는 입력하는 동안 core(classLink_.normalizeLink)로 미리 보이고, 저장은 서버(saveNotices의 link·unlink)가 다시 검사한다. 링크는 이 브라우저에 저장하지 않는다.
     서버가 links를 주지 않으면(옛 서버) 서버 업데이트가 필요하다는 안내만 보인다.
+  - 시험 시간표(2026-12-31 결정, docs/design-board-pages.md 4장): [시험 시간표 넣기·보기]를 처음 누를 때 목록(listNotices의 exams)을 부른다. 학년마다 하나,
+    날짜마다 교시·과목·시작·끝을 넣어 saveNotices의 exam으로 저장하고 unexam으로 지운다. 검사는 서버가 한다. 서버가 exams를 주지 않으면(옛 서버) 업데이트 안내만.
   - 자리 반영(2026-12-27 결정, 3판 같은 날, docs/design-seat-layout.md): 학생 칸이 곧 교실 자리 모양이다. 자리표가 없으면 기본(짝 3분단, 번호순)으로 보인다.
     자리를 바꾸려면 학생을 끌어 다른 자리(맞바꿈)나 빈 자리(옮김)에 놓는다. PC 마우스는 8px 넘게 움직이면 끌기, 터치는 0.4초 길게 누른 뒤 끌기, 짧게 누르면 고르기.
     포인터 이벤트로 하고(HTML5 끌어 놓기는 터치에서 안 된다), 끄는 동안만 화면 밀림을 막는다. 놓으면 1초 뒤 listStudents의 넷째 인자로 저장하고(공개 함수 수는 그대로)
@@ -248,6 +250,15 @@
   #link-check:empty { display: none; }
   #link-check.bad { color: var(--badc); font-weight: 600; }
   #link-list:empty { display: none; }
+  #exam-open-btn, #exam-save-btn { width: 100%; }
+  #exam-list:empty, #exam-days:empty { display: none; }
+  #exam-days { margin-top: 12px; }
+  .exam-day-head { display: flex; gap: 8px; align-items: center; }
+  .exam-day-head button { flex: none; width: auto; min-height: 44px; }
+  .exam-row { display: grid; grid-template-columns: 64px 1fr 108px 108px auto; gap: 6px; margin-top: 8px; align-items: center; }
+  .exam-row input { padding: 8px 8px; }
+  .exam-row button, .exam-item button { min-height: 44px; }
+  @media (max-width: 520px) { .exam-row { grid-template-columns: 56px 1fr 1fr; } .exam-row input[type="text"] { grid-column: span 2; } }
   #link-list { margin-top: 12px; }
   .link-item .title { font-weight: 600; overflow-wrap: anywhere; }
   .link-item button { margin-top: 8px; min-height: 44px; }
@@ -456,6 +467,30 @@
         <div id="link-msg" class="msg" role="status"></div>
         <div id="link-empty" class="msg" hidden>지금 넣어 둔 링크가 없습니다.</div>
         <div id="link-list"></div>
+      </div>
+    </section>
+
+    <section id="exam-box">
+      <h2>시험 시간표</h2>
+      <button id="exam-open-btn" type="button" class="secondary">시험 시간표 넣기·보기</button>
+      <div id="exam-body" hidden>
+        <div id="exam-old" class="msg bad" role="status" hidden></div>
+        <div id="exam-form">
+          <label for="exam-grade">학년</label>
+          <select id="exam-grade"></select>
+          <label for="exam-title">시험 이름 (선택, 20자까지)</label>
+          <input id="exam-title" type="text" autocomplete="off" placeholder="예: 1학기 기말고사">
+          <p class="hint">날짜마다 교시·과목·시작·끝 시각을 넣으세요. 저장하면 그 학년 칠판 대기 화면 왼쪽에 시험 시간표 화면이 생기고, 마지막 시험 날이 지나면 저절로 사라집니다.</p>
+          <div id="exam-days"></div>
+          <div class="row">
+            <button id="exam-day-btn" type="button" class="secondary">날짜 더하기</button>
+            <button id="exam-save-btn" type="button">시험 시간표 저장</button>
+          </div>
+          <div id="exam-replace" class="msg" hidden></div>
+        </div>
+        <div id="exam-msg" class="msg" role="status"></div>
+        <div id="exam-empty" class="msg" hidden>지금 넣어 둔 시험 시간표가 없습니다.</div>
+        <div id="exam-list"></div>
       </div>
     </section>
 
@@ -2058,6 +2093,228 @@
   });
   $('link-url').addEventListener('input', renderLinkForm);
   $('link-save-btn').addEventListener('click', saveLinkFromForm);
+
+  // ---- 시험 시간표 (2026-12-31 결정, docs/design-board-pages.md 4장) ----
+  // 학년마다 하나. 저장하면 그 학년 칠판 대기 화면 왼쪽에 시험 시간표 화면이 생기고, 마지막 시험 날이 지나면 사라진다.
+  // 검사는 서버(core/exam-timetable.js)가 한다. 입력 중인 시간표는 이 탭의 메모리에만 있고 저장소에는 두지 않는다.
+  var exams = [];             // 서버가 준 목록 { grade, title, rangeText, days: [{ ymd, items }] }
+  var examLoaded = false;
+  var examBusy = false;
+  var examRun = 0;
+  var examDraft = { grade: 0, title: '', days: [] };
+  var EXAM_MAX_GRADE = 6;
+
+  function setExamMsg(text, bad) {
+    $('exam-msg').textContent = text;
+    $('exam-msg').className = 'msg' + (bad ? ' bad' : '');
+  }
+  function newExamItem(prev) { return examTimetable_.nextItemDefaults(prev || null); }
+  function newExamDay() { return { ymd: '', items: [newExamItem(null)] }; }
+  function ymdToInput(ymd) { return /^\d{8}$/.test(ymd) ? ymd.slice(0, 4) + '-' + ymd.slice(4, 6) + '-' + ymd.slice(6, 8) : ''; }
+  function examFor(grade) { return exams.filter(function (e) { return e.grade === grade; })[0] || null; }
+  function resetExamDraft(grade) {
+    examDraft = { grade: grade || 0, title: '', days: [newExamDay()] };
+  }
+  function fillExamGrades() {
+    var sel = $('exam-grade');
+    if (sel.children.length > 0) return;
+    var none = document.createElement('option');
+    none.value = '0';
+    none.textContent = '학년 고르기';
+    sel.appendChild(none);
+    for (var g = 1; g <= EXAM_MAX_GRADE; g++) {
+      var o = document.createElement('option');
+      o.value = String(g);
+      o.textContent = g + '학년';
+      sel.appendChild(o);
+    }
+  }
+  function examInput(type, value, label, onInput) {
+    var i = document.createElement('input');
+    i.type = type;
+    i.value = value;
+    try { if (typeof i.setAttribute === 'function') i.setAttribute('aria-label', label); } catch (e) { /* 이름만 */ }
+    i.addEventListener('input', function () { onInput(i.value); renderExamForm(); });
+    return i;
+  }
+  function examButton(text, onClick) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'secondary';
+    b.textContent = text;
+    b.disabled = examBusy;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+  // 날짜 칸들을 입력 모형(examDraft)에서 다시 그린다. 칸을 더하거나 뺄 때만 부른다(입력하는 동안에는 그대로 둔다)
+  function renderExamDays() {
+    var box = $('exam-days');
+    box.textContent = '';
+    examDraft.days.forEach(function (day, di) {
+      var card = document.createElement('div');
+      card.className = 'card exam-day';
+      var head = document.createElement('div');
+      head.className = 'exam-day-head';
+      head.appendChild(examInput('date', ymdToInput(day.ymd), (di + 1) + '번째 시험 날짜', function (v) { day.ymd = v.replace(/-/g, ''); }));
+      if (examDraft.days.length > 1) head.appendChild(examButton('날짜 빼기', function () { examDraft.days.splice(di, 1); renderExamDays(); renderExamForm(); }));
+      card.appendChild(head);
+      day.items.forEach(function (it, ii) {
+        var row = document.createElement('div');
+        row.className = 'exam-row';
+        row.appendChild(examInput('number', String(it.period), '교시', function (v) { it.period = Number(v); }));
+        row.appendChild(examInput('text', it.subject, '과목', function (v) { it.subject = v; }));
+        row.appendChild(examInput('time', it.start, '시작', function (v) { it.start = v; }));
+        row.appendChild(examInput('time', it.end, '끝', function (v) { it.end = v; }));
+        if (day.items.length > 1) row.appendChild(examButton('빼기', function () { day.items.splice(ii, 1); renderExamDays(); renderExamForm(); }));
+        card.appendChild(row);
+      });
+      var more = document.createElement('div');
+      more.className = 'row';
+      more.appendChild(examButton('시험 더하기', function () { day.items.push(newExamItem(day.items[day.items.length - 1])); renderExamDays(); renderExamForm(); }));
+      card.appendChild(more);
+      box.appendChild(card);
+    });
+  }
+  function renderExamForm() {
+    $('exam-grade').value = String(examDraft.grade || 0);
+    var old = examDraft.grade ? examFor(examDraft.grade) : null;
+    $('exam-replace').hidden = !old;
+    $('exam-replace').textContent = old ? examDraft.grade + '학년에 넣어 둔 시험 시간표(' + (old.title || old.rangeText) + ')를 바꿉니다.' : '';
+    $('exam-save-btn').disabled = examBusy || !examDraft.grade;
+    $('exam-day-btn').disabled = examBusy;
+  }
+  function renderExamList() {
+    var box = $('exam-list');
+    box.textContent = '';
+    $('exam-empty').hidden = exams.length > 0 || !examLoaded;
+    exams.forEach(function (x) {
+      var card = document.createElement('div');
+      card.className = 'card exam-item';
+      var title = document.createElement('div');
+      title.className = 'title';
+      title.textContent = x.grade + '학년 · ' + (x.title || '시험 시간표');
+      var meta = document.createElement('div');
+      meta.className = 'note';
+      var count = 0;
+      x.days.forEach(function (d) { count += d.items.length; });
+      meta.textContent = x.rangeText + ' · 시험 ' + count + '개';
+      var row = document.createElement('div');
+      row.className = 'row';
+      row.appendChild(examButton('불러와 고치기', function () {
+        examDraft = { grade: x.grade, title: x.title || '', days: x.days.map(function (d) { return { ymd: d.ymd, items: d.items.map(function (it) { return { period: it.period, subject: it.subject, start: it.start, end: it.end }; }) }; }) };
+        $('exam-title').value = examDraft.title;
+        renderExamDays();
+        renderExamForm();
+        setExamMsg(x.grade + '학년 시험 시간표를 불러왔습니다. 고친 뒤 저장하세요.', false);
+      }));
+      row.appendChild(examButton('지금 지우기', function () { saveExamRequest({ action: 'unexam', grade: x.grade }, x.grade + '학년 시험 시간표를 지웠습니다. 칠판에서는 몇 초 안에 사라집니다.'); }));
+      card.appendChild(title);
+      card.appendChild(meta);
+      card.appendChild(row);
+      box.appendChild(card);
+    });
+  }
+  function setExamBusy(busy) {
+    examBusy = busy;
+    try { renderExamForm(); renderExamList(); renderExamDays(); } catch (e) { /* 그리지 못해도 버튼은 풀리게 한다 */ }
+  }
+  // 응답의 exams를 받는다. 없으면(옛 서버) 기능이 없다는 안내만 보인다. 돌려줌: 받았나
+  function takeExamList(result) {
+    if (!result || !Array.isArray(result.exams)) {
+      $('exam-old').textContent = examTimetable_.describeExamError('bad_action');
+      $('exam-old').hidden = false;
+      $('exam-form').hidden = true;
+      return false;
+    }
+    $('exam-old').hidden = true;
+    $('exam-form').hidden = false;
+    exams = result.exams.filter(function (x) { return x && Number.isInteger(x.grade) && Array.isArray(x.days); });
+    examLoaded = true;
+    try { renderExamList(); renderExamForm(); } catch (e) { setExamMsg('시험 시간표 목록을 그리지 못했습니다. 페이지를 새로고침하세요.', true); }
+    return true;
+  }
+  function loadExams() {
+    var run = ++examRun;
+    setExamMsg('시험 시간표를 불러오는 중입니다…', false);
+    google.script.run
+      .withSuccessHandler(function (result) {
+        if (run !== examRun || keyLocked) return;
+        if (keyRejected(result)) return;
+        setConnected(true);
+        if (!result || !result.ok) { setExamMsg(examTimetable_.describeExamError(result && result.error), true); return; }
+        setExamMsg('', false);
+        takeExamList(result);
+      })
+      .withFailureHandler(function () {
+        if (run !== examRun || keyLocked) return;
+        setConnected(false);
+        setExamMsg(teacherUi_.NETWORK_ERROR_TEXT, true);
+      })
+      .listNotices(teacherKey);
+  }
+  function saveExamRequest(req, doneText) {
+    if (examBusy) return;
+    examRun++;
+    setExamBusy(true);
+    setExamMsg('저장하는 중입니다…', false);
+    google.script.run
+      .withSuccessHandler(function (result) {
+        setExamBusy(false);
+        if (keyLocked || keyRejected(result)) return;
+        setConnected(true);
+        if (!result || !result.ok) {
+          var error = result && result.error;
+          setExamMsg(examTimetable_.describeExamError(error), true);
+          if (error === 'not_found') loadExams();
+          return;
+        }
+        if (!takeExamList(result)) return;
+        if (req.action === 'exam') {
+          resetExamDraft(req.grade);
+          $('exam-title').value = '';
+          renderExamDays();
+          renderExamForm();
+        }
+        setExamMsg(doneText, false);
+        if (noticeLoaded) takeNoticeList(result);
+      })
+      .withFailureHandler(function () {
+        setExamBusy(false);
+        if (keyLocked) return;
+        setConnected(false);
+        setExamMsg(teacherUi_.NETWORK_ERROR_TEXT, true);
+      })
+      .saveNotices(teacherKey, req);
+  }
+  function saveExamFromForm() {
+    if (!examDraft.grade) { setExamMsg(examTimetable_.describeExamError('bad_target'), true); return; }
+    var req = {
+      action: 'exam', grade: examDraft.grade, title: $('exam-title').value,
+      days: examDraft.days.map(function (d) { return { ymd: d.ymd, items: d.items.map(function (it) { return { period: it.period, subject: it.subject, start: it.start, end: it.end }; }) }; }),
+    };
+    saveExamRequest(req, '저장했습니다. ' + examDraft.grade + '학년 칠판 대기 화면 왼쪽에 시험 시간표 화면이 몇 초 안에 생깁니다.');
+  }
+  $('exam-open-btn').addEventListener('click', function () {
+    var body = $('exam-body');
+    body.hidden = !body.hidden;
+    $('exam-open-btn').textContent = body.hidden ? '시험 시간표 넣기·보기' : '시험 시간표 닫기';
+    if (body.hidden) return;
+    fillExamGrades();
+    if (examDraft.days.length === 0) { resetExamDraft(selected ? selected.grade : 0); $('exam-title').value = ''; }
+    renderExamDays();
+    renderExamForm();
+    if (!examLoaded) loadExams();
+  });
+  $('exam-grade').addEventListener('change', function () { examDraft.grade = Number($('exam-grade').value) || 0; renderExamForm(); });
+  $('exam-day-btn').addEventListener('click', function () {
+    var last = examDraft.days[examDraft.days.length - 1];
+    var d = newExamDay();
+    if (last && last.items.length > 0) d.items = [{ period: last.items[0].period, subject: '', start: last.items[0].start, end: last.items[0].end }];
+    examDraft.days.push(d);
+    renderExamDays();
+    renderExamForm();
+  });
+  $('exam-save-btn').addEventListener('click', saveExamFromForm);
 
   // ---- 칠판 연결 요청 카드 (교사용 웹 안에서 승인, 2026-12-24 결정) ----
   var pairReqs = [];          // 서버 목록의 대기 요청 [{ r, grade, class, check, until }] (until: 이 기기 시각으로 끝나는 때)
