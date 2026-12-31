@@ -42,7 +42,7 @@ class ForegroundNotification(
         val notification = Notification.Builder(service, CHANNEL_ID)
             .setContentTitle(service.getString(R.string.service_notification_title))
             .setContentText(service.getString(R.string.service_notification_text))
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(open)
             .addAction(webAction)
             .setOngoing(true)

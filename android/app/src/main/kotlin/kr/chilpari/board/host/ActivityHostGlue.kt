@@ -115,7 +115,7 @@ class AndroidSettingsOpener(private val context: Context, private val log: Board
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val n = android.app.Notification.Builder(context, CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(context.getString(R.string.host_open_settings_title))
                 .setContentIntent(tap)
                 .setAutoCancel(true)
