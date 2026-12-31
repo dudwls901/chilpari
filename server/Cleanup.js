@@ -20,6 +20,8 @@ function cleanupCalls() {
   cleanupCalls_();
   purgeNotices_(); // 만료된 공지도 함께 지운다 (이슈 #139)
   purgeClassLinks_(); // 끝난 수업 링크 키도 지운다 (server/ClassLink.js)
+  purgeExams_(); // 지난 시험 시간표 키도 지운다 (server/Exam.js)
+  refreshYearEventsForCleanup_(); // D-day 방울 쪽의 연간 학사일정을 이어 받는다 (server/Info.js, 키가 없으면 여러 시간에 나눠 받는다)
   refreshLatestRelease_(); // 12시간에 한 번 개발자가 공개한 최신 릴리스 번호를 확인해 둔다 (server/Version.js, 시트를 열 때 알린다)
 }
 

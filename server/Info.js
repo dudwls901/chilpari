@@ -38,6 +38,9 @@ const NEIS_LAST_GOOD_SCHEDULE_DAYS = 3; // 학사일정은 며칠 지난 값도 
 const NEIS_TT_RELAY_OFF_KEY = 'NEIS_TTR_OFF'; // 시간표 중계가 not_registered로 답했다: 10분 동안 다시 묻지 않고 no_key
 const NEIS_ADOPT_FAIL_KEY = 'NEIS_ADOPT_FAIL'; // 등록한 학교로 NEIS 학교를 채우지 못했을 때 5분 쉬는 표시
 const SCHOOL_INFO_OFF_PROP = 'SCHOOL_INFO_OFF'; // 관리자가 `NEIS 설정 지우기`를 했다('1'): boardInfo가 등록한 학교로 다시 채우지 않는다. 학교를 직접 고르면 지운다
+const NEIS_YEAR_PROP = 'NEIS_YEAR'; // D-day 방울 쪽의 연간 학사일정 모으기 진행 상황(core/year-events.js, 2026-12-31 결정)
+const NEIS_YEAR_BUSY_KEY = 'NEIS_YEAR_BUSY'; // 정리 작업이 모으는 중 표시(캐시, 겹쳐 돌지 않게)
+const NEIS_YEAR_BUSY_SEC = 120;
 
 // 학교가 정해져 있으면 { key: 키 또는 null, office, school }, 아니면 null. 키는 모양이 맞을 때만 쓴다(틀리면 키 없이).
 function neisConfig_() {
@@ -90,6 +93,7 @@ function neisAdoptSchool_(school, opts) {
 // 앞 학교의 마지막 성공값(급식·학사일정, 학급 시간표)을 지운다. 학교 코드·인증키는 그대로 둔다
 function neisForgetSchoolData_(props) {
   props.deleteProperty(NEIS_LAST_GOOD_PROP);
+  props.deleteProperty(NEIS_YEAR_PROP);
   for (const k of props.getKeys()) if (k.indexOf(NEIS_TT_LAST_GOOD_PREFIX) === 0) props.deleteProperty(k);
 }
 
@@ -131,17 +135,19 @@ function neisAdoptRegisteredSchool_() {
 // 응답: { ok: true, configured: false } 또는 { ok: true, configured: true, info } 또는 { ok: false, error }. 성공 응답에는 apiVersion(server/Version.js)이 붙는다
 // bells(종 시간, server/Bell.js): 시트 메뉴 `교시 시간 설정`으로 저장했을 때만 { periods: [{ start, end }], lunch?: { start, end } }(시각 'HH:MM')가 온다. 없으면 칸이 없다. NEIS 설정·캐시와 상관없이 매번 Script Properties에서 읽는다.
 // classLink(수업 링크, server/ClassLink.js): 그 학급에 끝나지 않은 링크가 있을 때만 { id, url, display, typeable, title, untilText, remainSec }. 매번 Script Properties 키 하나를 읽는다.
+// exam(시험 시간표, server/Exam.js): 그 학년에 지나지 않은 시험 시간표가 있을 때만 { grade, title, days }. NEIS 설정과 상관없다.
+// yearEvents(D-day 방울, core/year-events.js): NEIS 학교가 있을 때 오늘부터 약 200일 안의 학사일정 [{ ymd, end, title }]. 모으는 중이면 앞서 모은 것을 섞어 준다.
 // info에는 키·학교 코드·오류 문구가 없다 (core/neis.js buildInfo). 못 가져온 부분은 status 'error'로 와서 보드가 숨긴다.
 function boardInfo(token, grade, klass, weekOffset) {
   try {
     const auth = checkBoardToken_(token);
     if (!auth.ok) return { ok: false, error: auth.error };
     const cfg = neisConfig_() || neisAdoptRegisteredSchool_();
-    if (cfg === null) return { ok: true, configured: false, ...noticesField_(grade, klass), ...classLinkField_(grade, klass), ...bellsField_(), ...apiVersionField_() }; // 공지(이슈 #139)·종 시간은 NEIS 설정과 상관없다
+    if (cfg === null) return { ok: true, configured: false, ...noticesField_(grade, klass), ...classLinkField_(grade, klass), ...examField_(grade), ...bellsField_(), ...apiVersionField_() }; // 공지(이슈 #139)·종 시간·시험 시간표는 NEIS 설정과 상관없다
     const today = neis_.ymdKst(Date.parse(nowIso_()));
     const info = neisInfoFor_(cfg, today);
     info.timetable = neisTimetableFor_(cfg, today, grade, klass, neis_.normalizeWeekOffset(weekOffset));
-    return { ok: true, configured: true, info, ...noticesField_(grade, klass), ...classLinkField_(grade, klass), ...bellsField_(), ...apiVersionField_() };
+    return { ok: true, configured: true, info, ...yearEventsField_(cfg, today), ...noticesField_(grade, klass), ...classLinkField_(grade, klass), ...examField_(grade), ...bellsField_(), ...apiVersionField_() };
   } catch (e) {
     console.error('boardInfo 실패'); // 예외 문구는 남기지 않는다
     return { ok: false, error: 'server_error' };
@@ -181,6 +187,7 @@ function neisInfoFor_(cfg, today) {
     }
     const info = neis_.buildInfo(today, meal, schedule);
     neisSafe_(() => cache.put(NEIS_CACHE_KEY, JSON.stringify(info), NEIS_CACHE_SEC));
+    neisRefreshYearEvents_(cfg, today, yearEvents_.KEYLESS_BUDGET_INFO); // NEIS가 답하는 김에 연간 학사일정도 조금 이어 받는다(대부분은 정리 작업이 한다)
     return info;
   } finally {
     if (locked) lock.releaseLock();
@@ -193,6 +200,56 @@ function neisFetchSchedule_(cfg, today) {
   if (neis_.hasNeisKey(cfg)) return neisFetchParsed_(neis_.buildScheduleUrl(cfg, today, to), neis_.parseScheduleResponse);
   const got = neis_.collectKeylessSchedule((from, until) => neisFetchParsed_(neis_.buildScheduleUrl(cfg, from, until), neis_.parseScheduleChunk), today, to);
   return { status: got.status, events: got.events };
+}
+
+// ---- 연간 학사일정: D-day 방울 쪽 (2026-12-31 결정, docs/design-board-pages.md 3장) ----
+// 오늘부터 약 200일 안의 학사일정을 Script Properties 한 키(NEIS_YEAR)에 모은다. 학교 키가 있으면 한 번에 받고,
+// 없으면 한 번에 5행뿐이라 좁혀 가며 받기를 budget번까지 하고 다음 번(정리 작업 1시간마다, boardInfo의 NEIS 새로고침)에 이어 받는다.
+// 날이 바뀌면 처음부터 다시 모으고, 그동안은 앞서 모은 목록을 섞어 보인다. 학생 정보는 없다. 어떤 실패도 던지지 않는다.
+function neisRefreshYearEvents_(cfg, today, budget) {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    let store = yearEvents_.parseYearStore(props.getProperty(NEIS_YEAR_PROP));
+    if (!yearEvents_.needsWork(store, cfg.school, today)) return store;
+    store = yearEvents_.beginBuild(store, cfg.school, today);
+    if (neis_.hasNeisKey(cfg)) {
+      store = yearEvents_.applyWhole(store, neisFetchParsed_(neis_.buildScheduleUrl(cfg, today, store.toYmd, 1000), neis_.parseScheduleChunk));
+    } else {
+      for (let i = 0; i < budget && store.next !== null && !store.error; i++) {
+        store = yearEvents_.applyChunk(store, neisFetchParsed_(neis_.buildScheduleUrl(cfg, store.next, store.toYmd), neis_.parseScheduleChunk));
+      }
+    }
+    props.setProperty(NEIS_YEAR_PROP, yearEvents_.serializeYearStore(store));
+    return store;
+  } catch (e) {
+    return null;
+  }
+}
+
+// 정리 작업(1시간마다)이 부른다: 연간 학사일정을 이어 받는다. 스크립트 잠금은 쓰지 않는다(여러 번 부르는 동안 호출을 막지 않게).
+// 겹쳐 돌지 않게 캐시 표시를 둔다. 겹쳐도 결과는 같은 날 같은 목록이라 해가 없다.
+function refreshYearEventsForCleanup_() {
+  try {
+    const cfg = neisConfig_();
+    if (cfg === null) return;
+    const cache = CacheService.getScriptCache();
+    if (neisSafe_(() => cache.get(NEIS_YEAR_BUSY_KEY)) !== null) return;
+    neisSafe_(() => cache.put(NEIS_YEAR_BUSY_KEY, '1', NEIS_YEAR_BUSY_SEC));
+    neisRefreshYearEvents_(cfg, neis_.ymdKst(Date.parse(nowIso_())), yearEvents_.KEYLESS_BUDGET_TRIGGER);
+    neisSafe_(() => cache.remove(NEIS_YEAR_BUSY_KEY));
+  } catch (e) {
+    console.error('연간 학사일정 받기 실패'); // 요청 주소(키 포함)가 예외 문구에 있을 수 있어 고정 문구만
+  }
+}
+
+// boardInfo 응답에 펼쳐 넣는 칸: { yearEvents: [{ ymd, end, title }] }. 읽지 못하면 {} (칠판은 D-day 쪽을 뺀다). 키 하나를 읽기만 한다.
+function yearEventsField_(cfg, today) {
+  try {
+    const store = yearEvents_.parseYearStore(PropertiesService.getScriptProperties().getProperty(NEIS_YEAR_PROP));
+    return { yearEvents: yearEvents_.boardYearEvents(store, cfg.school, today) };
+  } catch (e) {
+    return {};
+  }
 }
 
 // ---- 학급 주간 시간표 (이슈 #93, #138) ----
@@ -495,7 +552,7 @@ function menuNeisClear() {
     assertEditor_();
     if (ui.alert('NEIS 설정을 지울까요?', '인증키와 학교 코드를 지웁니다. 보드 대기 화면에서 급식·학사일정·시간표가 사라집니다. 다시 보이게 하려면 `학교 등록`을 다시 하세요.', ui.ButtonSet.YES_NO) !== ui.Button.YES) return;
     const props = PropertiesService.getScriptProperties();
-    for (const k of [NEIS_KEY_PROP, NEIS_OFFICE_PROP, NEIS_SCHOOL_PROP, NEIS_LAST_GOOD_PROP, NEIS_KIND_PROP]) props.deleteProperty(k);
+    for (const k of [NEIS_KEY_PROP, NEIS_OFFICE_PROP, NEIS_SCHOOL_PROP, NEIS_LAST_GOOD_PROP, NEIS_KIND_PROP, NEIS_YEAR_PROP]) props.deleteProperty(k);
     props.setProperty(SCHOOL_INFO_OFF_PROP, '1'); // 학교 등록 기록으로 다시 채우지 않는다
     for (const k of props.getKeys()) if (k.indexOf(NEIS_TT_LAST_GOOD_PREFIX) === 0) props.deleteProperty(k);
     neisClearCache_();

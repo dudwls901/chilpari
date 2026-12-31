@@ -16,6 +16,10 @@
     끝 시각은 서버가 준 남은 초로 이 기기에서 센다. 소리·음성·서버 보고는 없다. 호출이 오면 대기 화면째 가려지고 호출이 닫히면 켠 그대로 돌아온다.
   - 문의·소식(2026-12-30 결정): 학생이 보는 대기 화면에는 두지 않고, B4 진단 화면 아래에만 문의·소식 페이지(개발자 공개 페이지 contact/)의 QR과 주소 글자를 보인다.
     주소는 서버가 SCREEN_PAGE_URL에서 만들어 끼운다(CONTACT_URL, 이 파일에 주소 없음). 선생님이 폰 카메라로 찍는다. 링크는 열지 않는다(a 요소 없음).
+  - 쪽 넘기기(2026-12-31 결정, docs/design-board-pages.md): 대기 화면은 [시험 시간표] ← [대기] → [D-day 방울] 세 쪽이고 집은 대기다.
+    가장자리 손잡이·아래 점·가로 끌기로 넘기고, 2분 동안 만지지 않거나 호출이 오면 대기로 돌아온다. 내용이 없는 쪽은 빠진다.
+    시험 시간표는 boardInfo의 exam, D-day 방울은 boardInfo의 yearEvents(서버 함수는 그대로). 방울 중요 표시(톡 눌러 크게)만 localStorage(chilpari.board.bubbles)에 날짜+이름으로.
+    방울 움직임은 D-day 쪽이 보일 때만 돌고, 움직임 줄이기 설정이면 떠다니지 않는다. 대기 화면 맨 위에는 종 시간이 있을 때 오늘 하루 막대(core/day-bar.js).
   - 논리는 core/(아래 core_client)에 있고, 여기는 화면을 그리고 이어 주기만 한다.
   - 앱 모드(이슈 #85): window.ChilpariBoardBridge가 있으면 앱(WebView) 안이다. 이때 화면은 자기 폴링·보고·소리·토큰 처리를 모두 끄고
     서비스가 쌓아 둔 사건을 다리로 당겨 받는다(docs/spec-poc2.md 3-3). 다리가 없으면 아래 웹 동작과 같다.
@@ -49,6 +53,11 @@
   html[data-lay="b"][data-mode="light"] { --base: #F0F6F2; --glow2: rgba(247,252,249,.9); --gs: #E6F3EA; --acc: #119A4C; --acc-rgb: 17,154,76; --acc-ink: #fff; --acc-text: #0B7A3A; }
   html[data-lay="c"][data-mode="dark"]  { --acc: #A184FF; --acc-rgb: 161,132,255; --acc-ink: #120726; --acc-text: #BBA6FF; }
   html[data-lay="c"][data-mode="light"] { --base: #F3F0FA; --glow2: rgba(250,248,254,.9); --gs: #ECE6FB; --acc: #6A3CF2; --acc-rgb: 106,60,242; --acc-ink: #fff; --acc-text: #5A2BE0; }
+  /* 맨 위 오늘 하루 막대의 점심 칸·빈 칸 색 (점심은 포인트 색과 다른 색: 초록 테마는 호박색) */
+  html[data-mode="dark"] { --lunch: #3FB68B; --db-empty: rgba(255,255,255,.14); }
+  html[data-mode="light"] { --lunch: #1E8F66; --db-empty: rgba(30,30,40,.12); }
+  html[data-lay="b"][data-mode="dark"] { --lunch: #E8A93A; }
+  html[data-lay="b"][data-mode="light"] { --lunch: #B97C0E; }
 
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
@@ -244,10 +253,10 @@
   #gear .upd { display: inline-block; margin-left: 10px; padding: 2px 12px; border-radius: 16px; background: var(--acc); color: var(--acc-ink); font-size: 18px; font-weight: 700; vertical-align: middle; }
 
   /* ===== 배치 A: 히어로 ===== */
-  html[data-lay="a"] #canvas { grid-template-columns: 640px 1fr 1fr; grid-template-rows: 232px 1fr 300px 64px; grid-template-areas: "clk strip strip" "now week week" "notice meal ev" "foot foot foot";
-    --tt-pt: 14px; --tt-pb: 12px; --tt-head: 64px; --tt-th: 30px; --tt-lh7: 39px; --tt-fs7: 30px; --tt-lh8: 34px; --tt-fs8: 27px; --tt-lh12: 22px; --tt-fs12: 19px;
+  html[data-lay="a"] #canvas { grid-template-columns: 640px 1fr 1fr; grid-template-rows: 214px 1fr 300px 64px; grid-template-areas: "clk strip strip" "now week week" "notice meal ev" "foot foot foot";
+    --tt-pt: 14px; --tt-pb: 12px; --tt-head: 64px; --tt-th: 30px; --tt-lh7: 37px; --tt-fs7: 29px; --tt-lh8: 32px; --tt-fs8: 26px; --tt-lh12: 21px; --tt-fs12: 18px;
     --ev-pt: 18px; --ev-pb: 14px; --ev-px: 26px; --ev-hd: 42px; --ev-row: 40px; --ev-gap: 6px; --ev-fs: 27px; }
-  html[data-lay="a"] #clock { font-size: 190px; }
+  html[data-lay="a"] #clock { font-size: 172px; }
   html[data-lay="a"] #tl { display: none; }
   html[data-lay="a"] #notice-card { flex-direction: column; align-items: flex-start; gap: 8px; justify-content: center; }
   html[data-lay="a"] #notices { width: 100%; }
@@ -275,7 +284,7 @@
   .tr.lunch .s { font-size: 30px; color: var(--ink2); }
   .tr.lunch.on { border: 3px solid var(--acc); }
   html[data-lay="b"] #canvas { grid-template-columns: 600px 1fr 640px; grid-template-rows: 236px 1fr 300px 96px 64px; grid-template-areas: "clk tl week" "now tl week" "meal tl ev" "notice notice notice" "foot foot foot";
-    --tt-pt: 18px; --tt-pb: 14px; --tt-head: 64px; --tt-th: 30px; --tt-lh7: 44px; --tt-fs7: 26px; --tt-lh8: 42px; --tt-fs8: 25px; --tt-lh12: 33px; --tt-fs12: 22px;
+    --tt-pt: 18px; --tt-pb: 14px; --tt-head: 64px; --tt-th: 30px; --tt-lh7: 44px; --tt-fs7: 26px; --tt-lh8: 42px; --tt-fs8: 25px; --tt-lh12: 30px; --tt-fs12: 21px;
     --ev-pt: 18px; --ev-pb: 14px; --ev-px: 22px; --ev-hd: 42px; --ev-row: 40px; --ev-gap: 6px; --ev-fs: 26px; }
   html[data-lay="b"] #clock { font-size: 184px; }
   html[data-lay="b"] #dateline { font-size: 36px; }
@@ -293,12 +302,12 @@
   html[data-lay="b"] #meal-list.n7, html[data-lay="b"] #meal-list.n9 { columns: 2; column-gap: 20px; }
   html[data-lay="b"] #notices li { font-size: 30px; } html[data-lay="b"] #notices li:nth-child(n+3) { display: none; }
   /* ===== 배치 C: 센터 ===== */
-  html[data-lay="c"] #canvas { grid-template-columns: 740px 1fr 1fr; grid-template-rows: 200px 64px 160px 1fr 96px 64px; grid-template-areas: "clk clk clk" "now now now" "strip strip strip" "week meal ev" "notice notice notice" "foot foot foot";
-    --tt-pt: 14px; --tt-pb: 12px; --tt-head: 56px; --tt-th: 28px; --tt-lh7: 38px; --tt-fs7: 26px; --tt-lh8: 33px; --tt-fs8: 24px; --tt-lh12: 22px; --tt-fs12: 19px;
-    --ev-pt: 18px; --ev-pb: 16px; --ev-px: 22px; --ev-hd: 42px; --ev-row: 54px; --ev-gap: 8px; --ev-fs: 27px; }
+  html[data-lay="c"] #canvas { grid-template-columns: 740px 1fr 1fr; grid-template-rows: 186px 64px 160px 1fr 96px 64px; grid-template-areas: "clk clk clk" "now now now" "strip strip strip" "week meal ev" "notice notice notice" "foot foot foot";
+    --tt-pt: 14px; --tt-pb: 12px; --tt-head: 56px; --tt-th: 28px; --tt-lh7: 35px; --tt-fs7: 26px; --tt-lh8: 31px; --tt-fs8: 24px; --tt-lh12: 20px; --tt-fs12: 18px;
+    --ev-pt: 18px; --ev-pb: 16px; --ev-px: 22px; --ev-hd: 42px; --ev-row: 50px; --ev-gap: 8px; --ev-fs: 27px; }
   html[data-lay="c"] #tl { display: none; }
   html[data-lay="c"] #top { align-items: center; text-align: center; padding: 0; }
-  html[data-lay="c"] #clock { font-size: 156px; }
+  html[data-lay="c"] #clock { font-size: 144px; }
   html[data-lay="c"] #dateline { margin-top: 6px; font-size: 36px; justify-content: center; }
   html[data-lay="c"] #now { flex-direction: row; align-items: center; justify-content: center; gap: 28px; padding: 0 40px; border-radius: 32px; }
   html[data-lay="c"] #now .lab { font-size: 30px; }
@@ -345,9 +354,95 @@
   #link-until { font-size: 30px; font-weight: 600; color: var(--ink3); } #link-until:empty { display: none; }
   #link-close-btn { align-self: flex-start; margin: 18px 0 0; min-height: 104px; min-width: 260px; font-size: 38px; border-radius: 52px; }
 
+  /* ===== 쪽 넘기기 (2026-12-31 결정, docs/design-board-pages.md): [시험 시간표] ← [대기] → [D-day 방울] =====
+     쪽마다 1920x1080 캔버스 하나. 쪽 묶음(#pages)을 가로로 옮겨 넘긴다(쪽 자리는 화면이 정한다). 끄는 동안에는 손가락을 따라간다 */
+  #standby { touch-action: none; }
+  #pages { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+  #pages.anim { transition: transform .35s cubic-bezier(.2,.8,.2,1); }
+  .page { position: absolute; top: 0; width: 100%; height: 100%; overflow: hidden; }
+  .pcanvas { background: radial-gradient(1100px 800px at 6% -6%, rgba(var(--acc-rgb),.30) 0, transparent 62%), radial-gradient(1000px 760px at 100% 104%, var(--glow2) 0, transparent 62%), var(--base); }
+  html[data-mode="light"] .pcanvas { background: radial-gradient(1100px 800px at 6% -6%, rgba(var(--acc-rgb),.08) 0, transparent 62%), radial-gradient(1000px 760px at 100% 104%, var(--glow2) 0, transparent 62%), var(--base); }
+  /* 가장자리 손잡이: 옆에 쪽이 있다는 표시이자 넘기기 단추 */
+  .hand { position: absolute; top: 440px; z-index: 3; width: 44px; height: 200px; min-height: 0; margin: 0; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: var(--g); border: 1px solid var(--line); color: var(--ink2); font-size: 22px; font-weight: 700; box-shadow: var(--sh); }
+  .hand.r { right: 0; border-radius: 22px 0 0 22px; border-right: none; }
+  .hand.l { left: 0; border-radius: 0 22px 22px 0; border-left: none; }
+  .hand::before { content: ""; display: block; width: 12px; height: 12px; margin-bottom: 12px; border-top: 3px solid currentColor; border-left: 3px solid currentColor; }
+  .hand.r::before { transform: rotate(135deg); margin-right: 6px; }
+  .hand.l::before { transform: rotate(-45deg); margin-left: 6px; }
+  .hand span { writing-mode: vertical-rl; letter-spacing: 2px; }
+  /* 아래 점(쪽 이름) 단추: 대기 화면은 바닥 줄 가운데, 다른 쪽은 화면 아래 가운데 */
+  #bottom .dots { display: flex; align-items: center; justify-content: center; min-width: 0; overflow: hidden; }
+  .pdots { position: absolute; left: 0; right: 0; bottom: 16px; height: 64px; display: flex; align-items: center; justify-content: center; z-index: 2; }
+  #bottom .dots button, .pdots button { margin: 0 2px; min-height: 64px; padding: 0 14px; border-radius: 32px; background: transparent; border: none; color: var(--ink3); font-size: 22px; font-weight: 600; display: flex; align-items: center; }
+  .dots i, .pdots i { display: block; width: 14px; height: 14px; border-radius: 7px; background: var(--line); margin-right: 10px; }
+  #bottom .dots button.on, .pdots button.on { color: var(--ink); font-weight: 700; }
+  .dots button.on i, .pdots button.on i { width: 40px; background: var(--acc); }
+
+  /* 맨 위 오늘 하루 막대 (사용자 원문 "최상단에는 그냥 오늘 시작 시간부터 집에가는시간까지 막대바로 진행률을 표시"). 종 시간이 있고 오늘 수업이 있을 때만 */
+  #canvas.withbar { padding-top: 58px; }
+  #daybar { position: absolute; top: 0; left: 0; right: 0; height: 46px; display: flex; align-items: center; padding: 0 44px; background: var(--g2); border-bottom: 1px solid var(--line); font-size: 22px; font-weight: 600; color: var(--ink2); white-space: nowrap; }
+  #db-lab { flex: none; font-weight: 700; color: var(--ink); }
+  #db-lab b { color: var(--acc-text); font-variant-numeric: tabular-nums; }
+  #db-start, #db-end { flex: none; margin-left: 18px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+  #db-track { flex: 1; min-width: 0; display: flex; height: 14px; margin-left: 14px; border-radius: 7px; overflow: hidden; }
+  #db-track i { display: block; height: 100%; margin-left: 3px; }
+  #db-track i:first-child { margin-left: 0; }
+  #db-rem { flex: none; margin-left: 18px; }
+  #db-rem b { color: var(--ink); }
+
+  /* 시험 시간표 쪽 (왼쪽) */
+  #exam-canvas { padding: 30px 84px 96px; display: flex; flex-direction: column; }
+  .phead { display: flex; align-items: center; height: 180px; flex: none; }
+  .pclock { flex: none; font-size: 120px; font-weight: 700; letter-spacing: -.045em; line-height: 1; font-variant-numeric: tabular-nums; }
+  #exam-titles { flex: 1; min-width: 0; margin-left: 44px; }
+  #exam-title { font-size: 52px; font-weight: 800; letter-spacing: -.02em; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #exam-range { margin-top: 8px; font-size: 28px; font-weight: 600; color: var(--ink2); }
+  #exam-head { flex: none; width: 600px; height: 164px; margin-left: 24px; padding: 18px 32px; display: flex; flex-direction: column; justify-content: center; }
+  #exam-head .lab { font-size: 26px; font-weight: 700; color: var(--ink2); }
+  #exam-head .main { font-size: 56px; font-weight: 800; letter-spacing: -.03em; line-height: 1.12; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #exam-head .sub { font-size: 26px; font-weight: 600; color: var(--ink2); }
+  #exam-head.accent { background: var(--acc); color: var(--acc-ink); border-color: rgba(255,255,255,.28); }
+  #exam-head.accent .lab, #exam-head.accent .sub { color: var(--acc-ink); opacity: .88; }
+  html.noblur #exam-head.accent { background: var(--acc); }
+  #exam-days { flex: 1; min-height: 0; display: flex; justify-content: center; margin-top: 24px; }
+  .xday { flex: 1; min-width: 0; max-width: 620px; margin-left: 20px; display: flex; flex-direction: column; padding: 18px 18px 20px; }
+  .xday:first-child { margin-left: 0; }
+  .xday .xh { flex: none; display: flex; align-items: baseline; justify-content: space-between; height: 54px; padding: 0 8px; }
+  .xday .xh b { font-size: 34px; font-weight: 800; letter-spacing: -.02em; }
+  .xday .xh span { font-size: 26px; font-weight: 700; color: var(--acc-text); }
+  .xday.today { border: 3px solid var(--acc); }
+  .xday.past { opacity: .5; }
+  .xi { flex: 1; min-height: 0; max-height: 150px; margin-top: 10px; padding: 0 18px; display: flex; flex-direction: column; justify-content: center; border-radius: 24px; background: var(--g2); border: 1px solid var(--line); }
+  .xi .xs { font-size: 44px; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .xi .xt { font-size: 24px; font-weight: 600; color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .xday.many .xi .xs { font-size: 32px; } .xday.many .xi .xt { font-size: 20px; }
+  .xi.past { background: transparent; } .xi.past .xs, .xi.past .xt { color: var(--ink3); }
+  .xi.next { border: 3px solid var(--acc); }
+  .xi.now { background: var(--acc); color: var(--acc-ink); border-color: transparent; box-shadow: 0 10px 30px rgba(var(--acc-rgb),.35); }
+  .xi.now .xt { color: var(--acc-ink); opacity: .9; }
+  .xi.now .xt::before { content: "지금 · "; font-weight: 800; }
+
+  /* D-day 방울 쪽 (오른쪽): 가까울수록 큰 방울, 14일 안은 주황. 끌어서 옮기고 톡 누르면 크게(중요) */
+  .ddhead { position: absolute; top: 0; left: 0; right: 0; height: 124px; padding: 0 84px; display: flex; align-items: center; z-index: 2; pointer-events: none; }
+  #dday-clock { font-size: 76px; }
+  #dday-date { margin-left: 24px; font-size: 30px; font-weight: 600; color: var(--ink2); white-space: nowrap; }
+  .phint { margin-left: auto; font-size: 24px; font-weight: 600; color: var(--ink3); white-space: nowrap; }
+  #bubbles { position: absolute; top: 0; left: 52px; width: 1816px; height: 1080px; }
+  .bubble { position: absolute; top: 0; left: 0; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: #fff; cursor: grab;
+    touch-action: none; -webkit-user-select: none; user-select: none; will-change: transform; text-shadow: 0 1px 3px rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.35);
+    background: radial-gradient(circle at 30% 20%, rgba(255,255,255,.42) 0, rgba(255,255,255,.06) 18%, rgba(58,96,186,.9) 56%); box-shadow: inset -8px -14px 30px rgba(0,0,0,.25), 0 10px 30px rgba(0,0,0,.30); }
+  .bubble.soon { background: radial-gradient(circle at 30% 20%, rgba(255,255,255,.42) 0, rgba(255,255,255,.06) 18%, rgba(232,76,26,.92) 56%); }
+  .bubble.big { border: 3px solid rgba(255,255,255,.9); }
+  html[data-mode="light"] .bubble { box-shadow: inset -8px -14px 30px rgba(0,0,0,.18), 0 10px 26px rgba(40,40,60,.18); }
+  .bubble .bd { font-size: 2.1em; font-weight: 800; line-height: 1; letter-spacing: -.02em; }
+  .bubble .bt { max-width: 80%; margin-top: .18em; font-size: 1em; font-weight: 700; line-height: 1.2; word-break: keep-all; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .bubble .bdt { margin-top: .22em; font-size: .72em; font-weight: 600; opacity: .92; }
+
   @media (prefers-reduced-motion: reduce) {
     #call-card.pop { animation: none; }
     #call-bar-fill, #now .bar i { transition: none; }
+    #pages.anim { transition: none; }
   }
 
   /* ===== 연결 설정·진단·화면 설정 ===== */
@@ -449,7 +544,24 @@
 </main>
 
 <main id="standby" hidden>
+  <div id="pages">
+  <div id="page-exam" class="page" hidden>
+    <div id="exam-canvas" class="canvas pcanvas">
+      <div class="phead">
+        <div id="exam-clock" class="pclock">--:--</div>
+        <div id="exam-titles"><h1 id="exam-title"></h1><div id="exam-range"></div></div>
+        <section id="exam-head" class="g"><div id="exam-head-lab" class="lab"></div><div id="exam-head-main" class="main"></div><div id="exam-head-sub" class="sub"></div></section>
+      </div>
+      <div id="exam-days"></div>
+      <div id="dots-exam" class="pdots"></div>
+      <button id="hand-exam-r" class="hand r" type="button" hidden><span id="hand-exam-r-t">대기</span></button>
+    </div>
+  </div>
+  <div id="page-main" class="page">
   <div id="canvas" class="canvas">
+    <div id="daybar" hidden><span id="db-lab">오늘 하루 <b id="db-pct"></b></span><span id="db-start"></span><div id="db-track"></div><span id="db-end"></span><span id="db-rem"></span></div>
+    <button id="hand-main-l" class="hand l" type="button" hidden><span id="hand-main-l-t">시험</span></button>
+    <button id="hand-main-r" class="hand r" type="button" hidden><span id="hand-main-r-t">D-day</span></button>
     <div id="top">
       <div id="clock">--:--</div>
       <div id="dateline"><span id="date"></span><span id="class-badge"><span id="school-name" hidden></span><b id="class-name"></b></span></div>
@@ -491,12 +603,22 @@
       <span id="note"></span>
       <button id="sound-btn" type="button">시작하기 (소리 켜기)</button>
       <span id="sound-note"></span>
-      <span class="sp"></span>
+      <span id="dots-main" class="sp dots"></span>
       <button id="link-btn" type="button" hidden>공유 링크 보기</button>
       <button id="diag-btn" type="button" title="진단" aria-label="진단">진단</button>
       <button id="theme-btn" type="button" title="화면 설정" aria-label="화면 설정">화면 설정</button>
       <button id="gear" type="button" title="연결 설정" aria-label="설정">연결 설정</button>
     </div>
+  </div>
+  </div>
+  <div id="page-dday" class="page" hidden>
+    <div id="dday-canvas" class="canvas pcanvas">
+      <div id="bubbles"></div>
+      <div class="ddhead"><div id="dday-clock" class="pclock">--:--</div><div id="dday-date"></div><div class="phint">끌어서 옮기기 · 톡 누르면 크게/작게</div></div>
+      <div id="dots-dday" class="pdots"></div>
+      <button id="hand-dday-l" class="hand l" type="button" hidden><span id="hand-dday-l-t">대기</span></button>
+    </div>
+  </div>
   </div>
   <div id="link-layer" hidden>
     <div id="link-canvas" class="canvas">
@@ -670,13 +792,14 @@
       var w = window.innerWidth, h = window.innerHeight;
       if (!(w > 0) || !(h > 0)) return;
       var scale = Math.min(w / 1920, h / 1080);
-      ['canvas', 'call-canvas', 'link-canvas'].forEach(function (id) {
+      ['canvas', 'call-canvas', 'link-canvas', 'exam-canvas', 'dday-canvas'].forEach(function (id) {
         var c = $(id);
         if (!c || !c.style) return;
         c.style.transform = 'scale(' + scale + ')';
         c.style.left = Math.round((w - 1920 * scale) / 2) + 'px';
         c.style.top = Math.round((h - 1080 * scale) / 2) + 'px';
       });
+      try { setPagesOffset(-Math.max(0, pageList.indexOf(nav.page)) * w, false); } catch (e) { /* 쪽 자리는 다음에 맞춘다 */ }
     } catch (e) { /* 창 크기를 알 수 없으면 그대로 둔다 */ }
   }
   try { if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', fitCanvases); } catch (e) { /* 크기가 바뀌어도 다시 맞추지 못할 뿐이다 */ }
@@ -1116,6 +1239,7 @@
     if (ttOffset !== 0 && Date.now() - ttActAt >= TT_RETURN_MS) setTimetableWeek(0); // 기본 주가 아닌 주를 오래 보여 두지 않는다
     refreshInfoIfDue();
     expireLink();
+    try { tickPages(now); } catch (e) { /* 옆 쪽 시계만 멈춘다 */ }
   }
 
   function loadShownSeq() {
@@ -1199,11 +1323,329 @@
   }
 
   // 대기 화면의 정보 구획을 모두 다시 그린다 (급식·학사일정·시간표·지금 카드·하루 카드). 하나가 실패해도 다른 구획과 호출에는 영향이 없다.
+  // ---- 쪽 넘기기: [시험 시간표] ← [대기] → [D-day 방울] (2026-12-31 결정, docs/design-board-pages.md) ----
+  // 쪽 목록·손잡이·점·돌아가기 규칙은 core/board-pages.js. 내용이 없는 쪽은 빠진다(시험 시간표 없음·지남, 다가오는 학사일정 없음).
+  // 호출이 오면 어느 쪽이든 호출 화면이 덮고, 그때 대기 쪽으로 돌려 둔다(호출이 닫히면 대기 화면). 2분 동안 만지지 않으면 대기 쪽으로.
+  var PAGE_IDS = { exam: 'page-exam', main: 'page-main', dday: 'page-dday' };
+  var BIG_KEY = 'chilpari.board.bubbles'; // 방울 중요 표시(톡 눌러 크게): 이 보드에만 둔다
+  var nav = boardPages_.createNav(Date.now());
+  var pageList = ['main'];
+  var lastExam = null;        // boardInfo의 exam (이 학년의 지나지 않은 시험 시간표) 또는 null
+  var yearList = [];          // boardInfo의 yearEvents (다가오는 학사일정)
+  var yearSig = '';
+  var swipe = null;           // 쪽 끌기 { id, x, y, t, mode: pending|h|v }
+  var world = null;           // 방울 세계 (core/bubble-physics.js)
+  var bubbleEls = {};
+  var bubbleTap = null;       // 방울 누르기 { id, key, x, y, t, moved }
+  var loopOn = false;
+  var loopAt = 0;
+
+  function nowYmd() {
+    if (todayYmd) return todayYmd;
+    var d = new Date();
+    return '' + d.getFullYear() + (d.getMonth() < 9 ? '0' : '') + (d.getMonth() + 1) + (d.getDate() < 10 ? '0' : '') + d.getDate();
+  }
+  function reducedMotion() {
+    try { return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; }
+  }
+  function pageWidth() {
+    try { return typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1920; } catch (e) { return 1920; }
+  }
+  // 받은 시험 시간표·연간 학사일정으로 쪽 목록을 다시 정한다. 지금 쪽이 빠지면 대기 화면으로
+  function applyPagesData(result) {
+    try {
+      if (result && result.ok === true) {
+        lastExam = result.exam && typeof result.exam === 'object' ? result.exam : null;
+        yearList = Array.isArray(result.yearEvents) ? result.yearEvents : [];
+      }
+      refreshPages();
+    } catch (e) { /* 옆 쪽은 꾸밈이다: 호출에는 영향이 없다 */ }
+  }
+  function refreshPages() {
+    var today = nowYmd();
+    var hasExam = !!examTimetable_.examView(lastExam, today, nowMinutes());
+    var items = yearEvents_.bubbleItems(yearList, today);
+    pageList = boardPages_.availablePages({ hasExam: hasExam, hasDday: items.length > 0 });
+    var before = nav.page;
+    nav = boardPages_.normalizeNav(nav, pageList);
+    var sig = JSON.stringify(items.map(function (it) { return it.key + ':' + it.r; }));
+    if (sig !== yearSig) { yearSig = sig; buildBubbles(items); }
+    renderExam();
+    applyNav(before === nav.page);
+  }
+  // 쪽 자리와 손잡이·점을 그린다. anim: 미끄러지듯 옮기기
+  function applyNav(anim) {
+    var idx = pageList.indexOf(nav.page);
+    if (idx < 0) idx = pageList.indexOf('main');
+    ['exam', 'main', 'dday'].forEach(function (p) {
+      var i = pageList.indexOf(p);
+      var box = $(PAGE_IDS[p]);
+      box.hidden = i < 0;
+      if (box.style) box.style.left = (i < 0 ? 0 : i * 100) + '%';
+    });
+    setPagesOffset(-idx * pageWidth(), anim);
+    renderHandles();
+    renderDots();
+    ensureLoop();
+  }
+  function setPagesOffset(px, anim) {
+    var w = $('pages');
+    if (!w || !w.style) return;
+    w.className = anim ? 'anim' : '';
+    w.style.transform = 'translate3d(' + Math.round(px) + 'px,0,0)';
+  }
+  function renderHandles() {
+    var pairs = { exam: [null, 'hand-exam-r'], main: ['hand-main-l', 'hand-main-r'], dday: ['hand-dday-l', null] };
+    Object.keys(pairs).forEach(function (p) {
+      var h = boardPages_.handles(pageList, p);
+      var on = pageList.indexOf(p) >= 0;
+      [[pairs[p][0], h.left], [pairs[p][1], h.right]].forEach(function (x) {
+        if (!x[0]) return;
+        var b = $(x[0]);
+        b.hidden = !on || !x[1];
+        $(x[0] + '-t').textContent = x[1] ? x[1].label : '';
+        try { if (typeof b.setAttribute === 'function') b.setAttribute('aria-label', x[1] ? x[1].label + ' 화면으로' : ''); } catch (e) { /* 이름만 */ }
+      });
+    });
+  }
+  function renderDots() {
+    ['dots-exam', 'dots-main', 'dots-dday'].forEach(function (id) {
+      var box = $(id);
+      clearEl(box);
+      if (pageList.length < 2) return;
+      boardPages_.dots(pageList, nav.page).forEach(function (d) {
+        var b = el('button', d.on ? 'on' : '');
+        b.appendChild(el('i', ''));
+        b.appendChild(el('span', '', d.label));
+        b.addEventListener('click', function () { goPage(d.page); });
+        box.appendChild(b);
+      });
+    });
+  }
+  function goPage(page) {
+    var before = nav.page;
+    nav = boardPages_.goTo(nav, pageList, page, Date.now());
+    if (nav.page !== before) applyNav(true);
+  }
+  function stepPageBy(dir) {
+    nav = boardPages_.stepPage(nav, pageList, dir, Date.now());
+    applyNav(true); // 끝이면 끌던 자리에서 제자리로 미끄러져 돌아온다
+  }
+  function goHomePage(anim) {
+    if (nav.page === boardPages_.HOME) { nav = boardPages_.touch(nav, Date.now()); return; }
+    nav = boardPages_.goHome(nav, Date.now());
+    applyNav(anim);
+  }
+  // 시계가 1초마다: 오래 둔 옆 쪽에서 대기 화면으로, 옆 쪽 시계
+  function tickPages(now) {
+    var back = boardPages_.autoReturn(nav, Date.now());
+    if (back !== nav) { nav = back; applyNav(true); }
+    var text = boardUi_.formatClock(now);
+    if ($('exam-clock').textContent !== text) $('exam-clock').textContent = text;
+    if ($('dday-clock').textContent !== text) $('dday-clock').textContent = text;
+    var date = boardUi_.formatDate(now);
+    if ($('dday-date').textContent !== date) $('dday-date').textContent = date;
+    ensureLoop();
+  }
+  [['hand-exam-r', 1], ['hand-main-l', -1], ['hand-main-r', 1], ['hand-dday-l', -1]].forEach(function (x) {
+    $(x[0]).addEventListener('click', function () { stepPageBy(x[1]); });
+  });
+
+  // 화면을 가로로 끌어 넘기기. 단추·방울·시간표 카드(주 넘기기)·공유 링크 위에서 시작하면 쪽 넘기기로 보지 않는다
+  function noSwipeTarget(t) {
+    try { return !!(t && typeof t.closest === 'function' && t.closest('button, .bubble, #timetable, #link-layer, #notice-card')); } catch (e) { return false; }
+  }
+  $('standby').addEventListener('pointerdown', function (e) {
+    nav = boardPages_.touch(nav, Date.now());
+    if (swipe || pageList.length < 2 || noSwipeTarget(e.target)) return;
+    swipe = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now(), mode: 'pending' };
+  });
+  $('standby').addEventListener('pointermove', function (e) {
+    if (!swipe || e.pointerId !== swipe.id) return;
+    var dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+    if (swipe.mode === 'pending') swipe.mode = boardPages_.classifyDrag(dx, dy);
+    if (swipe.mode !== 'h') return;
+    var idx = pageList.indexOf(nav.page);
+    setPagesOffset(-idx * pageWidth() + boardPages_.dragOffset(pageList, nav.page, dx), false);
+  });
+  function endSwipe(e, cancel) {
+    if (!swipe || e.pointerId !== swipe.id) return;
+    var s = swipe;
+    swipe = null;
+    if (s.mode !== 'h') return;
+    var dir = cancel ? 0 : boardPages_.releaseDir(e.clientX - s.x, Date.now() - s.t, pageWidth());
+    if (dir !== 0) stepPageBy(dir); else applyNav(true);
+  }
+  $('standby').addEventListener('pointerup', function (e) { endSwipe(e, false); });
+  $('standby').addEventListener('pointercancel', function (e) { endSwipe(e, true); });
+
+  // 맨 위 오늘 하루 막대: 종 시간이 있고 오늘 수업이 있을 때만 (core/day-bar.js)
+  var DB_COLOR = { 'class': 'var(--acc)', brk: 'rgba(var(--acc-rgb),.5)', lunch: 'var(--lunch)' };
+  function renderDayBar(count) {
+    var bar = bells && count > 0 ? dayBar_.dayBar({ bells: bells, count: count, nowMin: nowMinutes() }) : null;
+    $('daybar').hidden = !bar;
+    $('canvas').className = bar ? 'canvas withbar' : 'canvas';
+    if (!bar) return;
+    $('db-pct').textContent = bar.pct + '%';
+    $('db-start').textContent = bar.startText;
+    $('db-end').textContent = bar.endText;
+    $('db-rem').textContent = bar.rem;
+    var track = $('db-track');
+    clearEl(track);
+    bar.segments.forEach(function (s) {
+      var i = el('i', s.kind);
+      var c = DB_COLOR[s.kind === 'break' ? 'brk' : s.kind] || DB_COLOR['class'];
+      var f = Math.round(s.fill * 1000) / 10;
+      if (i.style) {
+        i.style.flexGrow = String(s.weight);
+        i.style.flexBasis = '0px';
+        i.style.background = f >= 100 ? c : f <= 0 ? 'var(--db-empty)' : 'linear-gradient(to right, ' + c + ' ' + f + '%, var(--db-empty) ' + f + '%)';
+      }
+      track.appendChild(i);
+    });
+  }
+
+  // 시험 시간표 쪽 (core/exam-timetable.js의 examView 그대로)
+  function renderExam() {
+    var v = examTimetable_.examView(lastExam, nowYmd(), nowMinutes());
+    if (!v) return;
+    $('exam-title').textContent = v.title;
+    $('exam-range').textContent = v.rangeText;
+    $('exam-head').className = 'g' + (v.head.kind === 'now' ? ' accent' : '');
+    $('exam-head-lab').textContent = v.head.lab;
+    $('exam-head-main').textContent = v.head.main;
+    $('exam-head-sub').textContent = v.head.sub;
+    var box = $('exam-days');
+    clearEl(box);
+    v.days.forEach(function (d) {
+      var col = el('section', 'g xday' + (d.today ? ' today' : '') + (d.past ? ' past' : '') + (d.items.length > 4 ? ' many' : ''));
+      var h = el('div', 'xh');
+      h.appendChild(el('b', '', d.md + ' (' + d.dow + ')'));
+      h.appendChild(el('span', '', d.today ? '오늘' : ''));
+      col.appendChild(h);
+      d.items.forEach(function (it) {
+        var row = el('div', 'xi' + (it.state ? ' ' + it.state : ''));
+        row.appendChild(el('div', 'xs', it.subject));
+        row.appendChild(el('div', 'xt', it.period + '교시 · ' + it.time));
+        col.appendChild(row);
+      });
+      box.appendChild(col);
+    });
+  }
+
+  // D-day 방울 쪽: 가까운 학사일정일수록 큰 방울. 끌어서 옮기고, 톡 누르면 크게/작게(중요 표시, 이 보드 localStorage)
+  var BUBBLE_BOX = { w: 1816, h: 1080, top: 124, bottom: 990 }; // 양옆 손잡이(52px)를 비운 #bubbles 안 좌표
+  var BUBBLE_LEFT = 52;
+  function loadBigKeys() {
+    try { return yearEvents_.parseBigKeys(localStorage.getItem(BIG_KEY), nowYmd()); } catch (e) { return []; }
+  }
+  function storeBigKeys(keys) {
+    try { localStorage.setItem(BIG_KEY, yearEvents_.serializeBigKeys(keys)); } catch (e) { /* 저장하지 못하면 이번에만 크다 */ }
+  }
+  function buildBubbles(items) {
+    var old = world;
+    world = bubblePhysics_.createWorld(items, loadBigKeys(), BUBBLE_BOX);
+    if (old) world.bodies.forEach(function (b) { var o = bubblePhysics_.findBody(old, b.key); if (o) { b.x = o.x; b.y = o.y; b.vx = o.vx; b.vy = o.vy; } });
+    var box = $('bubbles');
+    clearEl(box);
+    bubbleEls = {};
+    items.forEach(function (it) {
+      var b = el('div', 'bubble' + (it.soon ? ' soon' : ''));
+      b.appendChild(el('div', 'bd', it.label));
+      b.appendChild(el('div', 'bt', it.title));
+      b.appendChild(el('div', 'bdt', it.dateText));
+      if (b.style) {
+        b.style.width = (it.r * 2) + 'px';
+        b.style.height = (it.r * 2) + 'px';
+        b.style.fontSize = Math.max(17, Math.round(it.r * 0.2)) + 'px';
+      }
+      bindBubble(b, it.key);
+      bubbleEls[it.key] = b;
+      box.appendChild(b);
+    });
+    drawBubbles();
+  }
+  function drawBubbles() {
+    if (!world) return;
+    world.bodies.forEach(function (a) {
+      var b = bubbleEls[a.key];
+      if (!b || !b.style) return;
+      b.style.transform = 'translate3d(' + Math.round(a.x - a.base) + 'px,' + Math.round(a.y - a.base) + 'px,0) scale(' + (Math.round(a.r / a.base * 1000) / 1000) + ')';
+      var cls = 'bubble' + (bubbleEls[a.key].className.indexOf('soon') >= 0 ? ' soon' : '') + (a.big ? ' big' : '');
+      if (b.className !== cls) b.className = cls;
+      b.style.zIndex = a.big ? '2' : '1';
+    });
+  }
+  // 화면 좌표 → 1920x1080 캔버스 좌표 (fitCanvases와 같은 셈)
+  function canvasPoint(e) {
+    var w = pageWidth(), h = 1080;
+    try { if (window.innerHeight > 0) h = window.innerHeight; } catch (err) { /* 1080으로 본다 */ }
+    var scale = Math.min(w / 1920, h / 1080) || 1;
+    return { x: (e.clientX - (w - 1920 * scale) / 2) / scale - BUBBLE_LEFT, y: (e.clientY - (h - 1080 * scale) / 2) / scale };
+  }
+  function bindBubble(b, key) {
+    b.addEventListener('pointerdown', function (e) {
+      if (!world || bubbleTap) return;
+      var p = canvasPoint(e);
+      bubbleTap = { id: e.pointerId, key: key, x: p.x, y: p.y, t: Date.now(), moved: false };
+      bubblePhysics_.grab(world, key, p.x, p.y, Date.now());
+      try { if (typeof b.setPointerCapture === 'function') b.setPointerCapture(e.pointerId); } catch (err) { /* 손가락이 방울 밖으로 나가면 놓친다 */ }
+      ensureLoop();
+    });
+    b.addEventListener('pointermove', function (e) {
+      if (!bubbleTap || e.pointerId !== bubbleTap.id) return;
+      var p = canvasPoint(e);
+      if (Math.abs(p.x - bubbleTap.x) + Math.abs(p.y - bubbleTap.y) > 12) bubbleTap.moved = true;
+      bubblePhysics_.dragTo(world, p.x, p.y, Date.now());
+      if (!loopOn) drawBubbles();
+    });
+    var end = function (e) {
+      if (!bubbleTap || e.pointerId !== bubbleTap.id) return;
+      var tap = bubbleTap;
+      bubbleTap = null;
+      bubblePhysics_.release(world);
+      if (!tap.moved && Date.now() - tap.t < 500) {
+        var keys = yearEvents_.toggleBigKey(loadBigKeys(), tap.key);
+        storeBigKeys(keys);
+        bubblePhysics_.setBig(world, tap.key, keys.indexOf(tap.key) >= 0, false);
+      }
+      ensureLoop();
+    };
+    b.addEventListener('pointerup', end);
+    b.addEventListener('pointercancel', end);
+  }
+  // 방울 움직임은 D-day 쪽이 보이고 화면이 켜져 있을 때만 돈다. 움직임 줄이기 설정이면 떠다니지 않는다(끌 때만 움직인다)
+  function bubblesVisible() {
+    var hiddenDoc = false;
+    try { hiddenDoc = typeof document !== 'undefined' && document.hidden === true; } catch (e) { hiddenDoc = false; }
+    return !!world && nav.page === 'dday' && !$('standby').hidden && !hiddenDoc;
+  }
+  function nextFrame(fn) {
+    try { if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') { window.requestAnimationFrame(fn); return; } } catch (e) { /* 아래로 */ }
+    setTimeout(fn, 33);
+  }
+  function ensureLoop() {
+    if (loopOn || !bubblesVisible()) return;
+    loopOn = true;
+    loopAt = Date.now();
+    nextFrame(frame);
+  }
+  function frame() {
+    if (!bubblesVisible()) { loopOn = false; return; }
+    var t = Date.now();
+    bubblePhysics_.stepWorld(world, (t - loopAt) / 1000, { drift: !reducedMotion() });
+    loopAt = t;
+    drawBubbles();
+    nextFrame(frame);
+  }
+  try { if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', ensureLoop); } catch (e) { /* 1초 시계가 다시 켠다 */ }
+
   function renderStandby() {
     try { renderMeal(); } catch (e) { /* 급식만 비어 보인다 */ }
     try { renderEvents(); } catch (e) { /* 학사일정만 비어 보인다 */ }
     renderTimetable();
     renderToday();
+    try { refreshPages(); } catch (e) { /* 옆 쪽만 비어 보인다 */ }
   }
 
   function renderMeal() {
@@ -1250,6 +1692,7 @@
     try {
       var base = ttWeeks[0] && ttWeeks[0].tt;
       var ts = boardView_.todayPlan({ timetable: base || null, todayYmd: todayYmd, bells: bells, dow: new Date().getDay() });
+      try { renderDayBar(ts.count); } catch (e) { $('daybar').hidden = true; /* 막대만 숨는다 */ }
       var state = bells && ts.count > 0 ? boardView_.currentPeriod(bells, nowMinutes(), ts.count) : null;
       var card = boardView_.nowCard({ state: state, count: ts.count, subjects: ts.subjects, todayEvent: todayEventName, date: boardView_.dateParts(new Date()), offline: isOffline(), fromBells: ts.source === 'bells' });
       $('now').className = 'g ' + card.tone;
@@ -1484,6 +1927,7 @@
           renderNotices(result);
           applyClassLink(result);
           applyBells(result);
+          applyPagesData(result);
           finish();
         })
         .withFailureHandler(function () { if (run === infoRun) { infoState = neis_.infoOutcome({ failed: true }); /* 지금 보이는 것은 그대로 둔다 */ finish(); } else if (infoBusyId === id) infoBusyId = 0; })
@@ -1565,6 +2009,7 @@
     infoState = null;
     infoBusyId = 0; infoDirty = false; noticeRev = null; // 새로 시작하면 번호도 처음부터 (처음 받는 번호로 한 번 새로 받는다)
     ttOffset = 0; ttWeeks = {}; ttBusy = false; ttFailedOff = null; ttShown = null;
+    lastExam = null; yearList = [];
     renderInfo(null);
     renderNotices(null);
     setClassLink(null);
@@ -2012,6 +2457,7 @@
     if (r.shown) {
       saveShownSeq(queue.lastShownSeq);
       renderCall(r.shown);
+      try { goHomePage(false); } catch (e) { /* 쪽은 그대로여도 호출은 뜬다 */ }
       showScreen('call');
       setCallVisible(true);
       if (appMode) bridgeCall('reportShown', r.shown.id); // 화면에 그린 뒤에만 알린다. 서버 보고는 서비스가 한다
