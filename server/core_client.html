@@ -5346,6 +5346,24 @@ const MOVED_SHEET_NOTICE = Object.freeze({
 return { MOVE_CODE_SEC, MOVE_DONE_SEC, MOVE_FAIL_WINDOW_SEC, MOVE_FAIL_MAX, MOVE_CANCEL_DAYS, MOVE_KEEP_DAYS, KNOW_WINDOW_SEC, KNOW_MAX, MOVE_STEPS, isMoveSecret, isKnowNonce, isKnowProof, isMovedUrl, makeMoveSecret, buildMoveCode, parseMoveCode, newCodeRecord, serializeCodeRecord, parseCodeRecord, codeStep, countFailure, codeView, serializeMoved, parseMoved, canCancelMove, movedPollResponse, movedError, isMovedResult, teacherForwardUrl, parseTeacherFragment, boardForwardUrl, parseBoardFragment, knowMessage, answerKnow, admitWindow, MOVE_ERROR_TEXT, MOVED_TEACHER_TEXT, MOVED_BOARD_TEXT, MOVED_APPROVE_TEXT, MOVED_SHEET_NOTICE };
 })();
 
+const multiLogin_ = (() => {
+// 크롬에 구글 계정이 여러 개 로그인돼 있을 때의 안내 (2026-12-31 현장 설치).
+// 시트 창(처음 설정·데이터 이전·명단 등록·교시 시간)의 google.script.run은 브라우저에 구글 계정이 여럿 로그인돼 있으면
+// 구글 쪽에서 막혀 실패한다(창은 "서버에 닿지 못했습니다"만 보였다). 학교 서버 주소를 그런 브라우저로 열면 구글이
+// "현재 파일을 열 수 없습니다"를 보인다. 원인을 알아낼 방법이 없어(실패 객체에 이유가 없다) 실패하면 늘 같이 알린다.
+// 화면용 묶음(core_client)에 들어간다. 글자만 있고 아무것도 보내지 않는다.
+
+const MULTI_LOGIN_HINT = '크롬에 구글 계정이 여러 개 로그인돼 있으면 구글이 이 창을 막습니다. 시크릿 창(Ctrl+Shift+N)을 열고 이 시트를 만든 구글 계정 하나로만 로그인해 시트를 다시 여세요.';
+
+// 시트 창의 google.script.run 실패 문구: 앞말(창마다 다름) + 여러 계정 안내 + 다시 시도
+function dialogFailText(lead) {
+  const head = typeof lead === 'string' && lead.trim() !== '' ? lead.trim() : '서버에 닿지 못했습니다.';
+  return `${head} ${MULTI_LOGIN_HINT} 한 계정만 쓰는 중이면 잠시 뒤 다시 눌러 주세요.`;
+}
+
+return { MULTI_LOGIN_HINT, dialogFailText };
+})();
+
 const qr_ = (() => {
 // QR 코드 만들기 (칠판 QR 연결의 웹 보드, 교사용 링크 창. docs/spec-board-pairing.md 10-3·11장).
 // 화면 안(브라우저)에서만 그린다. 글자를 어디에도 보내지 않는다.

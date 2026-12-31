@@ -154,7 +154,7 @@
 <script>
 (function () {
   var $ = function (id) { return document.getElementById(id); };
-  var NETWORK = '서버에 닿지 못했습니다. 잠시 뒤 다시 눌러 주세요.';
+  var NETWORK = typeof multiLogin_ !== 'undefined' ? multiLogin_.dialogFailText('서버에 닿지 못했습니다.') : '서버에 닿지 못했습니다. 잠시 뒤 다시 눌러 주세요.'; // 크롬에 구글 계정이 여럿 로그인돼 있으면 구글이 막는다(2026-12-31 현장)
   var ERRORS = {
     forbidden: '이 시트의 편집자만 할 수 있습니다.',
     server_error: '알 수 없는 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.',
