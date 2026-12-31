@@ -7485,7 +7485,41 @@ function pickKoreanVoice(voices) {
   return local.find((v) => /^ko[-_]kr$/i.test(v.lang)) || local[0] || null;
 }
 
-return { buildSpeech, pickKoreanVoice };
+// ---- 한국어 음성이 없는 칠판 알림 (2026-12-31 현장) ----
+// 칠판에 기기 안 한국어 음성이 없으면 이름을 읽지 못하고 알림음만 난다. 호출이 오기 전에는 아무도 몰라서
+// 대기 화면 바닥 줄에 작게 늘 보이고, 진단 화면에 고치는 순서를 보인다. 이름을 바깥 음성 서비스로 보내는 길은 만들지 않는다(절대 규칙 2).
+const VOICE_MISSING_NOTE = '이 칠판에는 한국어 음성이 없어 이름을 읽지 못합니다 · 진단에서 확인';
+
+// 고치는 순서 (안드로이드 칠판: 앱과 칠판 브라우저가 같은 기기 음성을 쓴다)
+const VOICE_FIX_STEPS = Object.freeze([
+  '한국어 음성 넣는 법 (호출 이름을 소리로 읽으려면)',
+  '1. 칠판의 설정 → 시스템(또는 일반) → 언어 및 입력 → 텍스트 음성 변환(TTS) 출력을 엽니다.',
+  '2. 기본 엔진을 Google 음성 엔진(Speech Services by Google)으로 고릅니다. 목록에 없으면 그 앱을 먼저 설치해야 합니다(칠판 업체·학교 담당에 문의).',
+  '3. 엔진 옆 톱니(설정) → 음성 데이터 설치 → 한국어를 받습니다.',
+  '4. 언어를 한국어로 두고 이 화면의 [음성 테스트]로 확인합니다.',
+]);
+// 웹으로 쓰는 칠판은 윈도우 PC일 수도 있다
+const VOICE_FIX_PC = '윈도우 PC면: 설정 → 시간 및 언어 → 음성 → 음성 추가 → 한국어를 받은 뒤 브라우저를 다시 켭니다.';
+const VOICE_PRIVACY = '이름은 이 칠판 안에서만 읽고 바깥 음성 서비스로 보내지 않습니다.';
+
+// 바닥 줄 알림을 보일지. s: { appMode, appVoiceState('ok'|'novoice'|null: 앱이 알려 준 기기 음성 상태), soundOn(웹: 소리를 켰나), webVoice(웹: 고른 한국어 음성이 있나) }
+// - 앱: 앱이 'novoice'라고 알려 줬을 때만(모르면 보이지 않는다)
+// - 웹: 소리를 켠 뒤(음성 목록을 읽은 뒤) 한국어 음성이 없을 때만
+function voiceMissing(s) {
+  if (!s || typeof s !== 'object') return false;
+  if (s.appMode === true) return s.appVoiceState === 'novoice';
+  return s.soundOn === true && !s.webVoice;
+}
+
+// 진단 화면의 고치는 순서 글(줄바꿈으로 이음). 앱은 안드로이드 순서, 웹은 PC 순서도 더한다
+function voiceFixText(appMode) {
+  const lines = VOICE_FIX_STEPS.slice();
+  if (appMode !== true) lines.push(VOICE_FIX_PC);
+  lines.push(VOICE_PRIVACY);
+  return lines.join('\n');
+}
+
+return { buildSpeech, pickKoreanVoice, VOICE_MISSING_NOTE, VOICE_FIX_STEPS, VOICE_FIX_PC, VOICE_PRIVACY, voiceMissing, voiceFixText };
 })();
 
 const yearEvents_ = (() => {
