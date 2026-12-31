@@ -247,6 +247,7 @@
     }
     if (id === 'school') {
       if (!state.directoryReady) { say(ERRORS.directory_not_ready, 'warn'); $('search-btn').disabled = true; return; }
+      if (state.pending) say(state.pending, 'warn'); // 학교 등록 보류: 칠판이 예전 서버로 간다(2026-12-31 현장)
       if ($('cands').children.length === 0) run({ action: 'search', q: '' }, showCandidates); // 저장된 NEIS 학교가 있으면 제안한다
     }
   }
@@ -271,7 +272,9 @@
       box.appendChild(label);
       if (res.suggested && i === 0) { radio.checked = true; picked = c.code; $('register-btn').disabled = false; }
     });
-    say(res.suggested ? '이미 저장된 학교입니다. 맞으면 [이 학교로 등록]을 누르세요. 다른 학교면 이름으로 찾으세요.' : (res.schools || []).length > 0 ? '이름이 같은 학교가 다른 지역에 있을 수 있으니 교육청과 주소를 확인하고 고르세요.' : '', '');
+    var hint = res.suggested ? '이미 저장된 학교입니다. 맞으면 [이 학교로 등록]을 누르세요. 다른 학교면 이름으로 찾으세요.' : (res.schools || []).length > 0 ? '이름이 같은 학교가 다른 지역에 있을 수 있으니 교육청과 주소를 확인하고 고르세요.' : '';
+    if (state && state.pending) { say(state.pending + (hint ? '\n\n' + hint : ''), 'warn'); return; } // 보류 안내를 덮지 않는다
+    say(hint, '');
   }
 
   function askConfirm(res, req) {
@@ -314,7 +317,7 @@
     say('등록하는 중입니다... (목록 서비스가 이 서버를 확인합니다)', '');
     run(req, function (res) {
       if (res.error === 'confirm_token') { askConfirm(res, { action: 'register', code: req.code, confirmToken: true }); return; }
-      if (res.notice) { say(res.notice.title + '. ' + res.notice.message, res.ok ? '' : 'bad'); return; }
+      if (res.notice) { say(res.notice.title + '. ' + res.notice.message, res.pending ? 'warn' : res.ok ? '' : 'bad'); return; }
       say(res.ok ? '등록했습니다.' : errorText(res), res.ok ? '' : 'bad');
     });
   }

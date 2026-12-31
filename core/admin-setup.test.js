@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { STEP_IDS, setupSteps, setupExtras, nextStep, needsSetupNotice, SETUP_NOTICE, WEBAPP_DEPLOY_STEPS } from './admin-setup.js';
+import { STEP_IDS, setupSteps, setupExtras, nextStep, needsSetupNotice, needsPendingNotice, SETUP_NOTICE, WEBAPP_DEPLOY_STEPS } from './admin-setup.js';
 
 // 시험용 사실. 학교 이름은 가명이다.
 const ALL_DONE = { sheets: 'ok', trigger: true, webapp: 'ok', classes: 3, students: 75, directoryReady: true, registered: true, schoolName: '샘플중학교', neisSchool: true, teacherKey: true, linkShown: true };
@@ -80,4 +80,23 @@ test('사실에 키·주소 같은 값이 섞여 와도 설명에 나오지 않�
   const steps = setupSteps({ ...ALL_DONE, url: 'https://script.google.com/macros/s/EXAMPLE/exec', key: 'secret-key-value' });
   const text = JSON.stringify(steps);
   assert.ok(!text.includes('EXAMPLE') && !text.includes('secret-key-value'));
+});
+
+test('학교 등록 보류: 끝나지 않은 항목으로 남고 푸는 길을 보인다, 시트를 열 때 따로 알린다 (표)', () => {
+  const school = (facts) => setupSteps(facts).find((x) => x.id === 'school');
+  const pending = { ...ALL_DONE, directoryPending: true };
+  assert.equal(school(pending).done, false);
+  assert.match(school(pending).detail, /보류 중.*칠판이 이 서버를 찾지 못합니다.*학교 등록 해제/);
+  assert.equal(nextStep(setupSteps(pending)), 'school');
+  assert.equal(school({ ...ALL_DONE, directoryPending: false }).done, true);
+  assert.equal(school({ ...ALL_DONE, registered: false, directoryPending: true }).done, false);
+  assert.doesNotMatch(school({ ...ALL_DONE, registered: false, directoryPending: true }).detail, /보류/, '등록 기록이 없으면 보류도 아니다');
+  const rows = [
+    [{ registered: true, directoryPending: true }, true],
+    [{ registered: true, directoryPending: false }, false],
+    [{ registered: true }, false],
+    [{ registered: false, directoryPending: true }, false],
+    [null, false],
+  ];
+  for (const [facts, want] of rows) assert.equal(needsPendingNotice(facts), want, JSON.stringify(facts));
 });

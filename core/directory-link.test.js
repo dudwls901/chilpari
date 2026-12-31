@@ -77,7 +77,7 @@ test('directoryNotice: 등록 결과·오류 문구 표', () => {
   const rows = [
     ['register', { ok: true, state: 'public' }, '등록했습니다'],
     ['register', { ok: true, state: 'updated' }, '주소를 바꿨습니다'],
-    ['register', { ok: true, state: 'pending' }, '운영자 확인 뒤 공개됩니다'],
+    ['register', { ok: true, state: 'pending' }, '아직 공개되지 않았습니다 (보류)'],
     ['register', { ok: true, state: '???' }, '알 수 없는 응답입니다'],
     ['register', { ok: false, error: 'check_failed' }, '등록하지 못했습니다'],
     ['register', { ok: false, error: 'url_taken' }, '등록하지 못했습니다'],
@@ -91,7 +91,15 @@ test('directoryNotice: 등록 결과·오류 문구 표', () => {
   ];
   for (const [kind, res, title] of rows) assert.equal(d.directoryNotice(kind, res, label).title, title, `${kind} ${JSON.stringify(res)}`);
   assert.match(d.directoryNotice('register', { ok: true, state: 'public' }, label).message, /샘플중학교\(OO교육청\)/);
-  assert.equal(d.directoryNotice('register', { ok: true, state: 'pending' }).message, '이미 다른 주소로 등록된 학교입니다. 운영자 확인 뒤 공개됩니다.');
+  const pending = d.directoryNotice('register', { ok: true, state: 'pending' }, label).message;
+  assert.match(pending, /^샘플중학교\(OO교육청\)는 이미 다른 서버 주소로/);
+  assert.match(pending, /예전 서버로 연결됩니다\(이 서버가 아님\)/, '지금 칠판이 어디로 가는지');
+  assert.match(pending, /학교 등록 해제 → 이 시트에서 칠팔이 > 학교 등록을 다시/, '스스로 푸는 길');
+  assert.match(pending, /운영자/, '예전 시트가 없을 때');
+  assert.match(d.directoryNotice('register', { ok: true, state: 'pending' }).message, /^이 학교는/);
+  assert.match(d.directoryNotice('unregister', { ok: true }).message, /보류돼 있었다면 그 시트에서 칠팔이 > 학교 등록을 다시/);
+  assert.match(d.PENDING_DETAIL, /보류/);
+  assert.match(d.PENDING_OPEN_NOTICE.message, /처음 설정/);
 });
 
 test('registerConfirmText: 설계 문구(3-3)', () => {

@@ -396,7 +396,7 @@ test('다시 등록: 같은 학교 코드면 저장된 비밀을 보내고, 다�
 
 test('결과 문구 표: 보류, 확인 실패, 빈도 제한, 닿지 못함', () => {
   const rows = [
-    [{ ok: true, state: 'pending', school: SCHOOL, secret: SECRET }, 'link:운영자 확인 뒤 공개됩니다'],
+    [{ ok: true, state: 'pending', school: SCHOOL, secret: SECRET }, '아직 공개되지 않았습니다 (보류)'],
     [{ ok: false, error: 'check_failed' }, '등록하지 못했습니다'],
     [{ ok: false, error: 'busy' }, '잠시 뒤 다시 시도해 주세요'],
     [null, '목록 서비스에 닿지 못했습니다'],
@@ -406,6 +406,28 @@ test('결과 문구 표: 보류, 확인 실패, 빈도 제한, 닿지 못함', (
     t.run('menuDirectoryRegister()');
     assert.equal(ended(t), title, JSON.stringify(answer));
   }
+});
+
+test('보류: 교사용 링크 창에 묻지 않고 따로 크게 알리며, 보류 표시를 남긴다. 다시 등록해 공개되면 지운다. 해제하면 지운다', () => {
+  const { t } = make({ prompts: [{ button: 'OK', text: '샘플' }, { button: 'OK', text: '1' }], directory: answerFor(() => ({ ok: true, state: 'pending', school: SCHOOL, secret: SECRET })) });
+  t.run('menuDirectoryRegister()');
+  assert.equal(t.dialogs.length, 0, '교사용 링크 창을 열지 않는다');
+  const last = t.alerts.at(-1);
+  assert.equal(last.title, '아직 공개되지 않았습니다 (보류)');
+  assert.match(last.msg, /예전 서버로 연결됩니다\(이 서버가 아님\)/);
+  assert.match(last.msg, /학교 등록 해제 → 이 시트에서 칠팔이 > 학교 등록을 다시/);
+  assert.equal(t.props.DIRECTORY_PENDING, '1');
+  assert.equal(t.props.DIRECTORY_CODE, '1234567', '보류여도 등록 기록(비밀)은 남겨 다시 등록할 수 있다');
+
+  const again = make({ props: { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH, DIRECTORY_SECRET: SECRET, DIRECTORY_CODE: '1234567', DIRECTORY_PENDING: '1' }, prompts: [{ button: 'OK', text: '샘플' }, { button: 'OK', text: '1' }], directory: answerFor(() => ({ ok: true, state: 'public', school: SCHOOL })) });
+  again.t.run('menuDirectoryRegister()');
+  assert.equal(again.t.props.DIRECTORY_PENDING, undefined);
+  assert.equal(ended(again.t), 'link:등록했습니다');
+
+  const off = make({ props: { TEACHER_KEY, BOARD_TOKEN, BOARD_TOKEN_HASH: BOARD_HASH, DIRECTORY_SECRET: SECRET, DIRECTORY_CODE: '1234567', DIRECTORY_PENDING: '1' }, directory: () => ({ ok: true, state: 'removed' }) });
+  off.t.run('menuDirectoryUnregister()');
+  assert.equal(off.t.props.DIRECTORY_PENDING, undefined);
+  assert.match(off.t.alerts.at(-1).msg, /보류돼 있었다면/);
 });
 
 test('확인에서 아니요를 누르면 등록 요청을 보내지 않는다', () => {
