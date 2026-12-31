@@ -337,7 +337,8 @@ const boardPages_ = (() => {
 // 화면(server/BoardPage.html)은 이 결과대로 그리기만 한다. 시계·DOM에 의존하지 않는다.
 //
 // 규칙
-// - 집(home)은 늘 대기 화면이다. 다른 쪽에서 RETURN_MS 동안 아무도 만지지 않으면 대기 화면으로 돌아온다.
+// - 집(home)은 대기 화면이다. 다른 쪽에서 RETURN_MS 동안 아무도 만지지 않으면 집으로 돌아온다.
+//   시험 날 시험 시간 앞뒤에는 시험 화면이 집이다(2026-12-31 [제안], core/exam-timetable.js examIsHome). 그래서 집을 받는 함수는 home 인자를 받는다(없으면 대기).
 // - 호출이 오면 어느 쪽이든 호출 화면이 덮고, 호출이 닫히면 대기 화면으로 돌아온다(화면이 goHome을 부른다).
 // - 넘기기는 가장자리 손잡이 단추, 아래 점(쪽 이름) 단추, 화면을 가로로 끌기(스와이프) 세 가지다.
 // - 끌기는 방울·시간표 카드·단추 위에서 시작하면 쪽 넘기기로 보지 않는다(화면이 시작 자리를 가린다). 여기서는 움직인 거리만 본다.
@@ -358,16 +359,17 @@ function availablePages({ hasExam, hasDday } = {}) {
 }
 
 const isPage = (p) => typeof p === 'string' && PAGE_ORDER.includes(p);
+const homeOf = (home, pages) => (isPage(home) && (!Array.isArray(pages) || pages.includes(home)) ? home : HOME);
 
 // 처음 상태. now: 기기 시계(ms)
 function createNav(now) {
   return { page: HOME, actAt: typeof now === 'number' && Number.isFinite(now) ? now : 0 };
 }
 
-// 지금 쪽이 목록에 없으면(시험이 지났거나 지워짐) 대기 화면으로
-function normalizeNav(state, pages) {
+// 지금 쪽이 목록에 없으면(시험이 지났거나 지워짐) 집(없으면 대기 화면)으로
+function normalizeNav(state, pages, home) {
   const s = state && isPage(state.page) ? state : createNav(0);
-  return Array.isArray(pages) && pages.includes(s.page) ? s : { page: HOME, actAt: s.actAt };
+  return Array.isArray(pages) && pages.includes(s.page) ? s : { page: homeOf(home, pages), actAt: s.actAt };
 }
 
 // 이웃 쪽 { left, right } (없으면 null)
@@ -398,15 +400,16 @@ function touch(state, now) {
   return { page: state && isPage(state.page) ? state.page : HOME, actAt: now };
 }
 
-// 호출이 닫혔을 때·새로 시작할 때: 대기 화면으로
-function goHome(state, now) {
-  return { page: HOME, actAt: typeof now === 'number' ? now : state && state.actAt ? state.actAt : 0 };
+// 호출이 닫혔을 때·새로 시작할 때: 집으로 (home: 'main' 기본 | 'exam' 시험 날)
+function goHome(state, now, home) {
+  return { page: homeOf(home), actAt: typeof now === 'number' ? now : state && state.actAt ? state.actAt : 0 };
 }
 
-// 시계가 1초마다 부른다: 대기 화면이 아닌 쪽에서 RETURN_MS 동안 만지지 않았으면 대기 화면으로
-function autoReturn(state, now) {
-  if (!state || state.page === HOME) return state;
-  return now - state.actAt >= RETURN_MS ? { page: HOME, actAt: now } : state;
+// 시계가 1초마다 부른다: 집이 아닌 쪽에서 RETURN_MS 동안 만지지 않았으면 집으로
+function autoReturn(state, now, home) {
+  const h = homeOf(home);
+  if (!state || state.page === h) return state;
+  return now - state.actAt >= RETURN_MS ? { page: h, actAt: now } : state;
 }
 
 // 아래 점(쪽 이름) 줄: [{ page, label, on }]
@@ -3802,6 +3805,13 @@ const MAX_AHEAD_DAYS = 366; // 오늘부터 이만큼 뒤 날짜까지 넣을 �
 const BOARD_DAYS = 5; // 칠판 한 화면에 보이는 날짜 수
 const DEFAULT_MINUTES = 45; // 교사용 웹에서 줄을 더할 때 미리 채우는 시험 길이
 const DEFAULT_BREAK = 15; // 와 다음 시험까지의 쉬는 시간
+// 시험 화면 2판(2026-12-31 현장 요구, docs/design-board-pages.md 7장): 시험 전체에 붙는 안내
+const RULES_MAX = 6; // 지킬 것 줄 수 (예: 예비마킹 금지)
+const RULE_MAX = 40; // 한 줄 글자 수
+const FOOTER_MAX = 80; // 아래 안내 한 줄 (예: 시험 끝난 뒤 할 일)
+// 시험 날 첫 화면(집) 창: 첫 시험 시작 HOME_BEFORE_MIN분 전부터 마지막 시험 끝 HOME_AFTER_MIN분 뒤까지 ([제안])
+const HOME_BEFORE_MIN = 120;
+const HOME_AFTER_MIN = 30;
 
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 const isYmd = (s) => typeof s === 'string' && /^\d{8}$/.test(s);
@@ -3848,15 +3858,30 @@ function checkItem(it) {
   return { ok: true, item: { period, subject, start: minToHm(s), end: minToHm(e) } };
 }
 
-// 교사용 웹의 저장 요청을 검사한다. req: { grade, title?, days: [{ ymd (또는 date), items: [{ period, subject, start, end }] }] }
-// 성공: { ok: true, value: { grade, title, days (날짜순, 시험은 시작 순) } }
-// 실패: { ok: false, error: 'bad_target' | 'bad_exam_day' | 'bad_exam_item' | 'bad_exam_time' | 'exam_too_long' | 'exam_past' | 'exam_too_far' }
+// 지킬 것 줄들: 글자 배열(또는 줄바꿈으로 나눈 글 하나). 빈 줄은 버린다. 성공: { ok, rules } 실패: { ok: false, error }
+function cleanRules(v) {
+  const raw = Array.isArray(v) ? v : typeof v === 'string' ? v.split(/\r?\n/) : v === undefined || v === null ? [] : null;
+  if (raw === null) return { ok: false, error: 'bad_exam_rules' };
+  const rules = raw.map((x) => cleanNoticeText(typeof x === 'string' ? x : '')).filter((x) => x !== '');
+  if (rules.length > RULES_MAX) return { ok: false, error: 'bad_exam_rules' };
+  if (rules.some((x) => [...x].length > RULE_MAX)) return { ok: false, error: 'exam_rule_too_long' };
+  return { ok: true, rules };
+}
+
+// 교사용 웹의 저장 요청을 검사한다. req: { grade, title?, rules?, footer?, days: [{ ymd (또는 date), items: [{ period, subject, start, end }] }] }
+// 성공: { ok: true, value: { grade, title, rules, footer, days (날짜순, 시험은 시작 순) } }
+// 실패: { ok: false, error: 'bad_target' | 'bad_exam_day' | 'bad_exam_item' | 'bad_exam_time' | 'exam_too_long' | 'exam_past' | 'exam_too_far'
+//   | 'bad_exam_rules' | 'exam_rule_too_long' }
 function validateExamRequest(req, todayYmd) {
   const r = req && typeof req === 'object' ? req : {};
   const grade = toInt(r.grade);
   if (grade === null || grade < 1 || grade > MAX_GRADE) return { ok: false, error: 'bad_target' };
   const title = cleanNoticeText(r.title);
   if (title.length > TITLE_MAX) return { ok: false, error: 'exam_too_long' };
+  const rc = cleanRules(r.rules);
+  if (!rc.ok) return rc;
+  const footer = cleanNoticeText(r.footer);
+  if ([...footer].length > FOOTER_MAX) return { ok: false, error: 'exam_rule_too_long' };
   if (!Array.isArray(r.days) || r.days.length < 1 || r.days.length > MAX_DAYS) return { ok: false, error: 'bad_exam_day' };
   const days = [];
   const seen = {};
@@ -3879,7 +3904,7 @@ function validateExamRequest(req, todayYmd) {
     if (days[days.length - 1].ymd < todayYmd) return { ok: false, error: 'exam_past' };
     if (days[days.length - 1].ymd > addDaysYmd(todayYmd, MAX_AHEAD_DAYS)) return { ok: false, error: 'exam_too_far' };
   }
-  return { ok: true, value: { grade, title, days } };
+  return { ok: true, value: { grade, title, rules: rc.rules, footer, days } };
 }
 
 // 지우기 요청: { grade } → { ok, grade } | { ok: false, error: 'bad_target' }
@@ -3896,9 +3921,9 @@ function parseExamKey(key) {
   return g >= 1 && g <= MAX_GRADE ? g : null;
 }
 
-// 저장 모양: { v: 1, grade, title, days, savedAt }
+// 저장 모양: { v: 1, grade, title, rules, footer, days, savedAt } (rules·footer는 2판에서 더함. 옛 값은 빈 것으로 읽는다)
 function makeStoredExam(value, nowMs) {
-  return { v: 1, grade: value.grade, title: value.title, days: value.days, savedAt: Math.floor(nowMs) };
+  return { v: 1, grade: value.grade, title: value.title, rules: value.rules || [], footer: value.footer || '', days: value.days, savedAt: Math.floor(nowMs) };
 }
 const serializeExam = (exam) => JSON.stringify(exam);
 
@@ -3909,17 +3934,17 @@ function parseStoredExam(raw) {
     try { o = JSON.parse(raw); } catch (e) { return null; }
   }
   if (!o || typeof o !== 'object') return null;
-  const c = validateExamRequest({ grade: o.grade, title: typeof o.title === 'string' ? o.title : '', days: o.days }, null);
+  const c = validateExamRequest({ grade: o.grade, title: typeof o.title === 'string' ? o.title : '', rules: Array.isArray(o.rules) ? o.rules : [], footer: typeof o.footer === 'string' ? o.footer : '', days: o.days }, null);
   if (!c.ok) return null;
-  return { v: 1, grade: c.value.grade, title: c.value.title, days: c.value.days, savedAt: Number.isFinite(o.savedAt) ? o.savedAt : 0 };
+  return { v: 1, grade: c.value.grade, title: c.value.title, rules: c.value.rules, footer: c.value.footer, days: c.value.days, savedAt: Number.isFinite(o.savedAt) ? o.savedAt : 0 };
 }
 
 const lastDay = (exam) => exam.days[exam.days.length - 1].ymd;
 const isActiveExam = (exam, todayYmd) => Boolean(exam) && isYmd(todayYmd) && lastDay(exam) >= todayYmd;
 
-// 칠판에 보낼 값: { grade, title, days } (지났으면 null)
+// 칠판에 보낼 값: { grade, title, rules, footer, days } (지났으면 null)
 function boardExam(exam, todayYmd) {
-  return isActiveExam(exam, todayYmd) ? { grade: exam.grade, title: exam.title, days: exam.days } : null;
+  return isActiveExam(exam, todayYmd) ? { grade: exam.grade, title: exam.title, rules: exam.rules || [], footer: exam.footer || '', days: exam.days } : null;
 }
 
 // 날짜 범위 글자: '12월 7일(월)~12월 9일(수)' 또는 하루면 '12월 7일(월)'
@@ -3934,7 +3959,7 @@ function listForTeacher(entries, todayYmd) {
   return (Array.isArray(entries) ? entries : [])
     .filter((e) => e && isActiveExam(e.exam, todayYmd))
     .sort((a, b) => a.grade - b.grade)
-    .map((e) => ({ grade: e.grade, title: e.exam.title, days: e.exam.days, rangeText: examRangeText(e.exam.days) }));
+    .map((e) => ({ grade: e.grade, title: e.exam.title, rules: e.exam.rules || [], footer: e.exam.footer || '', days: e.exam.days, rangeText: examRangeText(e.exam.days) }));
 }
 
 // 교사용 웹에서 줄을 더할 때 미리 채울 값: 앞 줄 다음 교시, 끝 + 15분에 시작, 45분
@@ -3992,8 +4017,27 @@ function examView(examIn, todayYmd, nowMin) {
   // 한 화면에 BOARD_DAYS일: 오늘(또는 다음 시험 날)부터 보이되 끝에서는 앞으로 당긴다
   let from = all.findIndex((d) => d.ymd >= todayYmd);
   if (from < 0) from = 0;
+  // 2판 왼쪽 시간표: 한 날짜를 크게(오늘이 시험 날이면 오늘, 아니면 다음 시험 날). 다른 날짜는 아래에 한 줄씩
+  const focusIdx = from;
+  const focusDay = all[focusIdx];
+  const otherDays = all.filter((d, i) => i !== focusIdx).map((d) => ({ md: d.md, dow: d.dow, past: d.past, subjects: d.items.map((x) => x.subject).join(' · ') }));
   from = Math.max(0, Math.min(from, all.length - BOARD_DAYS));
-  return { title: exam.title || `${exam.grade}학년 시험 시간표`, rangeText: examRangeText(exam.days), head, days: all.slice(from, from + BOARD_DAYS) };
+  return {
+    title: exam.title || `${exam.grade}학년 시험 시간표`, rangeText: examRangeText(exam.days), head, days: all.slice(from, from + BOARD_DAYS),
+    rules: exam.rules, footer: exam.footer, focusDay, otherDays,
+  };
+}
+
+// 시험 날 첫 화면(집)을 시험 화면으로 할 때인가 ([제안] 2026-12-31): 오늘이 이 학년의 시험 날이고
+// 첫 시험 시작 HOME_BEFORE_MIN분 전 ~ 마지막 시험 끝 HOME_AFTER_MIN분 뒤 사이. 그 밖에는 대기 화면이 집이다.
+function examIsHome(examIn, todayYmd, nowMin) {
+  const exam = parseStoredExam(examIn);
+  if (!exam || !isYmd(todayYmd) || typeof nowMin !== 'number' || !Number.isFinite(nowMin)) return false;
+  const day = exam.days.find((d) => d.ymd === todayYmd);
+  if (!day) return false;
+  const first = Math.min(...day.items.map((x) => hmToMin(x.start)));
+  const last = Math.max(...day.items.map((x) => hmToMin(x.end)));
+  return nowMin >= first - HOME_BEFORE_MIN && nowMin < last + HOME_AFTER_MIN;
 }
 
 const EXAM_ERROR_TEXT = Object.freeze({
@@ -4007,6 +4051,8 @@ const EXAM_ERROR_TEXT = Object.freeze({
   not_found: '이미 지워졌거나 끝난 시험 시간표입니다. 목록을 새로 불러왔습니다.',
   too_big: '시험 시간표가 너무 큽니다. 날짜나 시험 수를 줄이세요.',
   busy: '다른 선생님이 저장하는 중입니다. 잠시 뒤 다시 누르세요.',
+  bad_exam_rules: '지킬 것은 6줄까지 넣을 수 있습니다.',
+  exam_rule_too_long: '지킬 것은 한 줄에 40자, 아래 안내는 80자까지 쓸 수 있습니다.',
   bad_action: '이 학교 서버는 아직 시험 시간표를 지원하지 않습니다. 학교 관리자에게 서버 업데이트를 부탁하세요.',
   server_error: '서버 오류로 저장하지 못했습니다. 잠시 뒤 다시 시도하세요.',
 });
@@ -4015,7 +4061,325 @@ function describeExamError(error) {
   return Object.prototype.hasOwnProperty.call(EXAM_ERROR_TEXT, error) ? EXAM_ERROR_TEXT[error] : EXAM_ERROR_TEXT.server_error;
 }
 
-return { KEY_PREFIX, MAX_GRADE, MAX_DAYS, MAX_ITEMS, MAX_PERIOD, SUBJECT_MAX, TITLE_MAX, MAX_AHEAD_DAYS, BOARD_DAYS, DEFAULT_MINUTES, DEFAULT_BREAK, normalizeYmd, hmToMin, minToHm, dowOf, mdText, dayText, validateExamRequest, examTarget, examKey, parseExamKey, makeStoredExam, serializeExam, parseStoredExam, lastDay, isActiveExam, boardExam, examRangeText, listForTeacher, nextItemDefaults, examView, EXAM_ERROR_TEXT, describeExamError };
+return { KEY_PREFIX, MAX_GRADE, MAX_DAYS, MAX_ITEMS, MAX_PERIOD, SUBJECT_MAX, TITLE_MAX, MAX_AHEAD_DAYS, BOARD_DAYS, DEFAULT_MINUTES, DEFAULT_BREAK, RULES_MAX, RULE_MAX, FOOTER_MAX, HOME_BEFORE_MIN, HOME_AFTER_MIN, normalizeYmd, hmToMin, minToHm, dowOf, mdText, dayText, cleanRules, validateExamRequest, examTarget, examKey, parseExamKey, makeStoredExam, serializeExam, parseStoredExam, lastDay, isActiveExam, boardExam, examRangeText, listForTeacher, nextItemDefaults, examView, examIsHome, EXAM_ERROR_TEXT, describeExamError };
+})();
+
+const examAttendance_ = (() => {
+// 시험 응시 현황 (2026-12-31 현장 요구, docs/design-board-pages.md 7장 시험 화면 2판).
+// 담임 선생님이 시험 날 아침 한 번, 교사용 웹에서 자기 반의 재적·결번·결시생(번호·사유)을 넣는다.
+// - 저장은 학교 서버 Script Properties의 학년·반·날짜마다 키 하나(XATT_<학년>_<반>_<YYYYMMDD>, JSON). 운영자 쪽으로 가지 않는다(절대 규칙 2).
+// - 결시생 이름은 서버가 학생 탭에서 번호로 붙인다(화면이 보낸 이름은 믿지 않는다). 칠판은 그 학교 서버에서 자기 반 것만 받는다.
+// - 응시 = 재적 − 결시. 감독 선생님 이름 칸은 두지 않는다(현장 요구: 화면에 나오면 안 된다).
+// - 그 날이 지나면 정리 작업이 키를 지운다.
+// 서버(server/Exam.js)·교사용 웹·칠판(웹·앱 오프라인 화면)이 같은 검사·모양을 쓴다.
+const { cleanNoticeText } = notice_;
+const { normalizeYmd, parseStoredExam, isActiveExam, MAX_GRADE } = examTimetable_;
+
+const ATT_PREFIX = 'XATT_';
+const MAX_CLASS = 99; // 칠판 연결의 반 상한과 같다
+const ENROLLED_MAX = 60; // 재적 상한
+const NUMBER_MAX = 99; // 번호 상한
+const MISSING_MAX = 20; // 결번 수 상한
+const ABSENT_MAX = 20; // 결시생 수 상한
+const REASON_MAX = 20; // 결시 사유 글자 수
+const NAME_MAX = 10; // 칠판에 싣는 이름 글자 수(학생 탭 이름의 앞 10자)
+
+const toInt = (v) => {
+  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
+  if (typeof v === 'string' && /^\d{1,3}$/.test(v.trim())) return Number(v.trim());
+  return null;
+};
+const isYmd = (s) => typeof s === 'string' && /^\d{8}$/.test(s);
+const pad2 = (n) => (n < 10 ? '0' : '') + n;
+
+// 결번: 숫자 배열 또는 '3, 17' 같은 글자. 성공: { ok, list (오름차순) } 실패: { ok: false }
+function parseNumberList(v) {
+  let raw;
+  if (Array.isArray(v)) raw = v;
+  else if (typeof v === 'string') raw = v.split(/[\s,·、]+/).filter((x) => x !== '');
+  else if (v === undefined || v === null) raw = [];
+  else return { ok: false };
+  const out = [];
+  for (const x of raw) {
+    const n = toInt(x);
+    if (n === null || n < 1 || n > NUMBER_MAX || out.indexOf(n) >= 0) return { ok: false };
+    out.push(n);
+  }
+  out.sort((a, b) => a - b);
+  return { ok: true, list: out };
+}
+
+// 담임의 저장 요청을 검사한다.
+// req: { grade, class, ymd, enrolled, missing: [번호] | '3, 17', absent: [{ number, reason }] }
+// exam: 그 학년의 저장된 시험 시간표(parseStoredExam 전 값도 됨), todayYmd: 서버의 오늘
+// 성공: { ok, value: { grade, class, ymd, enrolled, missing, absent: [{ number, reason }] (번호 순) } }
+// 실패: bad_target | att_no_exam(그 날짜가 이 학년 시험 날이 아니거나 지남) | bad_enrolled | bad_missing | bad_absent | att_reason_too_long
+function validateAttendRequest(req, examIn, todayYmd) {
+  const r = req && typeof req === 'object' ? req : {};
+  const grade = toInt(r.grade);
+  const klass = toInt(r['class']);
+  if (grade === null || grade < 1 || grade > MAX_GRADE || klass === null || klass < 1 || klass > MAX_CLASS) return { ok: false, error: 'bad_target' };
+  const ymd = normalizeYmd(r.ymd);
+  const exam = parseStoredExam(examIn);
+  if (ymd === null || !exam || exam.grade !== grade || !exam.days.some((d) => d.ymd === ymd) || (isYmd(todayYmd) && ymd < todayYmd)) return { ok: false, error: 'att_no_exam' };
+  const enrolled = toInt(r.enrolled);
+  if (enrolled === null || enrolled < 0 || enrolled > ENROLLED_MAX) return { ok: false, error: 'bad_enrolled' };
+  const miss = parseNumberList(r.missing);
+  if (!miss.ok || miss.list.length > MISSING_MAX) return { ok: false, error: 'bad_missing' };
+  if (!Array.isArray(r.absent) || r.absent.length > ABSENT_MAX || r.absent.length > enrolled) return { ok: false, error: 'bad_absent' };
+  const absent = [];
+  for (const a of r.absent) {
+    const o = a && typeof a === 'object' ? a : {};
+    const number = toInt(o.number);
+    if (number === null || number < 1 || number > NUMBER_MAX || miss.list.indexOf(number) >= 0 || absent.some((x) => x.number === number)) return { ok: false, error: 'bad_absent' };
+    const reason = cleanNoticeText(o.reason);
+    if ([...reason].length > REASON_MAX) return { ok: false, error: 'att_reason_too_long' };
+    absent.push({ number, reason });
+  }
+  absent.sort((a, b) => a.number - b.number);
+  return { ok: true, value: { grade, class: klass, ymd, enrolled, missing: miss.list, absent } };
+}
+
+// 결시생 번호에 학생 탭 이름을 붙인다. students: [{ number, name }] (그 반, 숨긴 학생 제외)
+// 성공: { ok, absent: [{ number, name, reason }] } 실패: { ok: false, error: 'bad_student' } (명단에 없는 번호)
+function attachNames(absent, students) {
+  const list = Array.isArray(students) ? students : [];
+  const out = [];
+  for (const a of absent) {
+    const s = list.filter((x) => x && x.number === a.number)[0];
+    if (!s || typeof s.name !== 'string') return { ok: false, error: 'bad_student' };
+    out.push({ number: a.number, name: [...cleanNoticeText(s.name)].slice(0, NAME_MAX).join(''), reason: a.reason });
+  }
+  return { ok: true, absent: out };
+}
+
+// 명단으로 미리 채울 값: 재적(명단 인원)과 결번(1부터 마지막 번호 사이 빈 번호, MISSING_MAX개까지)
+function rosterDefaults(students) {
+  const nums = (Array.isArray(students) ? students : []).map((s) => (s ? s.number : null)).filter((n) => Number.isInteger(n) && n >= 1 && n <= NUMBER_MAX);
+  const max = nums.length ? Math.max.apply(null, nums) : 0;
+  const missing = [];
+  for (let n = 1; n <= max && missing.length < MISSING_MAX; n++) if (nums.indexOf(n) < 0) missing.push(n);
+  return { enrolled: Math.min(nums.length, ENROLLED_MAX), missing };
+}
+
+const attendanceKey = (grade, klass, ymd) => `${ATT_PREFIX}${grade}_${klass}_${ymd}`;
+function parseAttendanceKey(key) {
+  const m = typeof key === 'string' ? /^XATT_(\d{1,2})_(\d{1,2})_(\d{8})$/.exec(key) : null;
+  if (!m) return null;
+  const grade = Number(m[1]);
+  const klass = Number(m[2]);
+  if (grade < 1 || grade > MAX_GRADE || klass < 1 || klass > MAX_CLASS) return null;
+  return { grade, class: klass, ymd: m[3] };
+}
+
+// 저장 모양: { v: 1, grade, class, ymd, enrolled, missing, absent: [{ number, name, reason }], savedAt }
+function makeStoredAttendance(value, absentWithNames, nowMs) {
+  return { v: 1, grade: value.grade, class: value['class'], ymd: value.ymd, enrolled: value.enrolled, missing: value.missing, absent: absentWithNames, savedAt: Math.floor(nowMs) };
+}
+
+// 저장 글자·칠판이 받은 값을 다시 검사해 읽는다. 틀리면 null
+function parseStoredAttendance(raw) {
+  let o = raw;
+  if (typeof raw === 'string') {
+    try { o = JSON.parse(raw); } catch (e) { return null; }
+  }
+  if (!o || typeof o !== 'object') return null;
+  const grade = toInt(o.grade);
+  const klass = toInt(o['class']);
+  if (grade === null || grade < 1 || grade > MAX_GRADE || klass === null || klass < 1 || klass > MAX_CLASS || !isYmd(o.ymd)) return null;
+  const enrolled = toInt(o.enrolled);
+  if (enrolled === null || enrolled < 0 || enrolled > ENROLLED_MAX) return null;
+  const miss = parseNumberList(o.missing);
+  if (!miss.ok || miss.list.length > MISSING_MAX) return null;
+  if (!Array.isArray(o.absent) || o.absent.length > ABSENT_MAX || o.absent.length > enrolled) return null;
+  const absent = [];
+  for (const a of o.absent) {
+    if (!a || typeof a !== 'object') return null;
+    const number = toInt(a.number);
+    const name = cleanNoticeText(a.name);
+    const reason = cleanNoticeText(a.reason);
+    if (number === null || number < 1 || number > NUMBER_MAX || absent.some((x) => x.number === number)) return null;
+    if (name === '' || [...name].length > NAME_MAX || [...reason].length > REASON_MAX) return null;
+    absent.push({ number, name, reason });
+  }
+  absent.sort((a, b) => a.number - b.number);
+  return { v: 1, grade, class: klass, ymd: o.ymd, enrolled, missing: miss.list, absent, savedAt: Number.isFinite(o.savedAt) ? o.savedAt : 0 };
+}
+
+// 칠판에 보낼 값(오늘 것만): { grade, class, ymd, enrolled, missing, absent } 또는 null
+function boardAttendance(att, todayYmd) {
+  if (!att || att.ymd !== todayYmd) return null;
+  return { grade: att.grade, class: att['class'], ymd: att.ymd, enrolled: att.enrolled, missing: att.missing, absent: att.absent };
+}
+
+// 교사용 웹 목록: 오늘과 뒤 날짜만, 학년·반·날짜 순
+function listAttendanceForTeacher(entries, todayYmd) {
+  return (Array.isArray(entries) ? entries : [])
+    .filter((a) => a && isYmd(a.ymd) && (!isYmd(todayYmd) || a.ymd >= todayYmd))
+    .sort((a, b) => a.grade - b.grade || a['class'] - b['class'] || (a.ymd < b.ymd ? -1 : a.ymd > b.ymd ? 1 : 0))
+    .map((a) => ({ grade: a.grade, class: a['class'], ymd: a.ymd, enrolled: a.enrolled, missing: a.missing, absent: a.absent }));
+}
+
+// 정리 작업: 지난 날짜·깨진 값·시험 시간표가 없어진 학년의 키는 지운다
+function shouldPurgeAttendance(key, raw, examsByGrade, todayYmd) {
+  const k = parseAttendanceKey(key);
+  if (!k) return false; // 다른 키는 건드리지 않는다
+  const att = parseStoredAttendance(raw);
+  if (!att || att.ymd < todayYmd) return true;
+  const exam = examsByGrade ? examsByGrade[k.grade] : null;
+  return !exam || !isActiveExam(exam, todayYmd);
+}
+
+// 학번: 학년 한 자리 + 반 두 자리 + 번호 두 자리 (예: 2학년 5반 7번 → 20507) ([제안] 흔히 쓰는 모양)
+function studentId(grade, klass, number) {
+  return `${grade}${pad2(klass)}${pad2(number)}`;
+}
+
+// 칠판 오른쪽 반 칸의 모양. att: boardAttendance 값(검사 전 값도 됨) 또는 null
+// 돌려줌: { entered: false } 또는 { entered, enrolled, present, absentCount, missingText, rows: [{ id, name, reason }] }
+function attendanceView(attIn, grade, klass) {
+  const att = attIn ? parseStoredAttendance(attIn) : null;
+  if (!att || att.grade !== grade || att['class'] !== klass) return { entered: false };
+  const absentCount = att.absent.length;
+  return {
+    entered: true,
+    enrolled: att.enrolled,
+    present: Math.max(0, att.enrolled - absentCount),
+    absentCount,
+    missingText: att.missing.length ? att.missing.map((n) => n + '번').join(', ') : '없음',
+    rows: att.absent.map((a) => ({ id: studentId(att.grade, att['class'], a.number), name: a.name, reason: a.reason || '-' })),
+  };
+}
+
+const ATT_ERROR_TEXT = Object.freeze({
+  bad_target: '학년과 반을 고르세요.',
+  att_no_exam: '그 날짜는 이 학년의 시험 날이 아니거나 이미 지났습니다. 시험 시간표를 먼저 넣으세요.',
+  bad_enrolled: '재적은 0~60 사이 숫자로 넣으세요.',
+  bad_missing: '결번은 1~99 사이 번호를 쉼표로 나눠 20개까지 넣으세요.',
+  bad_absent: '결시생을 확인하세요. 같은 학생을 두 번, 결번인 번호를, 재적보다 많이 넣을 수 없습니다(20명까지).',
+  att_reason_too_long: '결시 사유는 20자까지 쓸 수 있습니다.',
+  bad_student: '명단에 없는 번호입니다. 명단을 다시 불러와 고르세요.',
+  not_found: '이미 지워진 응시 현황입니다.',
+  not_ready: '학생 명단이 아직 없습니다. 학교 관리자에게 명단 등록을 부탁하세요.',
+  busy: '다른 선생님이 저장하는 중입니다. 잠시 뒤 다시 누르세요.',
+  too_big: '응시 현황이 너무 큽니다.',
+  bad_action: '이 학교 서버는 아직 응시 현황을 지원하지 않습니다. 학교 관리자에게 서버 업데이트를 부탁하세요.',
+  server_error: '서버 오류로 저장하지 못했습니다. 잠시 뒤 다시 시도하세요.',
+});
+function describeAttError(error) {
+  return Object.prototype.hasOwnProperty.call(ATT_ERROR_TEXT, error) ? ATT_ERROR_TEXT[error] : ATT_ERROR_TEXT.server_error;
+}
+
+return { ATT_PREFIX, MAX_CLASS, ENROLLED_MAX, NUMBER_MAX, MISSING_MAX, ABSENT_MAX, REASON_MAX, NAME_MAX, parseNumberList, validateAttendRequest, attachNames, rosterDefaults, attendanceKey, parseAttendanceKey, makeStoredAttendance, parseStoredAttendance, boardAttendance, listAttendanceForTeacher, shouldPurgeAttendance, studentId, attendanceView, ATT_ERROR_TEXT, describeAttError };
+})();
+
+const examScreen_ = (() => {
+// 시험 화면 2판 (2026-12-31 현장 요구, docs/design-board-pages.md 7장).
+// 1920x1080 한 화면: 왼쪽 시간표(교시·과목·시간, 지금·다음 강조, 지난 것 흐리게) · 가운데 큰 시계·날짜·지킬 것·아래 안내 ·
+// 오른쪽 이 칠판 반(재적·응시·결시, 결번, 결시생 학번·성명·사유).
+// 화면 둘이 같은 모양을 쓴다: 학교 서버가 여는 칠판 화면(server/BoardPage.html)과, 네트워크가 없어 그 화면을 못 열 때
+// 앱이 띄우는 오프라인 시험 화면(android assets offline-exam.html, tools/build-offline-exam.mjs가 만든다).
+// 여기는 DOM이 없다: 그릴 모양(작은 나무 { t, c, x, k })과 스냅숏(앱·localStorage에 두는 마지막 값)만 만든다.
+const { examView, examIsHome, boardExam, parseStoredExam, isActiveExam } = examTimetable_;
+const { attendanceView, parseStoredAttendance, boardAttendance } = examAttendance_;
+
+const pad = (n) => (n < 10 ? '0' : '') + n;
+const DAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+// 기기 시계 → 'YYYYMMDD', 하루 중 분, 'HH:MM', '12월 31일 목요일'. 오프라인 화면은 이 기기 시계만 믿는다
+const localYmd = (d) => '' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate());
+const localMinutes = (d) => d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
+const clockText = (d) => pad(d.getHours()) + ':' + pad(d.getMinutes());
+const dateText = (d) => `${d.getMonth() + 1}월 ${d.getDate()}일 ${DAYS[d.getDay()]}요일`;
+
+// 그릴 모양 노드
+const n = (t, c, x, k) => ({ t, c: c || '', x: x === undefined ? '' : String(x), k: k || [] });
+
+// 시험 화면 모델. exam: boardInfo의 exam, att: boardInfo의 examAttendance(없으면 null), grade·klass: 이 칠판
+// 돌려줌: null(시험 화면이 없다) 또는 { title, rangeText, head, rules: [글], footer, tt: 노드, cls: 노드, home }
+function examScreen(examIn, attIn, grade, klass, todayYmd, nowMin) {
+  const v = examView(examIn, todayYmd, nowMin);
+  if (!v) return null;
+  // 왼쪽: 한 날짜를 크게
+  const f = v.focusDay;
+  const ttHead = n('div', 'xt-h', '', [n('b', '', f.today ? '오늘 시험' : '다음 시험 날'), n('span', '', `${f.md} (${f.dow})`)]);
+  const rows = f.items.map((it) => {
+    const p = it.time.split('–');
+    return n('div', 'xr' + (it.state ? ' ' + it.state : ''), '', [
+      n('div', 'xp', it.period + '교시'),
+      n('div', 'xs', it.subject),
+      n('div', 'xm', '', [n('span', '', p[0]), n('span', '', '~' + (p[1] || ''))]),
+    ]);
+  });
+  const others = v.otherDays.length
+    ? [n('div', 'xo', '', v.otherDays.slice(0, 4).map((d) => n('div', 'xo-r' + (d.past ? ' past' : ''), '', [n('b', '', `${d.md}(${d.dow})`), n('span', '', d.subjects)])))]
+    : [];
+  const tt = n('div', 'xt' + (f.items.length > 5 ? ' many' : ''), '', [ttHead, n('div', 'xrs', '', rows)].concat(others));
+  // 오른쪽: 이 칠판 반
+  const a = attendanceView(attIn, grade, klass);
+  const clsHead = n('div', 'xc-h', '', [n('b', '', `${grade}학년 ${klass}반`), n('span', '', '응시 현황')]);
+  let cls;
+  if (!a.entered) {
+    cls = n('div', 'xc', '', [clsHead, n('div', 'xc-empty', '담임 선생님이 아직 넣지 않았습니다')]);
+  } else {
+    const stat = (lab, val, cc) => n('div', 'xc-s' + (cc ? ' ' + cc : ''), '', [n('span', '', lab), n('b', '', val)]);
+    const table = a.rows.length
+      ? n('div', 'xc-t', '', [n('div', 'xc-tr xc-th', '', [n('span', '', '학번'), n('span', '', '성명'), n('span', '', '결시 사유')])]
+        .concat(a.rows.slice(0, 12).map((r) => n('div', 'xc-tr', '', [n('span', '', r.id), n('span', '', r.name), n('span', '', r.reason)])))
+        .concat(a.rows.length > 12 ? [n('div', 'xc-more', `외 ${a.rows.length - 12}명`)] : []))
+      : n('div', 'xc-none', '결시생 없음');
+    cls = n('div', 'xc' + (a.rows.length > 6 ? ' many' : ''), '', [
+      clsHead,
+      n('div', 'xc-ss', '', [stat('재적', a.enrolled), stat('응시', a.present, 'ok'), stat('결시', a.absentCount, a.absentCount ? 'bad' : '')]),
+      n('div', 'xc-miss', '', [n('span', '', '결번'), n('b', '', a.missingText)]),
+      table,
+    ]);
+  }
+  return { title: v.title, rangeText: v.rangeText, head: v.head, rules: v.rules || [], footer: v.footer || '', tt, cls, home: examIsHome(examIn, todayYmd, nowMin) };
+}
+
+// ---------- 스냅숏: 네트워크가 끊겨도 시험 화면을 그릴 마지막 값 ----------
+// 웹: 이 칠판 localStorage(chilpari.board.exam). 앱: 다리 saveExamSnapshot으로 앱 전용 저장소(암호화, 백업 제외)에.
+// 결시생 이름이 들어 있다: 학교 서버가 이 칠판에 준 그대로이고 운영자 쪽으로 가지 않는다(절대 규칙 2).
+const SNAPSHOT_KEY = 'chilpari.board.exam';
+const SNAPSHOT_MAX_CHARS = 16000;
+
+// { v: 1, grade, class, ymd(받은 날, 서버의 오늘), exam, att, theme: { lay, mode }, savedAt } 의 글자. 시험이 없으면 null
+function makeSnapshot({ grade, klass, todayYmd, exam, att, theme, savedAt }) {
+  const e = boardExam(parseStoredExam(exam), todayYmd);
+  if (!e) return null;
+  const a = att ? boardAttendance(parseStoredAttendance(att), todayYmd) : null;
+  const th = theme && typeof theme === 'object' ? { lay: String(theme.lay || ''), mode: String(theme.mode || '') } : { lay: '', mode: '' };
+  const text = JSON.stringify({ v: 1, grade, class: klass, ymd: todayYmd, exam: e, att: a && a.grade === grade && a['class'] === klass ? a : null, theme: th, savedAt: Math.floor(savedAt || 0) });
+  return text.length > SNAPSHOT_MAX_CHARS ? null : text;
+}
+
+// 스냅숏 글자를 읽는다. grade·klass가 있으면 같은 반 것만. todayYmd(그리는 날)에 시험이 끝났으면 null.
+// 응시 현황은 그리는 날과 같은 날 것만 남긴다(어제 결시생을 오늘 보이지 않게).
+function parseSnapshot(text, grade, klass, todayYmd) {
+  if (typeof text !== 'string' || text.length > SNAPSHOT_MAX_CHARS) return null;
+  let o;
+  try { o = JSON.parse(text); } catch (e) { return null; }
+  if (!o || typeof o !== 'object' || o.v !== 1 || !Number.isInteger(o.grade) || !Number.isInteger(o['class'])) return null;
+  if ((grade !== undefined && grade !== null && o.grade !== grade) || (klass !== undefined && klass !== null && o['class'] !== klass)) return null;
+  const exam = parseStoredExam(o.exam);
+  if (!exam || exam.grade !== o.grade || !isActiveExam(exam, todayYmd)) return null;
+  const att = o.att ? parseStoredAttendance(o.att) : null;
+  const theme = o.theme && typeof o.theme === 'object' ? { lay: typeof o.theme.lay === 'string' ? o.theme.lay : '', mode: typeof o.theme.mode === 'string' ? o.theme.mode : '' } : { lay: '', mode: '' };
+  return {
+    grade: o.grade, class: o['class'], ymd: typeof o.ymd === 'string' ? o.ymd : '',
+    exam: boardExam(exam, todayYmd), att: att && att.ymd === todayYmd && att.grade === o.grade && att['class'] === o['class'] ? boardAttendance(att, todayYmd) : null,
+    theme, savedAt: Number.isFinite(o.savedAt) ? o.savedAt : 0,
+  };
+}
+
+// 오프라인 표시 한 줄: '오프라인 · 12:40에 받은 내용' (savedAt이 없으면 '오프라인')
+function offlineText(savedAt) {
+  if (!(savedAt > 0)) return '오프라인';
+  return '오프라인 · ' + clockText(new Date(savedAt)) + '에 받은 내용';
+}
+
+return { localYmd, localMinutes, clockText, dateText, examScreen, SNAPSHOT_KEY, SNAPSHOT_MAX_CHARS, makeSnapshot, parseSnapshot, offlineText };
 })();
 
 const teacherKey_ = (() => {
