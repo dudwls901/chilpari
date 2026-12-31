@@ -89,3 +89,21 @@
 
 - 호출 표시 배율과 `표시 시도` 보고(0.2.2), 반 전체 호출의 메시지 음성(#239, 폰 미디어 음량이 0이라 소리도 못 들음), 홈 화면 위 오버레이 호출(6-3), 설정 앱이 앞일 때 `보드 수신`에서 멈추는지(#256, 6-3b).
 - QR 연결 화면과 교사용 웹 승인.
+
+## 2026-12-31 2학년 칠판(탐투스, Android 11) 남색 빈 화면 (release v0.2.6)
+
+본 것: 앱 0.2.6을 GitHub Release에서 설치, QR 연결과 권한 셋을 마쳤다. 그 뒤 구글 안내 줄(`Google Apps Script 사용자가 만든 것`)이 잠깐 보였다가 사라지고 화면 전체가 남색 한 가지로 멈췄다. 가장자리를 누르거나 길게 눌러도 아무 반응이 없다. 같은 APK가 아하 칠판(Android 13)과 갤럭시 S23(Android 16)에서는 잘 된다. 관리자는 칠판 설정에서 WebView 버전을 찾지 못했다.
+
+원인(개발 Mac에서 재현, 칠판에는 adb로 붙지 않음):
+
+| 칠판 WebView | 어떻게 깨지나 | 재현 |
+|---|---|---|
+| Chromium 80~86 (Android 11 출시 WebView 83 포함) | 대기·호출 화면 틀 `#standby, #call { position: fixed; inset: 0 }`의 `inset`(Chromium 87부터)을 버린다. 위치를 못 받은 fixed 상자는 높이가 0이 되고 `overflow: hidden`이라 1920x1080 캔버스가 통째로 잘린다. JS는 끝까지 돌아 대기 화면 글자는 DOM에 다 있는데 보이는 것은 배경색뿐이다 | Chromium 83 헤드리스로 0.2.2 화면: `mains:["standby"]`, 글자 있음, 캡처는 남색 한 가지 |
+| Chromium 79 이하 | 위에 더해 화면용 core(`core_client`)의 `??`·`?.`(Chromium 80부터)가 문법 오류라 그 `<script>` 전체가 안 돈다. 이어서 화면 JS가 `ReferenceError: diag_ is not defined`로 멈춘다 | Chromium 74: `SyntaxError: Unexpected token ?` 두 번(공개 페이지 묶음, 이어 내장본), `diag_ is not defined` |
+| Chromium 87 이상(에뮬레이터 WebView 91, 아하 칠판·폰) | 정상 | 에뮬레이터 Android 11(API 30) 이미지의 WebView 91에서 대기 화면이 보였다 |
+
+누르기도 안 된 것은 화면 틀의 높이가 0이라 진단·연결 설정 단추까지 함께 잘렸기 때문이다.
+
+고친 것(같은 PR): `inset` → `top/right/bottom/left`, CSS `min()` → `width`+`max-width`, flex `gap`은 못 쓰는 WebView에서만 margin으로 대체, 화면용 core의 `??`·`?.`·`Object.hasOwn`을 풀어 씀. `tools/client-compat.mjs`(+시험)가 칠판이 실행하는 파일에서 Chromium 74보다 새 기능을 찾으면 `npm test`를 실패시킨다. 앱은 화면이 15초 안에 `pageReady`를 부르지 않으면 빈 화면 대신 `화면을 그리지 못했습니다` 안내(WebView 버전, 학년·반, [다시 시도]·[연결 설정])를 보이고, 진단·연결 설정 화면에 WebView 버전을 보인다.
+
+같은 날 아하 4K 칠판: 대기 화면 학급 표에서 다섯 글자 학교 이름이 `가나...`처럼 두 글자만 남고 잘렸다. 캔버스가 1920x1080 고정이라 해상도와 상관없이 왼쪽 칸(배치 A 640px)에서 날짜가 자리를 차지했다. 학교 이름이 잘리면 학교 이름 글자(30→26px)를 먼저 줄이고, 그다음 날짜를 `12월 31일 (목)`·`12.31 (목)`으로 줄인다(`BADGE_FIT_STEPS`). 학년 반 글자는 줄이지 않는다.
