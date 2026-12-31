@@ -36,12 +36,21 @@ const RELAY_OK = (url, options) => {
 
 // responses: { meal, schedule } 각각 객체, { code, body }, 또는 'throw'
 function env({ configured = true, responses = {}, now = NOW, ...opts } = {}) {
-  const r = { meal: MEAL_OK, schedule: SCHED_OK, school: SCHOOLS([SROW()]), timetable: TT_OK, relay: RELAY_OK, ...responses };
+  const r = { meal: MEAL_OK, schedule: SCHED_OK, school: SCHOOLS([SROW()]), timetable: TT_OK, relay: RELAY_OK, year: NO_DATA, ...responses };
   const props = { BOARD_TOKEN_HASH: HASH, ...(configured ? { NEIS_API_KEY: KEY, NEIS_OFFICE_CODE: OFFICE, NEIS_SCHOOL_CODE: SCHOOL } : {}), ...(opts.props ?? {}) };
   const t = setup({
     ...opts,
     props,
     fetchHandler: (url, options) => {
+      // 연간 학사일정(D-day 방울, 끝 날짜가 오늘 + 200일)은 따로 센다: 아래 시험들의 NEIS 요청 수는 급식·일정·시간표만 본다
+      if (isYearUrl(url)) {
+        t.fetched.pop();
+        t.fetchOptions.pop();
+        t.yearFetched.push(url);
+        const y = typeof t.responses.year === 'function' ? t.responses.year(url) : t.responses.year;
+        if (y === 'throw') throw new Error('실패 ' + url);
+        return y && y.code !== undefined ? y : { code: 200, body: y };
+      }
       const which = url.startsWith('https://script.google.com/') ? 'relay' : url.includes('mealServiceDietInfo') ? 'meal' : url.includes('schoolInfo') ? 'school' : url.includes('Timetable') ? 'timetable' : 'schedule';
       const raw = t.responses[which];
       const x = typeof raw === 'function' ? raw(url, options) : raw;
@@ -50,9 +59,11 @@ function env({ configured = true, responses = {}, now = NOW, ...opts } = {}) {
     },
   });
   t.responses = r;
+  t.yearFetched = [];
   t.clock = { now };
   return t;
 }
+const isYearUrl = (url) => url.includes('SchoolSchedule') && (new URL(url).searchParams.get('AA_TO_YMD') || '') >= '20270301';
 function open(opts) {
   const t = env(opts);
   t.sandbox.__clock = t.clock;
@@ -205,7 +216,8 @@ test('키와 학교 코드는 보드 응답·로그·마지막 성공값·캐시
 
 test('보드 응답에 학생 정보 자리가 없다 (키는 info, meals, events, timetable뿐, 그리고 버전 확인용 apiVersion)', () => {
   const res = open().info();
-  assert.deepEqual(Object.keys(res).sort(), ['apiVersion', 'configured', 'info', 'ok']);
+  assert.deepEqual(Object.keys(res).sort(), ['apiVersion', 'configured', 'info', 'ok', 'yearEvents']);
+  assert.deepEqual(res.yearEvents, [], '연간 학사일정은 행사 이름과 날짜뿐 (여기서는 비어 있다)');
   assert.deepEqual(Object.keys(res.info).sort(), ['events', 'meals', 'timetable', 'ymd']);
 });
 
@@ -984,4 +996,86 @@ test('`NEIS 설정 지우기`를 했으면 boardInfo가 등록한 학교로 다�
   t.run('menuNeisSetup()');
   assert.equal(t.props.SCHOOL_INFO_OFF, undefined);
   assert.equal(t.info().configured, true);
+});
+
+// ---- 연간 학사일정: D-day 방울 쪽 (2026-12-31 결정, docs/design-board-pages.md 3장) ----
+// 가상의 한 해: 토요휴업일(버림), 여러 날 이어지는 방학(한 덩어리), 하루짜리 행사들
+const YEAR_ROWS = (() => {
+  const rows = [];
+  const add = (ymd, name) => rows.push({ AA_YMD: ymd, EVENT_NM: name });
+  add('20261212', '토요휴업일'); add('20261219', '토요휴업일'); add('20261226', '토요휴업일');
+  add('20261218', '가명 체육대회');
+  for (const d of ['20261228', '20261229', '20261230', '20261231', '20270104', '20270105']) add(d, '가명 겨울방학');
+  add('20270106', '가명 종업식'); add('20270302', '가명 입학식'); add('20270427', '가명 중간고사');
+  add('20270311', '가명 학부모총회'); add('20270320', '가명 과학의 날'); add('20270401', '가명 식목 행사'); add('20270505', '가명 어린이날'); add('20270515', '가명 스승의 날');
+  return rows.sort((a, b) => (a.AA_YMD < b.AA_YMD ? -1 : 1));
+})();
+const yearCalls = (t) => t.yearFetched.map((u) => new URL(u).searchParams);
+
+test('연간 학사일정(키 없음): boardInfo가 NEIS를 새로 받을 때 3번까지 이어 받고, 정리 작업이 끝까지 모은다', () => {
+  const t = open({ ...SCHOOL_ONLY, responses: { year: keylessSchedule(YEAR_ROWS) } });
+  const first = t.info();
+  assert.equal(t.yearFetched.length, 3, 'boardInfo는 3번까지만 (호출을 오래 막지 않게)');
+  assert.deepEqual(yearCalls(t).map((q) => q.get('AA_FROM_YMD')), [TODAY, '20261228', '20270104'], '잘린 마지막 날짜부터 다시');
+  assert.ok(yearCalls(t).every((q) => q.get('AA_TO_YMD') === '20270628' && !q.has('KEY')));
+  const mid = t.info();
+  assert.deepEqual(first.yearEvents, mid.yearEvents, '받은 만큼 이번 응답에 바로 실린다');
+  assert.deepEqual(mid.yearEvents.map((e) => e.title), ['가명 체육대회', '가명 겨울방학', '가명 종업식', '가명 입학식'], '받은 날짜까지만 (토요휴업일은 버림)');
+  assert.equal(t.yearFetched.length, 3, '캐시가 있으면 더 받지 않는다');
+  t.run('cleanupCalls()');
+  const done = t.info();
+  assert.deepEqual(done.yearEvents.map((e) => e.title), ['가명 체육대회', '가명 겨울방학', '가명 종업식', '가명 입학식', '가명 학부모총회', '가명 과학의 날', '가명 식목 행사', '가명 중간고사', '가명 어린이날', '가명 스승의 날']);
+  assert.deepEqual(done.yearEvents[1], { ymd: '20261228', end: '20270105', title: '가명 겨울방학' }, '방학은 한 덩어리');
+  assert.deepEqual(yearCalls(t).map((q) => q.get('AA_FROM_YMD')).slice(3), ['20270311', '20270505'], '정리 작업이 이어 받는다');
+  const n = t.yearFetched.length;
+  t.run('cleanupCalls()');
+  assert.equal(t.yearFetched.length, n, '오늘 다 모았으면 다시 부르지 않는다');
+  assert.ok(Buffer.byteLength(t.props.NEIS_YEAR, 'utf8') <= 8500);
+  for (const secret of [OFFICE, TOKEN]) assert.ok(!t.props.NEIS_YEAR.includes(secret));
+});
+
+test('연간 학사일정(키 있음): 200일 범위를 1000행으로 한 번에 받는다', () => {
+  const t = open({ responses: { year: keylessSchedule(YEAR_ROWS) } });
+  t.info();
+  assert.equal(t.yearFetched.length, 1);
+  const q = yearCalls(t)[0];
+  assert.equal(q.get('pSize'), '1000');
+  assert.equal(q.get('AA_FROM_YMD'), TODAY);
+  assert.equal(q.get('AA_TO_YMD'), '20270628');
+  assert.equal(t.info().yearEvents.length, 10);
+});
+
+test('연간 학사일정: 날이 바뀌면 다시 모으고, 그동안은 앞서 모은 것을 보인다. 지난 일정은 빠진다', () => {
+  const t = open({ responses: { year: keylessSchedule(YEAR_ROWS) } });
+  t.info();
+  t.clock.now = '2026-12-20T01:00:00.000Z'; // 한국 시간 12월 20일
+  t.responses.year = 'throw';
+  const res = t.info();
+  assert.equal(t.yearFetched.length, 2, '날이 바뀌어 다시 부른다');
+  assert.equal(res.info.meals.status, 'ok', '연간 일정이 실패해도 급식·일정은 그대로');
+  assert.deepEqual(t.info().yearEvents.map((e) => e.title).slice(0, 3), ['가명 겨울방학', '가명 종업식', '가명 입학식'], '앞서 모은 것(지난 체육대회 빼고)');
+  assert.equal(t.info().yearEvents.length, 9);
+});
+
+test('연간 학사일정: 학교를 지우면(NEIS 설정 지우기) 모은 것도 지운다. NEIS 설정이 없으면 칸이 없다', () => {
+  const t = open({ responses: { year: keylessSchedule(YEAR_ROWS) }, answers: { 'NEIS 설정을 지울까요?': 'YES' } });
+  t.info();
+  assert.ok(t.props.NEIS_YEAR);
+  t.run('menuNeisClear()');
+  assert.equal(t.props.NEIS_YEAR, undefined);
+  const off = open({ configured: false });
+  assert.equal(off.info().yearEvents, undefined);
+  off.run('cleanupCalls()');
+  assert.equal(off.yearFetched.length, 0, '학교가 없으면 정리 작업도 부르지 않는다');
+});
+
+test('연간 학사일정: 정리 작업이 이미 모으는 중이면(캐시 표시) 겹쳐 돌지 않는다', () => {
+  const t = open({ ...SCHOOL_ONLY, responses: { year: keylessSchedule(YEAR_ROWS) } });
+  t.cache.NEIS_YEAR_BUSY = '1';
+  t.run('cleanupCalls()');
+  assert.equal(t.yearFetched.length, 0);
+  delete t.cache.NEIS_YEAR_BUSY;
+  t.run('cleanupCalls()');
+  assert.ok(t.yearFetched.length > 0);
+  assert.equal(t.cache.NEIS_YEAR_BUSY, undefined, '끝나면 표시를 지운다');
 });

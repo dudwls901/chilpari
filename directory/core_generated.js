@@ -308,8 +308,9 @@ function buildMealUrl(cfg, ymd) {
   return `${NEIS_BASE}mealServiceDietInfo?${query({ ...keyPart(cfg.key), Type: 'json', pIndex: 1, pSize: 10, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, MLSV_YMD: ymd })}`;
 }
 
-function buildScheduleUrl(cfg, fromYmd, toYmd) {
-  return `${NEIS_BASE}SchoolSchedule?${query({ ...keyPart(cfg.key), Type: 'json', pIndex: 1, pSize: 100, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, AA_FROM_YMD: fromYmd, AA_TO_YMD: toYmd })}`;
+// pSize: 한 번에 받을 행 수(기본 100). 연간 학사일정(core/year-events.js)은 키가 있을 때 1000으로 한 번에 받는다(NEIS 상한)
+function buildScheduleUrl(cfg, fromYmd, toYmd, pSize = 100) {
+  return `${NEIS_BASE}SchoolSchedule?${query({ ...keyPart(cfg.key), Type: 'json', pIndex: 1, pSize, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, AA_FROM_YMD: fromYmd, AA_TO_YMD: toYmd })}`;
 }
 
 // 학교급 글자(SCHUL_KND_SC_NM)에 맞는 시간표 주소 이름. 지원하지 않는 학교급이면 null.

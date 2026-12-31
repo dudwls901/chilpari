@@ -415,6 +415,125 @@ function boardBells(stored) { // stored: 저장 글자
 return { MIN_PERIODS, MAX_PERIODS, DEFAULT_PARAMS, STORE_VERSION, MAX_STORED_CHARS, normalizeHm, hmToMin, minToHm, checkParams, computeSchedule, validateSchedule, readParams, serializeBells, parseStored, boardBells };
 })();
 
+const boardPages_ = (() => {
+// 칠판 대기 화면의 쪽(페이지) 넘기기 (2026-12-31 사용자 결정, docs/design-board-pages.md).
+// 쪽은 왼쪽부터 [시험 시간표] ← [대기(메인)] → [D-day 방울]. 내용이 없는 쪽은 빠진다(시험 시간표가 없거나 지났을 때, 다가오는 학사일정이 없을 때).
+// 화면(server/BoardPage.html)은 이 결과대로 그리기만 한다. 시계·DOM에 의존하지 않는다.
+//
+// 규칙
+// - 집(home)은 늘 대기 화면이다. 다른 쪽에서 RETURN_MS 동안 아무도 만지지 않으면 대기 화면으로 돌아온다.
+// - 호출이 오면 어느 쪽이든 호출 화면이 덮고, 호출이 닫히면 대기 화면으로 돌아온다(화면이 goHome을 부른다).
+// - 넘기기는 가장자리 손잡이 단추, 아래 점(쪽 이름) 단추, 화면을 가로로 끌기(스와이프) 세 가지다.
+// - 끌기는 방울·시간표 카드·단추 위에서 시작하면 쪽 넘기기로 보지 않는다(화면이 시작 자리를 가린다). 여기서는 움직인 거리만 본다.
+
+const PAGE_ORDER = Object.freeze(['exam', 'main', 'dday']);
+const HOME = 'main';
+const PAGE_LABELS = Object.freeze({ exam: '시험', main: '대기', dday: 'D-day' });
+const RETURN_MS = 120000; // 2분 동안 만지지 않으면 대기 화면으로
+const DRAG_START_PX = 14; // 이만큼 움직여야 끌기로 가른다 (그 전에는 누르기일 수 있다)
+const DRAG_RATIO = 1.5; // 가로가 세로의 이 배보다 커야 가로 끌기
+const FLIP_FRACTION = 0.22; // 화면 폭의 이 비율 넘게 끌면 넘긴다
+const FLIP_SPEED = 0.6; // 또는 이 속도(px/ms, 화면 좌표) 넘게 튕기면 넘긴다 (짧게 튕겨도 넘어가게)
+const FLIP_MIN_PX = 40; // 튕기기라도 이만큼은 움직여야 한다 (떨림으로 넘어가지 않게)
+
+// 보일 쪽 목록 (왼쪽부터). hasExam: 지나지 않은 시험 시간표가 있나, hasDday: 다가오는 학사일정이 있나
+function availablePages({ hasExam, hasDday } = {}) {
+  return PAGE_ORDER.filter((p) => p === HOME || (p === 'exam' && hasExam === true) || (p === 'dday' && hasDday === true));
+}
+
+const isPage = (p) => typeof p === 'string' && PAGE_ORDER.includes(p);
+
+// 처음 상태. now: 기기 시계(ms)
+function createNav(now) {
+  return { page: HOME, actAt: typeof now === 'number' && Number.isFinite(now) ? now : 0 };
+}
+
+// 지금 쪽이 목록에 없으면(시험이 지났거나 지워짐) 대기 화면으로
+function normalizeNav(state, pages) {
+  const s = state && isPage(state.page) ? state : createNav(0);
+  return Array.isArray(pages) && pages.includes(s.page) ? s : { page: HOME, actAt: s.actAt };
+}
+
+// 이웃 쪽 { left, right } (없으면 null)
+function neighbors(pages, page) {
+  const list = Array.isArray(pages) ? pages : [HOME];
+  const i = list.indexOf(page);
+  if (i < 0) return { left: null, right: null };
+  return { left: i > 0 ? list[i - 1] : null, right: i < list.length - 1 ? list[i + 1] : null };
+}
+
+// 그 쪽으로 간다(만진 것으로 센다). 목록에 없는 쪽이면 그대로
+function goTo(state, pages, page, now) {
+  const s = normalizeNav(state, pages);
+  if (!Array.isArray(pages) || !pages.includes(page)) return { page: s.page, actAt: now };
+  return { page, actAt: now };
+}
+
+// 옆으로 한 칸. dir: -1(왼쪽 쪽으로) | 1(오른쪽 쪽으로). 끝이면 그대로(만진 것으로는 센다)
+function stepPage(state, pages, dir, now) {
+  const s = normalizeNav(state, pages);
+  const n = neighbors(pages, s.page);
+  const to = dir < 0 ? n.left : dir > 0 ? n.right : null;
+  return { page: to || s.page, actAt: now };
+}
+
+// 화면을 만졌다: 돌아가기 시간을 새로 센다
+function touch(state, now) {
+  return { page: state && isPage(state.page) ? state.page : HOME, actAt: now };
+}
+
+// 호출이 닫혔을 때·새로 시작할 때: 대기 화면으로
+function goHome(state, now) {
+  return { page: HOME, actAt: typeof now === 'number' ? now : state && state.actAt ? state.actAt : 0 };
+}
+
+// 시계가 1초마다 부른다: 대기 화면이 아닌 쪽에서 RETURN_MS 동안 만지지 않았으면 대기 화면으로
+function autoReturn(state, now) {
+  if (!state || state.page === HOME) return state;
+  return now - state.actAt >= RETURN_MS ? { page: HOME, actAt: now } : state;
+}
+
+// 아래 점(쪽 이름) 줄: [{ page, label, on }]
+function dots(pages, page) {
+  return (Array.isArray(pages) ? pages : [HOME]).map((p) => ({ page: p, label: PAGE_LABELS[p], on: p === page }));
+}
+
+// 손잡이 단추: { left: { page, label } | null, right: … }
+function handles(pages, page) {
+  const n = neighbors(pages, page);
+  const one = (p) => (p ? { page: p, label: PAGE_LABELS[p] } : null);
+  return { left: one(n.left), right: one(n.right) };
+}
+
+// 누른 뒤 움직인 거리로 끌기를 가른다: 'pending'(아직 모름) | 'h'(가로: 쪽 넘기기) | 'v'(세로: 쪽 넘기기 아님)
+function classifyDrag(dx, dy) {
+  const ax = Math.abs(dx);
+  const ay = Math.abs(dy);
+  if (ax < DRAG_START_PX && ay < DRAG_START_PX) return 'pending';
+  return ax > ay * DRAG_RATIO ? 'h' : 'v';
+}
+
+// 끌기를 놓았을 때 넘길 방향. dx: 손가락이 움직인 가로 거리(오른쪽 +), ms: 끈 시간, width: 화면 폭(같은 좌표)
+// 손가락을 왼쪽으로 끌면(dx < 0) 오른쪽 쪽이 들어온다(1). 돌려줌: -1 | 0 | 1
+function releaseDir(dx, ms, width) {
+  if (!Number.isFinite(dx) || !(width > 0)) return 0;
+  const speed = ms > 0 ? Math.abs(dx) / ms : 0;
+  const far = Math.abs(dx) >= width * FLIP_FRACTION;
+  const flick = Math.abs(dx) >= FLIP_MIN_PX && speed >= FLIP_SPEED;
+  if (!far && !flick) return 0;
+  return dx < 0 ? 1 : -1;
+}
+
+// 끄는 동안 쪽 묶음의 가로 위치(px). 끝 쪽에서 더 나갈 곳이 없으면 1/3만 따라간다(고무줄)
+function dragOffset(pages, page, dx) {
+  const n = neighbors(pages, page);
+  if ((dx > 0 && !n.left) || (dx < 0 && !n.right)) return dx / 3;
+  return dx;
+}
+
+return { PAGE_ORDER, HOME, PAGE_LABELS, RETURN_MS, DRAG_START_PX, DRAG_RATIO, FLIP_FRACTION, FLIP_SPEED, FLIP_MIN_PX, availablePages, createNav, normalizeNav, neighbors, goTo, stepPage, touch, goHome, autoReturn, dots, handles, classifyDrag, releaseDir, dragOffset };
+})();
+
 const token_ = (() => {
 // 보드 토큰과 연결 코드 (docs/spec-poc1.md 5-2, 5-4). 해시 함수는 인자로 받는다(환경에 의존하지 않기 위해).
 // 토큰 평문은 저장하지 않는다. 저장하는 것은 해시뿐이다.
@@ -1654,8 +1773,9 @@ function buildMealUrl(cfg, ymd) {
   return `${NEIS_BASE}mealServiceDietInfo?${query({ ...keyPart(cfg.key), Type: 'json', pIndex: 1, pSize: 10, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, MLSV_YMD: ymd })}`;
 }
 
-function buildScheduleUrl(cfg, fromYmd, toYmd) {
-  return `${NEIS_BASE}SchoolSchedule?${query({ ...keyPart(cfg.key), Type: 'json', pIndex: 1, pSize: 100, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, AA_FROM_YMD: fromYmd, AA_TO_YMD: toYmd })}`;
+// pSize: 한 번에 받을 행 수(기본 100). 연간 학사일정(core/year-events.js)은 키가 있을 때 1000으로 한 번에 받는다(NEIS 상한)
+function buildScheduleUrl(cfg, fromYmd, toYmd, pSize = 100) {
+  return `${NEIS_BASE}SchoolSchedule?${query({ ...keyPart(cfg.key), Type: 'json', pIndex: 1, pSize, ATPT_OFCDC_SC_CODE: cfg.office, SD_SCHUL_CODE: cfg.school, AA_FROM_YMD: fromYmd, AA_TO_YMD: toYmd })}`;
 }
 
 // 학교급 글자(SCHUL_KND_SC_NM)에 맞는 시간표 주소 이름. 지원하지 않는 학교급이면 null.
@@ -2454,6 +2574,191 @@ function eventItems(info, todayYmd) {
 }
 
 return { parseBells, lunchAfter, currentPeriod, todaySubjects, todayPlan, dateParts, nowCard, periodCards, sizeClass, nowSizeClass, callSize, mealView, EVENT_DAYS, EVENT_MAX, eventItems };
+})();
+
+const bubblePhysics_ = (() => {
+// D-day 방울의 움직임 (2026-12-31 사용자 결정, docs/design-board-pages.md 3장). 시계·DOM 없이 좌표만 다룬다.
+// - 방울은 천천히 떠다니고(약한 흐름), 벽과 서로에 부딪혀 튕긴다(탄성 충돌, 면적을 무게로).
+// - 끌면 손가락을 따라가고, 놓으면 끈 속도로 던져진다. 끄는 방울은 다른 방울을 밀지만 밀리지 않는다.
+// - 크게(중요 표시)는 반지름 1.5배로 천천히 커진다.
+// 화면은 매 그림마다 stepWorld를 부르고 body의 x·y·r로 그린다. 성능을 위해 body를 그 자리에서 고친다(같은 world를 돌려준다).
+// 모션 줄이기(prefers-reduced-motion)면 화면이 drift: false로 불러 떠다니지 않고, 끌 때만 겹침을 푼다.
+
+const BIG_SCALE = 1.5;
+const MAX_SPEED = 170; // px/초
+const DRIFT = 7; // 흐름 세기 (px/초²)
+const DAMPING = 0.995; // 매 걸음 속도 감쇠
+const RESTITUTION = 0.9; // 부딪힘 탄성 (1 = 완전 탄성)
+const THROW_SCALE = 0.5; // 놓을 때 끈 속도의 이 비율로 던진다
+const MAX_DT = 0.04; // 한 걸음 최대 시간(초): 탭이 숨었다 돌아와도 튀지 않게
+
+// items: [{ key, r }] (year-events bubbleItems), bigKeys: 중요 표시 key 목록, box: { w, h, top, bottom } (캔버스 px)
+// 처음 자리는 고정된 규칙(가까운 일정이 가운데 쪽)으로 정해 매번 같다. 처음 속도도 key에서 정한다.
+function createWorld(items, bigKeys, box) {
+  const b = { w: box.w, h: box.h, top: box.top || 0, bottom: box.bottom || box.h };
+  const list = Array.isArray(items) ? items : [];
+  const big = Array.isArray(bigKeys) ? bigKeys : [];
+  const cols = Math.max(1, Math.ceil(Math.sqrt(list.length * (b.w / Math.max(1, b.bottom - b.top)))));
+  const rows = Math.max(1, Math.ceil(list.length / cols));
+  const cw = b.w / cols;
+  const ch = (b.bottom - b.top) / rows;
+  const bodies = list.map((it, i) => {
+    const h = hash(it.key);
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const isBig = big.indexOf(it.key) >= 0;
+    const r = it.r * (isBig ? BIG_SCALE : 1);
+    return {
+      key: it.key,
+      base: it.r,
+      r,
+      big: isBig,
+      x: clamp(cw * (col + 0.5) + ((h % 41) - 20), r, b.w - r),
+      y: clamp(b.top + ch * (row + 0.5) + (((h >> 6) % 31) - 15), b.top + r, b.bottom - r),
+      vx: (((h >> 3) % 23) - 11) * 3,
+      vy: (((h >> 9) % 19) - 9) * 3,
+      seed: (h % 97) / 10,
+    };
+  });
+  return { box: b, bodies, drag: null };
+}
+
+function clamp(v, lo, hi) {
+  return hi < lo ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, v));
+}
+
+// 짧은 글자 해시 (정해진 값, 보안용 아님)
+function hash(s) {
+  let h = 2166136261;
+  const t = String(s);
+  for (let i = 0; i < t.length; i++) {
+    h ^= t.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h;
+}
+
+function findBody(world, key) {
+  for (let i = 0; i < world.bodies.length; i++) if (world.bodies[i].key === key) return world.bodies[i];
+  return null;
+}
+
+// 한 걸음. dt: 초, opts: { drift: 떠다니기(기본 true) }
+function stepWorld(world, dt, opts) {
+  const drift = !opts || opts.drift !== false;
+  const d = Math.max(0, Math.min(MAX_DT, Number(dt) || 0));
+  const b = world.box;
+  const s = world.bodies;
+  const dragKey = world.drag ? world.drag.key : null;
+  for (let i = 0; i < s.length; i++) {
+    const a = s[i];
+    const target = a.base * (a.big ? BIG_SCALE : 1);
+    a.r += (target - a.r) * Math.min(1, d * 8);
+    if (a.key === dragKey) continue;
+    if (drift) {
+      a.vx += Math.sin(a.seed * 1.7 + a.y * 0.01) * DRIFT * d;
+      a.vy += Math.cos(a.seed * 2.3 + a.x * 0.01) * DRIFT * d;
+      a.vx *= DAMPING;
+      a.vy *= DAMPING;
+    } else {
+      a.vx = 0;
+      a.vy = 0;
+    }
+    const sp = Math.sqrt(a.vx * a.vx + a.vy * a.vy);
+    if (sp > MAX_SPEED) { a.vx *= MAX_SPEED / sp; a.vy *= MAX_SPEED / sp; }
+    a.x += a.vx * d;
+    a.y += a.vy * d;
+    keepInside(a, b);
+  }
+  // 겹침 풀기와 탄성 충돌
+  for (let i = 0; i < s.length; i++) {
+    for (let j = i + 1; j < s.length; j++) {
+      const a = s[i];
+      const c = s[j];
+      const dx = c.x - a.x;
+      const dy = c.y - a.y;
+      const dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
+      const min = a.r + c.r;
+      if (dist >= min) continue;
+      const nx = dx / dist;
+      const ny = dy / dist;
+      const over = min - dist;
+      const ad = a.key === dragKey;
+      const cd = c.key === dragKey;
+      const ma = a.r * a.r;
+      const mc = c.r * c.r;
+      const wa = cd ? 1 : ad ? 0 : mc / (ma + mc);
+      const wc = ad ? 1 : cd ? 0 : ma / (ma + mc);
+      a.x -= nx * over * wa; a.y -= ny * over * wa;
+      c.x += nx * over * wc; c.y += ny * over * wc;
+      const rel = (c.vx - a.vx) * nx + (c.vy - a.vy) * ny;
+      if (rel < 0 && drift) {
+        const k = (-(1 + RESTITUTION) * rel) / (1 / ma + 1 / mc);
+        if (!ad) { a.vx -= (k / ma) * nx; a.vy -= (k / ma) * ny; }
+        if (!cd) { c.vx += (k / mc) * nx; c.vy += (k / mc) * ny; }
+      }
+      if (!ad) keepInside(a, b);
+      if (!cd) keepInside(c, b);
+    }
+  }
+  return world;
+}
+
+function keepInside(a, b) {
+  if (a.x < a.r) { a.x = a.r; a.vx = Math.abs(a.vx); }
+  if (a.x > b.w - a.r) { a.x = b.w - a.r; a.vx = -Math.abs(a.vx); }
+  if (a.y < b.top + a.r) { a.y = b.top + a.r; a.vy = Math.abs(a.vy); }
+  if (a.y > b.bottom - a.r) { a.y = b.bottom - a.r; a.vy = -Math.abs(a.vy); }
+}
+
+// 끌기 시작. x·y: 캔버스 좌표, t: ms
+function grab(world, key, x, y, t) {
+  const a = findBody(world, key);
+  if (!a) return world;
+  world.drag = { key, ox: a.x - x, oy: a.y - y, lx: x, ly: y, lt: t, vx: 0, vy: 0 };
+  a.vx = 0;
+  a.vy = 0;
+  return world;
+}
+
+// 끄는 중: 손가락을 따라간다(잡은 자리 그대로). 속도는 최근 움직임에서 센다
+function dragTo(world, x, y, t) {
+  const g = world.drag;
+  const a = g ? findBody(world, g.key) : null;
+  if (!a) return world;
+  const dt = Math.max(8, t - g.lt) / 1000;
+  g.vx = (x - g.lx) / dt;
+  g.vy = (y - g.ly) / dt;
+  g.lx = x; g.ly = y; g.lt = t;
+  a.x = x + g.ox;
+  a.y = y + g.oy;
+  keepInside(a, world.box);
+  return world;
+}
+
+// 놓기: 끈 속도의 일부로 던진다
+function release(world) {
+  const g = world.drag;
+  const a = g ? findBody(world, g.key) : null;
+  world.drag = null;
+  if (!a) return world;
+  a.vx = g.vx * THROW_SCALE;
+  a.vy = g.vy * THROW_SCALE;
+  const sp = Math.sqrt(a.vx * a.vx + a.vy * a.vy);
+  if (sp > MAX_SPEED * 2) { a.vx *= (MAX_SPEED * 2) / sp; a.vy *= (MAX_SPEED * 2) / sp; }
+  return world;
+}
+
+// 중요 표시를 켜고 끈다 (반지름은 stepWorld가 천천히 맞춘다. now: true면 바로)
+function setBig(world, key, big, now) {
+  const a = findBody(world, key);
+  if (!a) return world;
+  a.big = !!big;
+  if (now) a.r = a.base * (a.big ? BIG_SCALE : 1);
+  return world;
+}
+
+return { BIG_SCALE, MAX_SPEED, DRIFT, DAMPING, RESTITUTION, THROW_SCALE, MAX_DT, createWorld, findBody, stepWorld, grab, dragTo, release, setBig };
 })();
 
 const call_ = (() => {
@@ -3651,6 +3956,74 @@ function parseDelimited(text) {
 return { CSV_LIMITS, decodeBytes, parseDelimited };
 })();
 
+const dayBar_ = (() => {
+// 대기 화면 맨 위 "오늘 하루" 진행 막대 (2026-12-31 사용자 결정, docs/design-board-pages.md 4장).
+// 사용자 원문: "최상단에는 그냥 오늘 시작 시간부터 집에가는시간까지 막대바로 진행률을 표시".
+// 시작 = 1교시 시작, 끝 = 오늘 마지막 교시 끝(하교). 칸은 수업·쉬는 시간·점심으로 나누고, 길이는 분에 비례한다.
+// 종 시간(boardInfo.bells, 시트 메뉴 `교시 시간 설정`)이 없거나 오늘 수업이 없으면(주말·방학) null: 막대를 숨긴다.
+const { parseBells } = boardView_;
+
+const hm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
+
+// 남은 분 → '5시간 10분' | '40분' | '1시간'
+function durationText(min) {
+  const m = Math.max(0, Math.ceil(min));
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  if (h === 0) return `${r}분`;
+  return r === 0 ? `${h}시간` : `${h}시간 ${r}분`;
+}
+
+// 오늘의 칸들: [{ kind: 'class'|'break'|'lunch', start, end }] (분). count: 오늘 수업이 있는 교시 수
+function daySegments(bells, count) {
+  const b = parseBells(bells);
+  if (!b || !Number.isInteger(count) || count < 1) return null;
+  const ps = b.periods.slice(0, Math.min(count, b.periods.length));
+  const out = [];
+  for (let i = 0; i < ps.length; i++) {
+    out.push({ kind: 'class', start: ps[i].start, end: ps[i].end });
+    if (i === ps.length - 1) break;
+    const gs = ps[i].end;
+    const ge = ps[i + 1].start;
+    if (ge <= gs) continue;
+    const l = b.lunch;
+    if (l && l.start < ge && l.end > gs) {
+      // 점심이 이 쉬는 틈과 겹친다: 앞 쉬는 시간 · 점심 · 뒤 쉬는 시간으로 나눈다(겹치는 만큼만 점심)
+      const ls = Math.max(gs, l.start);
+      const le = Math.min(ge, l.end);
+      if (ls > gs) out.push({ kind: 'break', start: gs, end: ls });
+      out.push({ kind: 'lunch', start: ls, end: le });
+      if (ge > le) out.push({ kind: 'break', start: le, end: ge });
+    } else {
+      out.push({ kind: 'break', start: gs, end: ge });
+    }
+  }
+  return out;
+}
+
+// 막대 하나의 모양. input: { bells, count (todayPlan의 교시 수), nowMin (하루 중 분, 소수 가능) }
+// 돌려줌: null(숨김) 또는 { pct (0~100 정수), startText, endText, phase: 'before'|'day'|'after', label, rem,
+//   segments: [{ kind, weight (분), fill (0~1) }] }
+function dayBar({ bells, count, nowMin }) {
+  const segs = daySegments(bells, count);
+  if (!segs || segs.length === 0 || typeof nowMin !== 'number' || !Number.isFinite(nowMin)) return null;
+  const start = segs[0].start;
+  const end = segs[segs.length - 1].end;
+  const total = end - start;
+  if (!(total > 0)) return null;
+  const t = Math.min(Math.max(nowMin, start), end);
+  const pct = Math.floor(((t - start) / total) * 100);
+  const segments = segs.map((s) => ({ kind: s.kind, weight: s.end - s.start, fill: Math.min(1, Math.max(0, (t - s.start) / (s.end - s.start))) }));
+  let phase = 'day';
+  let rem = `하교까지 ${durationText(end - nowMin)}`;
+  if (nowMin < start) { phase = 'before'; rem = `시작까지 ${durationText(start - nowMin)}`; }
+  else if (nowMin >= end) { phase = 'after'; rem = '오늘 수업 끝 · 하교'; }
+  return { pct, startText: hm(start), endText: hm(end), phase, label: `오늘 하루 ${pct}%`, rem, segments };
+}
+
+return { durationText, daySegments, dayBar };
+})();
+
 const version_ = (() => {
 // 버전 맞추기 0단계 (docs/design-auto-update.md 6장·7장, docs/decisions.md `화면 코드 업데이트`).
 // 서버·화면이 서로 버전을 알고, 맞지 않으면 사람에게 알린다. 새로 믿을 것도, 관리자가 할 일도 없다.
@@ -3995,6 +4368,243 @@ function readCandidates(res) {
 }
 
 return { LISTCHECK_PREFIX, LISTCHECK_NONCE_SEC, SEARCH_MIN, SEARCH_MAX, SEARCH_LIMIT, isWebAppUrl, isNonce, isSecret, isSchoolCode, makeNonce, makeSecret, listcheckUrl, listcheckReply, isListcheckOk, normalizeSearchQuery, directoryNotice, schoolLabel, registerConfirmText, readCandidates };
+})();
+
+const examTimetable_ = (() => {
+// 시험 시간표 (2026-12-31 사용자 결정, docs/design-board-pages.md 2장). 칠판 대기 화면 왼쪽 쪽에 보인다.
+// - 교사용 웹에서 교사 누구나 학년별로 넣는다: 시험 이름(선택), 날짜마다 교시·과목·시작·끝 시각.
+// - 저장은 학교 서버 Script Properties 학년별 키 하나(EXAM_<학년>, JSON). 학생 정보는 없다. 공지 함수(saveNotices의 exam·unexam,
+//   listNotices의 exams)와 boardInfo의 exam으로 오가서 공개 함수 수는 13개 그대로다.
+// - 마지막 날이 지나면 칠판에서 사라지고(쪽이 빠진다) 정리 작업이 키를 지운다.
+// 서버(server/Exam.js)와 교사용 웹·칠판 화면이 같은 검사·모양을 쓴다.
+const { cleanNoticeText } = notice_;
+const { addDaysYmd, daysBetween } = neis_;
+
+const KEY_PREFIX = 'EXAM_';
+const MAX_GRADE = 6;
+const MAX_DAYS = 10; // 시험 날짜 수 상한
+const MAX_ITEMS = 8; // 하루 시험 수 상한
+const MAX_PERIOD = 12;
+const SUBJECT_MAX = 20;
+const TITLE_MAX = 20;
+const MAX_AHEAD_DAYS = 366; // 오늘부터 이만큼 뒤 날짜까지 넣을 수 있다
+const BOARD_DAYS = 5; // 칠판 한 화면에 보이는 날짜 수
+const DEFAULT_MINUTES = 45; // 교사용 웹에서 줄을 더할 때 미리 채우는 시험 길이
+const DEFAULT_BREAK = 15; // 와 다음 시험까지의 쉬는 시간
+
+const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+const isYmd = (s) => typeof s === 'string' && /^\d{8}$/.test(s);
+
+// 'YYYYMMDD' 또는 'YYYY-MM-DD'(날짜 입력칸 값) → 'YYYYMMDD'. 달력에 없는 날이면 null
+function normalizeYmd(v) {
+  const m = typeof v === 'string' ? /^(\d{4})-?(\d{2})-?(\d{2})$/.exec(v.trim()) : null;
+  if (!m) return null;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  if (d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) return null;
+  return m[1] + m[2] + m[3];
+}
+
+// 'H:MM'·'HH:MM' → 분. 아니면 null
+function hmToMin(v) {
+  const m = typeof v === 'string' ? /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(v.trim()) : null;
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+const minToHm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+const toInt = (v) => {
+  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
+  if (typeof v === 'string' && /^\d{1,3}$/.test(v.trim())) return Number(v.trim());
+  return null;
+};
+
+function dowOf(ymd) {
+  return DOW[new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8))).getUTCDay()];
+}
+const mdText = (ymd) => `${Number(ymd.slice(4, 6))}월 ${Number(ymd.slice(6, 8))}일`;
+const dayText = (ymd) => `${mdText(ymd)}(${dowOf(ymd)})`;
+
+// 시험 하나(한 교시)를 검사한다. 성공: { ok, item: { period, subject, start, end } }
+function checkItem(it) {
+  const r = it && typeof it === 'object' ? it : {};
+  const period = toInt(r.period);
+  if (period === null || period < 1 || period > MAX_PERIOD) return { ok: false, error: 'bad_exam_item' };
+  const subject = cleanNoticeText(r.subject);
+  if (subject === '') return { ok: false, error: 'bad_exam_item' };
+  if (subject.length > SUBJECT_MAX) return { ok: false, error: 'exam_too_long' };
+  const s = hmToMin(r.start);
+  const e = hmToMin(r.end);
+  if (s === null || e === null || e <= s) return { ok: false, error: 'bad_exam_time' };
+  return { ok: true, item: { period, subject, start: minToHm(s), end: minToHm(e) } };
+}
+
+// 교사용 웹의 저장 요청을 검사한다. req: { grade, title?, days: [{ ymd (또는 date), items: [{ period, subject, start, end }] }] }
+// 성공: { ok: true, value: { grade, title, days (날짜순, 시험은 시작 순) } }
+// 실패: { ok: false, error: 'bad_target' | 'bad_exam_day' | 'bad_exam_item' | 'bad_exam_time' | 'exam_too_long' | 'exam_past' | 'exam_too_far' }
+function validateExamRequest(req, todayYmd) {
+  const r = req && typeof req === 'object' ? req : {};
+  const grade = toInt(r.grade);
+  if (grade === null || grade < 1 || grade > MAX_GRADE) return { ok: false, error: 'bad_target' };
+  const title = cleanNoticeText(r.title);
+  if (title.length > TITLE_MAX) return { ok: false, error: 'exam_too_long' };
+  if (!Array.isArray(r.days) || r.days.length < 1 || r.days.length > MAX_DAYS) return { ok: false, error: 'bad_exam_day' };
+  const days = [];
+  const seen = {};
+  for (const d of r.days) {
+    const ymd = normalizeYmd(d && typeof d === 'object' ? (d.ymd !== undefined ? d.ymd : d.date) : null);
+    if (ymd === null || seen[ymd]) return { ok: false, error: 'bad_exam_day' };
+    seen[ymd] = true;
+    if (!Array.isArray(d.items) || d.items.length < 1 || d.items.length > MAX_ITEMS) return { ok: false, error: 'bad_exam_item' };
+    const items = [];
+    for (const it of d.items) {
+      const c = checkItem(it);
+      if (!c.ok) return c;
+      items.push(c.item);
+    }
+    items.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : a.period - b.period));
+    days.push({ ymd, items });
+  }
+  days.sort((a, b) => (a.ymd < b.ymd ? -1 : 1));
+  if (isYmd(todayYmd)) {
+    if (days[days.length - 1].ymd < todayYmd) return { ok: false, error: 'exam_past' };
+    if (days[days.length - 1].ymd > addDaysYmd(todayYmd, MAX_AHEAD_DAYS)) return { ok: false, error: 'exam_too_far' };
+  }
+  return { ok: true, value: { grade, title, days } };
+}
+
+// 지우기 요청: { grade } → { ok, grade } | { ok: false, error: 'bad_target' }
+function examTarget(req) {
+  const g = toInt(req && typeof req === 'object' ? req.grade : null);
+  return g === null || g < 1 || g > MAX_GRADE ? { ok: false, error: 'bad_target' } : { ok: true, grade: g };
+}
+
+const examKey = (grade) => `${KEY_PREFIX}${grade}`;
+function parseExamKey(key) {
+  const m = typeof key === 'string' ? /^EXAM_([1-9]\d?)$/.exec(key) : null;
+  if (!m) return null;
+  const g = Number(m[1]);
+  return g >= 1 && g <= MAX_GRADE ? g : null;
+}
+
+// 저장 모양: { v: 1, grade, title, days, savedAt }
+function makeStoredExam(value, nowMs) {
+  return { v: 1, grade: value.grade, title: value.title, days: value.days, savedAt: Math.floor(nowMs) };
+}
+const serializeExam = (exam) => JSON.stringify(exam);
+
+// 저장 글자·칠판이 받은 값을 읽는다(모양을 다시 검사한다). 틀리면 null
+function parseStoredExam(raw) {
+  let o = raw;
+  if (typeof raw === 'string') {
+    try { o = JSON.parse(raw); } catch (e) { return null; }
+  }
+  if (!o || typeof o !== 'object') return null;
+  const c = validateExamRequest({ grade: o.grade, title: typeof o.title === 'string' ? o.title : '', days: o.days }, null);
+  if (!c.ok) return null;
+  return { v: 1, grade: c.value.grade, title: c.value.title, days: c.value.days, savedAt: Number.isFinite(o.savedAt) ? o.savedAt : 0 };
+}
+
+const lastDay = (exam) => exam.days[exam.days.length - 1].ymd;
+const isActiveExam = (exam, todayYmd) => Boolean(exam) && isYmd(todayYmd) && lastDay(exam) >= todayYmd;
+
+// 칠판에 보낼 값: { grade, title, days } (지났으면 null)
+function boardExam(exam, todayYmd) {
+  return isActiveExam(exam, todayYmd) ? { grade: exam.grade, title: exam.title, days: exam.days } : null;
+}
+
+// 날짜 범위 글자: '12월 7일(월)~12월 9일(수)' 또는 하루면 '12월 7일(월)'
+function examRangeText(days) {
+  const a = days[0].ymd;
+  const b = days[days.length - 1].ymd;
+  return a === b ? dayText(a) : `${dayText(a)}~${dayText(b)}`;
+}
+
+// 교사용 웹 목록: entries [{ grade, exam }] → 지나지 않은 것, 학년 순 [{ grade, title, days, rangeText }]
+function listForTeacher(entries, todayYmd) {
+  return (Array.isArray(entries) ? entries : [])
+    .filter((e) => e && isActiveExam(e.exam, todayYmd))
+    .sort((a, b) => a.grade - b.grade)
+    .map((e) => ({ grade: e.grade, title: e.exam.title, days: e.exam.days, rangeText: examRangeText(e.exam.days) }));
+}
+
+// 교사용 웹에서 줄을 더할 때 미리 채울 값: 앞 줄 다음 교시, 끝 + 15분에 시작, 45분
+function nextItemDefaults(prev) {
+  const end = prev ? hmToMin(prev.end) : null;
+  const period = prev ? toInt(prev.period) : null;
+  const start = end === null ? 9 * 60 : Math.min(end + DEFAULT_BREAK, 23 * 60);
+  return { period: period === null ? 1 : Math.min(MAX_PERIOD, period + 1), subject: '', start: minToHm(start), end: minToHm(Math.min(start + DEFAULT_MINUTES, 23 * 60 + 59)) };
+}
+
+// ---------- 칠판 쪽 ----------
+
+// 칠판 왼쪽 쪽에 그릴 모양. exam: boardInfo의 exam(검사 전 값), todayYmd: 서버가 알려 준 오늘, nowMin: 하루 중 분
+// 돌려줌: null(쪽을 빼라) 또는 { title, rangeText, head: { kind, lab, main, sub }, days: [{ ymd, md, dow, today, past, items: [{ period, subject, time, state }] }] }
+//   state: 'past' | 'now' | 'next' | ''   (오늘 칸에서만 now·next)
+function examView(examIn, todayYmd, nowMin) {
+  const exam = parseStoredExam(examIn);
+  if (!exam || !isActiveExam(exam, todayYmd)) return null;
+  const n = typeof nowMin === 'number' && Number.isFinite(nowMin) ? nowMin : 0;
+  let nowItem = null;
+  let nextItem = null;
+  const all = exam.days.map((d) => {
+    const today = d.ymd === todayYmd;
+    const past = d.ymd < todayYmd;
+    const items = d.items.map((it) => {
+      const s = hmToMin(it.start);
+      const e = hmToMin(it.end);
+      let state = past ? 'past' : '';
+      if (today) {
+        if (n >= e) state = 'past';
+        else if (n >= s) { state = 'now'; if (!nowItem) nowItem = { it, e }; }
+      }
+      return { period: it.period, subject: it.subject, start: it.start, time: `${it.start}–${it.end}`, state, s };
+    });
+    if (today) {
+      const nx = items.find((x) => x.state === '' && x.s > n);
+      if (nx && !nowItem) { nx.state = 'next'; nextItem = nx; }
+    }
+    return { ymd: d.ymd, md: mdText(d.ymd), dow: dowOf(d.ymd), today, past, items: items.map((x) => ({ period: x.period, subject: x.subject, time: x.time, state: x.state })) };
+  });
+  const first = exam.days[0].ymd;
+  const upcoming = exam.days.find((d) => d.ymd > todayYmd);
+  let head;
+  if (nowItem) {
+    head = { kind: 'now', lab: '시험 중', main: `${nowItem.it.period}교시 ${nowItem.it.subject}`, sub: `끝까지 ${Math.max(1, Math.ceil(nowItem.e - n))}분` };
+  } else if (nextItem) {
+    head = { kind: 'next', lab: '다음 시험', main: `${nextItem.period}교시 ${nextItem.subject}`, sub: `${nextItem.start} 시작 · ${Math.max(1, Math.ceil(nextItem.s - n))}분 뒤` };
+  } else if (all.some((d) => d.today)) {
+    head = { kind: 'done', lab: '오늘 시험 끝', main: '수고했어요', sub: upcoming ? `다음 시험 ${dayText(upcoming.ymd)}` : '시험이 모두 끝났습니다' };
+  } else if (todayYmd < first) {
+    head = { kind: 'before', lab: '시험까지', main: `D-${daysBetween(todayYmd, first)}`, sub: `${dayText(first)} 시작` };
+  } else {
+    head = { kind: 'gap', lab: '다음 시험', main: `D-${daysBetween(todayYmd, upcoming.ymd)}`, sub: dayText(upcoming.ymd) };
+  }
+  // 한 화면에 BOARD_DAYS일: 오늘(또는 다음 시험 날)부터 보이되 끝에서는 앞으로 당긴다
+  let from = all.findIndex((d) => d.ymd >= todayYmd);
+  if (from < 0) from = 0;
+  from = Math.max(0, Math.min(from, all.length - BOARD_DAYS));
+  return { title: exam.title || `${exam.grade}학년 시험 시간표`, rangeText: examRangeText(exam.days), head, days: all.slice(from, from + BOARD_DAYS) };
+}
+
+const EXAM_ERROR_TEXT = Object.freeze({
+  bad_target: '학년을 고르세요.',
+  bad_exam_day: '시험 날짜를 확인하세요. 날짜는 1~10일, 같은 날짜를 두 번 넣을 수 없습니다.',
+  bad_exam_item: '날짜마다 시험을 1~8개 넣고, 교시(1~12)와 과목을 채우세요.',
+  bad_exam_time: '시작·끝 시각을 확인하세요. 끝이 시작보다 늦어야 합니다.',
+  exam_too_long: '시험 이름과 과목은 20자까지 쓸 수 있습니다.',
+  exam_past: '시험 날짜가 모두 지났습니다. 날짜를 확인하세요.',
+  exam_too_far: '1년 안의 날짜만 넣을 수 있습니다.',
+  not_found: '이미 지워졌거나 끝난 시험 시간표입니다. 목록을 새로 불러왔습니다.',
+  too_big: '시험 시간표가 너무 큽니다. 날짜나 시험 수를 줄이세요.',
+  busy: '다른 선생님이 저장하는 중입니다. 잠시 뒤 다시 누르세요.',
+  bad_action: '이 학교 서버는 아직 시험 시간표를 지원하지 않습니다. 학교 관리자에게 서버 업데이트를 부탁하세요.',
+  server_error: '서버 오류로 저장하지 못했습니다. 잠시 뒤 다시 시도하세요.',
+});
+
+function describeExamError(error) {
+  return Object.prototype.hasOwnProperty.call(EXAM_ERROR_TEXT, error) ? EXAM_ERROR_TEXT[error] : EXAM_ERROR_TEXT.server_error;
+}
+
+return { KEY_PREFIX, MAX_GRADE, MAX_DAYS, MAX_ITEMS, MAX_PERIOD, SUBJECT_MAX, TITLE_MAX, MAX_AHEAD_DAYS, BOARD_DAYS, DEFAULT_MINUTES, DEFAULT_BREAK, normalizeYmd, hmToMin, minToHm, dowOf, mdText, dayText, validateExamRequest, examTarget, examKey, parseExamKey, makeStoredExam, serializeExam, parseStoredExam, lastDay, isActiveExam, boardExam, examRangeText, listForTeacher, nextItemDefaults, examView, EXAM_ERROR_TEXT, describeExamError };
 })();
 
 const handover_ = (() => {
@@ -8628,4 +9238,237 @@ async function applyUpdate({ api, scriptId, bundle, deploymentIds, state, hold =
 }
 
 return { API_BASE, USER_SETTINGS_URL, UPDATE_SCOPES, TARGET_FILES, loadServerBundle, bundleProblemText, makeScriptApi, classifyApiError, API_TEXT, OWNER_API_TEXT, apiText, OWNER_MANUAL_DEPLOY_TEXT, planRun, versionDescription, MANUAL_DEPLOY_TEXT, checkTarget, preflight, newUpdateState, soleWebAppDeployment, deploymentUpdateBody, applyUpdate };
+})();
+
+const yearEvents_ = (() => {
+// D-day 방울 쪽의 연간 학사일정 (2026-12-31 사용자 결정, docs/design-board-pages.md 3장).
+// 사용자 원문: "연간 행사들을 가져와서 공기방울 디자인으로 만든 다음에, 떠다니고, 부딪히는 물리 인터렉션을 주고, 터치해서 이동, 사이즈 키우기(중요한 일정이라고 생각되면)".
+//
+// 서버 쪽(server/Info.js)
+// - 오늘부터 YEAR_DAYS일 안의 NEIS 학사일정을 모은다. 학교 키가 있으면 한 번에, 없으면 한 번에 5행뿐이라 "좁혀 가며 받기"를
+//   여러 번에 나눠 한다(정리 작업 트리거가 1시간마다 이어 받고, boardInfo의 NEIS 새로고침도 조금 거든다). 진행 상황은 Script Properties 한 키(NEIS_YEAR).
+// - 주말의 휴업일(토요휴업일 등)은 버리고, 같은 이름이 며칠 이어지면(방학·시험 기간) 한 덩어리 { s, e, t }로 묶는다.
+// - 새로 모으는 동안에는 앞서 다 모은 목록(prev)을 아직 못 받은 날짜 뒤쪽에 이어 보여 준다(방울이 줄었다 늘었다 하지 않게).
+// 화면 쪽(server/BoardPage.html)
+// - 받은 목록을 방울 항목으로 만든다(가까울수록 크게, 14일 안은 주황). 중요 표시(톡 눌러 크게)는 이 칠판 localStorage에만 둔다.
+// 학생 정보는 없다. 행사 이름은 학교가 NEIS에 올린 공개 학사일정 그대로다.
+const { addDaysYmd, daysBetween, isWeekendYmd } = neis_;
+
+const YEAR_DAYS = 200; // 오늘부터 며칠 뒤까지 (남은 학년도를 대략 덮는다)
+const MERGE_GAP_DAYS = 4; // 같은 이름이 이만큼 안에서 다시 나오면 한 덩어리 (금 → 월, 공휴일이 낀 목 → 월)
+const MAX_RANGES = 80; // 저장하는 덩어리 수 상한
+const BOARD_MAX = 40; // 칠판에 보내는 수
+const BUBBLE_MAX = 16; // 한 화면에 띄우는 방울 수 (가까운 것부터)
+const SOON_DAYS = 14; // 이 안이면 주황 방울
+const STORE_VERSION = 1;
+const MAX_STORED_BYTES = 8500; // Script Properties 값 하나(9KB) 안
+const KEYLESS_BUDGET_TRIGGER = 24; // 정리 작업 한 번에 키 없이 부르는 최대 횟수
+const KEYLESS_BUDGET_INFO = 3; // boardInfo의 NEIS 새로고침이 거드는 최대 횟수
+const BIG_KEY_MAX = 60; // 칠판이 기억하는 중요 표시 수
+
+const isYmd = (s) => typeof s === 'string' && /^\d{8}$/.test(s);
+const TITLE_MAX = 40;
+const cleanTitle = (s) => (typeof s === 'string' ? s.replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX) : '');
+
+// 주말의 휴업일·휴무는 방울로 만들지 않는다 (해마다 수십 개라 다른 일정을 가린다)
+function isNoiseEvent(e) {
+  return !e || !isYmd(e.ymd) || cleanTitle(e.title) === '' || (isWeekendYmd(e.ymd) && /휴업|휴무/.test(e.title));
+}
+
+const byStart = (a, b) => (a.s < b.s ? -1 : a.s > b.s ? 1 : a.t < b.t ? -1 : a.t > b.t ? 1 : 0);
+
+// 덩어리 목록에 일정(ymd, title)을 더한다. 같은 이름이 앞뒤 MERGE_GAP_DAYS 안에 있으면 늘린다. 새 배열을 돌려준다.
+function mergeRanges(ranges, events) {
+  const out = (Array.isArray(ranges) ? ranges : []).filter(validRange).map((r) => ({ s: r.s, e: r.e, t: r.t }));
+  for (const ev of Array.isArray(events) ? events : []) {
+    if (isNoiseEvent(ev)) continue;
+    const t = cleanTitle(ev.title);
+    const hit = out.find((r) => r.t === t && daysBetween(r.e, ev.ymd) <= MERGE_GAP_DAYS && daysBetween(ev.ymd, r.s) <= MERGE_GAP_DAYS);
+    if (hit) {
+      if (ev.ymd < hit.s) hit.s = ev.ymd;
+      if (ev.ymd > hit.e) hit.e = ev.ymd;
+    } else {
+      out.push({ s: ev.ymd, e: ev.ymd, t });
+    }
+  }
+  // 늘어난 덩어리끼리 이어졌을 수 있다: 같은 이름을 한 번 더 묶는다
+  out.sort(byStart);
+  const joined = [];
+  for (const r of out) {
+    const prev = joined.find((j) => j.t === r.t && daysBetween(j.e, r.s) <= MERGE_GAP_DAYS);
+    if (prev) { if (r.e > prev.e) prev.e = r.e; } else joined.push(r);
+  }
+  return joined.sort(byStart);
+}
+
+function validRange(r) {
+  return r && typeof r === 'object' && isYmd(r.s) && isYmd(r.e) && r.s <= r.e && typeof r.t === 'string' && r.t !== '' && r.t.length <= TITLE_MAX;
+}
+
+// ---------- 모으기 진행 상황 (Script Properties NEIS_YEAR) ----------
+// { v, school, builtYmd (이번 모으기를 시작한 날), toYmd, next (다음에 받을 첫날, 다 받았으면 null), ranges (이번 것), prev (앞서 다 모은 것) }
+
+function emptyStore() {
+  return { v: STORE_VERSION, school: '', builtYmd: '', toYmd: '', next: null, ranges: [], prev: [] };
+}
+
+function parseYearStore(raw) {
+  try {
+    const o = typeof raw === 'string' && raw !== '' ? JSON.parse(raw) : null;
+    if (!o || typeof o !== 'object' || o.v !== STORE_VERSION) return emptyStore();
+    return {
+      v: STORE_VERSION,
+      school: typeof o.school === 'string' ? o.school : '',
+      builtYmd: isYmd(o.builtYmd) ? o.builtYmd : '',
+      toYmd: isYmd(o.toYmd) ? o.toYmd : '',
+      next: isYmd(o.next) ? o.next : null,
+      ranges: Array.isArray(o.ranges) ? o.ranges.filter(validRange) : [],
+      prev: Array.isArray(o.prev) ? o.prev.filter(validRange) : [],
+    };
+  } catch (e) {
+    return emptyStore();
+  }
+}
+
+const utf8Len = (s) => {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c >= 0xd800 && c <= 0xdbff ? (i++, 4) : 3;
+  }
+  return n;
+};
+
+// 저장 글자. 너무 크면 먼 덩어리부터 줄인다(prev부터). 늘 MAX_STORED_BYTES 안이다.
+function serializeYearStore(store) {
+  const s = { v: STORE_VERSION, school: store.school, builtYmd: store.builtYmd, toYmd: store.toYmd, next: store.next, ranges: store.ranges.slice(0, MAX_RANGES), prev: store.prev.slice(0, MAX_RANGES) };
+  let text = JSON.stringify(s);
+  while (utf8Len(text) > MAX_STORED_BYTES && (s.prev.length > 0 || s.ranges.length > 0)) {
+    if (s.prev.length > 0) s.prev.pop(); else s.ranges.pop();
+    text = JSON.stringify(s);
+  }
+  return text;
+}
+
+// 오늘 할 일이 남았나: 학교가 바뀌었거나, 오늘 시작한 모으기가 없거나, 아직 끝나지 않았으면 true
+function needsWork(store, school, todayYmd) {
+  return !store || store.school !== school || store.builtYmd !== todayYmd || store.next !== null;
+}
+
+// 오늘 모으기를 시작한다(이미 오늘 시작했으면 그대로). 앞서 끝낸 목록은 prev로 남긴다. 학교가 바뀌면 모두 버린다.
+function beginBuild(store, school, todayYmd) {
+  const s = store && store.v === STORE_VERSION ? store : emptyStore();
+  if (s.school === school && s.builtYmd === todayYmd) return s;
+  const sameSchool = s.school === school;
+  const prev = sameSchool ? (s.next === null ? s.ranges : combineRanges(s)) : [];
+  return { v: STORE_VERSION, school, builtYmd: todayYmd, toYmd: addDaysYmd(todayYmd, YEAR_DAYS), next: todayYmd, ranges: [], prev: prev.filter((r) => r.e >= todayYmd) };
+}
+
+// 키 없이 받은 한 번(core/neis.js parseScheduleChunk 결과)을 반영한다. 행은 날짜 오름차순으로 온다고 본다(collectKeylessSchedule과 같은 가정).
+// 잘렸으면 마지막 날짜 앞까지만 완전하다고 보고 그 날부터 다시 받는다. 한 날짜만으로 잘렸으면 받은 만큼 담고 다음 날로 넘어간다.
+// 돌려줌: 새 store (실패면 그대로 두고 { error: true }를 붙여 돌려준다)
+function applyChunk(store, chunk) {
+  if (!store || store.next === null) return store;
+  if (!chunk || chunk.status === 'error') return { ...store, error: true };
+  const from = store.next;
+  if (chunk.status !== 'ok') return { ...store, next: null }; // 데이터 없음: 이 뒤로는 일정이 없다
+  const events = Array.isArray(chunk.events) ? chunk.events : [];
+  const truncated = Number.isInteger(chunk.total) && Number.isInteger(chunk.rawCount) && chunk.total > chunk.rawCount && isYmd(chunk.lastYmd);
+  if (!truncated) return { ...store, ranges: mergeRanges(store.ranges, events), next: null };
+  if (chunk.lastYmd <= from) {
+    const next = addDaysYmd(from, 1);
+    return { ...store, ranges: mergeRanges(store.ranges, events.filter((e) => e.ymd <= from)), next: next > store.toYmd ? null : next };
+  }
+  return { ...store, ranges: mergeRanges(store.ranges, events.filter((e) => e.ymd < chunk.lastYmd)), next: chunk.lastYmd };
+}
+
+// 키로 한 번에 받은 결과(parseScheduleChunk 또는 parseScheduleResponse 모양)를 반영한다
+function applyWhole(store, parsed) {
+  if (!store || store.next === null) return store;
+  if (!parsed || parsed.status === 'error') return { ...store, error: true };
+  return { ...store, ranges: mergeRanges([], parsed.status === 'ok' && Array.isArray(parsed.events) ? parsed.events : []), next: null };
+}
+
+// 지금 보여 줄 덩어리: 이번에 받은 것(받은 날짜까지) + 앞서 다 모은 것 중 아직 못 받은 날짜 뒤쪽
+function combineRanges(store) {
+  if (!store) return [];
+  if (store.next === null) return store.ranges.slice();
+  const covered = store.next; // 이 날짜부터는 아직 이번에 받지 않았다
+  const out = store.ranges.map((r) => ({ ...r }));
+  for (const p of store.prev) {
+    if (p.e < covered) continue; // 이번 것으로 덮였다
+    const same = out.find((r) => r.t === p.t && daysBetween(r.e, p.s) <= MERGE_GAP_DAYS && daysBetween(p.e, r.s) <= MERGE_GAP_DAYS);
+    if (same) { if (p.e > same.e) same.e = p.e; continue; }
+    out.push({ ...p });
+  }
+  return out.sort(byStart);
+}
+
+// 칠판에 보낼 목록: [{ ymd (시작), end, title }] 끝나지 않은 것만, 시작 순, BOARD_MAX개까지
+function boardYearEvents(store, school, todayYmd) {
+  if (!store || store.school !== school || !isYmd(todayYmd)) return [];
+  return combineRanges(store)
+    .filter((r) => r.e >= todayYmd && daysBetween(todayYmd, r.s) <= YEAR_DAYS)
+    .slice(0, BOARD_MAX)
+    .map((r) => ({ ymd: r.s, end: r.e, title: r.t }));
+}
+
+// ---------- 화면 쪽 ----------
+
+// 가까울수록 큰 방울 (1920x1080 캔버스 px)
+function bubbleRadius(dday) {
+  const d = Math.max(0, Number(dday) || 0);
+  return Math.round(Math.max(76, Math.min(156, 158 - d * 0.45)));
+}
+
+const md = (ymd) => `${Number(ymd.slice(4, 6))}월 ${Number(ymd.slice(6, 8))}일`;
+
+// 받은 목록(boardInfo의 yearEvents) → 방울 항목. 이상한 항목은 건너뛴다. 가까운 것부터 BUBBLE_MAX개.
+// 항목: { key, title, ymd, end, dday (시작까지, 진행 중이면 0), label ('D-3' | 'D-day' | '진행 중'), dateText, soon, r }
+function bubbleItems(list, todayYmd) {
+  if (!Array.isArray(list) || !isYmd(todayYmd)) return [];
+  const out = [];
+  const seen = {};
+  for (const e of list) {
+    if (!e || !isYmd(e.ymd) || typeof e.title !== 'string') continue;
+    const title = cleanTitle(e.title);
+    const end = isYmd(e.end) && e.end >= e.ymd ? e.end : e.ymd;
+    if (title === '' || end < todayYmd) continue;
+    const key = `${e.ymd}|${title}`;
+    if (seen[key]) continue;
+    seen[key] = true;
+    const start = daysBetween(todayYmd, e.ymd);
+    const ongoing = start < 0 || (start === 0 && end > e.ymd);
+    const dday = Math.max(0, start);
+    const label = ongoing ? '진행 중' : dday === 0 ? 'D-day' : `D-${dday}`;
+    const dateText = end > e.ymd ? `${md(e.ymd)}~${md(end)}` : md(e.ymd);
+    out.push({ key, title, ymd: e.ymd, end, dday, label, dateText, soon: dday <= SOON_DAYS, r: bubbleRadius(dday) });
+  }
+  out.sort((a, b) => a.dday - b.dday || (a.ymd < b.ymd ? -1 : a.ymd > b.ymd ? 1 : 0));
+  return out.slice(0, BUBBLE_MAX);
+}
+
+// 중요 표시(톡 눌러 크게)는 칠판 localStorage에 { v: 1, big: [key...] } 로. 지난 일정의 표시는 읽을 때 버린다.
+function parseBigKeys(text, todayYmd) {
+  try {
+    const o = typeof text === 'string' && text !== '' ? JSON.parse(text) : null;
+    if (!o || o.v !== 1 || !Array.isArray(o.big)) return [];
+    return o.big.filter((k) => typeof k === 'string' && /^\d{8}\|.{1,40}$/.test(k) && (!isYmd(todayYmd) || k.slice(0, 8) >= addDaysYmd(todayYmd, -YEAR_DAYS))).slice(-BIG_KEY_MAX);
+  } catch (e) {
+    return [];
+  }
+}
+
+function serializeBigKeys(keys) {
+  return JSON.stringify({ v: 1, big: (Array.isArray(keys) ? keys : []).slice(-BIG_KEY_MAX) });
+}
+
+function toggleBigKey(keys, key) {
+  const list = Array.isArray(keys) ? keys.slice() : [];
+  const i = list.indexOf(key);
+  if (i >= 0) list.splice(i, 1); else list.push(key);
+  return list.slice(-BIG_KEY_MAX);
+}
+
+return { YEAR_DAYS, MERGE_GAP_DAYS, MAX_RANGES, BOARD_MAX, BUBBLE_MAX, SOON_DAYS, STORE_VERSION, MAX_STORED_BYTES, KEYLESS_BUDGET_TRIGGER, KEYLESS_BUDGET_INFO, BIG_KEY_MAX, isNoiseEvent, mergeRanges, emptyStore, parseYearStore, serializeYearStore, needsWork, beginBuild, applyChunk, applyWhole, combineRanges, boardYearEvents, bubbleRadius, bubbleItems, parseBigKeys, serializeBigKeys, toggleBigKey };
 })();
