@@ -7,7 +7,7 @@
     <string name="pairing_school_hint">학교 이름 두 글자 이상 (예: 샘플)</string>
     <string name="pairing_school_find">찾기</string>
     <string name="pairing_school_loading">학교를 찾는 중…</string>
-    <string name="pairing_school_empty">찾는 학교가 없습니다. 학교 관리자가 시트 메뉴의 \'학교 등록\'을 먼저 해야 합니다.</string>
+    <string name="pairing_school_empty">찾는 학교가 없습니다. 칠팔이를 설치하고 학교 등록을 마친 학교만 검색됩니다. 학교 담당 선생님께 학교 등록을 했는지 물어보세요.</string>
     <string name="pairing_school_error">학교 목록을 불러오지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.</string>
     <string name="pairing_school_unavailable">학교 목록 서비스가 아직 준비되지 않았습니다. 연결 코드로 연결하세요.</string>
     <string name="pairing_school_more">더 많은 학교가 있습니다. 이름을 더 입력하세요.</string>
