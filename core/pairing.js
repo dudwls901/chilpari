@@ -368,6 +368,26 @@ export function remainingText(sec) {
   return `${m}분 안에 승인하세요`;
 }
 
+// 카메라를 켜지 못한 까닭(getUserMedia가 거절한 오류의 name) → 안내 글의 TEXT 열쇠 (2026-12-31 현장: 찍기가 말없이 멈춘 듯 보였다)
+// 권한 거부(NotAllowedError)는 사람이 거부한 것인지 화면(iframe)이 막은 것인지 오류로 가를 수 없어 둘 다 적은 SCAN_DENIED를 쓴다.
+const SCAN_ERROR_KEYS = Object.freeze({
+  NotAllowedError: 'SCAN_DENIED',
+  PermissionDeniedError: 'SCAN_DENIED',
+  SecurityError: 'SCAN_BLOCKED',
+  NotFoundError: 'SCAN_NO_CAMERA',
+  DevicesNotFoundError: 'SCAN_NO_CAMERA',
+  OverconstrainedError: 'SCAN_NO_CAMERA',
+  NotReadableError: 'SCAN_BUSY',
+  TrackStartError: 'SCAN_BUSY',
+  AbortError: 'SCAN_BUSY',
+});
+export function scanErrorKey(err) {
+  const name = err && typeof err.name === 'string' ? err.name : '';
+  return Object.prototype.hasOwnProperty.call(SCAN_ERROR_KEYS, name) ? SCAN_ERROR_KEYS[name] : 'SCAN_DENIED';
+}
+// 카메라를 켜 달라고 한 뒤 이 시간 안에 켜지지도 거절되지도 않으면 SCAN_STALLED를 보인다(허용 창이 가려졌거나 브라우저가 답하지 않음)
+export const SCAN_START_WAIT_MS = 10000;
+
 export const TEXT = Object.freeze({
   // 교사용 웹 안 승인 카드 (2026-12-24)
   WAITING_TITLE: (label) => `${label} 칠판이 연결을 기다립니다`,
@@ -376,7 +396,11 @@ export const TEXT = Object.freeze({
   SCAN_BUTTON: '칠판 QR 찍기',
   SCAN_GUIDE: '칠판에 뜬 QR을 네모 안에 비추세요.',
   SCAN_UNSUPPORTED: '이 브라우저는 카메라 찍기를 못 해요. 칠판에서 학년·반을 고르면 몇 초 안에 이 화면 위에 요청 카드가 뜹니다. 그 카드로 승인하세요.',
-  SCAN_DENIED: '카메라를 쓸 수 없습니다(권한 거부 또는 막힘). 위 요청 카드로 승인하세요.',
+  SCAN_DENIED: '카메라를 쓸 수 없습니다. 카메라 허용을 거부했다면 주소창 왼쪽의 자물쇠(사이트 설정) → 카메라 → 허용으로 바꾸고 이 화면을 새로 고친 뒤 다시 누르세요. 허용을 묻는 창이 뜨지 않았다면 이 화면에서는 브라우저가 카메라를 막는 것입니다. 칠판에서 학년·반을 고르면 몇 초 안에 이 화면 위에 요청 카드가 뜹니다. 그 카드로 승인하세요.',
+  SCAN_BLOCKED: '이 화면에서는 브라우저가 카메라를 막습니다. 칠판에서 학년·반을 고르면 몇 초 안에 이 화면 위에 요청 카드가 뜹니다. 그 카드로 승인하세요.',
+  SCAN_NO_CAMERA: '이 기기에서 카메라를 찾지 못했습니다. 칠판에서 학년·반을 고르면 몇 초 안에 이 화면 위에 요청 카드가 뜹니다. 그 카드로 승인하세요.',
+  SCAN_BUSY: '카메라를 다른 앱이 쓰고 있습니다. 그 앱을 닫고 다시 누르거나, 이 화면 위에 뜨는 요청 카드로 승인하세요.',
+  SCAN_STALLED: '카메라가 켜지지 않습니다. 브라우저 위쪽에 카메라 허용을 묻는 창이 있으면 [허용]을 누르세요. 그래도 안 되면 이 화면 위에 뜨는 요청 카드로 승인하세요.',
   SCAN_NOT_OURS: '칠팔이 칠판 연결 QR이 아닙니다.',
   SCAN_TIMEOUT: 'QR을 찾지 못했습니다. 다시 찍거나 위 요청 카드로 승인하세요.',
   SCAN_CLOSE: '닫기',

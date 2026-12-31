@@ -43,7 +43,7 @@
     서버에 열쇠가 없으면(이행 중, 승인 없음) 묻지 않는다. 이전 서버(목록 없음)라고 답하면 목록은 그만 묻고 QR 찍기만 남는다.
     결정은 pairDecide(열쇠, R, 결정, 기억된 이름)로 하고, 한 선생님이 결정하면 목록에서 빠져 다른 선생님 화면에서도 다음 물음에 사라진다.
     `칠판 QR 찍기`: 이 화면 안에서 카메라(getUserMedia)와 브라우저 내장 QR 읽기(BarcodeDetector)로 칠판의 QR을 읽어 요청번호만 꺼낸다(주소로 이동하지 않는다).
-    둘 중 하나라도 없으면 위 요청 카드로 승인하라는 안내만 보인다(외부 QR 해독 코드는 넣지 않는다). 카메라는 찾으면, 닫으면, 60초가 지나면 끈다.
+    둘 중 하나라도 없거나 카메라를 켜지 못하면(권한 거부·화면이 막음·카메라 없음·다른 앱이 씀·10초 동안 답 없음) 까닭별 안내와 함께 위 요청 카드로 승인하라고 보인다(외부 QR 해독 코드는 넣지 않는다). 카메라는 찾으면, 닫으면, 60초가 지나면 끈다.
   - 머리줄 `사용법`: 교사 안내(개발자 공개 페이지의 정적 안내)로 가는 링크. 주소는 서버가 SCREEN_PAGE_URL에서 만들어 끼우고(TEACHER_GUIDE_URL, 이 파일에 주소 없음),
     새 탭(target="_blank")으로 열며 referrer를 보내지 않는다(rel="noopener noreferrer", referrerpolicy="no-referrer"). 이 화면 주소의 열쇠(&k=)가 개발자 쪽으로 가지 않게.
   - 바닥 `문의·소식 ↗`(2026-12-30 결정): 개발자 공개 페이지의 문의·소식 페이지(contact/)로 가는 작은 링크. 주소는 서버가 SCREEN_PAGE_URL에서 만들어 끼우고(CONTACT_URL),
@@ -2326,7 +2326,7 @@
   var pairListOn = false;     // 목록을 묻는가 (열쇠가 있는 서버이고 이전 서버가 아님)
   var pairTouchedAt = Date.now();
   var PAIR_DONE_MS = 8000;    // 결정 뒤 결과 문구를 보여 주는 시간
-  var scan = { open: false, stream: null, detector: null, timer: null, startedAt: 0 };
+  var scan = { open: false, stream: null, detector: null, timer: null, startedAt: 0, startWait: null, asking: 0 };
   var SCAN_EVERY_MS = 300, SCAN_MAX_MS = 60000;
 
   function pageVisible() { return !(document && document.hidden === true); }
@@ -2490,9 +2490,16 @@
   function setScanMsg(text, bad) {
     $('pair-scan-msg').textContent = text;
     $('pair-scan-msg').className = bad ? 'msg bad' : 'msg';
+    // 카메라를 못 켠 안내가 화면 밖에 있으면 말없이 멈춘 것처럼 보인다(2026-12-31 현장). 안내가 보이게 상자로 옮긴다
+    if (bad) { try { var box = $('pair-scan-box'); if (box && typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'nearest' }); } catch (e) { /* 옮기지 못해도 글은 있다 */ } }
+  }
+
+  function clearStartWait() {
+    if (scan.startWait !== null) { clearTimeout(scan.startWait); scan.startWait = null; }
   }
 
   function stopCamera() {
+    clearStartWait();
     if (scan.timer !== null) { clearTimeout(scan.timer); scan.timer = null; }
     if (scan.stream) {
       try { scan.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) { /* 이미 꺼졌다 */ }
@@ -2524,14 +2531,22 @@
     }
     setScanMsg(pairing_.TEXT.SCAN_GUIDE, false);
     var asked;
+    var ask = ++scan.asking; // 이 열기의 번호. 닫았다 다시 열면 앞의 답은 버린다
     try {
       asked = navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
     } catch (e) {
-      setScanMsg(pairing_.TEXT.SCAN_DENIED, true);
+      setScanMsg(pairing_.TEXT[pairing_.scanErrorKey(e)], true);
       return;
     }
+    // 켜지지도 거절되지도 않고 멈추면(허용 창이 가려짐 등) 안내한다. 그 뒤에 켜지면 그대로 찍는다
+    scan.startWait = setTimeout(function () {
+      scan.startWait = null;
+      if (scan.open && ask === scan.asking && !scan.stream) setScanMsg(pairing_.TEXT.SCAN_STALLED, true);
+    }, pairing_.SCAN_START_WAIT_MS);
     asked.then(function (stream) {
-      if (!scan.open) { try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) { /* 끔 */ } return; }
+      if (!scan.open || ask !== scan.asking) { try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) { /* 끔 */ } return; }
+      clearStartWait();
+      setScanMsg(pairing_.TEXT.SCAN_GUIDE, false);
       scan.stream = stream;
       var video = $('pair-video');
       video.hidden = false;
@@ -2539,8 +2554,10 @@
       try { var played = video.play(); if (played && typeof played.catch === 'function') played.catch(function () { /* autoplay가 막혀도 다음 그림을 기다린다 */ }); } catch (e) { /* 위와 같다 */ }
       scan.startedAt = Date.now();
       scanStep();
-    }, function () {
-      if (scan.open) setScanMsg(pairing_.TEXT.SCAN_DENIED, true);
+    }, function (err) {
+      if (!scan.open || ask !== scan.asking) return;
+      clearStartWait();
+      setScanMsg(pairing_.TEXT[pairing_.scanErrorKey(err)], true);
     });
   }
 

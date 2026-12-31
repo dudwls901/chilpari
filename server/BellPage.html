@@ -94,7 +94,7 @@
     bad_request: '입력을 읽지 못했습니다. 창을 닫고 다시 여세요.',
     server_error: '저장하지 못했습니다. 잠시 뒤에 다시 시도하세요.'
   };
-  var NETWORK = '서버에 닿지 않았습니다. 다시 시도하세요.';
+  var NETWORK = typeof multiLogin_ !== 'undefined' ? multiLogin_.dialogFailText('서버에 닿지 않았습니다.') : '서버에 닿지 않았습니다. 잠시 뒤 다시 눌러 주세요.'; // 크롬에 구글 계정이 여럿 로그인돼 있으면 구글이 막는다(2026-12-31 현장)
 
   var working = false;
   var confirmingClear = false;

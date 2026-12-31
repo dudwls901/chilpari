@@ -5,6 +5,8 @@
 // - 항목 순서는 관리자 흐름(docs/admin-flow.md) 순서다. 다음 할 일은 끝나지 않은 첫 항목 하나다.
 // - 선택 항목(교시 시간, NEIS 인증키)은 체크리스트가 끝났는지에 넣지 않는다.
 
+import { PENDING_DETAIL } from './directory-link.js';
+
 export const STEP_IDS = Object.freeze(['sheets', 'webapp', 'roster', 'school', 'link']);
 
 const WEBAPP_DETAIL = Object.freeze({
@@ -27,7 +29,7 @@ export const WEBAPP_DEPLOY_STEPS = Object.freeze([
 const n = (v) => (Number.isInteger(v) && v > 0 ? v : 0);
 
 // facts: { sheets: 'ok'|'missing'|'mismatch', mismatchSheets: ['학생'...], trigger: bool, webapp: 'ok'|'none'|'old'|'unreachable',
-//          classes: int, students: int, directoryReady: bool, registered: bool, schoolName: string, neisSchool: bool,
+//          classes: int, students: int, directoryReady: bool, registered: bool, directoryPending: bool(등록이 보류 중), schoolName: string, neisSchool: bool,
 //          teacherKey: bool, linkShown: bool, bells: bool, neisKey: bool }
 // 결과: [{ id, title, done, detail }] (STEP_IDS 순서)
 export function setupSteps(f) {
@@ -44,7 +46,9 @@ export function setupSteps(f) {
   const students = n(facts.students);
   const schoolName = typeof facts.schoolName === 'string' ? facts.schoolName.slice(0, 40) : '';
   let schoolDetail;
-  if (facts.registered === true) schoolDetail = `${schoolName || '학교'} 등록됨${facts.neisSchool === true ? ' · 급식·학사일정 나옴' : ''}`;
+  const pending = facts.registered === true && facts.directoryPending === true; // 보류는 끝난 것이 아니다(칠판이 이 서버를 찾지 못함)
+  if (pending) schoolDetail = PENDING_DETAIL;
+  else if (facts.registered === true) schoolDetail = `${schoolName || '학교'} 등록됨${facts.neisSchool === true ? ' · 급식·학사일정 나옴' : ''}`;
   else if (facts.directoryReady !== true) schoolDetail = '공개 학교 목록 서비스가 준비 중입니다';
   else schoolDetail = '학교를 찾아 공개 학교 목록에 올립니다 (칠판이 학교 이름으로 이 서버를 찾습니다)';
 
@@ -53,7 +57,7 @@ export function setupSteps(f) {
     { id: 'sheets', title: '시트 준비', done: sheetsDone, detail: sheetsDetail },
     { id: 'webapp', title: '웹앱 배포', done: facts.webapp === 'ok', detail: WEBAPP_DETAIL[facts.webapp] ?? WEBAPP_DETAIL.none },
     { id: 'roster', title: '학생 명단', done: students > 0, detail: students > 0 ? `${classes}개 학급, ${students}명` : '아직 없습니다' },
-    { id: 'school', title: '학교 등록', done: facts.registered === true, detail: schoolDetail },
+    { id: 'school', title: '학교 등록', done: facts.registered === true && !pending, detail: schoolDetail },
     { id: 'link', title: '교사용 링크', done: linkDone, detail: linkDone ? '만들었습니다 (다시 보려면 단추)' : '선생님들께 보낼 링크를 만듭니다' },
   ];
 }
@@ -76,5 +80,8 @@ export function nextStep(steps) {
 // 시트를 열 때(onOpen, 단순 트리거) 알림을 띄울지. 단순 트리거는 트리거 목록·외부 요청을 못 쓰므로 시트 머리글과 Script Properties만 본다.
 // facts: { sheets: 'ok'|..., registered: bool, teacherKey: bool }
 export const needsSetupNotice = (f) => !(f && f.sheets === 'ok' && f.registered === true && f.teacherKey === true);
+
+// 처음 설정은 끝났지만 학교 등록이 보류 중이면 시트를 열 때 따로 알린다(directory-link.js PENDING_OPEN_NOTICE)
+export const needsPendingNotice = (f) => Boolean(f && f.registered === true && f.directoryPending === true);
 
 export const SETUP_NOTICE = Object.freeze({ title: '칠팔이 처음 설정', message: '처음이면 칠팔이 > 처음 설정을 누르세요. 남은 할 일을 차례로 안내합니다. 그림 안내는 칠팔이 > 도움말에 있습니다.' });
