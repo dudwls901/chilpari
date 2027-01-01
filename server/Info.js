@@ -139,15 +139,20 @@ function neisAdoptRegisteredSchool_() {
 // examAttendance(시험 응시 현황, server/Exam.js): 그 반에 오늘 것이 있을 때만 { grade, class, ymd, enrolled, missing, absent: [{ number, name, reason }] }. 결시생 이름은 이 학교 칠판에만 간다.
 // yearEvents(D-day 방울, core/year-events.js): NEIS 학교가 있을 때 오늘부터 약 200일 안의 학사일정 [{ ymd, end, title }]. 모으는 중이면 앞서 모은 것을 섞어 준다.
 // info에는 키·학교 코드·오류 문구가 없다 (core/neis.js buildInfo). 못 가져온 부분은 status 'error'로 와서 보드가 숨긴다.
+// 넷째 인자가 개체면 시험 응시 현황(2027-01-01 결정, server/Exam.js): { examRoster: true }는 이 반 명단, { examAttend }는 저장. 그때는 급식·시간표 없이 그것만 답한다.
+// 옛 서버는 개체를 weekOffset 0으로 읽어 보통 응답을 주므로 칠판은 examRoster·examAttendSaved가 없는 것으로 업데이트가 필요한 줄 안다.
 function boardInfo(token, grade, klass, weekOffset) {
   try {
     const auth = checkBoardToken_(token);
     if (!auth.ok) return { ok: false, error: auth.error };
+    const mode = examAttendance_.boardInfoMode(weekOffset);
+    if (mode.mode === 'roster') return { ...boardExamRoster_(grade, klass), ...apiVersionField_() };
+    if (mode.mode === 'attend') return { ...boardExamAttend_(grade, klass, mode.req), ...apiVersionField_() };
     const cfg = neisConfig_() || neisAdoptRegisteredSchool_();
     if (cfg === null) return { ok: true, configured: false, ...noticesField_(grade, klass), ...classLinkField_(grade, klass), ...examField_(grade), ...examAttendanceField_(grade, klass), ...bellsField_(), ...apiVersionField_() }; // 공지(이슈 #139)·종 시간·시험 시간표는 NEIS 설정과 상관없다
     const today = neis_.ymdKst(Date.parse(nowIso_()));
     const info = neisInfoFor_(cfg, today);
-    info.timetable = neisTimetableFor_(cfg, today, grade, klass, neis_.normalizeWeekOffset(weekOffset));
+    info.timetable = neisTimetableFor_(cfg, today, grade, klass, neis_.normalizeWeekOffset(mode.week));
     return { ok: true, configured: true, info, ...yearEventsField_(cfg, today), ...noticesField_(grade, klass), ...classLinkField_(grade, klass), ...examField_(grade), ...examAttendanceField_(grade, klass), ...bellsField_(), ...apiVersionField_() };
   } catch (e) {
     console.error('boardInfo 실패'); // 예외 문구는 남기지 않는다

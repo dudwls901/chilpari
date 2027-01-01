@@ -260,19 +260,9 @@
   .exam-row button, .exam-item button { min-height: 44px; }
   @media (max-width: 520px) { .exam-row { grid-template-columns: 56px 1fr 1fr; } .exam-row input[type="text"] { grid-column: span 2; } }
   #link-list { margin-top: 12px; }
-  #exam-rules { font: inherit; width: 100%; min-height: 88px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--field); color: var(--ink); resize: vertical; }
-  #exam-rules::placeholder { color: var(--ink3); }
-  #att-open-btn, #att-save-btn, #att-load-btn { width: 100%; }
-  #att-load-btn, #att-edit { margin-top: 10px; }
-  .att-pick { display: grid; grid-template-columns: 1fr 1fr 1.4fr; gap: 8px; }
-  .att-add { display: grid; grid-template-columns: 1.2fr 1fr auto; gap: 6px; align-items: center; }
-  .att-add button { min-height: 44px; }
-  .att-num { padding: 10px 14px; font-size: 22px; font-weight: 700; }
-  #att-list:empty { display: none; }
-  .att-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
-  .att-row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .att-row button { flex: none; width: auto; min-height: 40px; }
-  @media (max-width: 520px) { .att-pick { grid-template-columns: 1fr 1fr; } .att-add { grid-template-columns: 1fr; } }
+  #exam-rules, #xnote-rules { font: inherit; width: 100%; min-height: 88px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--field); color: var(--ink); resize: vertical; }
+  #exam-rules::placeholder, #xnote-rules::placeholder { color: var(--ink3); }
+  #xnote-box { margin-top: 14px; }
   .link-item .title { font-weight: 600; overflow-wrap: anywhere; }
   .link-item button { margin-top: 8px; min-height: 44px; }
   /* 자리 반영 */
@@ -493,11 +483,11 @@
           <select id="exam-grade"></select>
           <label for="exam-title">시험 이름 (선택, 20자까지)</label>
           <input id="exam-title" type="text" autocomplete="off" placeholder="예: 1학기 기말고사">
-          <label for="exam-rules">지킬 것 (선택, 한 줄에 하나, 6줄·줄마다 40자까지)</label>
-          <textarea id="exam-rules" rows="3" placeholder="예: 예비마킹 금지&#10;전자기기 소지 시 0점 처리"></textarea>
-          <label for="exam-footer">아래 안내 (선택, 80자까지)</label>
+          <label for="exam-rules">이 학년만 지킬 것 (선택, 한 줄에 하나, 6줄·줄마다 40자까지)</label>
+          <textarea id="exam-rules" rows="3" placeholder="예: 3교시 뒤 교실에서 점심"></textarea>
+          <label for="exam-footer">이 학년만 아래 안내 (선택, 80자까지)</label>
           <input id="exam-footer" type="text" autocomplete="off" placeholder="예: 시험이 끝나면 담임 선생님 지시에 따라 귀가">
-          <p class="hint">칠판 시험 화면 가운데에 크게 보입니다. 감독 선생님 이름은 넣지 마세요.</p>
+          <p class="hint">이 학년 칠판 시험 화면 가운데에 학교 전체 안내 다음으로 보입니다. 모든 학년에 같은 것은 아래 `학교 전체 안내`에 넣으세요. 감독 선생님 이름은 넣지 마세요.</p>
           <p class="hint">날짜마다 교시·과목·시작·끝 시각을 넣으세요. 저장하면 그 학년 칠판 대기 화면 왼쪽에 시험 화면이 생기고(시험 날 시험 시간 앞뒤에는 첫 화면), 마지막 시험 날이 지나면 저절로 사라집니다.</p>
           <div id="exam-days"></div>
           <div class="row">
@@ -509,42 +499,20 @@
         <div id="exam-msg" class="msg" role="status"></div>
         <div id="exam-empty" class="msg" hidden>지금 넣어 둔 시험 시간표가 없습니다.</div>
         <div id="exam-list"></div>
-      </div>
-    </section>
-
-    <section id="att-box">
-      <h2>시험 응시 현황 (담임)</h2>
-      <button id="att-open-btn" type="button" class="secondary">우리 반 응시 현황 넣기</button>
-      <div id="att-body" hidden>
-        <div id="att-old" class="msg bad" role="status" hidden></div>
-        <div id="att-form">
-          <p class="hint">시험 날 아침 한 번 넣으면 그 반 칠판 시험 화면 오른쪽에 보입니다. 인터넷을 끄기 전에 넣어 두세요(끈 뒤에 넣은 것은 칠판에 가지 않습니다).</p>
-          <div class="att-pick">
-            <div><label for="att-grade">학년</label><select id="att-grade"></select></div>
-            <div><label for="att-class">반</label><input id="att-class" type="number" min="1" max="99" inputmode="numeric"></div>
-            <div><label for="att-date">시험 날</label><select id="att-date"></select></div>
+        <div id="xnote-box" class="card" hidden>
+          <div class="title">학교 전체 안내 (모든 학년)</div>
+          <label for="xnote-rules">지킬 것 (선택, 한 줄에 하나, 6줄·줄마다 40자까지)</label>
+          <textarea id="xnote-rules" rows="3" placeholder="예: 예비마킹 금지&#10;전자기기 소지 시 0점 처리"></textarea>
+          <label for="xnote-footer">아래 안내 (선택, 80자까지)</label>
+          <input id="xnote-footer" type="text" autocomplete="off" placeholder="예: 시험 기간에는 급식이 없습니다">
+          <p class="hint">시험 시간표가 있는 모든 학년 칠판 시험 화면 가운데에 먼저 보이고, 그 아래에 학년별 것이 보입니다. 다른 학년 것은 그 칠판에 보이지 않습니다. 지우기 전까지 다음 시험 때도 남습니다.</p>
+          <p class="hint">시험 응시 현황(재적·결시생)은 담임 선생님이 시험 날 아침 그 반 칠판 시험 화면의 [응시 현황 넣기]로 넣습니다.</p>
+          <div class="row">
+            <button id="xnote-save-btn" type="button">전체 안내 저장</button>
+            <button id="xnote-clear-btn" type="button" class="secondary" hidden>지우기</button>
           </div>
-          <button id="att-load-btn" type="button" class="secondary">이 반 명단 불러오기</button>
-          <div id="att-edit" hidden>
-            <div class="att-pick">
-              <div><label for="att-enrolled">재적</label><input id="att-enrolled" type="number" min="0" max="60" inputmode="numeric"></div>
-              <div><label for="att-missing">결번 (쉼표로)</label><input id="att-missing" type="text" inputmode="numeric" autocomplete="off" placeholder="예: 13, 22"></div>
-              <div><label>응시</label><div id="att-present" class="att-num"></div></div>
-            </div>
-            <label for="att-student">결시생 (명단에서 고르기)</label>
-            <div class="att-add">
-              <select id="att-student"></select>
-              <input id="att-reason" type="text" autocomplete="off" placeholder="사유 (예: 질병, 20자까지)">
-              <button id="att-add-btn" type="button" class="secondary">더하기</button>
-            </div>
-            <div id="att-list"></div>
-            <div class="row">
-              <button id="att-save-btn" type="button">응시 현황 저장</button>
-              <button id="att-clear-btn" type="button" class="secondary" hidden>지우기</button>
-            </div>
-          </div>
+          <div id="xnote-msg" class="msg" role="status"></div>
         </div>
-        <div id="att-msg" class="msg" role="status"></div>
       </div>
     </section>
 
@@ -2236,6 +2204,8 @@
     $('exam-replace').textContent = old ? examDraft.grade + '학년에 넣어 둔 시험 시간표(' + (old.title || old.rangeText) + ')를 바꿉니다.' : '';
     $('exam-save-btn').disabled = examBusy || !examDraft.grade;
     $('exam-day-btn').disabled = examBusy;
+    $('xnote-save-btn').disabled = examBusy;
+    $('xnote-clear-btn').disabled = examBusy;
   }
   function renderExamList() {
     var box = $('exam-list');
@@ -2286,9 +2256,8 @@
     $('exam-form').hidden = false;
     exams = result.exams.filter(function (x) { return x && Number.isInteger(x.grade) && Array.isArray(x.days); });
     examLoaded = true;
-    takeAttList(result);
+    takeExamNote(result);
     try { renderExamList(); renderExamForm(); } catch (e) { setExamMsg('시험 시간표 목록을 그리지 못했습니다. 페이지를 새로고침하세요.', true); }
-    try { if (!$('att-body').hidden) fillAttDates(); } catch (e) { /* 응시 현황 칸만 늦게 채워진다 */ }
     return true;
   }
   function loadExams() {
@@ -2377,191 +2346,61 @@
   });
   $('exam-save-btn').addEventListener('click', saveExamFromForm);
 
-  // ---- 시험 응시 현황 (담임, 2026-12-31 현장 요구, docs/design-board-pages.md 7장) ----
-  // 시험 날 아침 담임이 자기 반 재적·결번·결시생(명단에서 골라 번호만 보낸다, 이름은 서버가 붙인다)·사유를 넣는다.
-  // 저장은 saveNotices의 attend·unattend, 목록은 listNotices·saveNotices 응답의 attendance(공개 함수 수 그대로). 감독 선생님 이름 칸은 없다.
-  var attList = [];          // 서버가 준 응시 현황 [{ grade, class, ymd, enrolled, missing, absent: [{ number, name, reason }] }]
-  var attRoster = [];        // 불러온 반 명단 [{ number, name }]
-  var attDraft = null;       // { grade, class, ymd, absent: [{ number, name, reason }] }
-  var attBusy = false;
-  var attRun = 0;
-  function setAttMsg(text, bad) {
-    $('att-msg').textContent = text;
-    $('att-msg').className = 'msg' + (bad ? ' bad' : '');
+  // ---- 학교 전체 시험 안내 (2027-01-01 사용자 결정, docs/design-board-pages.md 7-2) ----
+  // 지킬 것·아래 안내를 학교 전체로 하나 둔다. 칠판은 학교 전체 것 + 자기 학년 것을 보인다(다른 학년 것은 보이지 않는다).
+  // 저장은 saveNotices의 examNote·unexamNote, 지금 값은 listNotices·saveNotices 응답의 examNote(공개 함수 수 그대로).
+  var examNote = null;       // 서버의 학교 전체 안내 { rules, footer } 또는 null
+  function setNoteMsg(text, bad) {
+    $('xnote-msg').textContent = text;
+    $('xnote-msg').className = 'msg' + (bad ? ' bad' : '');
   }
-  function takeAttList(result) {
-    if (!result || !Array.isArray(result.attendance)) { attList = []; return false; }
-    attList = result.attendance.filter(function (a) { return a && Number.isInteger(a.grade) && Number.isInteger(a['class']) && typeof a.ymd === 'string' && Array.isArray(a.absent); });
+  // 응답의 examNote를 받는다. 칸이 없으면(옛 서버) 학교 전체 칸을 숨긴다. 돌려줌: 받았나
+  function takeExamNote(result) {
+    var has = !!result && Object.prototype.hasOwnProperty.call(result, 'examNote');
+    $('xnote-box').hidden = !has;
+    if (!has) return false;
+    var n = result.examNote;
+    examNote = n && typeof n === 'object' ? { rules: Array.isArray(n.rules) ? n.rules : [], footer: typeof n.footer === 'string' ? n.footer : '' } : null;
+    if (!noteDirty) {
+      $('xnote-rules').value = examNote ? examNote.rules.join('\n') : '';
+      $('xnote-footer').value = examNote ? examNote.footer : '';
+    }
+    $('xnote-clear-btn').hidden = !examNote;
     return true;
   }
-  function attFor(grade, klass, ymd) { return attList.filter(function (a) { return a.grade === grade && a['class'] === klass && a.ymd === ymd; })[0] || null; }
-  function attTarget() { return { grade: Number($('att-grade').value) || 0, klass: Number($('att-class').value) || 0, ymd: $('att-date').value }; }
-  function fillAttGrades() {
-    var sel = $('att-grade');
-    if (sel.children.length > 0) return;
-    for (var g = 1; g <= EXAM_MAX_GRADE; g++) {
-      var o = document.createElement('option');
-      o.value = String(g);
-      o.textContent = g + '학년';
-      sel.appendChild(o);
-    }
-  }
-  // 고른 학년의 시험 날(오늘과 뒤): 오늘이 시험 날이면 오늘이 먼저 골라진다
-  function fillAttDates() {
-    var sel = $('att-date');
-    var keep = sel.value;
-    sel.textContent = '';
-    var x = examFor(Number($('att-grade').value) || 0);
-    var today = attTodayYmd();
-    var days = x ? x.days.filter(function (d) { return d.ymd >= today; }) : [];
-    days.forEach(function (d) {
-      var o = document.createElement('option');
-      o.value = d.ymd;
-      o.textContent = examTimetable_.dayText(d.ymd) + (d.ymd === today ? ' 오늘' : '');
-      sel.appendChild(o);
-    });
-    if (keep && days.some(function (d) { return d.ymd === keep; })) sel.value = keep;
-    else if (days.length > 0) sel.value = days[0].ymd; // 날짜순이라 오늘이 시험 날이면 오늘
-    $('att-load-btn').disabled = attBusy || days.length === 0;
-    if (days.length === 0) setAttMsg(examLoaded ? '이 학년의 시험 시간표가 없습니다. 위 `시험 시간표`에 먼저 넣어 주세요.' : '', false);
-  }
-  function attTodayYmd() {
-    var d = new Date();
-    return '' + d.getFullYear() + (d.getMonth() < 9 ? '0' : '') + (d.getMonth() + 1) + (d.getDate() < 10 ? '0' : '') + d.getDate();
-  }
-  function renderAttEdit() {
-    if (!attDraft) { $('att-edit').hidden = true; return; }
-    $('att-edit').hidden = false;
-    var enrolled = Number($('att-enrolled').value);
-    $('att-present').textContent = Number.isInteger(enrolled) && $('att-enrolled').value !== '' ? String(Math.max(0, enrolled - attDraft.absent.length)) + '명' : '-';
-    var sel = $('att-student');
-    sel.textContent = '';
-    var none = document.createElement('option');
-    none.value = '';
-    none.textContent = '학생 고르기';
-    sel.appendChild(none);
-    attRoster.forEach(function (st) {
-      if (attDraft.absent.some(function (a) { return a.number === st.number; })) return;
-      var o = document.createElement('option');
-      o.value = String(st.number);
-      o.textContent = st.number + '번 ' + st.name;
-      sel.appendChild(o);
-    });
-    var box = $('att-list');
-    box.textContent = '';
-    attDraft.absent.forEach(function (a, i) {
-      var row = document.createElement('div');
-      row.className = 'att-row';
-      var t = document.createElement('span');
-      t.textContent = examAttendance_.studentId(attDraft.grade, attDraft['class'], a.number) + ' ' + a.name + ' · ' + (a.reason || '사유 없음');
-      row.appendChild(t);
-      row.appendChild(attButton('빼기', function () { attDraft.absent.splice(i, 1); renderAttEdit(); }));
-      box.appendChild(row);
-    });
-    $('att-save-btn').disabled = attBusy;
-    $('att-clear-btn').hidden = !attFor(attDraft.grade, attDraft['class'], attDraft.ymd);
-    $('att-clear-btn').disabled = attBusy;
-  }
-  function attButton(text, onClick) {
-    var b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'secondary';
-    b.textContent = text;
-    b.disabled = attBusy;
-    b.addEventListener('click', onClick);
-    return b;
-  }
-  // 반 명단을 불러와 입력칸을 채운다: 넣어 둔 응시 현황이 있으면 그 값, 없으면 명단 인원·빈 번호
-  function loadAttRoster() {
-    var t = attTarget();
-    if (!t.grade || !t.klass || !t.ymd) { setAttMsg(examAttendance_.describeAttError(t.ymd ? 'bad_target' : 'att_no_exam'), true); return; }
-    var run = ++attRun;
-    setAttMsg('명단을 불러오는 중입니다…', false);
+  var noteDirty = false; // 고치는 중이면 목록을 다시 받아도 칸을 덮지 않는다
+  function saveNoteRequest(req, doneText) {
+    if (examBusy) return;
+    examRun++;
+    setExamBusy(true);
+    setNoteMsg('저장하는 중입니다…', false);
     google.script.run
       .withSuccessHandler(function (result) {
-        if (run !== attRun || keyLocked || keyRejected(result)) return;
-        setConnected(true);
-        if (!result || !result.ok) { setAttMsg(examAttendance_.describeAttError(result && result.error === 'bad_class' ? 'bad_target' : result && result.error), true); return; }
-        attRoster = teacherUi_.shapeStudents(result.students);
-        var old = attFor(t.grade, t.klass, t.ymd);
-        attDraft = { grade: t.grade, 'class': t.klass, ymd: t.ymd, absent: old ? old.absent.map(function (a) { return { number: a.number, name: a.name, reason: a.reason }; }) : [] };
-        var def = examAttendance_.rosterDefaults(attRoster);
-        $('att-enrolled').value = String(old ? old.enrolled : def.enrolled);
-        $('att-missing').value = (old ? old.missing : def.missing).join(', ');
-        $('att-reason').value = '';
-        setAttMsg(old ? '넣어 둔 응시 현황을 불러왔습니다. 고친 뒤 저장하세요.' : '명단으로 재적·결번을 채웠습니다. 결시생을 고른 뒤 저장하세요.', false);
-        renderAttEdit();
-      })
-      .withFailureHandler(function () {
-        if (run !== attRun || keyLocked) return;
-        setConnected(false);
-        setAttMsg(teacherUi_.NETWORK_ERROR_TEXT, true);
-      })
-      .listStudents(teacherKey, t.grade, t.klass);
-  }
-  function saveAttRequest(req, doneText) {
-    if (attBusy) return;
-    attBusy = true;
-    renderAttEdit();
-    setAttMsg('저장하는 중입니다…', false);
-    google.script.run
-      .withSuccessHandler(function (result) {
-        attBusy = false;
+        setExamBusy(false);
         if (keyLocked || keyRejected(result)) return;
         setConnected(true);
-        if (!result || !result.ok) { setAttMsg(examAttendance_.describeAttError(result && result.error), true); renderAttEdit(); return; }
-        if (!takeAttList(result)) { setAttMsg(examAttendance_.describeAttError('bad_action'), true); renderAttEdit(); return; }
-        if (Array.isArray(result.exams)) takeExamList(result);
-        if (req.action === 'unattend') attDraft.absent = [];
-        renderAttEdit();
-        setAttMsg(doneText, false);
+        if (!result || !result.ok) { setNoteMsg(examTimetable_.describeExamError(result && result.error), true); return; }
+        noteDirty = false;
+        if (!takeExamList(result) || !takeExamNote(result)) { setNoteMsg(examTimetable_.describeExamError('bad_action'), true); return; }
+        setNoteMsg(doneText, false);
+        if (noticeLoaded) takeNoticeList(result);
       })
       .withFailureHandler(function () {
-        attBusy = false;
+        setExamBusy(false);
         if (keyLocked) return;
         setConnected(false);
-        setAttMsg(teacherUi_.NETWORK_ERROR_TEXT, true);
-        renderAttEdit();
+        setNoteMsg(teacherUi_.NETWORK_ERROR_TEXT, true);
       })
       .saveNotices(teacherKey, req);
   }
-  $('att-open-btn').addEventListener('click', function () {
-    var body = $('att-body');
-    body.hidden = !body.hidden;
-    $('att-open-btn').textContent = body.hidden ? '우리 반 응시 현황 넣기' : '응시 현황 닫기';
-    if (body.hidden) return;
-    fillAttGrades();
-    if (selected && !$('att-class').value) { $('att-grade').value = String(selected.grade); $('att-class').value = String(selected['class']); }
-    fillAttDates();
-    if (!examLoaded) loadExams();
+  $('xnote-rules').addEventListener('input', function () { noteDirty = true; });
+  $('xnote-footer').addEventListener('input', function () { noteDirty = true; });
+  $('xnote-save-btn').addEventListener('click', function () {
+    saveNoteRequest({ action: 'examNote', rules: $('xnote-rules').value.split('\n').filter(function (x) { return x.trim() !== ''; }), footer: $('xnote-footer').value },
+      '저장했습니다. 시험 시간표가 있는 모든 학년 칠판 시험 화면에 몇 초 안에 보입니다.');
   });
-  $('att-grade').addEventListener('change', function () { attDraft = null; renderAttEdit(); fillAttDates(); });
-  $('att-class').addEventListener('input', function () { attDraft = null; renderAttEdit(); });
-  $('att-date').addEventListener('change', function () { attDraft = null; renderAttEdit(); });
-  $('att-load-btn').addEventListener('click', loadAttRoster);
-  $('att-enrolled').addEventListener('input', renderAttEdit);
-  $('att-add-btn').addEventListener('click', function () {
-    if (!attDraft) return;
-    var n = Number($('att-student').value);
-    var st = attRoster.filter(function (x) { return x.number === n; })[0];
-    if (!st) { setAttMsg('결시생을 명단에서 고르세요.', true); return; }
-    attDraft.absent.push({ number: st.number, name: st.name, reason: $('att-reason').value.trim() });
-    attDraft.absent.sort(function (a, b) { return a.number - b.number; });
-    $('att-reason').value = '';
-    setAttMsg('', false);
-    renderAttEdit();
-  });
-  $('att-save-btn').addEventListener('click', function () {
-    if (!attDraft) return;
-    saveAttRequest({
-      action: 'attend', grade: attDraft.grade, 'class': attDraft['class'], ymd: attDraft.ymd,
-      enrolled: $('att-enrolled').value, missing: $('att-missing').value,
-      absent: attDraft.absent.map(function (a) { return { number: a.number, reason: a.reason }; }),
-    }, '저장했습니다. ' + attDraft.grade + '학년 ' + attDraft['class'] + '반 칠판 시험 화면에 몇 초 안에 보입니다.');
-  });
-  $('att-clear-btn').addEventListener('click', function () {
-    if (!attDraft) return;
-    saveAttRequest({ action: 'unattend', grade: attDraft.grade, 'class': attDraft['class'], ymd: attDraft.ymd }, '응시 현황을 지웠습니다.');
+  $('xnote-clear-btn').addEventListener('click', function () {
+    saveNoteRequest({ action: 'unexamNote' }, '학교 전체 안내를 지웠습니다.');
   });
 
   // ---- 칠판 연결 요청 카드 (교사용 웹 안에서 승인, 2026-12-24 결정) ----

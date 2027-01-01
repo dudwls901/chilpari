@@ -3633,7 +3633,7 @@ test('시험 화면 2판: 시험 날 시험 시간이면 시험 화면이 집이
   assert.equal(p.els['exam-head-main'].textContent, '1교시 국어');
   assert.deepEqual(p.els['exam-rules'].children.map((r) => [r.className, r.textContent]), [['xrule', '예비마킹 금지'], ['xrule', '전자기기 소지 시 0점 처리']]);
   assert.equal(p.els['exam-footer'].hidden, false);
-  assert.equal(p.els['exam-footer'].textContent, '시험 종료 후 담임 선생님 지시에 따라 청소·점심 후 귀가');
+  assert.deepEqual(p.els['exam-footer'].children.map((f) => f.textContent), ['시험 종료 후 담임 선생님 지시에 따라 청소·점심 후 귀가']);
   const cls = textOf(p.els['exam-class']);
   assert.match(cls, /2학년 5반/);
   assert.match(cls, /재적\|28\|응시\|26\|결시\|2/);
@@ -3662,7 +3662,7 @@ test('시험 화면 2판: 시험 시간 밖이면 대기 화면이 집, 시험 �
   // 응시 현황이 없으면 안내만
   const q = infoAt('09:10');
   q.infos[0].ok(examInfo({ examAttendance: undefined }));
-  assert.match(textOf(q.els['exam-class']), /담임 선생님이 아직 넣지 않았습니다/);
+  assert.match(textOf(q.els['exam-class']), /아직 넣지 않았습니다\|담임 선생님이 이 칠판에서 넣습니다/);
 });
 
 test('시험 화면 2판: 연결이 끊겨도 시험 화면은 그대로 두고 작은 오프라인 표시만', () => {
@@ -3723,4 +3723,190 @@ test('시험 화면 2판(앱): 스냅숏은 다리 saveExamSnapshot으로만 건
   assert.deepEqual(pageState(p).dots, ['시험*', '대기']);
   p.infos[0].ok({ ...withTimetable(TT7), ok: true });
   assert.deepEqual(p.bridge.of('saveExamSnapshot').at(-1).args, ['']);
+});
+
+// =====================================================================
+// 학교 전체·학년별 시험 안내, 칠판에서 응시 현황 넣기 (2027-01-01 사용자 결정, docs/design-board-pages.md 7-2)
+// =====================================================================
+test('시험 안내: 학교 전체 것이 먼저(이름표), 이 학년 것이 뒤. 아래 안내도 두 줄', () => {
+  const p = infoAt('09:10');
+  p.infos[0].ok(examInfo({ exam: { ...EXAM_V2, common: { rules: ['휴대폰은 아침에 제출'], footer: '시험 기간에는 급식이 없습니다' } } }));
+  assert.deepEqual(p.els['exam-rules'].children.map((r) => [r.className, r.textContent]), [
+    ['xrule-lab', '학교 전체'], ['xrule', '휴대폰은 아침에 제출'], ['xrule-lab', '2학년'], ['xrule', '예비마킹 금지'], ['xrule', '전자기기 소지 시 0점 처리'],
+  ]);
+  assert.deepEqual(p.els['exam-footer'].children.map((f) => f.textContent), ['시험 기간에는 급식이 없습니다', '시험 종료 후 담임 선생님 지시에 따라 청소·점심 후 귀가']);
+  // 줄이 많으면 글자·시계를 줄인다
+  const many = infoAt('09:10');
+  many.infos[0].ok(examInfo({ exam: { ...EXAM_V2, rules: ['가', '나', '다', '라', '마'], common: { rules: ['바', '사', '아'], footer: '' } } }));
+  assert.equal(many.els['exam-rules'].className, 'many lots');
+  assert.equal(many.els['exam-mid'].className, 'dense');
+});
+
+const ROSTER_25 = [{ number: 1, name: '별하늘' }, { number: 2, name: '숲바다' }, { number: 4, name: '봄여름' }, { number: 7, name: '달빛나' }];
+const attCells = (p) => p.els['att-grid'].children.map((c) => [c.className, c.children.map((k) => k.textContent).join(' '), !!c.disabled]);
+const attRows = (p) => p.els['att-rows'].children;
+const chipOf = (row, label) => row.children[1].children.find((c) => c.children[0].textContent === label);
+const openEditor = (p, roster = ROSTER_25, extra = {}) => {
+  p.els['att-open-btn'].fire('click');
+  p.infos.at(-1).ok({ ok: true, examRoster: { grade: 2, class: 5, ymd: '20261210', students: roster }, apiVersion: 1, ...extra });
+};
+
+test('응시 현황 넣기 단추: 오늘이 이 학년 시험 날일 때만, 넣은 것이 있으면 `고치기`', () => {
+  const p = infoAt('09:10');
+  p.infos[0].ok(examInfo({ examAttendance: undefined }));
+  assert.equal(p.els['att-open-btn'].hidden, false);
+  assert.equal(p.els['att-open-btn'].textContent, '응시 현황 넣기');
+  assert.equal(p.els['att-open-btn'].disabled, false);
+  const q = infoAt('09:10');
+  q.infos[0].ok(examInfo({ examAttendance: { ...ATT_25, ymd: '20261210' } }));
+  assert.equal(q.els['att-open-btn'].textContent, '응시 현황 고치기');
+  // 시험 날이 아니면(다음 시험 날을 보여 주는 날) 없다
+  const r = infoAt('09:10', 9);
+  r.infos[0].ok(examInfo({ ...withTimetable(TT7, '20261209'), examAttendance: undefined }));
+  assert.equal(r.els['page-exam'].hidden, false);
+  assert.equal(r.els['att-open-btn'].hidden, true);
+  // 시험이 없으면 없다
+  const none = infoAt('09:10');
+  none.infos[0].ok(withTimetable(TT7));
+  assert.equal(none.els['att-open-btn'].hidden, true);
+});
+
+test('응시 현황 넣기: 이 칠판 학년·반 명단만 묻고, 명단 칸을 눌러 결시를 고르고 사유 단추·재적 −+ 뒤 저장한다. 이름은 보내지 않는다', () => {
+  const p = infoAt('08:10');
+  p.infos[0].ok(examInfo({ examAttendance: undefined }));
+  const before = p.infos.length;
+  p.els['att-open-btn'].fire('click');
+  assert.equal(p.els['att-layer'].hidden, false);
+  assert.match(p.els['att-msg'].textContent, /명단을 받는 중/);
+  assert.equal(p.infos.length, before + 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(p.infos.at(-1).args)), [TOKEN, 2, 5, { examRoster: true }], '이 칠판 학년·반, 토큰으로');
+  p.infos.at(-1).ok({ ok: true, examRoster: { grade: 2, class: 5, ymd: '20261210', students: ROSTER_25 }, apiVersion: 1 });
+  assert.equal(p.els['att-body'].hidden, false);
+  assert.equal(p.els['att-title'].textContent, '2학년 5반 응시 현황');
+  assert.equal(p.els['att-sub'].textContent, '12월 10일(목) 시험');
+  assert.deepEqual(attCells(p).map((c) => c[1]), ['1번 별하늘', '2번 숲바다', '3번 결번', '4번 봄여름', '5번 결번', '6번 결번', '7번 달빛나']);
+  assert.deepEqual([p.els['att-enrolled'].textContent, p.els['att-present'].textContent, p.els['att-absent'].textContent, p.els['att-miss-t'].textContent], ['4', '4', '0', '3번, 5번, 6번']);
+  assert.equal(attCells(p)[2][2], true, '결번 칸은 누를 수 없다');
+  assert.match(attRows(p)[0].textContent, /결시생이 없으면/);
+  // 7번, 2번을 누른다
+  p.els['att-grid'].children[6].fire('click');
+  p.els['att-grid'].children[1].fire('click');
+  assert.deepEqual(attCells(p).filter((c) => c[0].includes(' on')).map((c) => c[1]), ['2번 숲바다', '7번 달빛나']);
+  assert.deepEqual([p.els['att-present'].textContent, p.els['att-absent'].textContent], ['2', '2']);
+  assert.deepEqual(attRows(p).map((r) => r.children[0].children.map((k) => k.textContent)), [['20502', '숲바다'], ['20507', '달빛나']]);
+  chipOf(attRows(p)[0], '질병').fire('click');
+  chipOf(attRows(p)[1], '인정').fire('click');
+  assert.equal(chipOf(attRows(p)[0], '질병').className, 'att-chip on');
+  // 직접 쓰기: 칸이 열리고, 쓴 글이 사유가 된다
+  chipOf(attRows(p)[1], '직접 쓰기').fire('click');
+  const input = attRows(p)[1].children[2];
+  assert.equal(input.className, 'att-free');
+  assert.equal(input.maxLength, 20);
+  input.value = '체험학습';
+  input.fire('input');
+  // 재적 − +
+  p.els['att-minus'].fire('click');
+  p.els['att-plus'].fire('click');
+  p.els['att-plus'].fire('click');
+  assert.equal(p.els['att-enrolled'].textContent, '5');
+  p.els['att-save-btn'].fire('click');
+  assert.equal(p.els['att-save-btn'].disabled, true);
+  const args = JSON.parse(JSON.stringify(p.infos.at(-1).args));
+  assert.deepEqual(args, [TOKEN, 2, 5, { examAttend: { enrolled: 5, missing: [3, 5, 6], absent: [{ number: 2, reason: '질병' }, { number: 7, reason: '체험학습' }] } }]);
+  assert.ok(!/숲바다|달빛나/.test(JSON.stringify(args)), '이름은 보내지 않는다(서버가 명단에서 붙인다)');
+  const savedAt = localAt(8, 12);
+  p.infos.at(-1).ok({ ok: true, examAttendSaved: true, examAttendance: { grade: 2, class: 5, ymd: '20261210', enrolled: 5, missing: [3, 5, 6], absent: [{ number: 2, name: '숲바다', reason: '질병' }, { number: 7, name: '달빛나', reason: '체험학습' }], savedAt }, apiVersion: 1 });
+  assert.equal(p.els['att-layer'].hidden, true, '저장하면 닫는다');
+  assert.deepEqual(p.els['att-grid'].children, [], '명단을 화면에서 걷는다');
+  const cls = textOf(p.els['exam-class']);
+  assert.match(cls, /응시 현황 · 08:12 넣음/);
+  assert.match(cls, /재적\|5\|응시\|3\|결시\|2/);
+  assert.match(cls, /20507\|달빛나\|체험학습/);
+  assert.equal(p.els['att-open-btn'].textContent, '응시 현황 고치기');
+  assert.equal(JSON.parse(p.storage['chilpari.board.exam']).att.absent.length, 2, '스냅숏에도 들어가 인터넷을 끈 뒤에도 보인다');
+});
+
+test('응시 현황 넣기: 넣어 둔 값으로 시작하고, 다른 반 값은 쓰지 않는다. 학년·반이 다른 칠판은 그 반을 묻는다', () => {
+  const p = infoAt('08:10');
+  p.infos[0].ok(examInfo({ examAttendance: undefined }));
+  openEditor(p, ROSTER_25, { examAttendance: { grade: 2, class: 5, ymd: '20261210', enrolled: 4, missing: [3, 5, 6], absent: [{ number: 4, name: '봄여름', reason: '인정' }] } });
+  assert.deepEqual(attCells(p).filter((c) => c[0].includes(' on')).map((c) => c[1]), ['4번 봄여름']);
+  assert.equal(chipOf(attRows(p)[0], '인정').className, 'att-chip on');
+  const q = infoAt('08:10');
+  q.infos[0].ok(examInfo({ examAttendance: undefined }));
+  openEditor(q, ROSTER_25, { examAttendance: { grade: 2, class: 6, ymd: '20261210', enrolled: 4, missing: [], absent: [{ number: 4, name: '봄여름', reason: '인정' }] } });
+  assert.deepEqual(attCells(q).filter((c) => c[0].includes(' on')), [], '다른 반 값은 쓰지 않는다');
+  const other = openPage({ stored: saved(2, 6), clock: { now: localAt(8, 10) } });
+  other.infos[0].ok(examInfo({ examAttendance: undefined }));
+  other.els['att-open-btn'].fire('click');
+  assert.deepEqual(JSON.parse(JSON.stringify(other.infos.at(-1).args)), [TOKEN, 2, 6, { examRoster: true }]);
+});
+
+test('응시 현황 넣기: 안 될 때 고정 문구 (표) — 옛 서버, 시험 날 아님, 명단 없음, 연결 끊김, 저장 실패', () => {
+  const table = [
+    ['옛 서버(명단 없음 응답)', (p) => { p.els['att-open-btn'].fire('click'); p.infos.at(-1).ok(examInfo()); }, /학교 서버 업데이트/],
+    ['시험 날 아님', (p) => { p.els['att-open-btn'].fire('click'); p.infos.at(-1).ok({ ok: false, error: 'att_no_exam' }); }, /시험 날이 아닙니다/],
+    ['명단 없음', (p) => { p.els['att-open-btn'].fire('click'); p.infos.at(-1).ok({ ok: false, error: 'no_roster' }); }, /명단이 학교 서버에 없습니다/],
+    ['토큰', (p) => { p.els['att-open-btn'].fire('click'); p.infos.at(-1).ok({ ok: false, error: 'bad_token' }); }, /연결이 끊겼습니다/],
+    ['연결 끊김', (p) => { p.els['att-open-btn'].fire('click'); p.infos.at(-1).fail(); }, /닿지 못했습니다/],
+    ['옛 서버(저장)', (p) => { openEditor(p); p.els['att-save-btn'].fire('click'); p.infos.at(-1).ok(examInfo()); }, /학교 서버 업데이트/],
+    ['저장 중 명단 바뀜', (p) => { openEditor(p); p.els['att-save-btn'].fire('click'); p.infos.at(-1).ok({ ok: false, error: 'bad_student' }); }, /명단이 바뀌었습니다/],
+    ['저장 중 끊김', (p) => { openEditor(p); p.els['att-save-btn'].fire('click'); p.infos.at(-1).fail(); }, /닿지 못했습니다/],
+  ];
+  for (const [name, act, msg] of table) {
+    const p = infoAt('08:10');
+    p.infos[0].ok(examInfo({ examAttendance: undefined }));
+    act(p);
+    assert.equal(p.els['att-layer'].hidden, false, name);
+    assert.match(p.els['att-msg'].textContent, msg, name);
+    assert.equal(p.els['att-msg'].className, 'bad', name);
+    assert.equal(p.els['exam-class'].children.length > 0, true);
+    assert.match(textOf(p.els['exam-class']), /아직 넣지 않았습니다/, '저장하지 못하면 칠판 칸은 그대로');
+  }
+});
+
+test('응시 현황 넣기: 닫기·3분 동안 만지지 않으면 닫고 명단을 걷는다. 닫은 뒤 늦게 온 답은 버린다', () => {
+  const p = infoAt('08:10');
+  p.infos[0].ok(examInfo({ examAttendance: undefined }));
+  openEditor(p);
+  p.clock.now += 170000; tickNow(p);
+  assert.equal(p.els['att-layer'].hidden, false);
+  p.els['att-layer'].fire('pointerdown');
+  p.clock.now += 170000; tickNow(p);
+  assert.equal(p.els['att-layer'].hidden, false, '만지면 다시 센다');
+  p.clock.now += 11000; tickNow(p);
+  assert.equal(p.els['att-layer'].hidden, true);
+  assert.deepEqual(p.els['att-grid'].children, []);
+  // 닫기 뒤 늦은 답
+  p.els['att-open-btn'].fire('click');
+  const late = p.infos.at(-1);
+  p.els['att-close-btn'].fire('click');
+  late.ok({ ok: true, examRoster: { grade: 2, class: 5, ymd: '20261210', students: ROSTER_25 } });
+  assert.equal(p.els['att-layer'].hidden, true);
+  assert.deepEqual(p.els['att-grid'].children, []);
+});
+
+test('응시 현황 넣기(앱): 앱이 건넨 토큰으로 묻고, 저장하면 스냅숏을 다리로 건넨다', () => {
+  const p = openApp({ infoToken: APP_TOKEN, settings: JSON.stringify({ grade: 2, class: 5 }) }, { clock: { now: localAt(8, 10) } });
+  p.infos[0].ok({ ...examInfo({ examAttendance: undefined }), ok: true });
+  p.els['att-open-btn'].fire('click');
+  assert.deepEqual(JSON.parse(JSON.stringify(p.infos.at(-1).args)), [APP_TOKEN, 2, 5, { examRoster: true }]);
+  p.infos.at(-1).ok({ ok: true, examRoster: { grade: 2, class: 5, ymd: '20261210', students: ROSTER_25 } });
+  p.els['att-grid'].children[0].fire('click');
+  p.els['att-save-btn'].fire('click');
+  p.infos.at(-1).ok({ ok: true, examAttendSaved: true, examAttendance: { grade: 2, class: 5, ymd: '20261210', enrolled: 4, missing: [3, 5, 6], absent: [{ number: 1, name: '별하늘', reason: '' }], savedAt: localAt(8, 11) } });
+  const snap = JSON.parse(p.bridge.of('saveExamSnapshot').at(-1).args[0]);
+  assert.deepEqual(snap.att.absent.map((a) => a.name), ['별하늘']);
+  assert.deepEqual(p.storage, {}, '앱은 localStorage에 쓰지 않는다');
+});
+
+test('응시 현황 넣기: 연결이 끊기면 단추를 흐리게 한다(눌러도 닿지 않는다)', () => {
+  const p = infoAt('08:10');
+  p.infos[0].ok(examInfo({ examAttendance: undefined }));
+  p.pending[0].ok({ ok: true, calls: [], cursor: 0 });
+  const next = () => p.timers.filter((t) => t.kind === 'timeout').at(-1).fn();
+  for (let i = 0; i < 6; i++) { p.clock.now += 5000; next(); p.pending.at(-1).fail(); }
+  p.clock.now += 60000; tickNow(p);
+  assert.equal(p.els['att-open-btn'].hidden, false);
+  assert.equal(p.els['att-open-btn'].disabled, true);
 });

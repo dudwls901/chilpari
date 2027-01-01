@@ -41,10 +41,10 @@ export function examScreen(examIn, attIn, grade, klass, todayYmd, nowMin) {
   const tt = n('div', 'xt' + (f.items.length > 5 ? ' many' : ''), '', [ttHead, n('div', 'xrs', '', rows)].concat(others));
   // 오른쪽: 이 칠판 반
   const a = attendanceView(attIn, grade, klass);
-  const clsHead = n('div', 'xc-h', '', [n('b', '', `${grade}학년 ${klass}반`), n('span', '', '응시 현황')]);
+  const clsHead = n('div', 'xc-h', '', [n('b', '', `${grade}학년 ${klass}반`), n('span', '', a.entered && a.savedText ? `응시 현황 · ${a.savedText} 넣음` : '응시 현황')]);
   let cls;
   if (!a.entered) {
-    cls = n('div', 'xc', '', [clsHead, n('div', 'xc-empty', '담임 선생님이 아직 넣지 않았습니다')]);
+    cls = n('div', 'xc', '', [clsHead, n('div', 'xc-empty', '', [n('b', '', '아직 넣지 않았습니다'), n('span', '', '담임 선생님이 이 칠판에서 넣습니다')])]);
   } else {
     const stat = (lab, val, cc) => n('div', 'xc-s' + (cc ? ' ' + cc : ''), '', [n('span', '', lab), n('b', '', val)]);
     const table = a.rows.length
@@ -59,7 +59,14 @@ export function examScreen(examIn, attIn, grade, klass, todayYmd, nowMin) {
       table,
     ]);
   }
-  return { title: v.title, rangeText: v.rangeText, head: v.head, rules: v.rules || [], footer: v.footer || '', tt, cls, home: examIsHome(examIn, todayYmd, nowMin) };
+  // 가운데 지킬 것·아래 안내: 학교 전체 것이 먼저, 이 학년 것이 뒤(2027-01-01 결정). 두 가지가 다 있을 때만 작은 이름표를 붙인다
+  const common = v.common || { rules: [], footer: '' };
+  const groups = [{ label: '학교 전체', rules: common.rules || [] }, { label: `${grade}학년`, rules: v.rules || [] }].filter((g) => g.rules.length > 0);
+  const both = groups.length > 1;
+  const ruleGroups = groups.map((g) => ({ label: both ? g.label : '', rules: g.rules }));
+  const footers = [common.footer || '', v.footer || ''].filter((x) => x !== '');
+  const ruleCount = groups.reduce((sum, g) => sum + g.rules.length, 0);
+  return { title: v.title, rangeText: v.rangeText, head: v.head, ruleGroups, ruleCount, footers, tt, cls, home: examIsHome(examIn, todayYmd, nowMin) };
 }
 
 // ---------- 스냅숏: 네트워크가 끊겨도 시험 화면을 그릴 마지막 값 ----------
