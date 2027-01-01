@@ -1,4 +1,5 @@
-// U1 서버: 시험 시간표 (2026-12-31 결정, docs/design-board-pages.md 2장). 새 공개 함수는 없다: 공지 함수(listNotices·saveNotices)와 boardInfo가 함께 쓴다.
+// U1 서버: 시험 시간표 (2026-12-31 결정, docs/design-board-pages.md 2장·7장). 새 공개 함수는 없다: 공지 함수(listNotices·saveNotices)와 boardInfo가 함께 쓴다.
+// 응시 현황은 칠판이 boardInfo의 넷째 인자로 명단을 받고 저장한다(2027-01-01 결정).
 // - 저장: Script Properties에 학년마다 키 하나(EXAM_<학년>, JSON). 시트 탭은 늘리지 않는다. 학생 정보·교사 이름은 없다.
 // - 저장·지우기 때 공지 번호를 올려(bumpNoticeRev_) 칠판이 몇 초 안에 boardInfo를 다시 받는다.
 // - 마지막 날이 지나면 칠판·교사용 웹 목록에서 빠지고, 정리 작업이 키를 지운다.
@@ -54,13 +55,16 @@ function saveExam_(req, value, nowMs) {
   return { ok: true };
 }
 
-// boardInfo 응답에 펼쳐 넣는 칸: { exam } (그 학년 것, 지나지 않았을 때만) 또는 {}. 어떤 실패도 던지지 않는다. 키 하나를 읽기만 한다.
+// boardInfo 응답에 펼쳐 넣는 칸: { exam } (그 학년 것, 지나지 않았을 때만. 학교 전체 안내가 있으면 exam.common) 또는 {}. 어떤 실패도 던지지 않는다. 키 두 개를 읽기만 한다.
 function examField_(grade) {
   try {
     const g = examTimetable_.examTarget({ grade });
     if (!g.ok) return {};
     const exam = examTimetable_.parseStoredExam(PropertiesService.getScriptProperties().getProperty(examTimetable_.examKey(g.grade)));
-    const field = examTimetable_.boardExam(exam, neis_.ymdKst(Date.parse(nowIso_())));
+    if (exam === null) return {};
+    let note = null;
+    try { note = readExamNote_(); } catch (e) { note = null; } // 학교 전체 안내를 못 읽어도 시간표는 준다
+    const field = examTimetable_.boardExam(exam, neis_.ymdKst(Date.parse(nowIso_())), note);
     return field === null ? {} : { exam: field };
   } catch (e) {
     return {};
@@ -100,68 +104,104 @@ function purgeExams_() {
   }
 }
 
-// ---------- 시험 응시 현황 (2026-12-31 현장 요구, docs/design-board-pages.md 7장 시험 화면 2판) ----------
-// 담임 선생님이 시험 날 아침 교사용 웹에서 넣는다. Script Properties XATT_<학년>_<반>_<날짜> 하나(JSON). 결시생 이름은 학생 탭에서 서버가 붙인다.
-// 칠판은 boardInfo의 examAttendance로 자기 반 오늘 것만 받는다. 감독 선생님 이름 칸은 없다.
-const ATT_MAX_BYTES = 9000;
+// ---------- 학교 전체 시험 안내 (2027-01-01 사용자 결정, docs/design-board-pages.md 7-2) ----------
+// 지킬 것·아래 안내를 학교 전체로 하나(EXAM_ALL). 학년별 것은 EXAM_<학년> 안에 그대로. 칠판은 학교 전체 것 + 자기 학년 것만 받는다.
 
-// 모든 응시 현황: [값] (깨진 값은 건너뛴다)
-function readAttendance_() {
-  const props = PropertiesService.getScriptProperties();
-  const out = [];
-  for (const key of props.getKeys()) {
-    if (examAttendance_.parseAttendanceKey(key) === null) continue;
-    const att = examAttendance_.parseStoredAttendance(props.getProperty(key));
-    if (att !== null) out.push(att);
-  }
-  return out;
+function readExamNote_() {
+  return examTimetable_.parseStoredNote(PropertiesService.getScriptProperties().getProperty(examTimetable_.NOTE_KEY));
 }
 
-// listNotices·saveNotices 응답에 펼쳐 넣는 칸: { attendance } (오늘과 뒤 날짜). 읽지 못하면 {}
-function attendanceField_(nowMs) {
+// listNotices·saveNotices 응답에 펼쳐 넣는 칸: { examNote: { rules, footer } | null }. 읽지 못하면 {}
+function examNoteField_() {
   try {
-    return { attendance: examAttendance_.listAttendanceForTeacher(readAttendance_(), neis_.ymdKst(nowMs)) };
+    const note = readExamNote_();
+    return { examNote: note === null ? null : { rules: note.rules, footer: note.footer } };
   } catch (e) {
     return {};
   }
 }
 
-// saveNotices의 attend·unattend. 잠금 안에서 부른다. 응답: { ok: true } 또는 { ok: false, error }
-// attend: { grade, class, ymd, enrolled, missing, absent: [{ number, reason }] } (같은 반·날짜에 있던 것은 바뀐다)
-// unattend: { grade, class, ymd }
-function saveAttendance_(req, nowMs) {
+// saveNotices의 examNote·unexamNote. 잠금 안에서 부른다. value: validateExamNote의 value(examNote일 때)
+function saveExamNote_(req, value, nowMs) {
   const props = PropertiesService.getScriptProperties();
-  const today = neis_.ymdKst(nowMs);
-  if (req.action === 'unattend') {
-    const g = examTimetable_.examTarget(req);
-    const ymd = examTimetable_.normalizeYmd(req.ymd);
-    const klass = typeof req['class'] === 'number' ? req['class'] : Number(req['class']);
-    if (!g.ok || ymd === null || !Number.isInteger(klass) || klass < 1 || klass > examAttendance_.MAX_CLASS) return { ok: false, error: 'bad_target' };
-    const key = examAttendance_.attendanceKey(g.grade, klass, ymd);
-    if (props.getProperty(key) === null || props.getProperty(key) === undefined) return { ok: false, error: 'not_found' };
-    props.deleteProperty(key);
-    bumpNoticeRev_(nowMs);
-    return { ok: true };
+  if (req.action === 'examNote') {
+    props.setProperty(examTimetable_.NOTE_KEY, JSON.stringify(examTimetable_.makeStoredNote(value, nowMs)));
+  } else {
+    const raw = props.getProperty(examTimetable_.NOTE_KEY);
+    if (raw === null || raw === undefined) return { ok: false, error: 'not_found' };
+    props.deleteProperty(examTimetable_.NOTE_KEY);
   }
-  const grade = examTimetable_.examTarget(req);
-  const exam = grade.ok ? props.getProperty(examTimetable_.examKey(grade.grade)) : null;
-  const checked = examAttendance_.validateAttendRequest(req, exam, today);
-  if (!checked.ok) return checked;
-  const v = checked.value;
-  let absent = [];
-  if (v.absent.length > 0) {
+  bumpNoticeRev_(nowMs);
+  return { ok: true };
+}
+
+// ---------- 시험 응시 현황 (2026-12-31 현장 요구, 2027-01-01 칠판에서 넣기로 바꿈. docs/design-board-pages.md 7-2) ----------
+// 담임 선생님이 시험 날 아침 그 반 칠판 화면에서 넣는다. 칠판은 boardInfo(토큰, 학년, 반, { examRoster: true })로 이 반 명단을 받고
+// boardInfo(토큰, 학년, 반, { examAttend })로 저장한다. 공개 함수는 늘지 않는다.
+// - 토큰은 학교 공통이다(docs/spec-board-pairing.md). 한 요청은 그 요청의 학년·반 하나만 읽고 쓴다(다른 반 명단·응시 현황은 섞이지 않는다).
+// - 오늘이 그 학년 시험 날일 때만 명단을 주고 저장한다. 날짜는 서버의 오늘로 정한다(화면이 보낸 날짜는 쓰지 않는다).
+// - Script Properties XATT_<학년>_<반>_<날짜> 하나(JSON). 결시생 이름은 학생 탭에서 서버가 붙인다. 감독 선생님 이름 칸은 없다.
+const ATT_MAX_BYTES = 9000;
+
+// 학년·반이 맞고 오늘이 그 학년 시험 날인가. 성공: { ok, grade, klass, today, exam(저장 글자) } 실패: { ok: false, error }
+function attendTarget_(grade, klass) {
+  const g = typeof grade === 'number' ? grade : Number(grade);
+  const c = typeof klass === 'number' ? klass : Number(klass);
+  if (!Number.isInteger(g) || g < 1 || g > examTimetable_.MAX_GRADE || !Number.isInteger(c) || c < 1 || c > examAttendance_.MAX_CLASS) return { ok: false, error: 'bad_target' };
+  const today = neis_.ymdKst(Date.parse(nowIso_()));
+  const raw = PropertiesService.getScriptProperties().getProperty(examTimetable_.examKey(g));
+  const exam = examTimetable_.parseStoredExam(raw);
+  if (exam === null || !exam.days.some((d) => d.ymd === today)) return { ok: false, error: 'att_no_exam' };
+  return { ok: true, grade: g, klass: c, today, exam: raw };
+}
+
+// boardInfo의 examRoster: 이 반 명단(번호·이름)과 오늘 넣어 둔 값. 토큰 검사는 boardInfo가 먼저 한다.
+// 응답: { ok, examRoster: { grade, class, ymd, students: [{ number, name }] }, examAttendance? } 또는 { ok: false, error: bad_target | att_no_exam | not_ready | no_roster }
+function boardExamRoster_(grade, klass) {
+  const t = attendTarget_(grade, klass);
+  if (!t.ok) return t;
+  const rows = studentRows_();
+  if (rows === null) return { ok: false, error: 'not_ready' };
+  const students = classList_.buildStudentList(rows, t.grade, t.klass);
+  if (students === null || students.length === 0) return { ok: false, error: 'no_roster' };
+  return {
+    ok: true,
+    examRoster: { grade: t.grade, class: t.klass, ymd: t.today, students: students.map((s) => ({ number: s.number, name: s.name })) },
+    ...examAttendanceField_(t.grade, t.klass),
+  };
+}
+
+// boardInfo의 examAttend: 이 반 오늘 응시 현황 저장. req: { enrolled, missing, absent: [{ number, reason }] }
+// 응답: { ok, examAttendSaved: true, examAttendance } 또는 { ok: false, error: bad_target | att_no_exam | bad_enrolled | bad_missing | bad_absent | att_reason_too_long | bad_student | not_ready | no_roster | too_big | busy }
+function boardExamAttend_(grade, klass, req) {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(LOCK_WAIT_MS);
+  } catch (e) {
+    return { ok: false, error: 'busy' };
+  }
+  try {
+    const t = attendTarget_(grade, klass);
+    if (!t.ok) return t;
+    const nowMs = Date.parse(nowIso_());
+    const checked = examAttendance_.validateAttendRequest(examAttendance_.boardAttendRequest(req, t.grade, t.klass, t.today), t.exam, t.today);
+    if (!checked.ok) return checked;
+    const v = checked.value;
     const rows = studentRows_();
     if (rows === null) return { ok: false, error: 'not_ready' };
     const students = classList_.buildStudentList(rows, v.grade, v['class']);
-    const named = examAttendance_.attachNames(v.absent, students || []);
+    if (students === null) return { ok: false, error: 'no_roster' };
+    const named = examAttendance_.attachNames(v.absent, students);
     if (!named.ok) return named;
-    absent = named.absent;
+    const stored = examAttendance_.makeStoredAttendance(v, named.absent, nowMs);
+    const text = JSON.stringify(stored);
+    if (notice_.utf8Bytes(text) > ATT_MAX_BYTES) return { ok: false, error: 'too_big' };
+    PropertiesService.getScriptProperties().setProperty(examAttendance_.attendanceKey(v.grade, v['class'], v.ymd), text);
+    bumpNoticeRev_(nowMs); // 같은 반 칠판이 둘이면(앱·웹) 다른 쪽도 몇 초 안에 받는다
+    return { ok: true, examAttendSaved: true, examAttendance: examAttendance_.boardAttendance(stored, t.today) };
+  } finally {
+    lock.releaseLock();
   }
-  const text = JSON.stringify(examAttendance_.makeStoredAttendance(v, absent, nowMs));
-  if (notice_.utf8Bytes(text) > ATT_MAX_BYTES) return { ok: false, error: 'too_big' };
-  props.setProperty(examAttendance_.attendanceKey(v.grade, v['class'], v.ymd), text);
-  bumpNoticeRev_(nowMs);
-  return { ok: true };
 }
 
 // boardInfo 응답에 펼쳐 넣는 칸: { examAttendance } (그 반 오늘 것만) 또는 {}. 키 하나를 읽기만 한다. 던지지 않는다.

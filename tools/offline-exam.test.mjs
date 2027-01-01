@@ -98,7 +98,7 @@ test('오프라인 시험 화면: 어제 받은 스냅숏이면 시간표는 보
   const p = runPage(snap(), '2027-01-04T08:30:00');
   assert.equal(p.byId.get('standby').hidden, false);
   assert.match(p.byId.get('exam-tt').textContent, /사회/);
-  assert.match(p.byId.get('exam-class').textContent, /담임 선생님이 아직 넣지 않았습니다/);
+  assert.match(p.byId.get('exam-class').textContent, /아직 넣지 않았습니다/);
   assert.ok(!p.byId.get('exam-class').textContent.includes('별하늘'));
 });
 
@@ -107,4 +107,14 @@ test('오프라인 시험 화면: 이름에 <가 있어도 스냅숏 글자가 �
   const p = runPage(s, '2026-12-31T09:20:00');
   assert.equal(p.byId.get('standby').hidden, false);
   assert.match(p.byId.get('exam-class').textContent, /20503별/);
+});
+
+test('오프라인 시험 화면: 학교 전체 안내(common)가 먼저, 이 학년 것이 뒤에 보인다 (2027-01-01 결정)', () => {
+  const p = runPage(snap({ exam: { ...EXAM, common: { rules: ['휴대폰은 아침에 제출'], footer: '시험 기간에는 급식이 없습니다' } } }), '2026-12-31T09:20:00');
+  const rules = p.byId.get('exam-rules').textContent;
+  assert.ok(rules.indexOf('학교 전체') < rules.indexOf('휴대폰은 아침에 제출'));
+  assert.ok(rules.indexOf('휴대폰은 아침에 제출') < rules.indexOf('2학년'));
+  assert.ok(rules.indexOf('2학년') < rules.indexOf('예비마킹 금지'));
+  const foot = p.byId.get('exam-footer').textContent;
+  assert.ok(foot.indexOf('급식이 없습니다') >= 0 && foot.indexOf('급식이 없습니다') < foot.indexOf('끝나면 귀가'));
 });

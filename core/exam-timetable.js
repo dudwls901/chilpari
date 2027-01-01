@@ -141,6 +141,7 @@ export function makeStoredExam(value, nowMs) {
 export const serializeExam = (exam) => JSON.stringify(exam);
 
 // 저장 글자·칠판이 받은 값을 읽는다(모양을 다시 검사한다). 틀리면 null
+// 칠판이 받은 값(boardExam)에는 학교 전체 안내 common이 붙어 있을 수 있다: 모양이 맞으면 남기고, 틀리면 그것만 버린다
 export function parseStoredExam(raw) {
   let o = raw;
   if (typeof raw === 'string') {
@@ -149,15 +150,53 @@ export function parseStoredExam(raw) {
   if (!o || typeof o !== 'object') return null;
   const c = validateExamRequest({ grade: o.grade, title: typeof o.title === 'string' ? o.title : '', rules: Array.isArray(o.rules) ? o.rules : [], footer: typeof o.footer === 'string' ? o.footer : '', days: o.days }, null);
   if (!c.ok) return null;
-  return { v: 1, grade: c.value.grade, title: c.value.title, rules: c.value.rules, footer: c.value.footer, days: c.value.days, savedAt: Number.isFinite(o.savedAt) ? o.savedAt : 0 };
+  const out = { v: 1, grade: c.value.grade, title: c.value.title, rules: c.value.rules, footer: c.value.footer, days: c.value.days, savedAt: Number.isFinite(o.savedAt) ? o.savedAt : 0 };
+  const common = o.common ? parseStoredNote(o.common) : null;
+  if (common) out.common = { rules: common.rules, footer: common.footer };
+  return out;
 }
 
 export const lastDay = (exam) => exam.days[exam.days.length - 1].ymd;
 export const isActiveExam = (exam, todayYmd) => Boolean(exam) && isYmd(todayYmd) && lastDay(exam) >= todayYmd;
 
-// 칠판에 보낼 값: { grade, title, rules, footer, days } (지났으면 null)
-export function boardExam(exam, todayYmd) {
-  return isActiveExam(exam, todayYmd) ? { grade: exam.grade, title: exam.title, rules: exam.rules || [], footer: exam.footer || '', days: exam.days } : null;
+// 칠판에 보낼 값: { grade, title, rules, footer, days, common? } (지났으면 null)
+// note: 학교 전체 안내(parseStoredNote 값). 주지 않으면 exam에 이미 붙은 common을 그대로 둔다(스냅숏을 다시 읽을 때)
+export function boardExam(exam, todayYmd, note) {
+  if (!isActiveExam(exam, todayYmd)) return null;
+  const out = { grade: exam.grade, title: exam.title, rules: exam.rules || [], footer: exam.footer || '', days: exam.days };
+  const common = note === undefined ? exam.common : note;
+  if (common && ((common.rules && common.rules.length) || common.footer)) out.common = { rules: common.rules || [], footer: common.footer || '' };
+  return out;
+}
+
+// ---------- 학교 전체 시험 안내 (2027-01-01 사용자 결정, docs/design-board-pages.md 7-2) ----------
+// 지킬 것·아래 안내를 학교 전체(모든 학년)로 하나 둔다. 칠판은 학교 전체 것 + 자기 학년 것만 보인다(다른 학년 것은 오지 않는다).
+// 저장은 Script Properties 키 하나(EXAM_ALL). 학생 정보 없음. 시험이 있는 학년의 칠판에만 붙어 간다. 정리 작업은 지우지 않는다(다음 시험 때 다시 쓸 수 있게, 교사용 웹에서 지운다).
+export const NOTE_KEY = 'EXAM_ALL';
+
+// 요청 { rules, footer } 검사. 성공: { ok, value: { rules, footer } } 실패: bad_exam_rules | exam_rule_too_long | note_empty(둘 다 비었음)
+export function validateExamNote(req) {
+  const r = req && typeof req === 'object' ? req : {};
+  const rc = cleanRules(r.rules);
+  if (!rc.ok) return rc;
+  const footer = cleanNoticeText(r.footer);
+  if ([...footer].length > FOOTER_MAX) return { ok: false, error: 'exam_rule_too_long' };
+  if (rc.rules.length === 0 && footer === '') return { ok: false, error: 'note_empty' };
+  return { ok: true, value: { rules: rc.rules, footer } };
+}
+export function makeStoredNote(value, nowMs) {
+  return { v: 1, rules: value.rules, footer: value.footer, savedAt: Math.floor(nowMs) };
+}
+// 저장 글자(또는 받은 값)를 읽는다. 틀렸거나 비었으면 null
+export function parseStoredNote(raw) {
+  let o = raw;
+  if (typeof raw === 'string') {
+    try { o = JSON.parse(raw); } catch (e) { return null; }
+  }
+  if (!o || typeof o !== 'object') return null;
+  const c = validateExamNote({ rules: Array.isArray(o.rules) ? o.rules : [], footer: typeof o.footer === 'string' ? o.footer : '' });
+  if (!c.ok) return null;
+  return { rules: c.value.rules, footer: c.value.footer, savedAt: Number.isFinite(o.savedAt) ? o.savedAt : 0 };
 }
 
 // 날짜 범위 글자: '12월 7일(월)~12월 9일(수)' 또는 하루면 '12월 7일(월)'
@@ -237,7 +276,7 @@ export function examView(examIn, todayYmd, nowMin) {
   from = Math.max(0, Math.min(from, all.length - BOARD_DAYS));
   return {
     title: exam.title || `${exam.grade}학년 시험 시간표`, rangeText: examRangeText(exam.days), head, days: all.slice(from, from + BOARD_DAYS),
-    rules: exam.rules, footer: exam.footer, focusDay, otherDays,
+    rules: exam.rules, footer: exam.footer, common: exam.common || null, focusDay, otherDays,
   };
 }
 
@@ -266,6 +305,7 @@ export const EXAM_ERROR_TEXT = Object.freeze({
   busy: '다른 선생님이 저장하는 중입니다. 잠시 뒤 다시 누르세요.',
   bad_exam_rules: '지킬 것은 6줄까지 넣을 수 있습니다.',
   exam_rule_too_long: '지킬 것은 한 줄에 40자, 아래 안내는 80자까지 쓸 수 있습니다.',
+  note_empty: '지킬 것이나 아래 안내를 한 가지 이상 넣으세요. 모두 없애려면 [지우기]를 누르세요.',
   bad_action: '이 학교 서버는 아직 시험 시간표를 지원하지 않습니다. 학교 관리자에게 서버 업데이트를 부탁하세요.',
   server_error: '서버 오류로 저장하지 못했습니다. 잠시 뒤 다시 시도하세요.',
 });

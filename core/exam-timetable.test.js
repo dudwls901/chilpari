@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   normalizeYmd, hmToMin, validateExamRequest, examTarget, examKey, parseExamKey, makeStoredExam, serializeExam, parseStoredExam,
   isActiveExam, boardExam, cleanRules, examIsHome, RULES_MAX, examRangeText, listForTeacher, nextItemDefaults, examView, describeExamError, EXAM_ERROR_TEXT, MAX_DAYS, MAX_ITEMS,
+  NOTE_KEY, validateExamNote, makeStoredNote, parseStoredNote,
 } from './exam-timetable.js';
 
 const TODAY = '20261231';
@@ -186,4 +187,36 @@ test('examIsHome: 시험 날, 첫 시험 2시간 전 ~ 마지막 시험 30분 �
   ];
   for (const [day, min, want] of table) assert.equal(examIsHome(exam, day, min), want, `${day} ${min}`);
   assert.equal(examIsHome(null, '20270105', 600), false);
+});
+
+// ---------- 학교 전체 시험 안내 (2027-01-01 결정) ----------
+test('validateExamNote: 지킬 것·아래 안내 검사 (표)', () => {
+  const table = [
+    [{ rules: ['예비마킹 금지', ' '], footer: ' 급식 없음 ' }, { ok: true, value: { rules: ['예비마킹 금지'], footer: '급식 없음' } }],
+    [{ rules: '한 줄\n두 줄' }, { ok: true, value: { rules: ['한 줄', '두 줄'], footer: '' } }],
+    [{ footer: '안내만' }, { ok: true, value: { rules: [], footer: '안내만' } }],
+    [{}, { ok: false, error: 'note_empty' }],
+    [{ rules: [' '], footer: '' }, { ok: false, error: 'note_empty' }],
+    [{ rules: Array(RULES_MAX + 1).fill('줄') }, { ok: false, error: 'bad_exam_rules' }],
+    [{ rules: ['가'.repeat(41)] }, { ok: false, error: 'exam_rule_too_long' }],
+    [{ rules: 5 }, { ok: false, error: 'bad_exam_rules' }],
+    [{ footer: '가'.repeat(81) }, { ok: false, error: 'exam_rule_too_long' }],
+  ];
+  for (const [req, want] of table) assert.deepEqual(validateExamNote(req), want, JSON.stringify(req).slice(0, 40));
+  assert.equal(NOTE_KEY, 'EXAM_ALL');
+  assert.equal(parseExamKey(NOTE_KEY), null, '학년 시간표 키로 읽지 않는다(정리 작업이 지우지 않는다)');
+});
+
+test('학교 전체 안내: 저장 왕복, 칠판 값에 common으로 붙고, 없거나 깨지면 붙지 않는다', () => {
+  const note = parseStoredNote(JSON.stringify(makeStoredNote({ rules: ['휴대폰 제출'], footer: '' }, 5.5)));
+  assert.deepEqual(note, { rules: ['휴대폰 제출'], footer: '', savedAt: 5 });
+  for (const bad of ['{', null, '{"rules":[],"footer":""}']) assert.equal(parseStoredNote(bad), null, String(bad));
+  const exam = makeStoredExam(validateExamRequest(REQ, TODAY).value, 0);
+  assert.deepEqual(boardExam(exam, TODAY, note).common, { rules: ['휴대폰 제출'], footer: '' });
+  assert.equal('common' in boardExam(exam, TODAY, null), false);
+  assert.equal(boardExam(exam, '20991231', note), null, '지난 시험에는 붙지 않는다');
+  // 칠판이 받은 값을 다시 읽으면(스냅숏) common이 남고, 모양이 틀린 common은 그것만 버린다
+  assert.deepEqual(parseStoredExam(boardExam(exam, TODAY, note)).common, { rules: ['휴대폰 제출'], footer: '' });
+  assert.equal(parseStoredExam({ ...boardExam(exam, TODAY, note), common: { rules: 'x'.repeat(50) } }).common, undefined);
+  assert.notEqual(parseStoredExam({ ...boardExam(exam, TODAY, note), common: { rules: 7 } }), null);
 });
