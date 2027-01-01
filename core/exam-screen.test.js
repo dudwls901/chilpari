@@ -29,8 +29,9 @@ test('examScreen: 왼쪽 오늘 시간표(지금·다음·지난), 오른쪽 이
   }
   const s = examScreen(EXAM, ATT, 2, 5, TODAY, 9 * 60 + 10);
   assert.equal(s.title, '2학기 기말고사');
-  assert.deepEqual(s.rules, ['예비마킹 금지', '전자기기 소지 시 0점 처리']);
-  assert.equal(s.footer, '시험 종료 후 담임 선생님 지시에 따라 귀가');
+  assert.deepEqual(s.ruleGroups, [{ label: '', rules: ['예비마킹 금지', '전자기기 소지 시 0점 처리'] }], '학년 것만 있으면 이름표 없음');
+  assert.equal(s.ruleCount, 2);
+  assert.deepEqual(s.footers, ['시험 종료 후 담임 선생님 지시에 따라 귀가']);
   assert.equal(s.home, true);
   assert.match(text(s.tt), /오늘 시험\|12월 31일 \(목\)/);
   assert.match(text(s.tt), /1교시\|국어\|09:00\|~09:45/);
@@ -43,7 +44,8 @@ test('examScreen: 왼쪽 오늘 시간표(지금·다음·지난), 오른쪽 이
 });
 
 test('examScreen: 응시 현황이 없거나 다른 반이면 안내만, 시험이 없으면 null', () => {
-  assert.match(text(examScreen(EXAM, null, 2, 5, TODAY, 600).cls), /담임 선생님이 아직 넣지 않았습니다/);
+  assert.match(text(examScreen(EXAM, null, 2, 5, TODAY, 600).cls), /아직 넣지 않았습니다\|담임 선생님이 이 칠판에서 넣습니다/);
+  assert.match(text(examScreen(EXAM, { ...ATT, savedAt: new Date(2026, 11, 31, 8, 12).getTime() }, 2, 5, TODAY, 600).cls), /응시 현황 · 08:12 넣음/);
   assert.match(text(examScreen(EXAM, ATT, 2, 6, TODAY, 600).cls), /아직 넣지 않았습니다/);
   assert.match(text(examScreen(EXAM, { ...ATT, absent: [] }, 2, 5, TODAY, 600).cls), /결시생 없음/);
   assert.equal(examScreen(null, ATT, 2, 5, TODAY, 600), null);
@@ -55,7 +57,7 @@ test('examScreen: 응시 현황이 없거나 다른 반이면 안내만, 시험�
 test('스냅숏: 만들고 읽기. 다른 반·지난 시험·다른 날 응시 현황·큰 값은 버린다', () => {
   const snap = makeSnapshot({ grade: 2, klass: 5, todayYmd: TODAY, exam: EXAM, att: ATT, theme: { lay: 'b', mode: 'light' }, savedAt: 1000.7 });
   const back = parseSnapshot(snap, 2, 5, TODAY);
-  assert.deepEqual(back, { grade: 2, class: 5, ymd: TODAY, exam: EXAM, att: { ...ATT }, theme: { lay: 'b', mode: 'light' }, savedAt: 1000 });
+  assert.deepEqual(back, { grade: 2, class: 5, ymd: TODAY, exam: EXAM, att: { ...ATT, savedAt: 0 }, theme: { lay: 'b', mode: 'light' }, savedAt: 1000 });
   assert.equal(parseSnapshot(snap, 2, 6, TODAY), null, '다른 반');
   assert.equal(parseSnapshot(snap, null, null, TODAY).class, 5, '반을 모르면(앱 오프라인 화면) 스냅숏 그대로');
   assert.equal(parseSnapshot(snap, 2, 5, '20270105'), null, '시험이 끝났다');
@@ -73,4 +75,25 @@ test('시계 글자: 기기 시계로 날짜·시각·오프라인 줄', () => {
   assert.equal(dateText(d), '12월 31일 목요일');
   assert.equal(offlineText(d.getTime()), '오프라인 · 09:05에 받은 내용');
   assert.equal(offlineText(0), '오프라인');
+});
+
+test('examScreen: 학교 전체 안내가 먼저, 이 학년 것이 뒤. 둘 다 있으면 이름표 (2027-01-01 결정, 표)', () => {
+  const note = { rules: ['휴대폰은 아침에 제출'], footer: '시험 기간에는 급식이 없습니다' };
+  const table = [
+    // [학교 전체, 학년 rules, 학년 footer, 그룹 [이름표, 줄 수], 아래 안내]
+    [note, VALUE.rules, VALUE.footer, [['학교 전체', 1], ['2학년', 2]], [note.footer, VALUE.footer]],
+    [note, [], '', [['', 1]], [note.footer]],
+    [null, VALUE.rules, '', [['', 2]], []],
+    [{ rules: [], footer: '전체 한 줄' }, [], '', [], ['전체 한 줄']],
+  ];
+  for (const [common, rules, footer, groups, footers] of table) {
+    const exam = boardExam(makeStoredExam({ ...VALUE, rules, footer }, 0), TODAY, common);
+    const s = examScreen(exam, null, 2, 5, TODAY, 600);
+    assert.deepEqual(s.ruleGroups.map((g) => [g.label, g.rules.length]), groups, JSON.stringify(common));
+    assert.deepEqual(s.footers, footers);
+  }
+  // 스냅숏에도 학교 전체 안내가 남는다 (인터넷을 끈 뒤에도 보이게)
+  const exam = boardExam(makeStoredExam(VALUE, 0), TODAY, note);
+  const back = parseSnapshot(makeSnapshot({ grade: 2, klass: 5, todayYmd: TODAY, exam, att: null }), 2, 5, TODAY);
+  assert.deepEqual(back.exam.common, { rules: note.rules, footer: note.footer });
 });

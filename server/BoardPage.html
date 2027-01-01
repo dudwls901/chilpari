@@ -20,6 +20,7 @@
     가장자리 손잡이·아래 점·가로 끌기로 넘기고, 2분 동안 만지지 않거나 호출이 오면 대기로 돌아온다. 내용이 없는 쪽은 빠진다.
     시험 시간표는 boardInfo의 exam, D-day 방울은 boardInfo의 yearEvents(서버 함수는 그대로). 방울 중요 표시(톡 눌러 크게)만 localStorage(chilpari.board.bubbles)에 날짜+이름으로.
   - 시험 화면 2판(2026-12-31 현장 요구, docs/design-board-pages.md 7장): 왼쪽 시간표 · 가운데 시계·지킬 것 · 오른쪽 이 반 응시 현황(boardInfo의 examAttendance).
+    2027-01-01: 응시 현황은 담임이 이 칠판의 [응시 현황 넣기] 창에서 넣는다(boardInfo 넷째 인자 { examRoster }·{ examAttend }, 이 칠판 학년·반만). 지킬 것은 학교 전체(exam.common) + 이 학년 것.
     시험 날 시험 시간 앞뒤에는 시험 화면이 집이다. 한 번 받은 뒤에는 네트워크 없이도 기기 시계로 돈다(지금 교시 강조·시계). 끊기면 작은 `오프라인` 표시만.
     마지막 값(스냅숏, 결시생 이름 포함)은 웹이면 이 칠판 localStorage(chilpari.board.exam), 앱이면 다리 saveExamSnapshot으로 앱 전용 저장소에 둔다.
     방울 움직임은 D-day 쪽이 보일 때만 돌고, 움직임 줄이기 설정이면 떠다니지 않는다. 대기 화면 맨 위에는 종 시간이 있을 때 오늘 하루 막대(core/day-bar.js).
@@ -366,6 +367,59 @@
   #link-until { font-size: 30px; font-weight: 600; color: var(--ink3); } #link-until:empty { display: none; }
   #link-close-btn { align-self: flex-start; margin: 18px 0 0; min-height: 104px; min-width: 260px; font-size: 38px; border-radius: 52px; }
 
+  /* ===== 시험 응시 현황 넣기 (2027-01-01 사용자 결정, docs/design-board-pages.md 7-2): 시험 화면 위에 여는 큰 창.
+     손가락으로 누르기만 한다(명단 칸 누르기 → 사유 단추). 자판은 `직접 쓰기`를 고를 때만 뜬다(칠판 자판은 불편하다) ===== */
+  #att-open-btn { position: absolute; right: 84px; bottom: 14px; z-index: 3; margin: 0; min-height: 66px; padding: 0 34px; border-radius: 33px; font-size: 26px; font-weight: 800; }
+  #att-layer { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 6; background: var(--scrim); }
+  #att-canvas { display: flex; align-items: center; justify-content: center; }
+  #att-card { width: 1820px; height: 1024px; padding: 30px 44px 34px; border-radius: 48px; display: flex; flex-direction: column; text-align: left; }
+  #att-top { flex: none; display: flex; align-items: center; height: 88px; white-space: nowrap; }
+  #att-title { margin: 0; font-size: 46px; font-weight: 800; letter-spacing: -.02em; }
+  #att-sub { margin-left: 22px; font-size: 30px; font-weight: 700; color: var(--ink2); }
+  #att-close-btn { margin: 0 0 0 auto; min-height: 88px; min-width: 220px; font-size: 34px; border-radius: 44px; }
+  #att-msg { flex: none; min-height: 0; font-size: 28px; font-weight: 700; color: var(--ink2); }
+  #att-msg:empty { display: none; }
+  #att-msg.bad { color: var(--badc); }
+  #att-layer.only #att-msg { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 36px; text-align: center; }
+  #att-body { flex: 1; min-height: 0; display: flex; margin-top: 16px; }
+  #att-left { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #att-right { flex: none; width: 680px; margin-left: 34px; display: flex; flex-direction: column; min-height: 0; }
+  .att-h { flex: none; padding: 0 4px 12px; font-size: 30px; font-weight: 800; }
+  .att-h small { margin-left: 14px; font-size: 24px; font-weight: 600; color: var(--ink3); }
+  #att-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: 110px; grid-gap: 12px; align-content: start; overflow-y: auto; }
+  #att-grid.mid { grid-template-columns: repeat(7, minmax(0, 1fr)); grid-auto-rows: 96px; grid-gap: 10px; }
+  #att-grid.many { grid-template-columns: repeat(8, minmax(0, 1fr)); grid-auto-rows: 78px; grid-gap: 8px; }
+  .att-cell { margin: 0; min-height: 0; padding: 4px 8px; border-radius: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; background: var(--g2); border: 2px solid var(--line); color: var(--ink); overflow: hidden; }
+  .att-cell b { font-size: 24px; font-weight: 700; color: var(--ink2); font-variant-numeric: tabular-nums; }
+  .att-cell span { max-width: 100%; font-size: 34px; font-weight: 800; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #att-grid.many .att-cell span { font-size: 26px; } #att-grid.many .att-cell b { font-size: 20px; }
+  .att-cell.on { background: var(--badc); border-color: transparent; color: #fff; box-shadow: 0 8px 22px rgba(255,69,58,.30); }
+  .att-cell.on b { color: rgba(255,255,255,.88); }
+  .att-cell.miss { background: transparent; border-style: dashed; opacity: .45; }
+  #att-nums { flex: none; display: flex; }
+  .att-n { flex: 1; min-width: 0; margin-left: 12px; padding: 8px 0 10px; border-radius: 24px; background: var(--g2); border: 1px solid var(--line); text-align: center; }
+  .att-n:first-child { flex: 1.5; margin-left: 0; }
+  .att-n span { display: block; font-size: 24px; font-weight: 700; color: var(--ink2); }
+  .att-n b { display: block; font-size: 64px; font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .att-n.ok b { color: var(--okc); } .att-n.bad b { color: var(--badc); }
+  .att-step { display: flex; align-items: center; justify-content: center; }
+  .att-step b { min-width: 96px; }
+  .att-step button { margin: 0; width: 76px; min-height: 76px; padding: 0; border-radius: 38px; font-size: 44px; font-weight: 800; line-height: 1; }
+  #att-miss { flex: none; display: flex; margin: 14px 4px 14px; font-size: 26px; font-weight: 700; white-space: nowrap; overflow: hidden; }
+  #att-miss span { flex: none; width: 90px; color: var(--ink2); }
+  #att-miss b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  #att-rows { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line); }
+  .att-row { padding: 10px 4px; border-bottom: 1px solid var(--line); }
+  .att-who { display: flex; align-items: baseline; font-size: 30px; font-weight: 800; white-space: nowrap; }
+  .att-who span { flex: none; width: 118px; font-size: 24px; font-weight: 700; color: var(--ink2); font-variant-numeric: tabular-nums; }
+  .att-who b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .att-chips { display: flex; flex-wrap: wrap; margin-top: 8px; }
+  .att-chip { margin: 0 10px 0 0; min-height: 64px; padding: 0 24px; border-radius: 32px; font-size: 26px; font-weight: 700; background: var(--g); border: 2px solid var(--line); color: var(--ink); }
+  .att-chip.on { background: var(--acc); border-color: transparent; color: var(--acc-ink); }
+  .att-free { margin-top: 8px; font-size: 28px; padding: 12px 18px; min-height: 64px; }
+  .att-none { padding: 22px 6px; font-size: 26px; font-weight: 600; color: var(--ink3); }
+  #att-save-btn { flex: none; margin: 16px 0 0; min-height: 96px; border-radius: 48px; font-size: 38px; font-weight: 800; }
+
   /* ===== 쪽 넘기기 (2026-12-31 결정, docs/design-board-pages.md): [시험 시간표] ← [대기] → [D-day 방울] =====
      쪽마다 1920x1080 캔버스 하나. 쪽 묶음(#pages)을 가로로 옮겨 넘긴다(쪽 자리는 화면이 정한다). 끄는 동안에는 손가락을 따라간다 */
   #standby { touch-action: none; }
@@ -447,11 +501,18 @@
   #exam-head.accent { background: var(--acc); color: var(--acc-ink); border-color: rgba(255,255,255,.28); }
   #exam-head.accent .lab, #exam-head.accent .sub { color: var(--acc-ink); opacity: .9; }
   html.noblur #exam-head.accent { background: var(--acc); }
-  #exam-rules { flex: 1; min-height: 0; margin-top: 18px; display: flex; flex-direction: column; justify-content: center; overflow: hidden; }
+  #exam-rules { flex: 1; min-height: 0; margin-top: 18px; display: flex; flex-direction: column; overflow: hidden; }
+  #exam-rules > :first-child { margin-top: auto; } #exam-rules > :last-child { margin-bottom: auto; } /* 자리가 남으면 가운데, 넘치면 위부터(앞 줄이 잘리지 않게) */
   .xrule { word-break: keep-all; overflow-wrap: anywhere; margin-top: 10px; padding: 10px 18px; border-radius: 18px; font-size: 32px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2; color: var(--badc); background: rgba(255,69,58,.10); border: 1px solid rgba(255,69,58,.28); }
-  .xrule:first-child { margin-top: 0; }
+  
   #exam-rules.many .xrule { font-size: 26px; padding: 7px 14px; margin-top: 7px; }
+  #exam-rules.lots .xrule { font-size: 22px; padding: 5px 12px; margin-top: 5px; border-radius: 14px; }
+  .xrule-lab { flex: none; margin: 12px 6px 4px; text-align: left; font-size: 20px; font-weight: 800; color: var(--ink3); letter-spacing: .02em; }
+  #exam-mid.dense #exam-clock { font-size: 150px; }
+  #exam-mid.dense #exam-head { margin-top: 14px; padding: 10px 20px; }
+  #exam-mid.dense #exam-head .main { font-size: 38px; }
   #exam-footer { flex: none; margin-top: 16px; padding: 16px 22px; font-size: 28px; font-weight: 700; line-height: 1.3; word-break: keep-all; overflow-wrap: anywhere; }
+  .xfoot + .xfoot { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
   .xc-ss { flex: none; display: flex; margin-top: 6px; }
   .xc-s { flex: 1; min-width: 0; margin-left: 12px; padding: 10px 0 12px; border-radius: 22px; background: var(--g2); border: 1px solid var(--line); text-align: center; }
   .xc-s:first-child { margin-left: 0; }
@@ -472,7 +533,9 @@
   .xc.many .xc-tr { font-size: 24px; padding: 5px 6px; } .xc.many .xc-tr.xc-th { font-size: 20px; }
   .xc-more { padding: 6px; font-size: 22px; font-weight: 600; color: var(--ink3); }
   .xc-none, .xc-empty { margin-top: 26px; padding: 0 6px; font-size: 30px; font-weight: 700; color: var(--ink3); }
-  .xc-empty { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; }
+  .xc-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  .xc-empty b { font-size: 34px; font-weight: 800; color: var(--ink2); }
+  .xc-empty span { margin-top: 10px; font-size: 24px; font-weight: 600; color: var(--ink3); }
 
   /* @offline-css-end */
   /* D-day 방울 쪽 (오른쪽): 가까울수록 큰 방울, 14일 안은 주황. 끌어서 옮기고 톡 누르면 크게(중요) */
@@ -615,6 +678,7 @@
       </div>
       <!-- @exam-html-end -->
       <div id="dots-exam" class="pdots"></div>
+      <button id="att-open-btn" type="button" hidden>응시 현황 넣기</button>
       <button id="hand-exam-r" class="hand r" type="button" hidden><span id="hand-exam-r-t">대기</span></button>
     </div>
   </div>
@@ -692,6 +756,35 @@
           <div id="link-hint"></div>
           <div id="link-until"></div>
           <button id="link-close-btn" type="button">닫기</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="att-layer" hidden>
+    <div id="att-canvas" class="canvas">
+      <div id="att-card" class="g" role="dialog" aria-label="응시 현황 넣기">
+        <div id="att-top">
+          <h2 id="att-title">응시 현황</h2>
+          <span id="att-sub"></span>
+          <button id="att-close-btn" type="button" class="secondary">닫기</button>
+        </div>
+        <div id="att-msg" role="status"></div>
+        <div id="att-body" hidden>
+          <section id="att-left">
+            <div class="att-h">결시한 학생을 누르세요<small>다시 누르면 빠집니다</small></div>
+            <div id="att-grid"></div>
+          </section>
+          <section id="att-right">
+            <div id="att-nums">
+              <div class="att-n"><span>재적</span><div class="att-step"><button id="att-minus" type="button" class="secondary" aria-label="재적 한 명 줄이기">−</button><b id="att-enrolled">0</b><button id="att-plus" type="button" class="secondary" aria-label="재적 한 명 늘리기">+</button></div></div>
+              <div class="att-n ok"><span>응시</span><b id="att-present">0</b></div>
+              <div class="att-n bad"><span>결시</span><b id="att-absent">0</b></div>
+            </div>
+            <div id="att-miss"><span>결번</span><b id="att-miss-t"></b></div>
+            <div class="att-h">결시 사유</div>
+            <div id="att-rows"></div>
+            <button id="att-save-btn" type="button">저장</button>
+          </section>
         </div>
       </div>
     </div>
@@ -854,7 +947,7 @@
       var w = window.innerWidth, h = window.innerHeight;
       if (!(w > 0) || !(h > 0)) return;
       var scale = Math.min(w / 1920, h / 1080);
-      ['canvas', 'call-canvas', 'link-canvas', 'exam-canvas', 'dday-canvas'].forEach(function (id) {
+      ['canvas', 'call-canvas', 'link-canvas', 'att-canvas', 'exam-canvas', 'dday-canvas'].forEach(function (id) {
         var c = $(id);
         if (!c || !c.style) return;
         c.style.transform = 'scale(' + scale + ')';
@@ -1477,6 +1570,7 @@
     var sig = JSON.stringify(items.map(function (it) { return it.key + ':' + it.r; }));
     if (sig !== yearSig) { yearSig = sig; buildBubbles(items); }
     paintExam(model);
+    renderAttButton(model);
     applyNav(before === nav.page);
   }
   // 쪽 자리와 손잡이·점을 그린다. anim: 미끄러지듯 옮기기
@@ -1549,6 +1643,7 @@
     if (back !== nav) { nav = back; applyNav(true); }
     var text = boardUi_.formatClock(now);
     tickExam(now, examFromCache || isOffline());
+    tickAttEditor();
     if ($('dday-clock').textContent !== text) $('dday-clock').textContent = text;
     var date = boardUi_.formatDate(now);
     if ($('dday-date').textContent !== date) $('dday-date').textContent = date;
@@ -1560,7 +1655,7 @@
 
   // 화면을 가로로 끌어 넘기기. 단추·방울·시간표 카드(주 넘기기)·공유 링크 위에서 시작하면 쪽 넘기기로 보지 않는다
   function noSwipeTarget(t) {
-    try { return !!(t && typeof t.closest === 'function' && t.closest('button, .bubble, #timetable, #link-layer, #notice-card')); } catch (e) { return false; }
+    try { return !!(t && typeof t.closest === 'function' && t.closest('button, input, .bubble, #timetable, #link-layer, #att-layer, #notice-card')); } catch (e) { return false; }
   }
   $('standby').addEventListener('pointerdown', function (e) {
     nav = boardPages_.touch(nav, Date.now());
@@ -1633,12 +1728,20 @@
     var cls = $('exam-class');
     clearEl(cls);
     cls.appendChild(mountNode(m.cls));
+    // 지킬 것: 학교 전체 것 먼저, 이 학년 것 뒤(두 가지가 다 있으면 작은 이름표). 많으면 글자를 줄이고 시계도 작게
     var rules = $('exam-rules');
     clearEl(rules);
-    rules.className = m.rules.length > 4 ? 'many' : '';
-    for (var r = 0; r < m.rules.length; r++) rules.appendChild(el('div', 'xrule', m.rules[r]));
-    $('exam-footer').hidden = !m.footer;
-    $('exam-footer').textContent = m.footer;
+    var load = m.ruleCount + (m.ruleGroups.length > 1 ? 1 : 0) + m.footers.length; // 이름표·아래 안내도 자리를 먹는다
+    rules.className = m.ruleCount > 7 ? 'many lots' : load > 4 ? 'many' : '';
+    $('exam-mid').className = load > 5 ? 'dense' : '';
+    for (var g = 0; g < m.ruleGroups.length; g++) {
+      if (m.ruleGroups[g].label) rules.appendChild(el('div', 'xrule-lab', m.ruleGroups[g].label));
+      for (var r = 0; r < m.ruleGroups[g].rules.length; r++) rules.appendChild(el('div', 'xrule', m.ruleGroups[g].rules[r]));
+    }
+    var foot = $('exam-footer');
+    clearEl(foot);
+    foot.hidden = m.footers.length === 0;
+    for (var f = 0; f < m.footers.length; f++) foot.appendChild(el('div', 'xfoot', m.footers[f]));
   }
   // 1초마다: 시계·날짜, 오프라인 표시(작은 글 하나, 화면을 가리지 않는다)
   function tickExam(now, offline) {
@@ -1652,6 +1755,193 @@
     off.hidden = !offline;
   }
   // @exam-js-end
+
+  // ---- 시험 응시 현황 넣기 (2027-01-01 사용자 결정, docs/design-board-pages.md 7-2) ----
+  // 담임 선생님이 시험 날 아침 이 칠판 시험 화면의 [응시 현황 넣기]로 연다. 이 반 명단 칸을 눌러 결시생을 고르고 사유 단추를 누른 뒤 [저장].
+  // 서버는 boardInfo(토큰, 이 칠판 학년, 반, { examRoster: true })로 명단을, { examAttend }로 저장을 받는다(공개 함수 수 그대로, server/Exam.js).
+  // 학년·반은 이 칠판 설정 값만 쓴다. 명단(이름)은 창이 열려 있는 동안 메모리에만 있고, 3분 동안 만지지 않으면 창을 닫는다.
+  // 자판은 `직접 쓰기`를 고를 때만 뜬다. 논리는 core/exam-attendance.js(editorInit·editorToggle·editorReason·editorEnrolled·editorView·editorRequest).
+  var ATT_IDLE_MS = 180000;
+  var attEdit = null;  // 열린 창: { grade, klass, ymd, st(편집 상태, 명단을 받기 전 null), busy, msg, bad, typing(직접 쓰는 번호 또는 0) }
+  var attSeq = 0;      // 창을 닫거나 다시 열면 늦게 온 답을 버린다
+  var attActAt = 0;
+  function attToken() { return appMode ? appInfoToken() : settings && settings.token ? settings.token : ''; }
+  function attTodayIsExam() {
+    var today = nowYmd();
+    return !!(lastExam && Array.isArray(lastExam.days) && lastExam.days.some(function (d) { return d && d.ymd === today; }));
+  }
+  // 시험 화면 오른쪽 아래 단추: 오늘이 이 학년 시험 날일 때만. 끊겼을 때는 눌러도 닿지 않으니 흐리게
+  function renderAttButton(model) {
+    var b = $('att-open-btn');
+    var on = !!(model && settings && attTodayIsExam());
+    b.hidden = !on;
+    if (!on) return;
+    b.disabled = examFromCache || isOffline();
+    b.textContent = lastExamAtt && lastExamAtt.ymd === nowYmd() ? '응시 현황 고치기' : '응시 현황 넣기';
+  }
+  function attFail(error) {
+    if (!attEdit) return;
+    attEdit.busy = false;
+    attEdit.msg = examAttendance_.describeAttError(error);
+    attEdit.bad = true;
+    renderAttEditor();
+  }
+  function openAttEditor() {
+    if (attEdit || !settings) return;
+    var g = Number(settings.grade), c = Number(settings['class']);
+    var token = attToken();
+    var seq = ++attSeq;
+    attEdit = { grade: g, klass: c, ymd: '', st: null, busy: true, msg: '이 반 명단을 받는 중입니다…', bad: false, typing: 0 };
+    attActAt = Date.now();
+    renderAttEditor();
+    if (!token) { attFail('bad_token'); return; }
+    try {
+      google.script.run
+        .withSuccessHandler(function (r) {
+          if (!attEdit || seq !== attSeq) return;
+          if (!r || r.ok !== true) { attFail(r && r.error); return; }
+          var roster = r.examRoster;
+          if (!roster || typeof roster !== 'object' || !Array.isArray(roster.students) || typeof roster.ymd !== 'string') { attFail('bad_action'); return; } // 옛 서버는 보통 응답을 준다
+          attEdit.ymd = roster.ymd;
+          attEdit.st = examAttendance_.editorInit(roster.students, r.examAttendance || null, g, c, roster.ymd);
+          attEdit.busy = false;
+          attEdit.bad = false;
+          attEdit.msg = '';
+          renderAttEditor();
+        })
+        .withFailureHandler(function () { if (attEdit && seq === attSeq) attFail('network'); })
+        .boardInfo(token, g, c, { examRoster: true });
+    } catch (e) { attFail('network'); }
+  }
+  function closeAttEditor() {
+    attSeq++;
+    attEdit = null; // 명단(이름)을 메모리에서도 놓는다
+    renderAttEditor();
+  }
+  function saveAttEditor() {
+    if (!attEdit || !attEdit.st || attEdit.busy) return;
+    var token = attToken();
+    if (!token) { attFail('bad_token'); return; }
+    var seq = ++attSeq;
+    var g = attEdit.grade, c = attEdit.klass;
+    attEdit.busy = true;
+    attEdit.bad = false;
+    attEdit.msg = '';
+    renderAttEditor();
+    try {
+      google.script.run
+        .withSuccessHandler(function (r) {
+          if (!attEdit || seq !== attSeq) return;
+          if (!r || r.ok !== true) { attFail(r && r.error); return; }
+          if (r.examAttendSaved !== true) { attFail('bad_action'); return; }
+          lastExamAtt = r.examAttendance && typeof r.examAttendance === 'object' ? r.examAttendance : null;
+          examSavedAt = Date.now();
+          examFromCache = false;
+          closeAttEditor();
+          storeExamSnapshot(); // 인터넷을 끈 뒤에도 방금 넣은 값으로 그린다(웹 localStorage, 앱 다리)
+          refreshPages();
+        })
+        .withFailureHandler(function () { if (attEdit && seq === attSeq) attFail('network'); })
+        .boardInfo(token, g, c, { examAttend: examAttendance_.editorRequest(attEdit.st) });
+    } catch (e) { attFail('network'); }
+  }
+  function attChange(st) {
+    if (!attEdit || attEdit.busy) return;
+    attActAt = Date.now();
+    attEdit.st = st;
+    attEdit.msg = '';
+    attEdit.bad = false;
+    renderAttEditor();
+  }
+  function attButton(cls, kids, onClick) {
+    var b = el('button', cls);
+    b.type = 'button';
+    for (var i = 0; i < kids.length; i++) b.appendChild(kids[i]);
+    b.addEventListener('click', onClick);
+    return b;
+  }
+  function renderAttEditor() {
+    var layer = $('att-layer');
+    layer.hidden = !attEdit;
+    if (!attEdit) { clearEl($('att-grid')); clearEl($('att-rows')); return; }
+    var st = attEdit.st;
+    layer.className = st ? '' : 'only';
+    $('att-title').textContent = attEdit.grade + '학년 ' + attEdit.klass + '반 응시 현황';
+    $('att-sub').textContent = attEdit.ymd ? examTimetable_.dayText(attEdit.ymd) + ' 시험' : '';
+    $('att-msg').textContent = attEdit.msg;
+    $('att-msg').className = attEdit.bad ? 'bad' : '';
+    $('att-body').hidden = !st;
+    if (!st) return;
+    var v = examAttendance_.editorView(st, attEdit.grade, attEdit.klass);
+    $('att-enrolled').textContent = String(v.enrolled);
+    $('att-present').textContent = String(v.present);
+    $('att-absent').textContent = String(v.absentCount);
+    $('att-miss-t').textContent = v.missingText;
+    $('att-minus').disabled = attEdit.busy || v.enrolled <= v.absentCount;
+    $('att-plus').disabled = attEdit.busy || v.enrolled >= examAttendance_.ENROLLED_MAX;
+    $('att-save-btn').disabled = attEdit.busy;
+    $('att-save-btn').textContent = attEdit.busy ? '저장하는 중…' : '저장';
+    var grid = $('att-grid');
+    clearEl(grid);
+    grid.className = v.cells.length > 42 ? 'many' : v.cells.length > 30 ? 'mid' : '';
+    v.cells.forEach(function (cell) {
+      var b = attButton('att-cell' + (cell.absent ? ' on' : '') + (cell.missing ? ' miss' : ''), [el('b', '', cell.number + '번'), el('span', '', cell.missing ? '결번' : cell.name)], function () {
+        if (attEdit && attEdit.st) attChange(examAttendance_.editorToggle(attEdit.st, cell.number));
+      });
+      b.disabled = cell.missing || attEdit.busy || (!cell.absent && v.full);
+      setPressed(b, cell.absent);
+      grid.appendChild(b);
+    });
+    var rows = $('att-rows');
+    clearEl(rows);
+    if (v.rows.length === 0) rows.appendChild(el('div', 'att-none', '결시생이 없으면 그대로 [저장]을 누르세요'));
+    v.rows.forEach(function (row) {
+      var box = el('div', 'att-row');
+      var who = el('div', 'att-who');
+      who.appendChild(el('span', '', row.id));
+      who.appendChild(el('b', '', row.name));
+      box.appendChild(who);
+      var chips = el('div', 'att-chips');
+      examAttendance_.REASON_CHIPS.concat(['직접 쓰기']).forEach(function (label) {
+        var free = label === '직접 쓰기';
+        var on = free ? row.chip === '직접' || attEdit.typing === row.number : row.chip === label;
+        var b = attButton('att-chip' + (on ? ' on' : ''), [el('span', '', label)], function () {
+          if (!attEdit || !attEdit.st) return;
+          if (free) { attEdit.typing = attEdit.typing === row.number ? 0 : row.number; attChange(attEdit.st); return; }
+          attEdit.typing = 0;
+          attChange(examAttendance_.editorReason(attEdit.st, row.number, label, true));
+        });
+        b.disabled = attEdit.busy;
+        setPressed(b, on);
+        chips.appendChild(b);
+      });
+      box.appendChild(chips);
+      if (attEdit.typing === row.number) {
+        var input = el('input', 'att-free');
+        input.type = 'text';
+        input.maxLength = examAttendance_.REASON_MAX;
+        input.value = row.chip === '직접' ? row.reason : '';
+        input.placeholder = '사유 (20자까지, 예: 체험학습)';
+        input.addEventListener('input', function () {
+          attActAt = Date.now();
+          if (attEdit && attEdit.st) attEdit.st = examAttendance_.editorReason(attEdit.st, row.number, input.value, false); // 다시 그리지 않는다(자판이 닫히지 않게)
+        });
+        box.appendChild(input);
+        try { if (typeof input.focus === 'function') input.focus(); } catch (e) { /* 손가락으로 누르면 된다 */ }
+      }
+      rows.appendChild(box);
+    });
+  }
+  // 1초 시계가 부른다: 오래 둔 창은 닫는다(명단이 칠판에 계속 떠 있지 않게). 저장 중에는 기다린다
+  function tickAttEditor() {
+    if (attEdit && !attEdit.busy && Date.now() - attActAt >= ATT_IDLE_MS) closeAttEditor();
+  }
+  $('att-open-btn').addEventListener('click', openAttEditor);
+  $('att-close-btn').addEventListener('click', closeAttEditor);
+  $('att-save-btn').addEventListener('click', saveAttEditor);
+  $('att-minus').addEventListener('click', function () { if (attEdit && attEdit.st) attChange(examAttendance_.editorEnrolled(attEdit.st, -1)); });
+  $('att-plus').addEventListener('click', function () { if (attEdit && attEdit.st) attChange(examAttendance_.editorEnrolled(attEdit.st, 1)); });
+  $('att-layer').addEventListener('pointerdown', function () { attActAt = Date.now(); });
 
   // D-day 방울 쪽: 가까운 학사일정일수록 큰 방울. 끌어서 옮기고, 톡 누르면 크게/작게(중요 표시, 이 보드 localStorage)
   var BUBBLE_BOX = { w: 1816, h: 1080, top: 124, bottom: 990 }; // 양옆 손잡이(52px)를 비운 #bubbles 안 좌표
@@ -2140,6 +2430,7 @@
     infoBusyId = 0; infoDirty = false; noticeRev = null; // 새로 시작하면 번호도 처음부터 (처음 받는 번호로 한 번 새로 받는다)
     ttOffset = 0; ttWeeks = {}; ttBusy = false; ttFailedOff = null; ttShown = null;
     lastExam = null; lastExamAtt = null; examSavedAt = 0; examFromCache = false; yearList = []; homeApplied = false;
+    closeAttEditor(); // 학년·반이 바뀌면 열린 응시 현황 창(앞 반 명단)을 닫는다
     restoreExamSnapshot(); // 웹: 받기 전(또는 받지 못해도) 저장해 둔 오늘 시험 화면을 그린다
     renderInfo(null);
     renderNotices(null);

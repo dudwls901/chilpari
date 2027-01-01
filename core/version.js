@@ -9,7 +9,7 @@
 // - 서버 응답의 apiVersion이 없으면 0단계 이전 서버로 보고 0으로 읽는다.
 // - 안내 문구는 고정 문구다. 서버나 외부에서 받은 글자를 그대로 사람에게 보이지 않는다(버전 번호는 모양을 검사한 뒤에만 쓴다).
 
-export const SERVER_VERSION = '0.2.6';
+export const SERVER_VERSION = '0.2.7';
 export const API_VERSION = 1;
 export const PAGE_NEEDS_API_VERSION = 1;
 
